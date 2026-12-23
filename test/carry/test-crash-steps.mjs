@@ -1,6 +1,6 @@
 // #17754: cover every observed write and Git boundary, then every boundary in offline recovery.
 import { PROJECT, cloned, ok, saved, started } from './_world.mjs';
-import { fault } from './_fault.mjs';
+import { fault, steps } from './_fault.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
@@ -32,7 +32,7 @@ async function finish(b) {
 test('every save write and Git boundary survives kill', { timeout: 600000 }, async t => {
   const source = cloned(started()).laptop; source.put('draft', 'save marker');
   const saveTrace = await fault(source, { action: 'saveCarry', match: 'true', effect: 'trace' });
-  for (let i = 1; i <= saveTrace.trace.length; i++) {
+  for (const i of steps(saveTrace.trace.length)) {
     const a = cloned(started()).laptop; a.put('draft', 'save marker');
     assert.equal((await fault(a, { action: 'saveCarry', match: 'true', occurrence: i })).killed, true, 'save step ' + i);
     const row = await a.save(); assert.ok(['saved', 'unchanged'].includes(row.status), row.message);
@@ -48,7 +48,7 @@ test('review2 ENOSPC at every write ends with a usable Git and a recoverable cop
     const w = await fixture(), m = action === 'saveCarry' ? w.laptop : w.desk;
     if (action === 'saveCarry') m.put('README.txt', 'changed again');
     const trace = await fault(m, { action, match, effect: 'trace' });
-    for (let i = 1; i <= trace.trace.length; i++) {
+    for (const i of steps(trace.trace.length)) {
       const w = await fixture(), m = action === 'saveCarry' ? w.laptop : w.desk;
       if (action === 'saveCarry') m.put('README.txt', 'changed again');
       await fault(m, { action, match, effect: 'space', after: false, occurrence: i });

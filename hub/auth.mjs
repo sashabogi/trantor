@@ -96,6 +96,8 @@ const AUTH_HEADERS = ["x-trantor-pubkey", "x-trantor-sig", "x-trantor-ts", "x-tr
 const PUBLIC_ENDPOINTS = new Set(["/", "/ui", "/health", "/enroll"]);
 const OWNER_ENDPOINTS = new Set(["/project/delete", "/sweep", "/reconcile", "/invite", "/policy", "/session/prompts", "/session/prompt/claim", "/session/prompt/ack", "/session/attachment"]);
 const APPROVER_ENDPOINTS = new Set(["/review/decision", "/capture/approve", "/session/control"]);
+// #17873: these reach a session as the operator's own words. An agent key may not, whatever its role.
+const PERSON_ENDPOINTS = new Set(["/session/prompt", "/session/answer", "/session/prompt/cancel", "/session/control"]);
 const DEVICE_ENDPOINTS = new Set(["/device/register", "/device/unregister", "/devices", "/device/live-activity/register", "/device/live-activity/unregister"]);
 // These reads apply project/signer checks to every returned row or stream frame.
 const FILTERED_READ_ENDPOINTS = new Set(["/peers", "/tasks", "/events", "/inbox", "/poll", "/peer", "/card", "/stream", "/history", "/projects", "/handoffs", "/recent", "/claims", "/proposals", "/grants", "/focus", "/holds", "/verify-gates", "/telemetry/turns", "/telemetry/attempts", "/capacity", "/learning", "/requests"]);
@@ -342,6 +344,9 @@ function authorize(auth, method, P, project) {
   if (AUTH_MODE === "off" || PUBLIC_ENDPOINTS.has(P)) return { ok: true };
   if (auth?.warning && AUTH_MODE === "warn") return { ok: true };
   if (!auth?.identity) return { ok: false, code: 401, error: "signature required" };
+  if (method === "POST" && PERSON_ENDPOINTS.has(P) && auth.identity.kind !== "human") {
+    return { ok: false, code: 403, error: "only a person can write to a session as the operator" };
+  }
   // Device management is self-keyed, not project-scoped; the route enforces the signer boundary.
   if (DEVICE_ENDPOINTS.has(P)) return { ok: true };
   // The policy route filters links to the enrolled caller's scopes. Writes remain owner-only.
@@ -416,6 +421,8 @@ function canUseInboxSession(auth, session) {
     } else if (token) {
       const invite = state.inviteTokens?.[token];
       if (!invite || invite.used || (invite.expiresAt && invite.expiresAt < now())) return json(res, 403, { error: "invalid invite" });
+      // #17873: an invite made for an agent must not become a person's key.
+      if (invite.kind && invite.kind !== "human" && requestedKind === "human") return json(res, 403, { error: "this invite is not for a person" });
       scopes = Array.isArray(invite.scopes) ? invite.scopes.map(cleanScope).filter(Boolean) : [];
       invite.used = true; invite.usedAt = now(); invite.pubkey = verified.pubkey; enrolledBy = "invite";
     } else {
@@ -447,7 +454,7 @@ function canUseInboxSession(auth, session) {
     if (!guard.ok) return json(res, guard.code, { error: guard.error });
     const ttlSec = Math.min(Math.max(Number(b0.ttlSec) || 86400, 1), 30 * 86400);
     const token = randomBytes(32).toString("hex");
-    state.inviteTokens[token] = { scopes, kind: invitedKind, expiresAt: now() + ttlSec * 1000, used: false,
+    state.inviteTokens[token] = { scopes, kind: b0.kind === undefined ? "" : invitedKind, expiresAt: now() + ttlSec * 1000, used: false,
       createdBy: auth.identity?.pubkey || "", createdAt: now() };
     markDirty();
     return json(res, 200, { ok: true, token, scopes, expiresAt: state.inviteTokens[token].expiresAt });

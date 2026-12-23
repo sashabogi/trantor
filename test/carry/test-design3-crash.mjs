@@ -3,9 +3,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { started, cloned, saved, visible } from './_world.mjs';
-import { fault } from './_fault.mjs';
+import { fault, steps } from './_fault.mjs';
 import { recoverCarry } from '../../lib/carry.mjs';
-const moves = `name === 'spawnSync' && (args[0] === 'git' || args[0] === 'sh')`;
+const moves = `name === 'spawnSync' && (args[0] === 'git' || args[0].endsWith('/git'))`;
 const applying = `name === 'spawnSync' && args[1]?.includes('read-tree') && args[1]?.includes('-u')`;
 async function fixture() {
   const w = cloned(started()), a = w.laptop;
@@ -31,7 +31,7 @@ test('review3 5: kill before and after every restore Git call; every offline ret
   const probe = await fixture(), trace = await fault(probe.desk, { match: moves, effect: 'trace' });
   assert.equal(trace.status, 'restored', trace.message);
   t.diagnostic(`${trace.trace.length} Git boundaries, before and after`);
-  for (let occurrence = 1; occurrence <= trace.trace.length; occurrence++) {
+  for (const occurrence of steps(trace.trace.length)) {
     for (const after of [false, true]) {
       const w = await fixture(), b = w.desk;
       assert.equal((await fault(b, { match: moves, occurrence, after })).killed, true);
@@ -45,7 +45,7 @@ test('review3 5: second kill at every recovery Git call, including folder-to-fil
   const trace = await fault(probe.desk, { action: 'recoverCarry', match: moves, effect: 'trace' });
   assert.equal(trace.status, 'fresh', trace.message);
   t.diagnostic(`${trace.trace.length} second-kill Git boundaries`);
-  for (let occurrence = 1; occurrence <= trace.trace.length; occurrence++) {
+  for (const occurrence of steps(trace.trace.length)) {
     const w = await fixture(); await fault(w.desk, { match: applying });
     assert.equal((await fault(w.desk, { action: 'recoverCarry', match: moves, occurrence })).killed, true);
     await check(w.desk, await recoverUnchanged(w.desk));
