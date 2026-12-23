@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { drillEnv } from "../drill-env.mjs";
+import { eventually } from "../lib/waits.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const work = mkdtempSync(join(tmpdir(), "trantor-hosted-identity-"));
@@ -24,15 +25,6 @@ let fail = 0;
 const ok = (name, condition, detail = "") => {
   console.log(`  ${condition ? "PASS" : "FAIL"}  ${name}${detail ? ` — ${detail}` : ""}`);
   condition ? pass++ : fail++;
-};
-const waitUntil = async (read, timeoutMs = 15_000) => {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const value = read();
-    if (value) return value;
-    await new Promise(resolve => setTimeout(resolve, 50));
-  }
-  return read();
 };
 
 const opencode = join(fakebin, "opencode");
@@ -68,6 +60,7 @@ const hub = http.createServer((req, res) => {
     if (url.pathname === "/poll") {
       const messages = pollQueue.splice(0, 1);
       const since = Number(url.searchParams.get("since")) || 0;
+      // The mock long-poll holds an empty answer briefly so the client does not spin.
       return setTimeout(() => reply({ messages, cursor: since + messages.length }), messages.length ? 0 : 30);
     }
     if (url.pathname === "/inbox") return reply({ messages: [], cursor: 0 });
@@ -129,13 +122,8 @@ try {
   let rpcId = 0;
   const rpc = (method, params) => {
     const id = ++rpcId;
-    const answer = new Promise((resolve, reject) => {
+    const answer = new Promise(resolve => {
       pending.set(id, resolve);
-      setTimeout(() => {
-        if (!pending.has(id)) return;
-        pending.delete(id);
-        reject(new Error(`RPC timed out: ${method}`));
-      }, 15_000);
     });
     mcp.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
     return answer;
@@ -189,11 +177,11 @@ try {
     },
     stdio: "ignore",
   });
-  const delivered = await waitUntil(() => {
+  const delivered = await eventually(() => {
     if (!existsSync(turnLog)) return "";
     const turns = readFileSync(turnLog, "utf8");
     return turns.includes("contract: reply to the qwen seat #5738") ? turns : "";
-  });
+  }, "the runner to deliver the reply");
   ok("a reply addressed to qwen:identity-drill is delivered by the qwen runner",
     delivered.includes("contract: reply to the qwen seat #5738"));
   ok("the delivered turn inherits one exact session and agent identity",

@@ -1,5 +1,4 @@
 import { spawn } from "node:child_process";
-import { setTimeout } from "node:timers/promises";
 import { drillEnv } from "../drill-env.mjs";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -9,6 +8,7 @@ import { loadOrCreate, signRequest } from "../../lib/identity.mjs";
 import { ensureEnrolled } from "../../lib/enroll.mjs";
 import { performSwap } from "../../bin/crew/swap.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
+import { eventually } from "../lib/waits.mjs";
 
 mkdirSync(resolve(".agent-bus-out"), { recursive: true });
 const home = mkdtempSync(resolve(".agent-bus-out/persona-enforce-"));
@@ -46,14 +46,10 @@ try {
     });
     runners.push(runner);
   }
-  let booted = false;
-  for (let attempt = 0; attempt < 100; attempt++) {
+  await eventually(async () => {
     const live = (await request(owner, `/peers?project=${project}`)).peers;
-    booted = identities.every(id => live.some(peer => peer.session === id.name && peer.model === "zai/test"));
-    if (booted) break;
-    await setTimeout(100);
-  }
-  assert.ok(booted, "both actual glm runners register their persona independently");
+    return identities.every(id => live.some(peer => peer.session === id.name && peer.model === "zai/test"));
+  }, "both actual glm runners to register their persona");
   const peers = (await request(owner, `/peers?project=${project}`)).peers;
   assert.equal(peers.filter(peer => identities.some(id => id.name === peer.session)).length, 2);
   assert.notEqual(identities[0].pubkey, identities[1].pubkey);

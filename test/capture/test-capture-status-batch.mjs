@@ -86,6 +86,7 @@ test("20 sessions share one status read and retain independent message marks", a
 test("20 second deadline covers successive reads, not just each fetch", async () => {
   await fixture({
     respond(req, res, timers) {
+      // Each answer is late on purpose: the deadline across reads is what is under test.
       timers.push(setTimeout(() => {
         res.setHeader("content-type", "application/json");
         if (req.url.startsWith("/capture/status")) { res.statusCode = 404; res.end("{}"); }

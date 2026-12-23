@@ -9,6 +9,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { startTestHub } from "../lib/test-hub.mjs";
 import { generate, signRequest } from "../../lib/identity.mjs";
 import { drillEnv } from "../drill-env.mjs";
+import { hubSaved } from "../lib/hub-saved.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
 mkdirSync(join(root, ".agent-bus-out"), { recursive: true });
@@ -35,7 +36,7 @@ async function cli(args) {
   return JSON.parse(stdout);
 }
 async function stop() {
-  await new Promise(resolve => setTimeout(resolve, 1200));
+  await hubSaved(hub);
   const closed = once(hub.proc, "close");
   hub.proc.kill();
   await closed;

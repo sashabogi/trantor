@@ -1,5 +1,4 @@
-// #9832: the ONE hub boot for every suite — spawn hub.mjs, poll GET /health every 100ms (20s
-// bound), replacing the per-suite sleep(800) that raced slow boots. Default port binds :0 so
+// #9832: the ONE hub boot for every suite — spawn hub.mjs and poll GET /health, replacing the per-suite sleep(800) that raced slow boots. Default port binds :0 so
 // parallel suites never collide; hub.stop() kills the proc and removes dirs it created itself.
 import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
@@ -8,6 +7,7 @@ import { join } from "node:path";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { drillEnv } from "../drill-env.mjs";
+import { ended, eventually } from "./waits.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
 
@@ -26,6 +26,10 @@ export function freePort() {
   });
 }
 
+// A suite that throws or exits before stop() must not leave its hubs running.
+const running = new Set();
+process.on("exit", () => { for (const proc of running) proc.kill("SIGKILL"); });
+
 export async function startTestHub({ port, env = {}, dir = null } = {}) {
   if (!port) port = await freePort();
   const ownsDir = !dir;
@@ -37,19 +41,20 @@ export async function startTestHub({ port, env = {}, dir = null } = {}) {
     env: { ...drillEnv(), RELAY_DATA_DIR: d, HOME: d, RELAY_PORT: String(port), PORT: String(port), TRANTOR_NO_UPDATE_CHECK: "1", RELAY_AUTH: "off", ...env },
     stdio: ["ignore", "ignore", "pipe"],
   });
+  running.add(proc);
+  proc.once("exit", () => running.delete(proc));
   let stderrBuf = "";
   proc.stderr.on("data", (x) => (stderrBuf += String(x)));
   const base = `http://127.0.0.1:${port}`;
-  const t0 = Date.now();
-  for (;;) {
-    if (proc.exitCode !== null) throw new Error(`test hub exited before accepting requests:\n${stderrBuf.slice(-500)}`);
-    try { const r = await fetch(`${base}/health`); if (r.ok) break; } catch {}
-    if (Date.now() - t0 > 20000) throw new Error(`test hub not accepting requests after 20s:\n${stderrBuf.slice(-500)}`);
-    await new Promise((r) => setTimeout(r, 100));
-  }
+  const gone = () => proc.exitCode !== null || proc.signalCode !== null;
+  await eventually(async () => gone() || (await fetch(`${base}/health`)).ok, "the test hub to accept requests");
+  if (gone()) throw new Error(`test hub exited before accepting requests:\n${stderrBuf.slice(-500)}`);
   const stop = async () => {
-    try { proc.kill(); } catch {}
-    for (let i = 0; proc.exitCode === null && i < 100; i++) await new Promise((r) => setTimeout(r, 50));
+    proc.kill();
+    // Not a wait for a result: a hub that ignores SIGTERM is killed so it cannot outlive the suite.
+    const hard = setTimeout(() => proc.kill("SIGKILL"), 5000);
+    await ended(proc);
+    clearTimeout(hard);
     if (ownsDir) { try { rmSync(d, { recursive: true, force: true }); } catch {} }
   };
   return { base, proc, stop, dir: d, get stderr() { return stderrBuf; } };

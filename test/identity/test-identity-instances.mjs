@@ -5,9 +5,9 @@
 import { mkdtempSync, rmSync, mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { randomBytes } from "node:crypto";
 import { startTestHub } from "../lib/test-hub.mjs";
+import { hubClock } from "../lib/hub-clock.mjs";
 
 let pass = 0, fail = 0;
 const ok = (n, c, e = "") => { if (c) { pass++; console.log(`  ✓ ${n}`); } else { fail++; console.log(`  ✗ ${n}${e ? " — " + e : ""}`); } };
@@ -124,8 +124,9 @@ try {
 
     // A stored claim stops reporting supersession once the spared instance is no longer live.
     {
+      const clock = hubClock(mDir());
       const lapse = await startHub({ RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu",
-        RELAY_ONLINE_MS: "1500", RELAY_SUPERSEDE_GRACE_MS: "1200" });
+        RELAY_ONLINE_MS: "1500", RELAY_SUPERSEDE_GRACE_MS: "1200", ...clock.env });
       const d2 = mDir();
       process.env.AGENT_BUS_DIR = join(d2, ".agent-bus");
       const dur2 = loadOrCreate("bob:proj", "agent");
@@ -142,7 +143,7 @@ try {
       ok("live claimant still muzzles the older twin", x.json.superseded === true, JSON.stringify(x.json).slice(0, 120));
 
       // claimant goes quiet past the grace window — it died, nobody is carrying the baton
-      await sleep(1500);
+      clock.advance(1600);
       x = await sFetch(lapse.base, older, "GET", "/inbox?session=bob:proj&since=0&peek=1", undefined, true);
       ok("a claimant that stops being seen releases the muzzle", x.json.superseded !== true, JSON.stringify(x.json).slice(0, 160));
 
@@ -174,7 +175,7 @@ try {
 
       // ...and lapses once that carrier goes quiet too. This is the upgrade path that unsticks a hub
       // whose records were written before this fix existed.
-      await sleep(1500);
+      clock.advance(1600);
       x = await sFetch(lapse.base, claimant, "GET", "/inbox?session=bob:proj&since=0&peek=1", undefined, true);
       ok("a claimless flag lapses once nothing live carries the name (upgrade path)",
         x.json.superseded !== true, JSON.stringify(x.json).slice(0, 160));
