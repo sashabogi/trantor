@@ -191,6 +191,7 @@ function applyAsk(ctx, msg, refs, re, recorder, holder) {
     (t.history ||= []).push({ from, to, by: msg.from, ts: kind === "ask" ? msg.ts : now() });
     if (t.history.length > 40) t.history.splice(0, 10);
     t.status = to; t.updated = now();
+    if (to !== "testing") delete t.tryIt;   // #17891: asked about the card as it was in testing
     appendTaskLog(t, msg.from, noteText); appendCardEvent("moved", t, msg.from, from, to); markDirty();
   };
   if (kind === "ask") askCardMove(refs[0] || 0, "blocked", msg.text);

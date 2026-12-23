@@ -1,14 +1,17 @@
 import { standingAge } from "../lib/doctor-standing.mjs";
 import { captureWaiting } from "./capture-waiting.mjs";
 import { orchestratorPresence } from "./orchestrator.mjs";
+import { waitsForTry } from "./card-try.mjs";
 
 const TESTING_WAIT_MS = 4 * 60 * 60 * 1000;
 
 // #17326 A move opens the episode. Notes, same-status history and presence changes
 // leave it standing. A new entry timestamp catches even a round trip between scans.
 export function staleTesting(ctx, task) {
-  if (task.status !== "testing" || task.needsApproval || task.kind === "request") return null;
-  const since = task.history?.findLast(row => row.to === "testing" && row.from !== row.to)?.ts ?? task.ts;
+  if (task.status !== "testing" || task.needsApproval || task.kind === "request" || waitsForTry(task)) return null;
+  const entered = task.history?.findLast(row => row.to === "testing" && row.from !== row.to)?.ts ?? task.ts;
+  // #17891: while the operator had it, nobody else was late. The wait starts over with their answer.
+  const since = Math.max(entered, task.tryAnswer?.at || 0);
   const now = ctx.now();
   if (!Number.isFinite(since) || now - since <= TESTING_WAIT_MS) return null;
   const presence = orchestratorPresence(ctx.state.peers, task.project, { now, onlineMs: ctx.ONLINE_MS });
