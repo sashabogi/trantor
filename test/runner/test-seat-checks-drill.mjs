@@ -308,7 +308,7 @@ test("switched off, the message is the one of today and nothing is checked (G10)
   try {
     await s.contract();
     const m = await s.only();
-    assert.match(m.text, new RegExp('^✅ done on codex:off \\(exit 0, \\d+s\\) · asked: "contract: #' + s.card
+    assert.match(m.text, new RegExp('^✅ done on codex:off \\(exit 0, \\d+s\\) · asked: "#' + s.card
       + ' make value good" · check the board card and the files for what changed$'));
     const t = await s.task();
     assert.equal(t.status, "testing");
