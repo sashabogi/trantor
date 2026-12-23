@@ -39,6 +39,7 @@ mod trantor_cli_update;
 mod extensions;
 mod window_state_save;
 mod command_lanes;
+mod config_file;
 mod hang_decision;
 mod hang_stack;
 mod hang_watchdog;
