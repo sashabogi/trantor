@@ -2585,7 +2585,7 @@ async function resolveWakeCard(messages, { session }) {
       for (const to of (owed.length ? owed : ["all"]))
         await api("/send", { from: SESSION, to, text: notice, project: PROJ, kind: "alert" }).catch(() => {});
     }
-    const baseText = base ? `\n${baseLine(base)}\n` : "";
+    const baseText = (base ? `\n${baseLine(base)}\n` : "") + await seatChecks.turnStarts(card);   // #17871: also marks where the work starts
     // #6289: the session SHAPE (fresh vs resume) reads the served contract's raw citation — a wake
     // whose card the board lacks still opens fresh, never a bare resume of the kickoff's CLI.
     // #10824: the LABEL is the binding, 0 included — a wake that binds nothing labels its turn 0

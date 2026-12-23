@@ -12,6 +12,7 @@ import { after, before, test } from "node:test";
 import { loadOrCreate, signRequest } from "../../lib/identity.mjs";
 import { killRunner, spawnRunner } from "../lib/runner-process.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
+import { eventually } from "../lib/waits.mjs";
 
 scrubIdentityEnv();
 const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
@@ -160,13 +161,32 @@ seat '{"id":CARD,"gate":"true"}'`],
     assert.equal(m.re, json.id, "it answers the contract");
     assert.equal(s.turns(), 2);
     assert.match(s.prompt(2), /round 1 of 3/);
-    assert.match(s.prompt(2), /also failed before your change/);
+    assert.match(s.prompt(2), /Before this work the check failed too/);
+    for (const n of [1, 2]) assert.match(s.prompt(n), /do not send a separate message that you are finished/);
     const t = await s.task();
     assert.equal(t.status, "testing");
     assert.match(readFileSync(join(s.dir, "seat.log"), "utf8"), /^card update 403/, "the seat tried to change its own check");
     assert.match(t.gate, /grep -q good/);
     assert.deepEqual(t.log.filter(e => /^checks/.test(e.text)).map(e => e.text.split(" at ")[0]), ["checks failed", "checks passed"]);
     assert.deepEqual(leftovers(), []);
+  } finally { await s.stop(); }
+});
+
+test("#17871: the second card of a seat does not answer for test files of the first", async () => {
+  const adds = name => `mkdir -p test; echo 1 > test/${name}; git add test`;
+  const s = await scenario("second", { turns: [["good", adds("early.mjs")]] });
+  try {
+    await s.contract();
+    assert.match((await s.only()).text, /made of: test\/early\.mjs/);
+    const { json } = await call(s.id, "POST", "/task", { project: "second", title: "more", assignee: s.orch, status: "todo", by: s.orch, gate: GOOD });
+    const first = s.card;
+    s.card = json.task.id;
+    writeFileSync(join(s.dir, "turn-2.sh"), readFileSync(join(s.dir, "turn-1.sh"), "utf8")
+      .replaceAll("early.mjs", "late.mjs").replaceAll(`"id":${first},`, `"id":${s.card},`));
+    await s.contract();
+    const second = await eventually(async () => (await s.heard())[1], "the result of the second card");
+    assert.match(second.text, /checks passed/);
+    assert.match(second.text, /made of: test\/late\.mjs, value\./);
   } finally { await s.stop(); }
 });
 
@@ -313,6 +333,7 @@ test("switched off, the message is the one of today and nothing is checked (G10)
     const t = await s.task();
     assert.equal(t.status, "testing");
     assert.equal(t.log.some(e => /^checks/.test(e.text)), false);
+    assert.doesNotMatch(s.prompt(1), /do not send a separate message/);
     assert.equal(existsSync(join(BUS, "seat-checks", "codex-off.json")), false);
   } finally { await s.stop(); }
 });
