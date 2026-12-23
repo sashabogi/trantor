@@ -5,6 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdi
 import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
+import { removalPlan } from '../../lib/project-remove.mjs';
 
 const root = resolve('.');
 mkdirSync(join(root, '.agent-bus-out'), { recursive: true });
@@ -122,4 +123,36 @@ test('Trash keeps an existing item of the same project name', () => fixture(asyn
   const result = await f.cli(); assert.equal(result.code, 0, result.output);
   assert.equal(readFileSync(join(prior, 'old.txt'), 'utf8'), 'previous removal');
   assert.equal(readdirSync(join(f.home, '.local/share/Trash/files')).length, 2);
+}));
+
+test('an agent working in the folder from another workspace blocks removal', () => fixture(async f => {
+  f.setAgents([{ pane_id: 'w9:p1', cwd: f.folder }]);
+  const result = await f.cli(); assert.notEqual(result.code, 0); assert.match(result.output, /live session/i); assert.ok(existsSync(f.folder));
+}));
+
+test('a folder that holds other projects is never trashed', () => fixture(async f => {
+  for (const name of ['one', 'two']) mkdirSync(join(f.folder, name, '.git'), { recursive: true });
+  const result = await f.cli(); assert.notEqual(result.code, 0); assert.match(result.output, /a folder of projects/); assert.ok(existsSync(f.folder));
+}));
+
+test('a declared seat of another project inside the folder blocks removal, its own seat goes away', () => fixture(async f => {
+  const save = seats => writeFileSync(join(f.bus, 'config.json'), JSON.stringify({ ...f.config, seats }));
+  const own = { dir: f.folder, agent: 'claude' };
+  save({ 'drill-remove': own, keep: { dir: join(f.folder, 'inner'), agent: 'claude' } });
+  let result = await f.cli(); assert.notEqual(result.code, 0); assert.match(result.output, /contains project keep/); assert.ok(existsSync(f.folder));
+  save({ 'drill-remove': own });
+  result = await f.cli(); assert.equal(result.code, 0, result.output);
+  assert.deepEqual(JSON.parse(readFileSync(join(f.bus, 'config.json'))).seats, {});
+}));
+
+// A case-insensitive disk opens the folder under another spelling; its listing still has the real name.
+test('a name that differs only in case is refused', () => fixture(async f => {
+  const env = { HOME: f.home, AGENT_BUS_DIR: f.bus };
+  assert.equal(removalPlan('drill-remove', env).folder, f.folder);
+  assert.throws(() => removalPlan('drill-remove', env, () => ['Drill-Remove']), /named exactly/);
+}));
+
+test('no answer means no removal', () => fixture(async f => {
+  const result = await f.cli([]); assert.equal(result.code, 0, result.output); assert.match(result.output, /Cancelled/);
+  assert.ok(existsSync(f.folder)); assert.equal(readFileSync(join(f.bus, 'config.json'), 'utf8'), JSON.stringify(f.config));
 }));
