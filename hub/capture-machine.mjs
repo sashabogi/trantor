@@ -1,4 +1,5 @@
 // #17663: which Mac opens a project for its waiting Capture tickets.
+import { isOrchestrator } from "./project-lead.mjs";
 
 // The desktop's own fallback label: its machine id lowercased, other characters as dashes. A peer
 // can carry the mixed-case id, and only the normalized form can claim a start.
@@ -34,7 +35,7 @@ export function startMachine(ctx, project, machines) {
   const { state } = ctx;
   const excluded = standIns(ctx);
   const orchestrators = Object.entries(state.peers)
-    .filter(([session, peer]) => peer.kind === "orch" && !excluded.has(session) && peerMachine(session, peer))
+    .filter(([session, peer]) => !excluded.has(session) && isOrchestrator(ctx, peer.project, session) && peerMachine(session, peer))
     .sort(([, a], [, b]) => (b.lastSeen || 0) - (a.lastSeen || 0));
   const meta = state.projectMeta[project];
   const own = orchestrators.find(([, peer]) => peer.project === project);

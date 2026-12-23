@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { recordPersonQuestion, resolvePerson } from "./people.mjs";
-import { registeredOrchestrator } from "../lib/orchestrator-target.mjs";
+import { projectOrchestrator } from "./project-lead.mjs";
 import { asString } from "../lib/decode.mjs";
 import { askCard, captureThread, openQuestion } from "./capture-thread.mjs";
 import { captureKey, findCapture, rememberCapture } from "./capture-keys.mjs";
@@ -41,7 +41,7 @@ export function sendCaptureMessage(ctx, auth, b, ask, request = false) {
   }
   const recorder = { card: task.id, key: operationKey, by, text, thread, ask, author };
   if (ask) {
-    const to = auth?.captureHolder || registeredOrchestrator(ctx.state.peers, { project, session: from });
+    const to = projectOrchestrator(ctx, project, { except: from }).session;
     if (!to) return { code: 409, payload: { error: "No orchestrator registered for this project" } };
     return sendMessage(ctx, auth, { project, from, to, kind: "contract",
       text: `Capture bump on #${task.id}. Check the card and reply this turn with relay_send to the sender, re set to this message id. Explain the current state and what it waits on in plain words.

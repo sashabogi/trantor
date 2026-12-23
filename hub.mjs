@@ -102,6 +102,7 @@ if (policies.size) {
   if (PG_URL && !store.durableStore) throw new Error("Orchestrator lease database unavailable");
   const records = store.durableStore ? await postgresLeases(store.durableStore.pool, ORG_ID) : fileLeases(DATA + ".leases");
   leases = createLeases({ policies, store: records });
+  await leases.load();
 }
 const seenNonces = new Map();
 const authRuntime = createAuthRuntime({
@@ -285,6 +286,8 @@ function requestHandler(runtime, ctx, gate = null) {
       };
       if (!ctx.leases || req.method !== "POST") return await run();
       const project = runtime.projectFromRequest(P, q, b0, req.method);
+      // A second hub on the same database may have given the lease to another host.
+      if (ctx.leases.policies.has(project)) await ctx.leases.view(project);
       return await withLease({ ctx, auth, path: P, input: b0, project, res }, run);
     } catch (error) {
       if (error.code === "stale_orchestrator") return runtime.json(res, 409, { code: error.code, error: error.message });
