@@ -4,6 +4,10 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.254 (2026-12-23)
+
+- An agent's result reaches the orchestrator again when it quotes the contract. The server took the quote for a new order and refused it, so the orchestrator only read "please look at the card".
+
 ## CLI 0.18.253 (2026-12-23)
 
 - `trantor carry save` now also keeps env files with other names on your machine, like `env.local` and `.flaskenv`, and lists each one it left out. Before this, only names starting with `.env` and a few similar ones were left out. If you saved a project with such a file in 0.18.252, replace the passwords in it.
