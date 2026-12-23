@@ -26,6 +26,17 @@ async function workedOnce(seat) {
   await seat.until(() => seat.saw("own-0") && /parked — waiting for the next message/.test(seat.runner.output), "the first contract to be finished");
   await seat.stop();
 }
+/// One contract whose turn failed, so the seat still holds it when its runner is gone.
+async function heldOne(seat, text) {
+  seat.failing(true);
+  seat.start({ TRANTOR_RETRY_MS: "600000" });
+  await seat.idle();
+  const { id } = await seat.send(text);
+  await seat.until(() => seat.saw(text) && read(seat.file("seat-state")).attempts.fails === 1, "the failed turn to be saved");
+  await seat.stop();
+  seat.failing(false);
+  return id;
+}
 /// What another runner of this name leaves on the hub: its start, what it was handed, and its receipts.
 const otherStarts = seat => seat.post("/send", { from: seat.session, to: "all", kind: "status", text: "codex reporting — ready for a contract" });
 async function otherFinishes(seat, since, ids, sender = seat.sender) {
@@ -43,12 +54,7 @@ const comesBack = async (seat, last) => {
 };
 
 await check("0.18.253 finds the queue, the question and the position in the files it reads", async seat => {
-  seat.failing(true);
-  seat.start({ TRANTOR_RETRY_MS: "600000" });
-  await seat.idle();
-  const { id } = await seat.send("held-1");
-  await seat.until(() => /still UNDELIVERED/.test(seat.runner.output) && read(seat.file("seat-state")).attempts.fails === 1, "the failed turn to be saved");
-  await seat.stop();
+  const id = await heldOne(seat, "held-1");
   const pending = read(seat.file("pending"));
   assert.deepEqual([pending.wake.map(m => m.id), pending.ask, pending.askTo, Number.isFinite(pending.cursor)], [[id], 0, "", true]);
 });
@@ -67,13 +73,7 @@ await check("what 0.18.253 finished in between does not run again, what came lat
 });
 
 await check("the queue 0.18.253 leaves behind replaces the one in the record", async seat => {
-  seat.failing(true);
-  seat.start({ TRANTOR_RETRY_MS: "600000" });
-  await seat.idle();
-  const { id } = await seat.send("finished-there-1");
-  await seat.until(() => read(seat.file("seat-state")).wake.length === 1, "the message to be held");
-  await seat.stop();
-  seat.failing(false);
+  const id = await heldOne(seat, "finished-there-1");
   const later = { id: id + 1, from: seat.sender, to: seat.session, project: "way-back-drill", text: "held-there-2", ts: Date.now() };
   await seat.send("held-there-2");
   writeFileSync(seat.file("pending"), JSON.stringify({ persona: "codex", agent: "codex", project: "way-back-drill", ts: Date.now(), cursor: id + 1, wake: [later], bcast: [], seen: [], ask: 0, askTo: "" }));
@@ -118,13 +118,7 @@ await check("more than ten waiting messages run in order, ten a turn, and none i
 
 for (const [what, damage] of [["half a record", text => text.slice(0, text.length >> 1)], ["an empty record", () => ""]]) {
   await check(`${what} is kept aside, said on the bus, and its work comes from the copy`, async seat => {
-    seat.failing(true);
-    seat.start({ TRANTOR_RETRY_MS: "600000" });
-    await seat.idle();
-    await seat.send("held-1");
-    await seat.until(() => read(seat.file("seat-state")).wake.length === 1, "the message to be held");
-    await seat.stop();
-    seat.failing(false);
+    await heldOne(seat, "held-1");
     const bad = damage(readFileSync(seat.file("seat-state"), "utf8"));
     writeFileSync(seat.file("seat-state"), bad);
     await comesBack(seat, "after-2");

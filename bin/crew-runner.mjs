@@ -1985,10 +1985,15 @@ async function resolveWakeCard(messages, { session }) {
   let positioned = Number.isFinite(known), cursor = positioned ? known : 0;
   // What this seat finished without this record. A restart in place and a swap come straight from the runner before.
   const finished = new Set();
+  let handedBefore = 0;
   let caughtUp = !positioned || !!releaseState || !!process.env.CREW_SWAP_STAGE;
   async function catchUp() {
     if (!positioned) { cursor = await firstPosition({ api, session: SESSION, lost: !!seatState.damaged }); positioned = true; }
-    if (!caughtUp) for (const id of await finishedSince({ api, session: SESSION, cursor, queue: restored.wake, emptied: seatState.emptied })) finished.add(id);
+    if (!caughtUp) {
+      const found = await finishedSince({ api, session: SESSION, cursor, queue: restored.wake, emptied: seatState.emptied });
+      handedBefore = found.upTo;
+      for (const id of found.ids) finished.add(id);
+    }
     caughtUp = true;
     if (finished.size) log(`already finished by this seat, not taken again: ${[...finished].map(id => `#${id}`).join(", ")}`);
   }
@@ -2481,15 +2486,17 @@ async function resolveWakeCard(messages, { session }) {
       const readUpTo = Number(peer?.deliveredUpTo || 0);
       // A delta wider than one turn could plausibly carry is a corrupt or rewound ledger: mark
       // nothing. Non-marking only risks the duplicate this fixes, never a lost message.
-      if (!(readUpTo > upToCursor) || readUpTo - upToCursor > 10000) return 0;
+      // What was handed out before this start was not read by a turn of this runner.
+      const from = Math.max(upToCursor, handedBefore);
+      if (!(readUpTo > from) || readUpTo - from > 10000) return 0;
       const turnCompletedCards = completedCardIds(lastErrText);
-      for (let id = upToCursor + 1; id <= readUpTo; id++) seenLedger.push({ id, ts: Date.now(), completedCards: turnCompletedCards });
+      for (let id = from + 1; id <= readUpTo; id++) seenLedger.push({ id, ts: Date.now(), completedCards: turnCompletedCards });
       seenLedger = seenLedger.filter(e => e.id > upToCursor).slice(-500);
       // persist HERE, at every caller: a runner killed seconds after the boundary is exactly the
       // restart the restored seen-set exists for.
       savePending(pendingWake, pendingBcast);
-      log(`dedupe: message id(s) ${upToCursor + 1}..${readUpTo} were read by the session — context dedupes; contracts require a matching done/testing outcome`);
-      return readUpTo - upToCursor;
+      log(`dedupe: message id(s) ${from + 1}..${readUpTo} were read by the session — context dedupes; contracts require a matching done/testing outcome`);
+      return readUpTo - from;
     } catch { return 0; }
   }
   async function deliverWake() {
