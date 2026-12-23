@@ -70,6 +70,7 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       const b = await body(req);
       const cpg = crossProjectGuard(auth, P, b);
       if (!cpg.ok) return json(res, cpg.code, { error: cpg.error });
+      if (b.session && !ctx.canUseInboxSession(auth, b.session)) return json(res, 403, { error: "session must match signer" });
       touch(b.session, b.status, b.project, b.hookVersion, auth, b.machine);
       // WHO is this, really: the LLM brand + the exact model currently loaded. These runner-owned
       // fields persist with the peer so an idle seat survives a hub restart without another turn.
@@ -110,7 +111,13 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       // #8723: memory rows (quiet past PEER_TTL_MS) are internal state — a peer listing never shows them.
       return json(res, 200, { ok: true, session: b.session, peers: Object.keys(state.peers).filter(s => (state.peers[s]?.lastSeen || 0) >= now() - PEER_TTL_MS) });
     }
-    if (req.method === "POST" && P === "/status") { const b = await body(req); touch(b.session, b.status ?? "", b.project, b.hookVersion, auth); await ctx.liveActivities?.peerChanged(b.session); return json(res, 200, { ok: true }); }
+    if (req.method === "POST" && P === "/status") {
+      const b = await body(req);
+      if (b.session && !ctx.canUseInboxSession(auth, b.session)) return json(res, 403, { error: "session must match signer" });
+      touch(b.session, b.status ?? "", b.project, b.hookVersion, auth);
+      await ctx.liveActivities?.peerChanged(b.session);
+      return json(res, 200, { ok: true });
+    }
     // Single-peer lookup, including the read receipt (how far this session's inbox has actually been
     // handed over). Kept out of /peers, which feeds the dashboard and wants presence, not delivery state.
     // Does NOT touch(), so asking about a peer can never make it look alive.

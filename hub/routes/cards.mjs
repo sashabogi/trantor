@@ -504,6 +504,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       const session = String(b.session || b.by || "").slice(0, 120);
       const project = canon(String(b.project || "").slice(0, 80));
       if (!session || !project) return json(res, 400, { error: "session and project required" });
+      if (!ctx.canUseInboxSession(auth, session)) return json(res, 403, { error: "session must match signer" });
       touch(session, undefined, project, undefined, auth);
       const ST = { pending: "todo", in_progress: "doing", completed: "done" };
       const todos = Array.isArray(b.todos) ? b.todos : [];
@@ -549,6 +550,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       // the session that spawned it.
       const cc = String(b.cc || "").slice(0, 120);
       if (!session || !project || !title) return json(res, 400, { error: "session, project, title required" });
+      if (!ctx.canUseInboxSession(auth, session)) return json(res, 403, { error: "session must match signer" });
       touch(session, undefined, project, undefined, auth);
       // Match on cc when the client sends one — but never let a cc-bearing prompt adopt a card
       // from a DIFFERENT session. A client too old to send cc keeps the original assignee match.
@@ -720,6 +722,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       const b = await body(req);
       const from = String(b.from || "").slice(0, 80), to = String(b.to || "").slice(0, 80);
       if (!from || !to || from === to) return json(res, 400, { error: "distinct from+to required" });
+      if (AUTH_MODE !== "off" && !scopeAllows(auth?.identity, from, "owner")) return json(res, 403, { error: "owner permission required on both projects" });
       let cards = 0, events = 0, peers = 0, msgs = 0;
       for (const t of state.tasks) if (t.project === from) { const copy = copyTask(t); copy.project = to; cards++; }
       for (let i = 0; i < state.events.length; i++) {
