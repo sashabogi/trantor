@@ -7,7 +7,7 @@ import { mayDirect } from "./card-rights.mjs";
 import { openRequest, requestFor, settleRequest } from "./requests.mjs";
 
 const line = max => z.string().transform(s => s.replace(/[\s\0]+/g, " ").trim()).pipe(z.string().min(1).max(max));
-const tryShape = z.strictObject({ what: line(140), lookFor: line(200), build: line(40).optional() });
+const tryFields = z.strictObject({ what: line(140), lookFor: line(200), build: line(40).optional() });
 
 export const refuse = (code, error) => ({ code, error });
 export function problem(error, about) {
@@ -29,7 +29,7 @@ export function tryChange(rules, auth, input, card, status) {
   if (card?.dispatcherRevision !== undefined) return refuse(409, "this card is run by the dispatcher, which has its own verification");
   if (input.tryIt === null) return { tryIt: null, by };
   if (status !== "testing") return refuse(409, "only a card in testing can be ready to try");
-  const parsed = tryShape.safeParse(input.tryIt);
+  const parsed = tryFields.safeParse(input.tryIt);
   if (!parsed.success) return refuse(400, problem(parsed.error, "tryIt"));
   if (!assertNoSecrets(Object.values(parsed.data).join("\n")).ok) {
     return refuse(400, "tryIt holds something that looks like a key or token");

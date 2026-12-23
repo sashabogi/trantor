@@ -7,7 +7,7 @@ import { problem, refuse } from "../card-try.mjs";
 import { requestFor, settleRequest } from "../requests.mjs";
 import { sendMessage } from "../send-message.mjs";
 
-const answerShape = z.object({ ok: z.boolean(), tryId: z.string().max(80).optional(),
+const answerFields = z.object({ ok: z.boolean(), tryId: z.string().max(80).optional(),
   text: z.string().transform(s => s.replaceAll("\0", "").trim()).pipe(z.string().max(1000)).default("") });
 
 // The hub's person check is by route and lets an unsigned caller of a warn hub through. This one does not.
@@ -56,7 +56,7 @@ export async function answerTry(ctx, auth, input) {
   const project = state.tasks.find(t => t.id === Number(input.id))?.project;
   if (project === undefined) return refuse(404, "no such task");
   if (!mayAnswer(ctx, auth, project)) return refuse(403, "only a person with approver rights in this project can answer");
-  const parsed = answerShape.safeParse(input);
+  const parsed = answerFields.safeParse(input);
   if (!parsed.success) return refuse(400, problem(parsed.error, "answer"));
   const answer = parsed.data;
   if (!answer.ok && !answer.text) return refuse(400, "say what is not right");

@@ -39,7 +39,9 @@ export function fileProposal(ctx, auth, b) {
   state.proposals.push(proposal); if (state.proposals.length > 500) state.proposals.splice(0, 100);
   trackProposal(state, proposal);
   markDirty();
-  appendEvent("proposal.filed", project, session, { proposalId: proposal.id, scope, condition, exclusions, ...(key ? { key } : {}) });
+  const filed = { proposalId: proposal.id, scope, condition, exclusions };
+  if (key) filed.key = key;
+  appendEvent("proposal.filed", project, session, filed);
   return { code: 200, ok: true, proposal };
 }
 
@@ -75,7 +77,9 @@ export function decideProposal(ctx, auth, b) {
   trackProposal(state, proposal);
   markDirty();
   const { id, project, session, scope, status, note, decidedBy } = proposal;
-  appendEvent("proposal.decided", project, decidedBy, { proposalId: id, scope, status, note, ...(until ? { until } : {}) });
+  const decided = { proposalId: id, scope, status, note };
+  if (until) decided.until = until;
+  appendEvent("proposal.decided", project, decidedBy, decided);
   // A decision the proposer never hears about is one it will act around.
   hubSend(session, `📜 proposal #${id} ${status.toUpperCase()}${note ? `: ${note}` : ""} — scope was "${scope}". ${DECIDED[status]}${
     until ? ` It ends at ${new Date(until).toISOString()}.` : ""}`, project);
