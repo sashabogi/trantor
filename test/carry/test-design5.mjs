@@ -114,3 +114,10 @@ test('review5 S6: hidden index-flag edits are reported as staying here',async()=
   const row=await saved(a);
   for(const path of ['README.txt','src/app.js'])assert.ok(row.skipped.some(r=>r.path===path&&/stays? here/.test(r.reason)),path);
 });
+
+test('review5 B1: an ignored file prefix does not hide a neighboring repository', async () => {
+  const {laptop:a}=started(); a.put('.git/info/exclude','notes\n'); a.put('notes','ignored');
+  fs.mkdirSync(a.at('notes-repo')); a.git('-C',a.at('notes-repo'),'init','-q');
+  a.put('notes-repo/owner','nested work');
+  const row=await saved(a); assert.ok(row.skipped.some(r=>r.path==='notes-repo/'));
+});
