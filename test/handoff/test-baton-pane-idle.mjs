@@ -46,4 +46,12 @@ test('current registration outranks a stale completed handoff', () => assert.equ
 test('partial new prompt cannot expose an older boundary', () => assert.equal(drill(`${ended}\n{"type":"user"`, 'idle', { newline: false }).reopened, false));
 test('unreadable transcript preserves legacy idle fallback', () => assert.equal(drill(null, 'idle').reopened, true));
 test('bounded tail still reads the final boundary after a huge tool result', () => assert.equal(drill(`${row('user', { message: { content: 'x'.repeat(100000) } })}\n${ended}`).reopened, true));
+const finished = row('assistant', { message: { stop_reason: 'end_turn', content: [{ type: 'text', text: 'done' }] } });
+const interrupted = row('user', { message: { content: [{ type: 'text', text: '[Request interrupted by user]' }] } });
+for (const [name, tail] of [['finished', finished], ['interrupted', interrupted]]) {
+  test(`a ${name} turn without a boundary row follows herdr`, () => {
+    assert.equal(drill(tail, 'idle').reopened, true);
+    assert.equal(drill(tail, 'working').reopened, false);
+  });
+}
 test('new work during process lookup closes the gate again', () => assert.equal(drill(ended, 'working', { restart: true }).reopened, false));

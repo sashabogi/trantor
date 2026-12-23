@@ -156,8 +156,12 @@ function transcriptTurn(path) {
       if (row?.type === "system" && row.subtype === "turn_duration") return "ended";
       // Stop-hook summaries can precede a blocked Stop and are not final turn boundaries.
       if (row?.type !== "user" && row?.type !== "assistant") continue;
-      const content = asString(row.message?.content);
+      const blocks = Array.isArray(row.message?.content) ? row.message.content : [];
+      const content = asString(row.message?.content) ?? asString(blocks[0]?.text);
       if (row.type === "user" && (row.isMeta || (content !== null && /<command-name>|<local-command-stdout>/.test(content)))) continue;
+      // Claude Code leaves some finished or interrupted turns without a boundary row. Herdr decides those.
+      if (row.type === "assistant" && ["end_turn", "stop_sequence"].includes(row.message?.stop_reason)) return null;
+      if (row.type === "user" && content?.startsWith("[Request interrupted by user")) return null;
       return "working";
     }
   } catch { return null; }
