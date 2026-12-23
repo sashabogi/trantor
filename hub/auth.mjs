@@ -8,7 +8,7 @@ import { IDENTITY_KINDS } from "../lib/store-contract.mjs";
 import { hasContractText } from "../lib/turn-policy.mjs";
 import { ACCESS, accessTo, decide, grantsAllow } from "./access-table.mjs";
 import { createProjectSources } from "./access-projects.mjs";
-import { claimName, handOver } from "./key-names.mjs";
+import { claimName, handOver, invitesPerson } from "./key-names.mjs";
 
 export function createAuthRuntime({ state, markDirty, AUTH_MODE, SUPERSEDE_GRACE_MS, LOOPBACK_BIND, ENROLL_MODE, seenNonces = new Map(), diagnostics = null }) {
 const now = () => Date.now();
@@ -328,7 +328,7 @@ function canUseInboxSession(auth, session) {
       invite = state.inviteTokens?.[token];
       if (!invite || invite.used || (invite.expiresAt && invite.expiresAt < now())) return json(res, 403, { error: "invalid invite" });
       // #17873: an invite made for an agent must not become a person's key.
-      if (invite.kind && invite.kind !== "human" && requestedKind === "human") return json(res, 403, { error: "this invite is not for a person" });
+      if (requestedKind === "human" && !invitesPerson(state, invite)) return json(res, 403, { error: "this invite is not for a person" });
       scopes = Array.isArray(invite.scopes) ? invite.scopes.map(cleanScope).filter(Boolean) : [];
       enrolledBy = "invite";
     } else {
@@ -359,6 +359,7 @@ function canUseInboxSession(auth, session) {
     if (!IDENTITY_KINDS.includes(invitedKind)) {
       return json(res, 400, { error: `kind must be one of: ${IDENTITY_KINDS.join(", ")}`, allowedKinds: IDENTITY_KINDS });
     }
+    if (auth.identity && auth.identity.kind !== "human" && b0.kind === "human") return json(res, 403, { error: "only a person can invite a person" });
     const scopes = (Array.isArray(b0.scopes) ? b0.scopes : []).map(cleanScope).filter(Boolean).slice(0, 20);
     if (!scopes.length) return json(res, 400, { error: "scopes required" });
     const guard = crossProjectGuard(auth, P, { scopes });
