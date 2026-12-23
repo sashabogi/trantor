@@ -25,6 +25,7 @@ export function createProjectSources({ state, canon }) {
       const session = String(b?.session || q?.session || "");
       return canon(b?.project || q?.project || state.peers[session]?.project || suffix(session));
     },
+    warning: ({ b }) => (state.events || []).find(event => event.id === Number(b?.eventId) && event.type === "overseer.warn")?.project || "",
     "merge target": ({ b }) => canon(String(b?.to || b?.from || "").slice(0, 80)),
     recipient: ({ b }) => {
       const to = String(b?.to || "");

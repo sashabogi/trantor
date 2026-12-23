@@ -138,7 +138,7 @@ export const ACCESS = Object.freeze([
   get("/keys/usage", "owner", "none"),
   get("/overseer/status", "read", "none", shared),
   get("/overseer/context", "read", "declared"),
-  post("/overseer/narrate", "write", "declared"),
+  post("/overseer/narrate", "write", "warning"),
   post("/overseer/duty", "owner", "none"),
   post("/duty/failure", "write", "declared", { duty: true }),
 

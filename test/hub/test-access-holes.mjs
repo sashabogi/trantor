@@ -5,11 +5,12 @@ import { join } from "node:path";
 import test from "node:test";
 import { generate, signRequest } from "../../lib/identity.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
+import { eventually } from "../lib/waits.mjs";
 
 // Each test is an attack that worked on the hub before its fix, next to the real use that must keep working.
-async function hubWith(t, people) {
+async function hubWith(t, people, env = {}) {
   const dir = mkdtempSync(join(tmpdir(), "access-holes-"));
-  const hub = await startTestHub({ dir, env: { RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu" } });
+  const hub = await startTestHub({ dir, env: { RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu", ...env } });
   t.after(async () => { await hub.stop(); rmSync(dir, { recursive: true, force: true }); });
   const send = async (identity, method, path, payload) => {
     const body = payload && JSON.stringify(payload);
@@ -88,4 +89,22 @@ test("a key changes its own row among the peers and no other", async t => {
   assert.equal((await hub.send(hub.other, "POST", "/status", { session: "glm:foreign", project: "foreign", status: "done" })).status, 200);
   assert.equal((await hub.send(hub.other, "POST", "/focus", { session: "glm:foreign", project: "foreign", title: "my own work" })).status, 200);
   assert.equal((await rows())["glm:foreign"][1], "done");
+});
+
+test("a warning is explained by those who may write in its project", async t => {
+  const hub = await hubWith(t, { seat: ["glm:home", "agent", "write home"], one: ["glm:foreign", "agent", "write foreign"],
+    two: ["mac:foreign", "agent", "write foreign"] }, { RELAY_OVERSEER_TICK_MS: "300" });
+  for (const [key, session] of [["one", "glm:foreign"], ["two", "mac:foreign"]]) {
+    assert.equal((await hub.send(hub[key], "POST", "/register", { session, project: "foreign" })).status, 200);
+  }
+  const warning = () => hub.send(hub.owner, "GET", "/events?type=overseer.&limit=10")
+    .then(answer => answer.body.events.find(event => event.type === "overseer.warn" && event.project === "foreign"));
+  const { id } = await eventually(warning, "the warning about two sessions in one project");
+  for (const project of ["home", "foreign", undefined]) {
+    assert.equal((await hub.send(hub.seat, "POST", "/overseer/narrate", { eventId: id, project, text: "all fine" })).status, 403);
+  }
+  assert.equal((await warning()).narration, undefined);
+  assert.equal((await hub.send(hub.one, "POST", "/overseer/narrate", { eventId: id, text: "two of us here" })).status, 200);
+  assert.equal((await warning()).narration, "two of us here");
+  assert.equal((await hub.send(hub.owner, "POST", "/overseer/narrate", { eventId: id, text: "talk first" })).status, 200);
 });

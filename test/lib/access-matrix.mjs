@@ -46,6 +46,7 @@ function hubState() {
   return {
     aliases: { "home-old": "home" }, projectMeta: {}, identities: {}, instances: {}, dutySession: "duty:desk",
     tasks: rows({ status: "doing" }), proposals: rows({ status: "pending" }), sessionPrompts: rows({ status: "queued" }),
+    events: rows({ type: "overseer.warn" }),
     peers: Object.fromEntries(PROJECTS.map(project => ["orch:" + project, { project, kind: "orch" }])),
     orgPolicy: { links: [{ projects: ["home", "linked"], reason: "test" }], open: ["open"] },
   };
@@ -95,7 +96,7 @@ function payload(path, asked) {
   if (!asked.session) return {};
   if (path === "/project/merge") return { from: "home", to: asked.project };
   const to = asked.session;
-  return { ...asked, from: "glm:home", to, text: "status", scopes: [{ project: asked.project, role: "write" }] };
+  return { ...asked, eventId: asked.id, from: "glm:home", to, text: "status", scopes: [{ project: asked.project, role: "write" }] };
 }
 
 const REFUSED = { "signature required": "S",  "orchestrator instance retired by switch": "R", forbidden: "F" };
