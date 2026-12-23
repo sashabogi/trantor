@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { convertRequests, oldQuestionState } from "../../hub/requests-convert.mjs";
+import { PgStore } from "../../lib/store-pg.mjs";
 import { openRequest, questionView, settleRequest } from "../../hub/requests.mjs";
 
 const now = 1_800_000_000_000;
@@ -81,6 +82,22 @@ test("tries, proposals, tickets and holds convert from their own records", () =>
   state.overseerState.holds = [];
   convertRequests(state, now);
   assert.deepEqual(state.requests.map(r => r.state), ["answered", "withdrawn", "declined", "answered", "expired"]);
+});
+
+test("Postgres keeps the requests and their last id", async () => {
+  const kv = new Map();
+  const query = async (sql, values = []) => {
+    if (/INSERT INTO kv/i.test(sql)) kv.set(values[1], values[2]);
+    if (/SELECT key, value FROM kv/i.test(sql)) return { rows: [...kv].map(([key, value]) => ({ key, value: JSON.parse(value) })) };
+    return { rows: [], rowCount: 1 };
+  };
+  const client = { query, release() {}, on: () => client, once: () => client };
+  const store = new PgStore({ pool: { query, connect: async () => client } });
+  const state = stateWith({ peers: {}, events: [], identities: {} });
+  openRequest(state, { type: "try", ref: "a", project: "demo", asker: "o", to: "owner", at: 1 });
+  await store.saveDelta("local", stateWith({ peers: {}, events: [], identities: {} }), state, { src: "test" });
+  const loaded = await store.loadSnapshot("local");
+  assert.deepEqual([loaded.requests, loaded.requestSeq], [state.requests, 1]);
 });
 
 test("old settled requests make room, open ones and questions the bus still carries stay", () => {
