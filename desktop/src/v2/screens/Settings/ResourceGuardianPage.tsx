@@ -8,14 +8,15 @@ import { Button } from "../../ui/Button";
 import { Section } from "../../ui/Section";
 import { ConfigNumber, ConfigRow, ConfigToggle, GuardianKeep, settingsConfigApi, type SettingsConfigApi } from "./ConfigControls";
 import { rowMatches, useKeptRows } from "./sections";
+import { settingLabel, settingText, settingsIn } from "./settingPlaces";
 
-export const GUARDIAN_WORDS = {
-  dryRun: "guardian mode dry run report only (dry run) stop runaway workers resourceGuardian.dryRun",
-  tree: "per-tree memory cap (GiB) per tree GiB bytes resourceGuardian.treeBytes",
-  keep: "keep list executables exemptions resourceGuardian.keep",
-  thresholds: "remaining thresholds read only sampleMs orphanMs orphanBytes swapGrowthBytes swapWindowMs pressureMs pressureMinBytes stopIntervalMs psiSomeAvg10 graceMs",
-};
 const editable = new Set(["resourceGuardian.dryRun", "resourceGuardian.treeBytes", "resourceGuardian.keep"]);
+export const GUARDIAN_WORDS = {
+  dryRun: `${settingText("resourceGuardian.dryRun")} report only (dry run) stop runaway workers`,
+  tree: `${settingText("resourceGuardian.treeBytes")} per tree GiB bytes`,
+  keep: `${settingText("resourceGuardian.keep")} executables exemptions`,
+  thresholds: `remaining thresholds read only ${settingText(...settingsIn("guardian").filter(key => !editable.has(key)))}`,
+};
 function thresholdValue(entry: ConfigEntry): string {
   // oxlint-disable-next-line anti-slop/no-runtime-typeof -- SAFETY: only numeric schema values are formatted as units; malformed external config remains visible verbatim.
   if (typeof entry.value !== "number") return String(entry.value);
@@ -38,7 +39,7 @@ function GuardianThresholds({ api, query }: { api: SettingsConfigApi; query: str
     setError("");
     if (!entries) setAttempt(value => value + 1);
   });
-  const hits = entries?.filter(entry => rowMatches(query, "Resource guardian thresholds read only System", entry.key, entry.doc));
+  const hits = entries?.filter(entry => rowMatches(query, "Resource guardian thresholds read only System", entry.key, settingLabel(entry.key), entry.doc));
   const shown = hits?.length ? hits : entries;
   return <Section title="Remaining thresholds" sub="Read-only here. Values come from this machine’s configuration." flush>
     {!entries && !error && <p role="status" className="p-3">Reading thresholds…</p>}

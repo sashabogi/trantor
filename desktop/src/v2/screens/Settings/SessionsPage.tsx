@@ -5,6 +5,7 @@ import { Section } from "../../ui/Section";
 import { Select } from "../../ui/Select";
 import { NumberSetting, ReadConfig, StringListSetting, ToggleSetting, crewConfigApi, type CrewConfigApi } from "./CrewConfigControls";
 import { useKeptRows } from "./sections";
+import { settingText } from "./settingPlaces";
 import { autoPreviewEnabled, saveAutoPreview, findServersEnabled, saveFindServers, rememberProjectEnabled, reviewPreviewsEnabled, reviewTabsEnabled, saveRememberProject, saveReviewPreviews, saveReviewTabsEnabled, watchSessionPreferences } from "../Workspace/chatColumnState";
 import { isSeatIdleCutoff, saveSeatIdleCutoff, useSeatIdleCutoff } from "../Workspace/seatVisibility";
 
@@ -15,17 +16,17 @@ export const SESSION_WORDS = {
   memory: "remember per project session face chat terminal review target restore",
   system: "show system messages all compact hide chat envelopes harness raw",
   idleSeats: "hide seats idle longer than seat tabs strip overflow off 30m 1h 2h 4h",
-  restore: "restore after reboot resumeOnRestore interrupted orchestrators",
-  frozen: "frozen projects frozenProjects exclude automatic restore",
-  retire: "idle orchestrator panes paneRetireHours off unattended sweep",
-  threshold: "handoff threshold contextWarnFrac percent warning context",
-  window: "context window contextWindow auto tokens",
-  prompt: "auto handoff prompt autoHandoffPrompt fresh session",
-  timeout: "handoff prompt timeout handoffPromptTimeout seconds",
-  spawn: "open successor session batonSpawn",
-  close: "close predecessor batonClose",
-  original: "close original window autoCloseOriginal",
-  operators: "operator names operatorNames list",
+  restore: `${settingText("resumeOnRestore")} interrupted orchestrators`,
+  frozen: `${settingText("frozenProjects")} exclude automatic restore`,
+  retire: `${settingText("paneRetireHours")} off unattended sweep`,
+  threshold: `${settingText("contextWarnFrac")} percent warning context`,
+  window: `${settingText("contextWindow")} auto`,
+  prompt: `${settingText("autoHandoffPrompt")} auto fresh session`,
+  timeout: settingText("handoffPromptTimeout"),
+  spawn: settingText("batonSpawn"),
+  close: settingText("batonClose"),
+  original: settingText("autoCloseOriginal"),
+  operators: `${settingText("operatorNames")} list`,
   probes: "handoff probes commands per project file path read-only",
 };
 type Props = { query?: string; projects: string[]; project: string; api?: CrewConfigApi };
