@@ -69,7 +69,24 @@ function questionsOf(state) {
   return { questions, cards };
 }
 
+// A request card whose last question ended here ends with it, or Capture lists it as waiting for good.
+function closeCards(state, requests, ended, now) {
+  for (const task of ended) {
+    const rows = requests.rows.filter(row => row.type === "question" && row.input.request === task.id);
+    if (task.status === "done" || rows.some(row => row.state === "open")) continue;
+    const answered = new Set(task.captureThread.filter(entry => entry.kind === "answer").map(entry => entry.re));
+    for (const { ref, by, outcome } of rows.filter(row => !answered.has(row.ref))) {
+      const id = outcome?.message ?? (state.seq = Number(state.seq || 0) + 1);
+      task.captureThread.push({ id, from: "operator", by, kind: "answer", text: outcome?.text || "", re: ref, at: new Date(now).toISOString() });
+    }
+    (task.history ||= []).push({ from: task.status, to: "done", by: "hub", ts: now });
+    Object.assign(task, { status: "done", doneAt: now, updated: now, open_question: null });
+  }
+}
+
+/// Returns the request cards on which a question ended.
 function convertQuestions(state, requests, now) {
+  const ended = new Set();
   const agents = new Set(Object.values(state.identities || {}).filter(row => row.kind !== "human").map(row => row.name));
   const { questions, cards } = questionsOf(state);
   for (const message of questions) {
@@ -92,7 +109,9 @@ function convertQuestions(state, requests, now) {
       const old = replies.length ? { state: "withdrawn", text: `${replies[0].from} replied` } : judge(message, questions, state.tasks, now);
       if (old) requests.end(row, old.state, { outcome: { text: old.text }, at: now });
     }
+    if (task && row.state !== "open") ended.add(task);
   }
+  return ended;
 }
 
 function convertTries(state, requests, now) {
@@ -152,7 +171,7 @@ export function storeRequests(state) {
   const now = Date.now();
   const from = { ...state, messages: state.messages || [], tasks: (state.tasks || []).filter(Boolean) };
   const requests = book(state);
-  convertQuestions(from, requests, now);
+  closeCards(state, requests, convertQuestions(from, requests, now), now);
   convertTries(from, requests, now);
   convertProposals(from, requests);
   convertTicketsAndHolds(from, requests, now);

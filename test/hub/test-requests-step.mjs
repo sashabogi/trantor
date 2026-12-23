@@ -2,7 +2,9 @@
 // #17933: what already waited when the hub was updated gets its stored request at boot, once.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createDuty } from "../../hub/duty.mjs";
 import { migrateState } from "../../hub/migrations.mjs";
+import { requestView } from "../../hub/people.mjs";
 import { DISMISSED_TEXT } from "../../lib/inbox-question.mjs";
 import { PgStore } from "../../lib/store-pg.mjs";
 import { openQuestionRequest, openRequest, questionView, settleRequest, trimMessages } from "../../hub/requests.mjs";
@@ -91,14 +93,30 @@ test("a person request keeps its question after the message left the bus", () =>
   assert.deepEqual({ type, ref, to, about, input, is }, { type: "question", ref: 7, to: "person:sam", about: 10, input: { text: "Which?", request: 11 }, is: "open" });
   // The old rules count for request cards too: 54368, 54394 and 54377 came back when they did not.
   for (const change of [{ status: "done" }, { history: [{ from: "blocked", to: "doing", by: "orch:demo", ts: now + 1 }] }]) {
-    const settled = stateWith({ tasks: [{ ...card, ...change }, task] });
+    const settled = stateWith({ tasks: [{ ...card, ...change }, structuredClone(task)] });
     convert(settled);
     assert.equal(settled.requests[0].state, "withdrawn");
   }
   const onBus = { ...ask, id: 7, to: "person:sam", text: "❓ ask on #10: Which?" };
-  const withMessage = stateWith({ messages: [onBus], tasks: [{ ...card, status: "done" }, task] });
+  const withMessage = stateWith({ messages: [onBus], tasks: [{ ...card, status: "done" }, structuredClone(task)] });
   convert(withMessage);
   assert.deepEqual(withMessage.requests.map(row => [row.state, row.input.request]), [["withdrawn", 11]]);
+});
+
+test("a request card ends with its last question, so Capture stops listing it", () => {
+  const question = (id, text) => ({ id, from: "agent", by: "seat:demo", kind: "question", text, at: new Date(now).toISOString() });
+  const request = (...thread) => ({ id: 11, kind: "request", project: "demo", status: "todo", requestCard: 10, open_question: 7,
+    to: { id: "sam", name: "Sam" }, captureThread: thread });
+  const state = stateWith({ seq: 7, tasks: [{ ...card, status: "done" }, request(question(6, "And?"), question(7, "Which?"))] });
+  convert(state);
+  const view = () => { const { status, open_question } = requestView(state.tasks[1], state.messages); return [status, open_question]; };
+  assert.deepEqual(view(), ["done", null]);
+  assert.deepEqual([state.seq, state.tasks[1].captureThread.length], [9, 4]);
+  convert(state);
+  assert.deepEqual([...view(), state.tasks[1].captureThread.length], ["done", null, 4]);
+  const waiting = stateWith({ seq: 7, tasks: [card, request(question(7, "Which?"))] });
+  convert(waiting);
+  assert.deepEqual([waiting.tasks[1].status, waiting.requests[0].state, waiting.seq], ["todo", "open", 7]);
 });
 
 test("tries, proposals, tickets and holds convert from their own records", () => {
@@ -153,4 +171,12 @@ test("the bus forgets old messages but keeps a question somebody still has to an
   settleRequest(openQuestionRequest(state, state.messages[5]), { state: "answered", by: "phone", at: 1 });
   trimMessages(state);
   assert.deepEqual([state.messages.length, state.messages[0].id, state.messages[1].id], [4002, 5, 1001]);
+});
+
+test("the hub's own messages push no open question off the bus", () => {
+  const state = stateWith({ seq: 5000, peers: {}, projectMeta: {}, events: [], messages: Array.from({ length: 5000 }, (_, i) => ({ ...ask, id: i + 1 })) });
+  openQuestionRequest(state, state.messages[4]);
+  const duty = createDuty({ state, now: () => now, appendEvent() {}, markDirty() {}, pushToStreams() {}, OVERSEER_TICK_MS: 2 ** 30 });
+  duty.hubSend("seat:demo", "hello", "demo");
+  assert.deepEqual([state.messages.length, state.messages[0].id, state.messages.at(-1).id], [4002, 5, 5001]);
 });
