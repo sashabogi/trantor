@@ -1,7 +1,7 @@
 // test/run.mjs itself, run over a throwaway tree of made-up suites.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +17,8 @@ function tree(t, suites) {
   for (const part of ["bin", "lib", "test/lib", "test/run.mjs", "test/drill-env.mjs", "test/isolate-bus.mjs"]) {
     cpSync(join(repo, part), join(dir, part), { recursive: true });
   }
+  // The real suites stay out: this file among them would start itself again.
+  for (const name of readdirSync(join(dir, "test/lib"))) if (name.startsWith("test-")) rmSync(join(dir, "test/lib", name));
   symlinkSync(join(repo, "node_modules"), join(dir, "node_modules"));
   writeFileSync(join(dir, "lib/case-gate.mjs"), "export const caseGate = () => [];\n");
   writeFileSync(join(dir, "bin/slop-gate.mjs"), "");
