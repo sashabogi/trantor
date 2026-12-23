@@ -1,8 +1,8 @@
-// #17932: the one record per seat: old files are read once and converted, and a reader never sees half a write.
+// #17932: the one record per seat, with copies an older release can read, and a reader never sees half a write.
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { heldMail, listSeatStates, openSeatState, readSeatState, seatStatePath } from "../../lib/seat-state.mjs";
+import { heldMail, listSeatStates, NewerSeatState, openSeatState, readSeatState, seatStatePath } from "../../lib/seat-state.mjs";
 import { holdLine, seatWait, startLine } from "../../lib/seat-wait.mjs";
 import { releaseStateFrom, saveForRelease, RESUME_MARK } from "../../lib/seat-resume.mjs";
 import { parkedSeat } from "../../lib/seat-revival.mjs";
@@ -20,6 +20,7 @@ function check(name, body) {
   console.log(`  PASS  ${name}`);
 }
 const until = Date.now() + 600_000;
+const copyOf = (bus, kind) => JSON.parse(readFileSync(join(bus, `${kind}-codex-demo.json`), "utf8"));
 const oldPending = { persona: "codex", agent: "codex", project: "demo", ts: 5, cursor: 41,
   wake: [{ id: 40, ts: 4, from: "orch:demo", text: "contract" }], bcast: [{ id: 39, ts: 3, text: "fyi" }],
   seen: [{ id: 38, ts: 2, completedCards: [7] }], ask: 37, askTo: "orch:demo" };
@@ -40,21 +41,52 @@ try {
     assert.deepEqual(files(), ["park-codex-demo.json", "pending-codex-demo.json"]);
     assert.equal(parkedSeat(bus, "demo", "codex"), true);
   });
-  check("the first save converts the old files and removes them", ({ bus, put, files }) => {
+  check("the first save turns the old files into copies of the record", ({ bus, put, files }) => {
     put("pending-codex-demo.json", oldPending); put("park-codex-demo.json", oldPark);
     const before = readSeatState(bus, "codex", "demo");
     openSeatState(bus, "codex", "demo", { agent: "codex", session: "codex:demo" }).update();
-    assert.deepEqual(files(), ["seat-state-codex-demo.json"]);
+    assert.deepEqual(files(), ["park-codex-demo.json", "pending-codex-demo.json", "seat-state-codex-demo.json"]);
+    assert.deepEqual({ ...copyOf(bus, "pending"), ts: 5 }, { copy: true, ...oldPending });
+    assert.deepEqual(copyOf(bus, "park"), { copy: true, ...oldPark });
     assert.deepEqual({ ...readSeatState(bus, "codex", "demo"), ts: 0 }, { ...before, ts: 0 });
     assert.equal(parkedSeat(bus, "demo", "codex"), true);
   });
-  check("an old file written after the record joins its queue and gives the newer position", ({ bus, put, files }) => {
-    openSeatState(bus, "codex", "demo").update({ cursor: 30, wake: [{ id: 29 }, { id: 40 }], ask: { id: 12, to: "x:demo" } });
+  check("what an older runner wrote later replaces the queue, the position, the question and the park", ({ bus, put }) => {
+    openSeatState(bus, "codex", "demo").update({ cursor: 30, wake: [{ id: 29 }, { id: 40 }], ask: { id: 12, to: "x:demo" }, card: 7,
+      park: { reason: "exhausted", until, ts: 1 }, attempts: { fails: 2, retryAt: until, noDelivery: false } });
     put("pending-codex-demo.json", { ...oldPending, ask: 0 });
-    openSeatState(bus, "codex", "demo").update();
-    const state = readSeatState(bus, "codex", "demo");
-    assert.deepEqual([state.cursor, state.wake.map(m => m.id), state.ask], [41, [29, 40], null]);
-    assert.deepEqual(files(), ["seat-state-codex-demo.json"]);
+    for (const state of [readSeatState(bus, "codex", "demo"), openSeatState(bus, "codex", "demo").state]) {
+      assert.deepEqual([state.cursor, state.wake.map(m => m.id), state.ask, state.park, state.card, state.attempts.fails], [41, [40], null, null, 0, 0]);
+    }
+    put("park-codex-demo.json", oldPark);
+    assert.equal(readSeatState(bus, "codex", "demo").park.reason, "exhausted");
+  });
+  check("an older runner that finished everything removed its file, so nothing is owed any more", ({ bus }) => {
+    openSeatState(bus, "codex", "demo").update({ cursor: 30, wake: [{ id: 29 }], ask: { id: 12, to: "x:demo" } });
+    assert.equal(openSeatState(bus, "codex", "demo").emptied, false);
+    rmSync(join(bus, "pending-codex-demo.json"));
+    const seat = openSeatState(bus, "codex", "demo");
+    assert.deepEqual([seat.emptied, seat.state.cursor, seat.state.wake, seat.state.ask], [true, 30, [], null]);
+    seat.update();
+    assert.equal(openSeatState(bus, "codex", "demo").emptied, false);
+  });
+  check("copies written without the record do not count, also after a kill in between", ({ bus, put }) => {
+    openSeatState(bus, "codex", "demo").update({ cursor: 30, wake: [{ id: 29 }] });
+    put("pending-codex-demo.json", { ...oldPending, copy: true });
+    assert.deepEqual(readSeatState(bus, "codex", "demo").wake, [{ id: 29 }]);
+    writeFileSync(join(bus, "pending-codex-demo.json"), "{ half");
+    assert.deepEqual(readSeatState(bus, "codex", "demo").wake, [{ id: 29 }]);
+    rmSync(seatStatePath(bus, "codex", "demo"));
+    put("pending-codex-demo.json", { ...oldPending, copy: true });
+    assert.deepEqual(readSeatState(bus, "codex", "demo").wake, oldPending.wake);
+  });
+  check("the copy of a park goes when the park ends", ({ bus, files }) => {
+    const seat = openSeatState(bus, "codex", "demo");
+    seat.update({ park: { reason: "exhausted", until, ts: 1 } });
+    assert.equal(copyOf(bus, "park").until, until);
+    assert.equal("copy" in readSeatState(bus, "codex", "demo").park, false);
+    seat.update({ park: null });
+    assert.ok(!files().includes("park-codex-demo.json"));
   });
   check("an idle seat keeps its position with nothing queued", ({ bus }) => {
     openSeatState(bus, "codex", "demo").update({ cursor: 90, wake: [], bcast: [], seen: [], ask: null });
@@ -85,19 +117,39 @@ try {
     else chmodSync(bus, 0o700);
     seat.update({ cursor: 6 });
     assert.equal(readSeatState(bus, "codex", "demo").cursor, 6);
-    assert.deepEqual(files(), ["seat-state-codex-demo.json"]);
+    assert.deepEqual(files(), ["pending-codex-demo.json", "seat-state-codex-demo.json"]);
   });
-  check("a damaged record is set aside, never overwritten", ({ bus, files }) => {
-    writeFileSync(seatStatePath(bus, "codex", "demo"), "{ half");
-    openSeatState(bus, "codex", "demo").update({ cursor: 7 });
-    assert.deepEqual(files(), ["seat-state-codex-demo.json", "seat-state-codex-demo.json.unreadable"]);
-    assert.equal(readFileSync(join(bus, "seat-state-codex-demo.json.unreadable"), "utf8"), "{ half");
+  check("a damaged record is set aside, never overwritten, and its copy takes over", ({ bus, files }) => {
+    openSeatState(bus, "codex", "demo").update({ cursor: 30, wake: [{ id: 29 }], ask: { id: 12, to: "x:demo" } });
+    for (const [bad, kept] of [["{ half", "seat-state-codex-demo.json.unreadable"], ["", "seat-state-codex-demo.json.unreadable-2"]]) {
+      writeFileSync(seatStatePath(bus, "codex", "demo"), bad);
+      const seat = openSeatState(bus, "codex", "demo");
+      assert.equal(seat.damaged, join(bus, kept));
+      assert.equal(readFileSync(seat.damaged, "utf8"), bad);
+      assert.deepEqual([seat.state.cursor, seat.state.wake, seat.state.ask], [30, [{ id: 29 }], { id: 12, to: "x:demo" }]);
+      assert.match(startLine("codex", seat.state, { damaged: seat.damaged }), /could not be read and is kept as .*1 message recovered/);
+      seat.update();
+      assert.equal(openSeatState(bus, "codex", "demo").damaged, "");
+    }
+    assert.ok(files().includes("seat-state-codex-demo.json"));
+  });
+  check("the record of another seat under this name counts as damaged", ({ bus, put }) => {
+    put("seat-state-codex-demo.json", { v: 1, persona: "kimi", project: "elsewhere", cursor: 0, wake: [{ id: 1 }] });
+    const seat = openSeatState(bus, "codex", "demo");
+    assert.deepEqual([!!seat.damaged, seat.state.cursor, seat.state.wake], [true, null, []]);
+  });
+  check("a record from a newer release is refused and not touched", ({ bus, put, files }) => {
+    put("seat-state-codex-demo.json", { v: 2, persona: "codex", project: "demo", queue: [{ id: 1 }] });
+    const before = readFileSync(seatStatePath(bus, "codex", "demo"), "utf8");
+    assert.throws(() => openSeatState(bus, "codex", "demo"), NewerSeatState);
+    assert.equal(readSeatState(bus, "codex", "demo"), null);
+    assert.deepEqual([readFileSync(seatStatePath(bus, "codex", "demo"), "utf8"), files()], [before, ["seat-state-codex-demo.json"]]);
   });
   check("the list names every seat once with its files", ({ bus, put }) => {
     put("pending-kimi-2-demo.json", oldPending); put("park-kimi-2-demo.json", oldPark);
     openSeatState(bus, "codex", "demo").update({ cursor: 1 });
     assert.deepEqual(listSeatStates(bus).map(row => [row.seat, row.files.sort()]).sort(),
-      [["codex-demo", ["seat-state-codex-demo.json"]], ["kimi-2-demo", ["park-kimi-2-demo.json", "pending-kimi-2-demo.json"]]]);
+      [["codex-demo", ["pending-codex-demo.json", "seat-state-codex-demo.json"]], ["kimi-2-demo", ["park-kimi-2-demo.json", "pending-kimi-2-demo.json"]]]);
   });
   check("a release restart continues from the record, a cold start does not", ({ bus }) => {
     const park = { reason: "exhausted", until, ts: 1, bounded: false }, attempts = { fails: 1, retryAt: until, noDelivery: true };

@@ -152,8 +152,22 @@ balances = [{ ...good, windows: [{ usedPct: 100, resetsAt: clock + HOUR }] }];
 const discovered = await review(unknown());
 check('fresh spent balance supplies a previously missing reset', () => assert.equal(discovered.park.until, clock + HOUR));
 balances = [good];
-const future = await review({ ...discovered.park, quotaCheckAt: clock });
-check('known future reset remains authoritative', () => assert.ok(future.park));
+const lifted = await review({ ...discovered.park, quotaCheckAt: clock });
+check('a date taken from a balance ends with a later reading that shows room', () => { assert.equal(lifted.park, null); assert.equal(lifted.retry.trial, true); });
+balances = [{ ...good, windows: [{ usedPct: 100, resetsAt: clock + 3 * HOUR }] }];
+const moved = await review({ ...discovered.park, quotaCheckAt: clock });
+check('a later reading moves the date', () => assert.equal(moved.park.until, clock + 3 * HOUR));
+balances = [];
+const silent = await review({ ...discovered.park, quotaCheckAt: clock });
+check('no reading leaves the date as it is', () => assert.equal(silent.park.until, clock + HOUR));
+balances = [good];
+const future = await review({ ...nextPark(null, { reason: 'exhausted', resetAt: clock + HOUR }, clock), quotaCheckAt: clock });
+check('a date the provider named remains authoritative', () => assert.ok(future.park));
+const guessed = nextPark(null, { reason: 'exhausted', resetAt: clock + HOUR, estimate: true }, clock);
+check('a renewal keeps knowing where its date came from', () => {
+  assert.equal(nextPark(guessed, { reason: 'exhausted' }, clock + 1).estimate, true);
+  assert.equal(nextPark(guessed, { reason: 'exhausted', resetAt: clock + 2 * HOUR }, clock + 1).estimate, undefined);
+});
 const message = { id: 77, from: 'owner@fixture' };
 const receipt = parkReceipt(park, message, 'codex:fixture', true, clock);
 check('receipt includes reason, unknown reset, next check and held state', () => {
@@ -184,6 +198,11 @@ for (const [provider, plan] of [['openai', 'codex'], ['anthropic', 'claude'], ['
 const mine = await look(waiting(), [{ ...good, subject: 's-one' }], { subject: 's-one' });
 const other = await look(waiting(), [{ ...good, subject: 's-two' }], { subject: 's-one' });
 check('room counts on the same account only', () => { assert.equal(mine.park, null); assert.ok(other.park); });
+const others = [{ ...good, subject: 's-other', windows: [{ usedPct: 100, resetsAt: clock + 144 * HOUR }] }];
+for (const [provider, plan] of [['openai', 'codex'], ['anthropic', 'claude'], ['zhipu', 'zai']]) {
+  const seen = await look(waiting(), others.map(row => ({ ...row, provider: plan })), { provider, subject: 's-seat' });
+  check(`another account's row sets no date for ${provider}`, () => assert.equal(seen.park.until, Number.MAX_SAFE_INTEGER));
+}
 const qwen = { provider: 'qwen', machine: 'fixture', kind: 'quota', ok: true, remainingPct: null };
 const early = await look(waiting(), [qwen], { provider: 'qwen' });
 clock = NOW + 5 * HOUR;
