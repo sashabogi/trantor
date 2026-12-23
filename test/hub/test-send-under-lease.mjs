@@ -15,16 +15,16 @@ import { startTestHub } from "../lib/test-hub.mjs";
 import { eventually } from "../lib/waits.mjs";
 
 const PROJECTS = ["one", "two"];
-const LEADER = { machine: "main", session: "main:one" };
 
 async function leadingHub(t, env = {}) {
   const dir = mkdtempSync(join(tmpdir(), "send-lease-"));
   mkdirSync(join(dir, ".agent-bus"));
-  const owner = { name: "owner", ...generate() }, lead = { name: LEADER.session, ...generate() };
+  const owner = { name: "owner", ...generate() };
+  const leads = Object.fromEntries(PROJECTS.map(project => [project, { name: `main:${project}`, ...generate() }]));
   const config = join(dir, "orchestration.json");
-  const hosts = [{ ...LEADER, pubkey: lead.pubkey, checkout: dir, agent: "claude" }];
-  writeFileSync(config, JSON.stringify({ projects: Object.fromEntries(PROJECTS.map(name =>
-    [name, { enabled: true, hub: "http://127.0.0.1", mode: "ask", concurrency: 1, hosts }])) }));
+  const host = (project, machine, pubkey) => ({ machine, session: `${machine}:${project}`, pubkey, checkout: dir, agent: "claude" });
+  writeFileSync(config, JSON.stringify({ projects: Object.fromEntries(PROJECTS.map(project => [project, { enabled: true, hub: "http://127.0.0.1",
+    mode: "ask", concurrency: 1, hosts: [host(project, "main", leads[project].pubkey), host(project, "spare", generate().pubkey)] }])) }));
   const hub = await startTestHub({ dir, env: { RELAY_AUTH: "enforce", AGENT_BUS_DIR: join(dir, ".agent-bus"), TRANTOR_ORCHESTRATION_FILE: config, ...env } });
   t.after(async () => { await hub.stop(); rmSync(dir, { recursive: true, force: true }); });
   const post = async (identity, path, payload) => {
@@ -32,18 +32,19 @@ async function leadingHub(t, env = {}) {
     return { status: r.status, json: await r.json() };
   };
   assert.equal((await post(owner, "/enroll", { name: "owner", kind: "human", scopes: [{ project: "*", role: "owner" }] })).status, 200);
-  const invite = await post(owner, "/invite", { scopes: PROJECTS.map(project => ({ project, role: "write" })) });
-  assert.equal((await post(lead, "/enroll", { token: invite.json.token, name: lead.name, kind: "agent" })).status, 200);
-  const instance = loadOrCreateInstance(lead, "first");
-  const generation = {};
+  const instance = {}, generation = {};
   for (const project of PROJECTS) {
-    const lease = await post(instance, "/orchestrator/lease", { project, machine: LEADER.machine });
+    const lead = leads[project];
+    const invite = await post(owner, "/invite", { scopes: [{ project, role: "write" }] });
+    assert.equal((await post(lead, "/enroll", { token: invite.json.token, name: lead.name, kind: "agent" })).status, 200);
+    instance[project] = loadOrCreateInstance(lead, "first");
+    const lease = await post(instance[project], "/orchestrator/lease", { project, machine: "main" });
     assert.equal(lease.status, 200, JSON.stringify(lease.json));
     generation[project] = lease.json.generation;
   }
   const contract = i => {
     const project = PROJECTS[i % 2];
-    return post(instance, "/send", { project, from: lead.name, to: `s${i}:${project}`, kind: "contract", text: `Contract: job ${i}`,
+    return post(instance[project], "/send", { project, from: leads[project].name, to: `s${i}:${project}`, kind: "contract", text: `Contract: job ${i}`,
       orchestratorGeneration: generation[project] });
   };
   return { hub, contract };

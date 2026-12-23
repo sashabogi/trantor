@@ -51,7 +51,9 @@ pgTest("what was accepted while a reload was loading is not thrown away", async 
   t.after(() => store.durableStore.close());
   const load = store.durableStore.loadSnapshot.bind(store.durableStore);
   let loads = 0;
+  const held = [];
   store.durableStore.loadSnapshot = async org => {
+    held.push(!!store.ready());
     const old = await load(org);
     if (++loads <= 4) {
       store.state.messages.push({ id: nextMessageId(store.state), ts: Date.now(), from: "a:demo", to: "b:demo", project: "demo", text: `m${loads}` });
@@ -62,8 +64,8 @@ pgTest("what was accepted while a reload was loading is not thrown away", async 
   };
   assert.equal(await store.reload(), false, "state changed, so the loaded copy is not used");
   assert.deepEqual(store.state.messages.map(m => m.text), ["m1"]);
-  await eventually(() => loads === 4 && store.ready(), "new requests to be held after several tries");
   await eventually(() => loads === 5 && !store.ready(), "the reload to be done");
+  assert.deepEqual(held, [false, false, false, true, true], "after a few tries new requests wait for it");
   assert.deepEqual(store.state.messages.map(m => m.text), ["m1", "m2", "m3", "m4"]);
   const last = store.state.messages.at(-1).id;
   assert.equal(nextMessageId(store.state), last + 1, "a reload leaves no gap in the ids");

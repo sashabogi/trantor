@@ -30,6 +30,7 @@ if grep -q "NEW BUS MESSAGE" "$HOME/.agent-bus/turn-codex-${project}.txt"; then
 fi
 echo "ready and waiting for the first message from the lead"
 `, { mode: 0o755 });
+  if (wakes === 1) writeFileSync(join(home, "go"), "");   // otherwise the second turn runs until the test says so
   const sends = [];
   let handed = 0;
   const hub = http.createServer((req, res) => {
@@ -85,7 +86,7 @@ test("an outcome whose answer was lost is sent again by the next runner, with th
   const [one, two] = await eventually(() => { const all = d.sends.filter(lose); return all.length > 1 && all; }, "the second try");
   assert.ok(one.requestId);
   assert.equal(two.requestId, one.requestId);
-  await eventually(() => { if (d.kept().length) throw new Error(d.kept().join(" ")); return true; }, "the outbox to be empty");
+  await eventually(() => !d.kept().length, "the outbox to be empty");
 });
 
 test("during a long turn the outcome of the one before is still sent again", async t => {
