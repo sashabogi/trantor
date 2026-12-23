@@ -4,8 +4,9 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import {join, basename} from 'node:path';
 import {started, cloned, saved, PROJECT} from './_world.mjs';
-import {carryBackups} from '../../lib/carry.mjs';
+import {carryBackups, recoverCarry} from '../../lib/carry.mjs';
 import {retireStore} from '../../lib/carry/store.mjs';
+import {fault} from './_fault.mjs';
 
 async function diverged() {
   const {laptop, desk} = cloned(started());
@@ -64,4 +65,23 @@ test('review6 F2: a legacy fresh folder prevents retired store removal', async (
   assert.equal(result.status, 'decision', result.message);
   assert.match(result.message, /fresh/i);
   assert.equal(fs.readFileSync(join(old, 'fresh-legacy', 'README.txt'), 'utf8'), 'incoming');
+});
+
+test('review6 F4: recovery keeps owner edits in an unfinished fresh copy', async () => {
+  const desk = await diverged();
+  const match = "name === 'spawnSync' && args[1].includes('checkout') && args[1].includes('--detach')";
+  assert.equal((await fault(desk, {match, after: false})).killed, true);
+  const record = JSON.parse(fs.readFileSync(join(desk.bus, 'carry', PROJECT + '.json')));
+  const unfinished = record.journal.fresh;
+  fs.writeFileSync(join(unfinished, 'owner.txt'), 'owner edited the unfinished copy');
+  const row = await recoverCarry({project: PROJECT, env: desk.env});
+  assert.equal(row.status, 'fresh', row.message);
+  const parent = join(desk.bus, 'carry', 'fresh');
+  const kept = fs.readdirSync(parent).map(name => join(parent, name)).find(dir => fs.existsSync(join(dir, 'owner.txt')));
+  assert.ok(kept, 'the owner file must survive recovery');
+  assert.notEqual(kept, row.dir);
+  assert.equal(fs.readFileSync(join(kept, 'owner.txt'), 'utf8'), 'owner edited the unfinished copy');
+  assert.ok(row.message.includes(kept), row.message);
+  assert.equal(fs.readFileSync(join(row.dir, 'README.txt'), 'utf8'), 'incoming');
+  assert.equal(desk.read('README.txt'), 'owner');
 });
