@@ -73,10 +73,10 @@ await check("what 0.18.253 finished in between does not run again, what came lat
 });
 
 await check("the queue 0.18.253 leaves behind replaces the one in the record", async seat => {
-  const id = await heldOne(seat, "finished-there-1");
-  const later = { id: id + 1, from: seat.sender, to: seat.session, project: "way-back-drill", text: "held-there-2", ts: Date.now() };
-  await seat.send("held-there-2");
-  writeFileSync(seat.file("pending"), JSON.stringify({ persona: "codex", agent: "codex", project: "way-back-drill", ts: Date.now(), cursor: id + 1, wake: [later], bcast: [], seen: [], ask: 0, askTo: "" }));
+  await heldOne(seat, "finished-there-1");
+  const { id } = await seat.send("held-there-2");
+  const later = { id, from: seat.sender, to: seat.session, project: "way-back-drill", text: "held-there-2", ts: Date.now() };
+  writeFileSync(seat.file("pending"), JSON.stringify({ persona: "codex", agent: "codex", project: "way-back-drill", ts: Date.now(), cursor: id, wake: [later], bcast: [], seen: [], ask: 0, askTo: "" }));
   await comesBack(seat, "after-3");
   assert.deepEqual([seat.saw("finished-there-1"), seat.saw("held-there-2")], [1, 1]);
 });
