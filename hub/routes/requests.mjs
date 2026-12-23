@@ -2,7 +2,8 @@
 // the code and the permission rule of its older route, so this route allows nothing those refuse.
 import { DISMISSED_TEXT } from "../../lib/inbox-question.mjs";
 import { withLease } from "../orchestrator-leases.mjs";
-import { endQuestion, maySettle } from "../question-answer.mjs";
+import { endQuestion } from "../question-answer.mjs";
+import { maySettle, mayWithdraw } from "../question-rights.mjs";
 import { alreadySettled, namedRequest } from "../requests.mjs";
 import { sendMessage } from "../send-message.mjs";
 import { approveCapture } from "./intake.mjs";
@@ -28,6 +29,7 @@ function answerQuestion(ctx, auth, row, b) {
 function withdrawQuestion(ctx, auth, row, b) {
   const by = nameOf(auth, b);
   if (by !== row.asker) return refuse(403, "only the session that asked may withdraw");
+  if (!mayWithdraw(ctx, row, by)) return refuse(403, `${row.former[0]} asked this, not you. Only a person can end it now`);
   endQuestion(ctx, row, { state: "withdrawn", text: String(b.text || "").trim().slice(0, 300) || `Withdrawn by ${by}`, from: by });
   ctx.markDirty();
   return { code: 200 };

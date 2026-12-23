@@ -82,6 +82,12 @@ export function questionView(state, message) {
   }
 }
 
+/// The question as its person reads it, with everything the asker added since.
+export function questionText(state, message) {
+  const added = requestFor(state, "question", message.id)?.input.added || [];
+  return [message.text, ...added.map(entry => entry.text)].join("\n\n");
+}
+
 /// A proposal keeps its own row for the older routes. This carries its status over in the same write.
 export function trackProposal(state, proposal) {
   const { id, project, session, scope, condition, exclusions, key, status, note, until } = proposal;

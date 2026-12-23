@@ -17,7 +17,7 @@ import { isOrchestrator, projectOrchestrator } from "../project-lead.mjs";
 import { tasksResponse } from "../tasks-response.mjs";
 import { applyGate, gateChange } from "../card-gate.mjs";
 import { forgetProject, openApproval, renameProject, withdrawForCard } from "../requests.mjs";
-import { withdrawQuestions } from "../request-cards.mjs";
+import { closeRefusal, withdrawQuestions } from "../request-cards.mjs";
 import { applyTry, leaveTesting, tryChange, waitsForTry } from "../card-try.mjs";
 import { decorateUnmerged } from "../../lib/unmerged.mjs";
 
@@ -324,6 +324,8 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       if (gate?.error) return json(res, gate.code, { error: gate.error, id: waiting?.id, status: waiting?.status });
       const tryIt = tryChange({ state, leases: ctx.leases, authMode: AUTH_MODE, scopeAllows, canon }, auth, b, waiting, b.status ?? waiting?.status);
       if (tryIt?.error) return json(res, tryIt.code, { error: tryIt.error, id: waiting?.id, status: waiting?.status });
+      const kept = closeRefusal(ctx, auth, waiting, b);
+      if (kept) return json(res, 403, { error: kept, id: waiting.id, status: waiting.status });
       if (startsWork(waiting, b)) return json(res, 409, { error: approvalRefusal(waiting), id: waiting.id, status: waiting.status, needsApproval: true });
       if (ctx.dispatcher) {
         try {

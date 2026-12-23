@@ -1,21 +1,10 @@
-// #17933: who may end a stored question. The measure is PERSON_ENDPOINTS in auth.mjs: an agent never speaks for
-// the person, whatever its role.
+// #17933: what a message or an answer does to a stored question.
 import { alreadySettled, requestFor, settleRequest } from "./requests.mjs";
-import { closeRequestCard } from "./request-cards.mjs";
+import { addToThread, closeRequestCard } from "./request-cards.mjs";
+import { maySettle, mayWithdraw } from "./question-rights.mjs";
 
 const NO_ANSWER = new Set(["ask", "receipt", "status"]);
-const AGENT_KINDS = new Set(["agent", "orch", "crew"]);
-
-/// The person a question was put to, or a person with the approver right in its project. A recorder's question
-/// is answered by any person who may write there.
-export function maySettle({ state, AUTH_MODE, scopeAllows }, auth, { project, to }, from) {
-  // Without signatures nobody can be told apart. There only a session known as an agent is held back.
-  if (AUTH_MODE === "off") return !AGENT_KINDS.has(state.peers?.[from]?.kind);
-  const identity = auth?.identity;
-  if (!identity || auth.warning || identity.kind !== "human") return false;
-  if (scopeAllows(identity, project, to === "recorder" ? "write" : "approver")) return true;
-  return !!state.capturePeople?.find(person => `person:${person.id}` === to)?.identities?.includes(identity.name);
-}
+const ADDED_MAX = 20;
 
 function recorderQuestion(state, id) {
   const message = state.messages.find(row => row.id === id && row.kind === "ask");
@@ -27,7 +16,13 @@ function recorderQuestion(state, id) {
   return null;
 }
 
-/// What a message with `re` does to the question it names: { row, does: "answer" | "withdraw" | "nothing" },
+// A reply to itself takes the question back. One to the person says more about it.
+function ownReply(ctx, row, { from, to }) {
+  if (to === from) return mayWithdraw(ctx, row, from) ? "withdraw" : "nothing";
+  return row.state === "open" && (to === "owner" || String(to).startsWith("person:")) ? "add" : "nothing";
+}
+
+/// What a message with `re` does to the question it names: { row, does: "answer" | "withdraw" | "add" | "nothing" },
 /// or null when it names no question put to a person.
 export function replyTo(ctx, auth, { re, kind, from, to }) {
   if (!re || NO_ANSWER.has(kind)) return null;
@@ -36,7 +31,7 @@ export function replyTo(ctx, auth, { re, kind, from, to }) {
     const asked = recorderQuestion(ctx.state, re);
     return asked && from !== asked.asker && !maySettle(ctx, auth, asked, from) ? { row: null, does: "nothing" } : null;
   }
-  if (from === row.asker) return { row, does: to === from || to === row.to ? "withdraw" : "nothing" };
+  if (from === row.asker) return { row, does: ownReply(ctx, row, { from, to }) };
   const addressed = to === row.asker || !!row.former?.includes(to);
   return { row, does: addressed && maySettle(ctx, auth, row, from) ? "answer" : "nothing" };
 }
@@ -49,6 +44,13 @@ export function repeatedAnswer(row, { from, text }) {
     return { code: 200, payload: { ok: true, id: row.outcome.message, deduped: true } };
   }
   return { code: 409, payload: { error: `${alreadySettled(row)}. To say more, send a message without re`, request: row.id } };
+}
+
+/// The person's mailbox shows only questions, so what the asker adds is kept with the question itself.
+export function addToQuestion(ctx, row, { id, ts, text }) {
+  row.input.added = [...(row.input.added || []), { text, message: id, at: ts }].slice(-ADDED_MAX);
+  if (row.input.request) addToThread(ctx, row, text);
+  ctx.markDirty();
 }
 
 /// Ends the question and, when nothing else on it waits, the person's request card.

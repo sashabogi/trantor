@@ -3,7 +3,7 @@ import { isPersonPeer, personMessageVisible } from "../lib/person-peer.mjs";
 /* oxlint-disable anti-slop/no-runtime-typeof -- SAFETY: Event payloads preserve the established card wire contract, including numeric cost fields from legacy durable rows. */
 import { captureProgress } from "./capture-progress.mjs";
 import { isOperatorQuestion, questionRefs } from "../lib/inbox-question.mjs";
-import { questionView } from "./requests.mjs";
+import { questionText, questionView } from "./requests.mjs";
 import { publicView } from "../lib/identity.mjs";
 
 export function createEventRuntime({ state, markDirty, AUTH_MODE, ONLINE_MS, canon, scopeAllows, notifier = null, leases }) {
@@ -118,7 +118,7 @@ function inboxWindow(value) {
 }
 function inboxResponse(auth, messages, cursor, rewound = false, deliveredUpTo = 0) {
   const response = { messages: messages.map(message => isOperatorQuestion(message) ? { ...message, refs: questionRefs(message),
-    inboxQuestion: questionView(state, message) } : message), cursor };
+    text: questionText(state, message), inboxQuestion: questionView(state, message) } : message), cursor };
   if (deliveredUpTo > 0) response.deliveredUpTo = deliveredUpTo;
   if (rewound) response.rewound = true;
   if (auth?.superseded) response.superseded = true;

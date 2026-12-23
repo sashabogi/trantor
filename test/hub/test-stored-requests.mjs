@@ -48,7 +48,7 @@ async function enroll(name, { kind = "agent", role = "write", scope = project, r
   if (register) await ok(identity, "/register", { session: name, project, ...register });
   return identity;
 }
-const boot = () => startTestHub({ dir, env: { AGENT_BUS_DIR: busDir, RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu", RELAY_OVERSEER_TICK_MS: "600000" } });
+const boot = () => startTestHub({ dir, env: { AGENT_BUS_DIR: busDir, RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu", RELAY_OVERSEER_TICK_MS: "600000", RELAY_BURST_LIMIT: "2000" } });
 
 before(async () => {
   hub = await boot();
@@ -244,15 +244,13 @@ test("an agent key cannot answer a person's request card or a recorder's questio
   assert.equal((await card(sent.request)).status, "done");
 });
 
-test("a question its asker takes back is withdrawn, by a reply or by the tool", async () => {
+test("a question its asker takes back is withdrawn, by a reply to itself or by the tool", async () => {
   const t = await make();
-  for (const to of [SEAT, "owner"]) {
-    const { message, request } = await ask(t.id, "Which branch?");
-    await ok(seat, "/send", { from: SEAT, to, project, kind: "delivery", re: message, text: "Found it myself" });
-    const row = await stored(request.id);
-    assert.deepEqual([row.state, row.by, row.outcome.text], ["withdrawn", SEAT, "Found it myself"], to);
-    assert.deepEqual(await asked(message), { state: "resolved", reason: "Found it myself" });
-  }
+  const { message, request } = await ask(t.id, "Which branch?");
+  await ok(seat, "/send", { from: SEAT, to: SEAT, project, kind: "delivery", re: message, text: "Found it myself" });
+  const row = await stored(request.id);
+  assert.deepEqual([row.state, row.by, row.outcome.text], ["withdrawn", SEAT, "Found it myself"]);
+  assert.deepEqual(await asked(message), { state: "resolved", reason: "Found it myself" });
   const mine = await ask(t.id, "Which tag?");
   const ROOT = fileURLToPath(new URL("../..", import.meta.url));
   const tool = async (session, withdraw) => {
@@ -270,16 +268,78 @@ test("a question its asker takes back is withdrawn, by a reply or by the tool", 
   assert.equal((await stored(mine.request.id)).state, "withdrawn");
 });
 
-test("closing or deleting a person's request card withdraws the question", async () => {
-  for (const end of [{ status: "done", note: "Drill: settled by phone" }, { status: "stale" }, { delete: true }]) {
+test("what the asker adds for the person joins the question and keeps it open", async () => {
+  const t = await make();
+  const { message, request } = await ask(t.id, "Which plan?");
+  await ok(seat, "/send", { from: SEAT, to: "owner", project, kind: "delivery", re: message, text: "Plan B costs less" });
+  assert.equal((await stored(request.id)).state, "open");
+  assert.equal((await card(t.id)).status, "blocked");
+  const shown = (await inbox(owner, "operator")).find(m => m.id === message);
+  assert.deepEqual([shown.inboxQuestion.state, shown.text], ["open", `❓ ask on #${t.id}: Which plan?\n\nPlan B costs less`]);
+  await ok(phone, "/send", { from: "phone", to: SEAT, project, kind: "delivery", re: message, text: "Plan B" });
+  assert.equal((await stored(request.id)).outcome.text, "Plan B");
+
+  const sent = await ok(seat, "/send", { from: SEAT, to: "person:sam", project, kind: "ask", text: `❓ ask on #${t.id}: Which name?` });
+  await ok(seat, "/send", { from: SEAT, to: "person:sam", project, kind: "delivery", re: sent.id, text: "Short is better" });
+  const view = (await call(orch, "GET", `/requests?card=${sent.request}`)).json.requests[0];
+  assert.deepEqual([view.status, view.open_question, view.thread.at(-1).text], ["todo", sent.id, "Which name?\n\nShort is better"]);
+});
+
+const ENDS = [{ status: "done", note: "Drill: settled by phone" }, { status: "stale" }, { status: "failed" }, { delete: true }];
+async function askSam(about) {
+  const sent = await ok(seat, "/send", { from: SEAT, to: "person:sam", project, kind: "ask", text: `❓ ask on #${about}: Which logo?` });
+  return { message: sent.id, card: sent.request, row: (await list("&type=question")).find(r => r.ref === sent.id) };
+}
+const notices = async re => (await inbox(seat, SEAT)).filter(m => m.re === re && m.from === "hub:duty");
+
+test("a session that did not ask can't end a person's request card", async () => {
+  const other = await enroll("grok:rq", { register: { kind: "agent", persona: "grok", agent: "grok", adapterVersion: "1", role: "seat" } });
+  const t = await make();
+  const { card: request, row } = await askSam(t.id);
+  for (const [who, by] of [[other, "grok:rq"], [orch, ORCH]]) for (const end of ENDS) {
+    const refused = await post(who, "/task/update", { id: request, by, ...end });
+    assert.equal(refused.status, 403, `${by} ${JSON.stringify(end)}`);
+    assert.match(refused.json.error, /Only the session that asked it or a person can end it/);
+  }
+  assert.deepEqual([(await stored(row.id)).state, (await card(request)).status], ["open", "todo"]);
+  await ok(orch, "/task/update", { id: request, by: ORCH, note: "still waiting" });
+});
+
+test("the asker or a person ends the request card, and then the asker is told", async () => {
+  for (const [who, by, told] of [[seat, SEAT, 0], [owner, "operator", 1]]) for (const end of ENDS) {
     const t = await make();
-    const sent = await ok(seat, "/send", { from: SEAT, to: "person:sam", project, kind: "ask", text: `❓ ask on #${t.id}: Which logo?` });
-    const row = (await list("&type=question")).find(r => r.ref === sent.id);
-    await ok(orch, "/task/update", { id: sent.request, by: ORCH, ...end });
+    const { message, card: request, row } = await askSam(t.id);
+    await ok(who, "/task/update", { id: request, by, ...end });
     assert.equal((await stored(row.id)).state, "withdrawn", JSON.stringify(end));
+    const heard = await notices(message);
+    assert.equal(heard.length, told, `${by} ${JSON.stringify(end)}`);
+    if (told) assert.match(heard[0].text, /ended without an answer.*by operator/);
     await ok(orch, "/task/update", { id: t.id, by: ORCH, status: "done", note: "Drill: looked at it" });
     assert.equal((await stored(row.id)).state, "withdrawn");
   }
+});
+
+test("a ticket stops waiting on the person when its request card is closed as stale", async () => {
+  const ticket = (await ok(orch, "/task", { project, title: "T", source: "capture", note: "capture:rq/90", by: ORCH, recorded_by: { name: "Sam" } })).task;
+  const waiting = async () => (await call(orch, "GET", `/capture/status?project=${project}&cards=${ticket.id}`)).json.cards[0].waiting_on;
+  const { card: request } = await askSam(ticket.id);
+  assert.equal(await waiting(), "operator");
+  await ok(owner, "/task/update", { id: request, by: "operator", status: "stale" });
+  assert.notEqual(await waiting(), "operator");
+});
+
+test("an orchestrator can't take back a question it moved to itself", async () => {
+  const t = await make();
+  const { message, request } = await ask(t.id, "May I drop the table?");
+  await ok(orch, "/contracts/transfer", { from: SEAT, to: ORCH, project, readySession: ORCH, heldAsk: message });
+  assert.equal((await stored(request.id)).asker, ORCH);
+  const refused = await settle(orch, { ask: message, state: "withdrawn" });
+  assert.equal(refused.status, 403);
+  assert.match(refused.json.error, /codex:rq asked this, not you/);
+  await ok(orch, "/send", { from: ORCH, to: ORCH, project, kind: "delivery", re: message, text: "never mind" });
+  assert.equal((await stored(request.id)).state, "open");
+  await ok(phone, "/send", { from: "phone", to: ORCH, project, kind: "delivery", re: message, text: "No" });
+  assert.equal((await stored(request.id)).state, "answered");
 });
 
 test("a dismissal is stored as dismissed", async () => {

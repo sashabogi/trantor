@@ -8,7 +8,8 @@ import { stampContractDelivery } from "../lib/contract-delivery.mjs";
 import { hasContractText } from "../lib/turn-policy.mjs";
 import { leaveTesting } from "./card-try.mjs";
 import { DISMISSED_TEXT } from "../lib/inbox-question.mjs";
-import { endQuestion, maySettle, repeatedAnswer, replyTo } from "./question-answer.mjs";
+import { addToQuestion, endQuestion, repeatedAnswer, replyTo } from "./question-answer.mjs";
+import { maySettle } from "./question-rights.mjs";
 import { openQuestionRequest, requestFor, trimMessages } from "./requests.mjs";
 
 const askOptions = z.array(z.string().trim().min(1).max(500)).min(2).max(4).optional();
@@ -113,7 +114,7 @@ export function sendMessage(ctx, auth, b, recorder, settleAs = "answered") {
   const to = answers ? named.row.asker : b.to || "all";
   const msg = { id: ++state.seq, ts: now(), from: b.from || "anon", to: person ? `person:${person.id}` : to, text, project };
   // Left on, `re` would read as an answer to every client and to the card.
-  if (re && named?.does !== "nothing") msg.re = re;
+  if (re && !["nothing", "add"].includes(named?.does)) msg.re = re;
   if (kind) msg.kind = kind;
   if (choices.data) msg.options = choices.data;
   if (b.wake === false) msg.wake = false;
@@ -131,6 +132,7 @@ export function sendMessage(ctx, auth, b, recorder, settleAs = "answered") {
   appendEvent("message", msg.project, msg.from, { msgId: msg.id, toSession: msg.to, text: msg.text.slice(0, 2000), refs });
   if (kind === "ask") openQuestionRequest(state, msg, { card: refs[0] ?? null });
   applyAsk(ctx, msg, refs, msg.re, recorder, !!auth?.checkOrchestrator);
+  if (named?.does === "add") addToQuestion(ctx, named.row, msg);
   if (msg.re && named?.row) {
     const dismissed = b.wake === false && text === DISMISSED_TEXT;
     endQuestion(ctx, named.row, { state: answers ? dismissed ? "dismissed" : settleAs : "withdrawn",

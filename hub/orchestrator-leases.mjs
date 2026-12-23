@@ -3,6 +3,7 @@ import { hasContractText, cardRefs } from "../lib/turn-policy.mjs";
 import { activeCapture, captureWork, standbyWrite } from "./orchestrator-work.mjs";
 import { captureKey } from "./capture-keys.mjs";
 import { captureApproval } from "./capture-approval.mjs";
+import { maySettle } from "./question-rights.mjs";
 import { requestFor } from "./requests.mjs";
 import { rememberRows } from "./lease-memory.mjs";
 
@@ -186,11 +187,11 @@ function ownerAnswer(ctx, auth, input, project) {
       (input.kind && input.kind !== "delivery") || hasContractText(input.text)) return false;
   const row = requestFor(ctx.state, "question", Number(input.re));
   if (row) {
-    return row.project === project && (row.asker === input.to || !!row.former?.includes(input.to)) && ctx.scopeAllows(auth.identity, project, "owner");
+    return row.project === project && (row.asker === input.to || !!row.former?.includes(input.to)) && maySettle(ctx, auth, row, auth.identity.name);
   }
   const ask = ctx.state.messages.find(m => m.id === Number(input.re));
   return ask?.kind === "ask" && ask.project === project && ask.from === input.to &&
-    (ask.to === "owner" || ask.to.startsWith("person:")) && ctx.scopeAllows(auth.identity, project, "owner");
+    (ask.to === "owner" || ask.to.startsWith("person:")) && maySettle(ctx, auth, ask, auth.identity.name);
 }
 
 export async function withLease({ ctx, auth, path, input, project, res, attempt }, run) {
