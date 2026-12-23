@@ -152,7 +152,7 @@ Trantor mixes native agent CLIs with **OpenCode** as a universal adapter so you 
 | **Claude** | Native `claude` CLI | Anthropic subscription | Usual orchestrator; also runs headless (`-p`) as a crew seat |
 | **GLM** | `opencode` (`zai-coding-plan`) | `ZAI_API_KEY` / `GLM_API_KEY` | Quota coding plan; auto-parks with reset time when quota runs out |
 | **DeepSeek** | `opencode` or native `dsh` | `DEEPSEEK_API_KEY` | Prepaid metered API; `dsh` starts a fresh session each turn |
-| **Kimi** | Native `kimi` CLI | `kimi login` | Coding-plan quota (5-hour and weekly windows); also works as orchestrator |
+| **Kimi** | Native `kimi` CLI | `kimi login` | Coding-plan quota (5-hour, weekly and monthly windows); also works as orchestrator |
 | **BYOM (OpenRouter, Qwen, custom)** | `opencode` | Provider API key | Wire any OpenAI-compatible endpoint with `trantor provider add` |
 
 Declare your real plans once so the Advisor (`trantor advise`, backed by the hub's planner) can weigh your subscriptions against your prepaid balances when it plans crew work. Small one-off tasks such as a summary or a quick extraction can go to Scrooge, Trantor's built-in router for cheap models (the `relay_scrooge` tool), which picks a model by capability and cost for that one call:
@@ -236,7 +236,7 @@ Setup & health:   trantor setup | doctor | connect | herdr | app | config | secr
 Providers & plan: trantor profile | provider | models | balances | capacity | fitness | advise | dispatch
 Projects & crew:  trantor new | open | up | swap | down | seats | seat-why | seat-record | integrate | review | harvest | sync
 Handoff & fleet:  trantor handoff | takeover | restore | retire | duty | patrol | disk | machine | hub | adopt | pair | relay
-Governance & QA:  trantor autonomy | policy | proposals | gate | gates | memory | canary | sim | telemetry | extensions
+Governance & QA:  trantor autonomy | carry | policy | proposals | gate | gates | memory | canary | sim | telemetry | extensions
 ```
 
 ## Honest limits

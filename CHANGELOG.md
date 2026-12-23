@@ -4,6 +4,15 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.252 (2026-12-23)
+
+- Kimi's usage shows again, and stays current when no Kimi agent is running. Trantor now asks Kimi Code itself, so you also see the monthly limit next to the 5 hour one.
+- `trantor carry save` puts a project's unfinished work (commits, branches, uncommitted changes) on a private Git remote, and `trantor carry restore` brings it back on another machine. It leaves out files that look like they hold passwords.
+- Trantor can run a card's check when an agent says it's finished, and send a failure back to the same agent up to three times before it tells the orchestrator. It's off until you run `trantor autonomy checks on` in a project.
+- An orchestrator can mark a card as ready for you to try, with what to do and what to look for. The buttons to answer it come with the next iPhone build.
+- Only a person's key can send phone messages, answer questions or cancel them. Before this, an agent with write access to a project could do it too.
+- A question to you stays in the Inbox until you answer it, even when the agent carries on with the card.
+
 ## Trantor 2.1.148 (2026-12-22)
 
 - Pages in Trantor's browser can use your microphone and camera, so voice agents and video calls work there. Trantor asks you for each site first, in its own window, and macOS asks once for Trantor.
