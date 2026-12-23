@@ -75,9 +75,9 @@ export const ACCESS = Object.freeze([
   post("/project/delete", "owner", "declared"),
   post("/project/merge", "owner", "merge target", { person: "merge projects" }), // the route asks the same for the project that goes away
   get("/projects/:project/git-policy", "read", "path"),
-  put("/projects/:project/git-policy", "read", "path"), // the route asks for the owner
+  put("/projects/:project/git-policy", "owner", "path"),
   get("/projects/:project/checks", "read", "path"),
-  put("/projects/:project/checks", "read", "path"), // the route asks for the owner
+  put("/projects/:project/checks", "owner", "path"),
   post("/projects/:project/checks", "write", "path"),
   get("/lessons", "read", "declared"),
   post("/lesson", "write", "declared", { unnamed: "home", crosses: "declared" }),

@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { accessTo, decide } from "../../hub/access-table.mjs";
 import { generate, signRequest } from "../../lib/identity.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
 import { eventually } from "../lib/waits.mjs";
@@ -107,4 +108,13 @@ test("a warning is explained by those who may write in its project", async t => 
   assert.equal((await hub.send(hub.one, "POST", "/overseer/narrate", { eventId: id, text: "two of us here" })).status, 200);
   assert.equal((await warning()).narration, "two of us here");
   assert.equal((await hub.send(hub.owner, "POST", "/overseer/narrate", { eventId: id, text: "talk first" })).status, 200);
+});
+
+test("the table itself asks for the owner to change a project's git policy and checks", () => {
+  for (const setting of ["git-policy", "checks"]) {
+    const ask = (role, method) => decide({ mode: "enforce", method, entry: accessTo(method, "/projects/home/" + setting), project: "home",
+      signer: { identity: { kind: "agent" }, duty: role === "duty", home: "home", grants: [{ project: "home", role: role === "duty" ? "read" : role }] } }).ok;
+    assert.deepEqual(["read", "write", "approver", "duty", "owner"].map(role => ask(role, "PUT")), [false, false, false, false, true], setting);
+    assert.equal(ask("read", "GET"), true);
+  }
 });
