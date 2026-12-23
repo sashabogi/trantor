@@ -202,6 +202,16 @@ test("a question to a person is answered by the owner, and its request card clos
   assert.equal((await card(two.request)).status, "done");
 });
 
+test("a question moves with its seat, and the answer to the new seat ends it", async () => {
+  const next = "glm:rq", t = await make();
+  await enroll(next, { register: { kind: "agent", persona: "glm", agent: "glm", adapterVersion: "1", role: "seat" } });
+  const { message, request } = await ask(t.id, "Keep the cache?");
+  await ok(owner, "/contracts/transfer", { from: SEAT, to: next, project, readySession: next, heldAsk: message });
+  assert.equal((await stored(request.id)).asker, next);
+  await ok(phone, "/send", { from: "phone", to: next, project, kind: "delivery", re: message, text: "Keep it" });
+  assert.equal((await stored(request.id)).state, "answered");
+});
+
 test("only readers of the project see its requests, and they survive a restart", async () => {
   const outsider = await enroll("codex:elsewhere", { scope: "elsewhere" });
   assert.equal((await call(outsider, "GET", `/person-requests?project=${project}`)).status, 403);
