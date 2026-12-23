@@ -7,7 +7,7 @@ import { isInfraFailure } from "../../lib/fitness.mjs";
 import { createRefusals, refusedTurn, signedOut } from "../../lib/refused-turn.mjs";
 import { PARKING_REASONS } from "../../lib/turn-policy.mjs";
 
-// codex-23, 2026-12-23, after a 403, with exit 1.
+// codex-23, after a 403, with exit 1.
 const FLAGGED = "ERROR: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.";
 const SAID = FLAGGED.replace("ERROR: ", "");
 const FORBIDDEN = "ERROR: unexpected status 403 Forbidden, url: https://chatgpt.com/backend-api/codex/responses";
@@ -64,7 +64,7 @@ test("a clean exit is a failure only when the error is all that was said", () =>
   assert.match(verdictFor(0, 0, false, "HTTP 402 payment required", false, false, true), /^classified success/, "the ledger agrees with the runner about a commit");
 });
 
-// kimi-16, 2026-12-23, kickoff, exit 0, 445 output tokens (row 6f9635bd5fd6a3f5b2fdc0af1d0269f5). The only 403 is in the session id.
+// #17918: kimi-16, kickoff, exit 0, 445 output tokens (row 6f9635bd5fd6a3f5b2fdc0af1d0269f5). The only 403 is in the session id.
 const KIMI_KICKOFF = `I’ll check the bus for an assigned contract, then read the relevant card before starting any work.
 No new bus messages or assigned cards in \`todo\`, \`doing\`, or \`testing\`. Nothing to work on this turn.
 
