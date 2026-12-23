@@ -186,7 +186,7 @@ test("#17871: the second card of a seat does not answer for test files of the fi
     await s.contract();
     const second = await eventually(async () => (await s.heard())[1], "the result of the second card");
     assert.match(second.text, /checks passed/);
-    assert.match(second.text, /made of: test\/late\.mjs\./);
+    assert.match(second.text, /made of: test\/late\.mjs, value\./);
   } finally { await s.stop(); }
 });
 
@@ -328,7 +328,7 @@ test("switched off, the message is the one of today and nothing is checked (G10)
   try {
     await s.contract();
     const m = await s.only();
-    assert.match(m.text, new RegExp('^✅ done on codex:off \\(exit 0, \\d+s\\) · asked: "contract: #' + s.card
+    assert.match(m.text, new RegExp('^✅ done on codex:off \\(exit 0, \\d+s\\) · asked: "job, #' + s.card
       + ' make value good" · check the board card and the files for what changed$'));
     const t = await s.task();
     assert.equal(t.status, "testing");

@@ -71,6 +71,11 @@ test("the message to the seat fits the wake limit and carries every fact", () =>
     /full\.log/, /automatic/]) assert.match(text, part);
 });
 
+test("#17871: what still runs is named as a guess about where it came from", () => {
+  const text = greenWords({ ...red, exit: 0, left: [{ pid: 42, start: "1", command: "node x" }] });
+  assert.match(text, /Still running, perhaps from a check, please look: process 42 \(node x\)\./);
+});
+
 test("G5: names changed files the check is made of", () => {
   const changed = ["lib/a.mjs", "test/x.mjs", "tools/check.sh", "package.json", "src/b.test.ts", "scripts/deep/y.js"];
   assert.deepEqual(changedCheckFiles(changed, "sh ./tools/check.sh"), ["test/x.mjs", "tools/check.sh", "src/b.test.ts"]);
