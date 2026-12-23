@@ -1,4 +1,5 @@
 import { seatUsageProvider } from "../../lib/seat-usage-provider.mjs";
+import { markKey } from "../card-gate.mjs";
 import { wakeApprovedCapture } from "../capture-handoff.mjs";
 import { approveCapture } from "./intake.mjs";
 import { keyUsageSnapshot } from "../key-usage.mjs";
@@ -69,6 +70,7 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       // WHO is this, really: the LLM brand + the exact model currently loaded. These runner-owned
       // fields persist with the peer so an idle seat survives a hub restart without another turn.
       const pr = state.peers[b.session];
+      markKey(ctx, auth, b);
       if (pr && b.gitRoot) {
         pr.gitRoot = String(b.gitRoot).slice(0, 2000);
         state.overseerState ??= {};

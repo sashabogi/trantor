@@ -27,6 +27,7 @@ import { routeCards } from "./hub/routes/cards.mjs";
 import { routeInsights } from "./hub/routes/insights.mjs";
 import { routeMessages } from "./hub/routes/messages.mjs";
 import { routeGitPolicy } from "./hub/routes/git-policy.mjs";
+import { routeSeatChecks } from "./hub/routes/seat-checks.mjs";
 import { routeReviews } from "./hub/routes/reviews.mjs";
 import { migrateReviews } from "./hub/review-store.mjs";
 import { createLiveActivities } from "./hub/live-activities.mjs";
@@ -207,7 +208,7 @@ const liveActivities = createLiveActivities({ state: store.state, markDirty: sto
 notifier.observeActivities(liveActivities.notify);
 context.liveActivities = liveActivities;
 const phonePreview = createPhonePreviewRuntime();
-const routes = [phonePreview.route, routeLease, routeLiveActivities, routeNotifications, routeGitPolicy, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeDevices, routeAdmin, routePeople, routeIntake, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
+const routes = [phonePreview.route, routeLease, routeLiveActivities, routeNotifications, routeGitPolicy, routeSeatChecks, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeDevices, routeAdmin, routePeople, routeIntake, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
 
 const publicAuth = createAuthRuntime({
   state: store.state, markDirty: store.markDirty, AUTH_MODE: "enforce", SUPERSEDE_GRACE_MS,

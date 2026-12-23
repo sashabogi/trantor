@@ -5,7 +5,9 @@
 // this for the harness dial every time it starts your session, and a headless machine has no app.
 import { resolveAutonomy as resolveWithMode, setAutonomy as setWithMode, loadAutonomy, AUTONOMY_PATH } from "../lib/autonomy.mjs";
 import { signedGet } from "../hooks/lib/api.mjs";
-import { resolveProject } from "../lib/project.mjs";
+import { resolveHub, resolveProject } from "../lib/project.mjs";
+import { ownerIdentity } from "../lib/enroll.mjs";
+import { sfetchJson } from "../lib/signed-fetch.mjs";
 
 const D = "\x1b[2m", B = "\x1b[1m", R = "\x1b[0m";
 const args = process.argv.slice(2);
@@ -29,7 +31,29 @@ const setAutonomy = (project, patch) => setWithMode(project, patch, { mode });
 const BOOLS = ["commit", "push", "deploy", "swapDeadSeat", "retryFailedTurn", "autoSwap"];
 const ENUMS = { harness: ["prompt", "bypass"], baton: ["ask", "auto"] };
 
-if (cmd === "get") {
+// #17851: this one lives on the hub, so one switch covers every machine and a seat cannot turn it.
+async function checks(value) {
+  const project = projectFlag();
+  if (!project || ![undefined, "on", "off"].includes(value)) {
+    console.error("usage: trantor autonomy checks [on|off] [--project P]"); process.exit(1);
+  }
+  const url = `${resolveHub(project)}/projects/${encodeURIComponent(project)}/checks`;
+  const write = value && { payload: { on: value === "on" } };
+  try {
+    const res = await sfetchJson(url, { method: write ? "PUT" : "GET", ...write, identity: ownerIdentity(),
+      signal: AbortSignal.timeout(8000) });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
+    console.log(`checks on finished cards: ${json.on ? "on" : "off"} for ${project}`);
+    const c = json.counts;
+    if (c) console.log(`${c.rounds} rounds · ${c.firstGreen} passed first time · ${c.fixed} fixed by the seat after a failure · `
+      + `${c.gaveUp} given up · ${c.notSeat} not the seat's fault`);
+  } catch (error) { console.error(`could not reach the setting: ${error.message}`); process.exit(1); }
+}
+
+if (cmd === "checks") {
+  await checks(["on", "off"].includes(args[1]) || (args[1] && !args[1].startsWith("--")) ? args[1] : undefined);
+} else if (cmd === "get") {
   // Machine-readable, one value, no decoration — crew.mjs reads this.
   const key = args[1];
   const a = resolveAutonomy(projectFlag() || "");
@@ -87,6 +111,6 @@ if (cmd === "get") {
   console.log(`\n${D}${AUTONOMY_PATH()}${R}`);
   console.log(`${D}trantor autonomy set commit on   ·   set harness bypass --global${R}`);
 } else {
-  console.log("usage: trantor autonomy [show] | get <dial> | set <dial> <value> [--project P | --global]");
+  console.log("usage: trantor autonomy [show] | get <dial> | set <dial> <value> [--project P | --global] | checks [on|off] [--project P]");
   process.exit(1);
 }

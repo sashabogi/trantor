@@ -15,6 +15,7 @@ import { recordCardVerdict } from "../../lib/card-acceptance.mjs";
 import { seatWorkFlags } from "../../lib/capacity.mjs";
 import { orchestratorPresence } from "../orchestrator.mjs";
 import { tasksResponse } from "../tasks-response.mjs";
+import { applyGate, gateChange } from "../card-gate.mjs";
 
 // Board reads need counts. Keep logs, history, checklists and Capture conversations on detail reads (#6983).
 const SLIM_DROP = new Set(["log", "history", "checklist", "captureThread", "captureReplyKeys", "captureRedirectKeys", "captureBumps", "crewQuestion"]);
@@ -257,7 +258,10 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
         appendCardEvent("created", bt, b.by, null, target);
         markDirty(); return json(res, 200, { ok: true, task: bt, created: true });
       }
+      const gate = gateChange({ state, authMode: AUTH_MODE, scopeAllows, canon }, auth, b);
+      if (gate?.error) return json(res, gate.code, { error: gate.error });
       const t = fileCard(ctx, b, { project: proj0, status: st0, ts: ts0, capture, signer: auth?.identity?.name || b.by });
+      applyGate(t, gate, appendTaskLog);
       if (ctx.leases?.policies.has(proj0) && capture && t.source === "capture") {
         appendEvent("capture.new", proj0, t.by, { taskId: t.id });
       }
@@ -309,6 +313,8 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
         b = { id: waiting.id, by: signer, live: { at: now(), where, sha }, note: b.note,
           expectedRevision: waiting.dispatcherRevision };
       }
+      const gate = gateChange({ state, authMode: AUTH_MODE, scopeAllows, canon }, auth, b, waiting);
+      if (gate?.error) return json(res, gate.code, { error: gate.error, id: waiting?.id, status: waiting?.status });
       if (startsWork(waiting, b)) return json(res, 409, { error: approvalRefusal(waiting), id: waiting.id, status: waiting.status, needsApproval: true });
       if (ctx.dispatcher) {
         try {
@@ -399,6 +405,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       // summarizer; rides the tasks.extra column, so it survives restarts everywhere
       if (b.summary !== undefined) t.summary = String(b.summary).slice(0, 220);
       if (b.drill !== undefined) { const dr = cleanDrill(b.drill); if (dr) t.drill = dr; else delete t.drill; }   // #6452: set or clear the drill line
+      applyGate(t, gate, appendTaskLog);
       // #5624: full checklist replace (null clears). Item-level toggles ride /task/checklist-toggle.
       if (b.checklist !== undefined) {
         const cl = cleanChecklist(b.checklist);

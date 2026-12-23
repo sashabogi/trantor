@@ -32,6 +32,9 @@ function makeClient(): HubClient {
   const c = new HubClient("http://127.0.0.1:1");
   vi.spyOn(c, "policy").mockResolvedValue({ autonomy: { "*": 2 }, links: [] });
   vi.spyOn(c, "setAutonomy").mockResolvedValue({});
+  const counts = { rounds: 7, firstGreen: 2, fixed: 1, gaveUp: 1, notSeat: 3 };
+  vi.spyOn(c, "seatChecks").mockResolvedValue({ on: false, by: "", at: 0, counts });
+  vi.spyOn(c, "seatChecksPut").mockImplementation(async (_project, on) => ({ on, by: "operator", at: 1, counts }));
   return c;
 }
 
@@ -163,6 +166,31 @@ describe("changing a dial", () => {
     await flush();
     expect(host.querySelector('[data-dial="Handoff mode"]')).not.toBeNull();
     expect(host.querySelector('[data-dial="Commit landed work"]')).toBeNull();
+  });
+});
+
+describe("checks on finished cards (#17851)", () => {
+  const row = () => host.querySelector("[data-dial=\"Run the card's check when a seat finishes\"]");
+  it("shows the project's switch and writes it to the hub", async () => {
+    mockIPC(() => JSON.stringify(stateOf({})));
+    await act(async () => root.render(<AutonomyPage client={fakeClient} project="trantor" query="" />));
+    expect(row()?.textContent).toContain("7 rounds, 2 passed first time, 1 fixed by the seat after a failure, 1 given up, 3 not the seat's fault");
+    const toggle = row()?.querySelector<HTMLButtonElement>('[role="switch"]');
+    expect(toggle?.getAttribute("aria-checked")).toBe("false");
+    await act(async () => toggle?.click());
+    expect(fakeClient.seatChecksPut).toHaveBeenCalledWith("trantor", true);
+    expect(row()?.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("true");
+  });
+  it("needs a project, is found by search, and says when the hub refuses", async () => {
+    mockIPC(() => JSON.stringify(stateOf({})));
+    await act(async () => root.render(<AutonomyPage client={fakeClient} project="" query="" />));
+    expect(row()).toBeNull();
+    expect(filterSections("finished cards").map(s => s.id)).toEqual(["autonomy"]);
+    vi.spyOn(fakeClient, "seatChecksPut").mockRejectedValue(new Error("owner permission required"));
+    await act(async () => root.render(<AutonomyPage client={fakeClient} project="trantor" query="finished cards" />));
+    await act(async () => row()?.querySelector<HTMLButtonElement>('[role="switch"]')?.click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("owner permission required");
+    expect(row()?.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("false");
   });
 });
 

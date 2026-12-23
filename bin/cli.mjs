@@ -28,7 +28,7 @@ const WRITERS = {
   up: "trantor up [--task K] [--difficulty D] [--as NAME] [--machine NAME] [--json] [--dry-run] <agent…>",
   open: "trantor open [<project>] [--json]",
   herdr: "trantor herdr <install|remove|status>",
-  autonomy: "trantor autonomy [show] | get <dial> | set <dial> <value> [--project P | --global]",
+  autonomy: "trantor autonomy [show] | get <dial> | set <dial> <value> [--project P | --global] | checks [on|off] [--project P]",
   "agent-settings": "trantor agent-settings <status|set-enabled|set-default> [args] [--json]",
   adopt: "trantor adopt [<project>] [--session <id>]",
   integrate: "trantor integrate [--dry-run]",

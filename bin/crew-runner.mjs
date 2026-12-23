@@ -45,6 +45,8 @@ import {
   SEAT_TIMEOUTS_ENV, seatTimeouts, turnClocks,
 } from "../lib/turn-policy.mjs";
 import { snapshotBeforeCut } from "./cut-snapshot.mjs";
+import { createSeatChecks, owedRows } from "../lib/seat-checks/loop.mjs";
+import { CHECKS_KIND, doneText } from "../lib/seat-checks/decide.mjs";
 import { ocTurnUsage, ocSessionId, kimiTurnUsage, dshTurnUsage, codexTurnUsage, claudeTurnUsage, usageTotal, processedInput, codexStepInput, kimiStepInput, claudeStepInput, codexTurnModel, kimiTurnModel, claudeTurnModel, kimiTurnError } from "../lib/turn-usage.mjs";
 import { effortName, isInfraFailure, providerForModel } from "../lib/fitness.mjs";
 import { capConfig, capDecision, capHandoffPrompt, capPointerLine, capExhaustedNote } from "../lib/context-cap.mjs";
@@ -158,6 +160,8 @@ function ocSid(dir) {
 // seat but must live on the bus under its own name (claude-orch:proj), or it would collide with a
 // plain claude crew seat on the same project.
 const SESSION = process.env.RUNNER_SESSION || `${PERSONA}:${PROJ}`;
+// #17851: the hub remembers which keys do the work and which hand it out. Only this process knows.
+const ROLE = process.env.RUNNER_SESSION ? "orchestrator" : "seat";
 // One keypair per seat, so `deepseek:example-project-a` and `deepseek:trantor` are genuinely different
 // identities on the bus rather than one shared string label.
 const identity = loadOrCreate(SESSION, "agent");
@@ -241,11 +245,12 @@ const banner = (trigger) => {
   if (ABOUT && !aboutShown) { aboutShown = true; console.log(`\x1b[2m${ABOUT}\x1b[0m\n`); }
 };
 
-async function api(path, body) {
+async function api(path, body, withStatus = false) {
   let payload;
   if (body) {
     payload = { ...body };
     if (path === "/register") {
+      payload.role = ROLE;
       payload.machine = MACHINE_LABEL;
       payload.runnerId = process.env.CREW_RUNNER_ID || "";
     }
@@ -261,7 +266,8 @@ async function api(path, body) {
   // deadline of the poll's own wait window plus slack; a dead poll surfaces as a retryable error.
   const waitS = Number((path.match(/[?&]wait=(\d+)/) || [])[1] || 0);
   const r = await fetch(url, { ...opts, headers: { ...opts.headers, ...sig }, signal: AbortSignal.timeout((waitS + 30) * 1000) });
-  return r.json();
+  const json = await r.json();
+  return withStatus ? { status: r.status, json } : json;
 }
 
 // ---- cmux sidebar integration ----
@@ -849,6 +855,7 @@ async function registerStatus(status, extra = {}) {
   payload.runnerId = process.env.CREW_RUNNER_ID || "";
   payload.accountIdentity = cachedAccountIdentity;
   payload.adapterVersion = CREW_ADAPTER_VERSION;
+  payload.role = ROLE;
   const body = JSON.stringify(payload);
   try {
     const opts = { method: "POST", headers: { "content-type": "application/json", connection: "close" }, body };
@@ -859,7 +866,8 @@ async function registerStatus(status, extra = {}) {
 // ---- telling the ASSIGNER, mechanically ------------------------------------
 // Whoever sent the wake is told directly what became of it: a direct message wakes, a broadcast
 // does not, and a seat that finished silently left the orchestrator blind.
-async function notifyAssigners(pairs, text) {
+async function notifyAssigners(pairs, text, max = 280, key = "") {
+  const unsent = [];
   text = redactKeys(text);   // #5869: the "asked" excerpt quotes the wake message — keys stay off the bus
   const seen = new Set();
   for (const { from: f, id } of pairs) {
@@ -871,14 +879,17 @@ async function notifyAssigners(pairs, text) {
     seen.add(f);
     // `re` threads this outcome to the exact contract it answers, so the sender's ledger closes the
     // right one instead of guessing from timing.
-    const payload = { from: SESSION, to: f, text: text.slice(0, 280), project: PROJ, kind: "receipt" };
+    const payload = { from: SESSION, to: f, text: text.slice(0, max), project: PROJ, kind: "receipt" };
     if (id) payload.re = id;
-    const ack = await api("/send", payload).catch(() => ({}));
+    if (key) payload.key = `${key}:${f}`;   // #17851: sent twice with one key is one message
+    const { status, json: ack } = await api("/send", payload, true).catch(() => ({ status: 0, json: null }));
+    if (!(status >= 200 && status < 300)) unsent.push({ from: f, status, error: ack?.error });
     // #7288: remember the id, so a reply threaded onto THIS outcome can later be told apart from a
     // work order that merely rides `re`.
     if (Number(ack?.id) > 0) sentOutcomes.add(Number(ack.id));
   }
   if (seen.size) log(`reported outcome to ${[...seen].join(", ")}`);
+  return unsent;
 }
 
 // #7759: bus activity is work. The hub's unified log already records sends and card moves/notes
@@ -1264,6 +1275,7 @@ async function runTurn(prompt, isFirst, trigger = "kickoff", opts = {}) {
     presencePayload.runnerId = process.env.CREW_RUNNER_ID || "";
     presencePayload.accountIdentity = cachedAccountIdentity;
     presencePayload.adapterVersion = CREW_ADAPTER_VERSION;
+    presencePayload.role = ROLE;
     writeFileSync(STAMPF, JSON.stringify({ turn: TURN, startedAt: Date.now(), runner: RUNNER_ID, box: boxPlan, activity,
       orchestrator: opts.orchestrator || "",
       assigners: (opts.assigners || []).map(a => ({ from: a.from, id: a.id })),
@@ -2005,6 +2017,21 @@ async function resolveWakeCard(messages, { session }) {
     log,
   });
   worktreeStatus.start();
+  // #7778: the session's own inbox read got there first, so the poll stands down on these.
+  const alreadyRead = m => {
+    const entry = seenLedger.find(e => e.id === m.id);
+    return entry && !owesReadContract(m, SESSION, entry.completedCards);
+  };
+  // #17851: a finished card's check, run between turns; a failure comes back through this queue.
+  const seatChecks = createSeatChecks({
+    session: SESSION, project: PROJ, seat: PERSONA, dir: TURN_DIR, source: DIR, ownBranch: IN_SEAT_WORKTREE,
+    busDir: process.env.AGENT_BUS_DIR || join(homedir(), ".agent-bus"), limitMs: Number(process.env.TRANTOR_CHECK_LIMIT_MS) || undefined,
+    api: (path, body) => api(path, body, true), log, notify: notifyAssigners, status: registerStatus, orchestrator: () => orchestratorTarget(), wakes: shouldWake,
+    inbox: async () => ((await api(`/inbox?session=${encodeURIComponent(SESSION)}&since=${cursor}&peek=1`)).messages || [])
+      .filter(m => m.from !== SESSION && !alreadyRead(m)),
+    queue: { get: () => pendingWake, set: next => { pendingWake = next; savePending(pendingWake, pendingBcast); } },
+  });
+  await seatChecks.tick();
 
   // #7060: the turn the boot line was read as a promise about. It is a transcript turn by
   // construction and now says so, in the same breath as the line that armed the mode.
@@ -2156,6 +2183,7 @@ async function resolveWakeCard(messages, { session }) {
   while (true) {
     restartForRelease();
     sweepDeadRows();
+    await seatChecks.tick();
     if (parkState?.reason === "exhausted" && Date.now() >= parkState.until && !pendingWake.length) {
       await unpark("quota reset; transferred contract stays with its replacement");
       retryAt = 0; deliveryFails = 0; lastTurnAt = Date.now();
@@ -2190,6 +2218,7 @@ async function resolveWakeCard(messages, { session }) {
     // cap the long-poll hold so neither a due pulse nor a due redelivery waits out a silent 280s window
     const due = [];
     if (parkState?.reason === "exhausted" && !pendingWake.length) due.push(parkState.until - Date.now());
+    if (seatChecks.owes()) due.push(seatChecks.dueIn());
     if (PULSE_MS) due.push(PULSE_MS - (Date.now() - lastTurnAt));
     if (pendingWake.length && !awaitingAsk) due.push(Math.min(retryAt, budgetRetryAt || retryAt) - Date.now());
     if (budgetStop && budgetProbeAt && pendingWake.length && !awaitingAsk) due.push(budgetProbeAt - Date.now());
@@ -2253,10 +2282,7 @@ async function resolveWakeCard(messages, { session }) {
     // not the shared ledger, so the second reader stands down here and the cursor adopts the consumed
     // ids. Filtering BEFORE the wake/bcast split keeps a dupe out of #7766's demoted-sender notice.
     if (seenLedger.length) {
-      const seenIds = new Set(msgs.filter(m => {
-        const entry = seenLedger.find(e => e.id === m.id);
-        return entry && !owesReadContract(m, SESSION, entry.completedCards);
-      }).map(m => m.id));
+      const seenIds = new Set(msgs.filter(alreadyRead).map(m => m.id));
       const dupes = msgs.filter(m => seenIds.has(m.id));
       if (dupes.length) {
         log(`duplicate delivery suppressed — ${dupes.map(m => `#${m.id}`).join(", ")} already consumed by the session's own inbox read`);
@@ -2474,7 +2500,7 @@ async function resolveWakeCard(messages, { session }) {
     // threaded the receipt onto a PREVIOUS turn's id — the original contract, not the answer that
     // released this turn — which kept the contract reading WAITING while the stop hook chased.
     const assigners = [];
-    for (const m of wakeForTurn) {
+    for (const m of wakeForTurn.flatMap(owedRows)) {
       if (!m.from) continue;
       const held = assigners.find(a => a.from === m.from);
       if (held) held.id = m.id;
@@ -2497,7 +2523,9 @@ async function resolveWakeCard(messages, { session }) {
     const recentCardCommits = card && !statedBase
       ? gitOut(["log", "-5", "--format=%s%n%b"], TURN_DIR)
       : "";
-    const alignForContract = shouldAlignForContract(card, statedBase, sessionCard, recentCardCommits);
+    // #17851: a failed check is about the commits on this branch, so it never moves the branch.
+    const repairs = !statedBase && wakeForTurn.some(m => m.kind === CHECKS_KIND && m.card === card);
+    const alignForContract = !repairs && shouldAlignForContract(card, statedBase, sessionCard, recentCardCommits);
     // #17384: fetch the advertised default branch even when the base object is already local.
     let originDefaultHead = "";
     let originFetchFailed = false;
@@ -2855,6 +2883,8 @@ async function resolveWakeCard(messages, { session }) {
       await notifyAssigners(assigners,
         `🫥 EMPTY turn on ${SESSION} (exit 0, ${secs}s — no worktree change, no substantive output, no bus activity) · wake stays owed · retrying in ${Math.round(wait / 1000)}s · asked: "${asked}"`);
     } else {
+      // #17851: on disk before the messages it answers are let go, so a kill in between loses neither.
+      const checked = await seatChecks.turnEnded({ card: sessionCard, messages: wakeForTurn, assigners, asked, secs, base: statedBase });
       pendingWake = []; pendingBcast = []; deliveryFails = 0; retryAt = 0;
       await unpark("a turn landed", wakeForTurn);   // #7914: the seat is working again — the park record must not outlive it
       // #7778: reconcile BEFORE the write below so the persisted snapshot carries the seen-set.
@@ -2877,8 +2907,7 @@ async function resolveWakeCard(messages, { session }) {
           }
         } catch {}
       }
-      await notifyAssigners(assigners,
-        `✅ done on ${SESSION} (exit 0, ${secs}s) · asked: "${asked}" · check the board card and the files for what changed`);
+      if (!checked) await notifyAssigners(assigners, doneText({ session: SESSION, secs, asked }));
     }
     // #11559: the pause is judged AFTER the classification so it never masks it — a failed turn
     // (ec !== 0) stays in its own ladder, and only a clean-exit turn hands its card to the stop.
