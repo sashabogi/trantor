@@ -1,11 +1,7 @@
 #!/usr/bin/env node
-// trantor relay_wait long-poll drill — the parking tool must survive a QUIET wait.
-//
-// The bug this pins (found live 2026-08-19, example-project-b): when MCP reads moved onto the shared
-// signed client, relay_wait inherited its 1.5s default deadline while asking the hub to hold the
-// poll for up to 110s. Every quiet wait was aborted at 1.5s and surfaced as "hub 0 on /poll" —
-// parking was dead, and the tool only ever "worked" when a message happened to beat the abort.
-// The drill drives the REAL mcp.mjs over the real MCP stdio protocol against the REAL hub.
+// relay_wait must survive a QUIET wait: it once inherited the signed client's 1.5s deadline while asking the
+// hub to hold the poll for up to 110s, so every quiet wait ended as "hub 0 on /poll".
+// Drives the real mcp.mjs over stdio against the real hub.
 import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -84,7 +80,7 @@ const text = (r) => r?.result?.content?.[0]?.text ?? JSON.stringify(r?.result ??
 
 // ---- 3. the peer row is truthful from BOOT: the MCP stamps its own version -------------
 // Only the tool-use heartbeat hook used to write hookVersion, so a fresh-but-idle session wore
-// its dead predecessor's version until its first tool call (misread twice on 2026-08-19).
+// its dead predecessor's version until its first tool call.
 {
   const r = await (await fetch(`${HUB}/peers`)).json();
   const me = (r.peers || []).find(p => p.session === "waiter:waitproj");

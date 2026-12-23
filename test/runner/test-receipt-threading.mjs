@@ -1,13 +1,6 @@
 #!/usr/bin/env node
-// trantor receipt-threading drill (#6987) — the REAL runner, a mock hub.
-//
-// notifyAssigners threads its outcome receipt onto a wake message id; which one decides whether
-// the assigner's ledger closes the RIGHT contract. pendingWake is append-ordered, and first-wins
-// picked the OLDEST id in the batch — in the ask flow the previous turn's original contract rather
-// than the answer that released the turn, so the contract that actually woke the seat kept reading
-// WAITING while the assigner's stop hook chased. The fix: the receipt carries the NEWEST wake id
-// the runner holds for that assigner. This drill hands the runner two contracts from one assigner
-// in a single batch and asserts the receipt names the newer one, never the stale one.
+// #6987: a receipt carries the NEWEST wake id the runner holds for that assigner. The oldest id closed the
+// wrong contract in the assigner's ledger, and the one that woke the seat kept reading WAITING.
 import http from "node:http";
 import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync } from "node:fs";

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Regression drill for the 2026-09-02 stale-snapshot restart: a runner retained cursor 500 while
-// the restored hub's message tip was 200, so every poll heartbeat succeeded but no work arrived.
+// Regression drill for a hub restored from an old snapshot: a runner kept cursor 500 while the hub's
+// message tip was 200, so every poll heartbeat succeeded but no work arrived.
 import http from "node:http";
 import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";

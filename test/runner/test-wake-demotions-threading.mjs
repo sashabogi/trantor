@@ -1,9 +1,7 @@
 #!/usr/bin/env node
-// trantor wake-policy drill, sender-notice half (#7766, #7288) — the seat speaks back: a demoted
-// direct message TELLS its sender (silence read as a dead seat), and a threaded reply riding `re`
-// is a work order, never swallowed as a receipt. Hermetic: mock hub + fake CLI, REAL runner.
-// #9832 part 4: split out of test-wake-policy.mjs (it grew past the runner's per-suite cap); the
-// shared mock harness is test/lib/wake-mock.mjs.
+// #7766, #7288: the seat speaks back. A demoted direct message TELLS its sender (silence read as a dead
+// seat), and a threaded reply riding `re` is a work order, never swallowed as a receipt.
+// Mock hub and fake CLI (test/lib/wake-mock.mjs), real runner.
 import { createWakeHarness } from "../lib/wake-mock.mjs";
 
 let pass = 0, fail = 0;

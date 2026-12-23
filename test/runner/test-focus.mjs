@@ -1,11 +1,6 @@
 #!/usr/bin/env node
-// trantor session-focus card tests — the "regular session" bridge (2026-06-23).
-//
-// A non-crew Claude session's OWN work was invisible on the board until it committed/dispatched a sub-agent.
-// hooks/prompt-focus.mjs (UserPromptSubmit) now POSTs /focus on each substantive prompt; the hub keeps ONE
-// rolling "doing" card per session (source:"session"), re-titled as the focus shifts, auto-closed to "done"
-// when the session is pruned offline. These tests spin up the REAL hub.mjs and assert the /focus contract.
-// (The hook's ack-filter / title-cleanup is verified separately; this locks the durable hub behavior.)
+// The hub keeps one rolling "doing" card per session (source:"session"), re-titled as the focus shifts and
+// closed when the session is pruned offline. hooks/prompt-focus.mjs posts /focus; its own filter is tested apart.
 import { startTestHub } from "../lib/test-hub.mjs";
 import { eventually } from "../lib/waits.mjs";
 

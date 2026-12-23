@@ -1,9 +1,6 @@
 #!/usr/bin/env node
-// trantor crew worktree drill — every seat should do its edits in an isolated git worktree.
-//
-// The runner owns this, not crew.mjs: the bus identity and project are resolved from the
-// orchestrator's source dir, while each CLI turn runs from ~/.agent-bus/worktrees/<project>/<agent>.
-// This drill drives the REAL runner with a fake hub and fake codex binary.
+// Every seat edits in its own git worktree: the runner takes identity and project from the source dir,
+// and each CLI turn runs from ~/.agent-bus/worktrees/<project>/<agent>. Real runner, fake hub and codex.
 import http from "node:http";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";

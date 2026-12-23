@@ -1,12 +1,7 @@
 #!/usr/bin/env node
-// #6888 / npm v12: the per-project Graft index build (bin/crew/open.mjs maybeBuildGraft).
-//
-// The bug this locks down: the build is spawned detached, and it used to run with stdio:"ignore", so
-// a graft that cannot parse — the npm v12 case, where lifecycle scripts and implicit node-gyp builds
-// are off and tree-sitter's native bindings were never built — failed in complete silence while the
-// pane printed "indexing this project…". A green message over a dead tool.
-//
-// Everything here runs against a FAKE graft on PATH in a temp dir. No real graft, no real project.
+// #6888: the per-project Graft index build (bin/crew/open.mjs maybeBuildGraft) runs detached. A graft that
+// cannot parse (npm v12 skips the native builds) once failed in silence behind "indexing this project…".
+// Runs against a fake graft on PATH in a temp dir.
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -42,11 +37,7 @@ function fakeGraft(name, body) {
   return bin;
 }
 
-/**
- * Run maybeBuildGraft(dir) in a child node process with `bin` prepended to PATH, and wait for the
- * detached grandchild to finish. The function unrefs, so the parent exits first by design — the test
- * polls the log the way an operator would look at it afterwards.
- */
+/** Runs maybeBuildGraft(dir) in a child with `bin` first on PATH. The build it starts outlives that child. */
 function runOpen(dir, bin) {
   const script = `
     import { maybeBuildGraft } from ${JSON.stringify(join(ROOT, "bin/crew/open.mjs"))};

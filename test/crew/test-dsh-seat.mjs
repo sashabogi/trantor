@@ -1,11 +1,7 @@
 #!/usr/bin/env node
-// trantor dsh crew-seat drill — the DeepSeek Harness seat through the REAL crew-runner.
-//
-// dsh differs from every other seat: headless has NO resume, so every turn is a fresh session and
-// the invocation is identical for kickoff and wake. These drills pin the contract: the runner
-// invokes `dsh --profile trantor` with the prompt as its one positional arg, the seat env carries
-// the RELAY_* identity (that is how the profile's relay MCP + hooks bridge inherit the seat's
-// binding), and a failed turn is classified and reported like any other seat's.
+// The DeepSeek Harness seat through the real crew-runner. dsh has no headless resume, so every turn is a
+// fresh `dsh --profile trantor <prompt>`; the seat env carries the RELAY_* identity its relay MCP and hooks
+// inherit, and a failed turn is classified and reported like any other seat's.
 import http from "node:http";
 import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync } from "node:fs";
