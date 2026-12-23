@@ -277,6 +277,7 @@ function requestHandler(runtime, ctx, gate = null) {
       }
       const authorization = runtime.authorize(auth, req.method, P, runtime.projectFromRequest(P, q, b0, req.method));
       if (!authorization.ok) return runtime.json(res, authorization.code || 403, { error: authorization.error || "forbidden" });
+      runtime.signBody(auth, P, b0);
       if (gate && P === "/stream" && !gate.openStream(req, res)) return;
       if (req.method === "GET" && P === "/_op") {
         const o = opOutcomes.get(opKey(auth, q.id));

@@ -10,12 +10,14 @@
 // person    what only a person's key may do, whatever the role
 // duty      the duty seat may do this in every project; it may read everywhere anyway
 // crosses   the project acted on, which may be another than the signer's when the owner linked the two (#6228)
+// by        "speaker": the body names the person whose words the signer passes on. "route": the route refuses any
+//           name but the signer's. Everywhere else the hub writes the signer's name over it
 const row = (method, path, needs, project, more) => Object.freeze({ method, path, needs, project, ...more });
 const get = (path, needs, project, more) => row("GET", path, needs, project, more);
 const put = (path, needs, project, more) => row("PUT", path, needs, project, more);
 const post = (path, needs, project, more) => row("POST", path, needs, project, more);
 
-const byRoute = { unnamed: "route" }, shared = { unnamed: "shared" };
+const byRoute = { unnamed: "route" }, shared = { unnamed: "shared" }, speaker = { by: "speaker" };
 // These reach a session as the operator's own words (#17873).
 const person = { person: "write to a session as the operator" };
 // Approving is for people: the operator, or the phone's approver key. Many orchestrator keys own their project
@@ -66,8 +68,8 @@ export const ACCESS = Object.freeze([
   get("/verify-gates", "read", "declared", byRoute),
   post("/verify-gate", "write", "declared"),
   get("/review", "read", "declared"),
-  post("/review/snapshot", "write", "declared"),
-  post("/review/decision", "approver", "declared"),
+  post("/review/snapshot", "write", "declared", { by: "route" }),
+  post("/review/decision", "approver", "declared", { by: "route" }),
   get("/worktree-status", "read", "declared"),
   post("/worktree-status", "write", "declared"),
 
@@ -154,12 +156,12 @@ export const ACCESS = Object.freeze([
   get("/people", "owner", "none"),
   post("/people", "owner", "none"),
   get("/requests", "read", "declared", byRoute),
-  post("/requests/answer", "owner", "none", approves),
-  post("/requests/redirect", "owner", "none", approves),
+  post("/requests/answer", "owner", "none", { ...approves, ...speaker }),
+  post("/requests/redirect", "owner", "none", { ...approves, ...speaker }),
   get("/capture/status", "read", "declared"),
   post("/capture/approve", "approver", "card", approves),
-  post("/capture/ask", "write", "declared"),
-  post("/capture/reply", "write", "declared"),
+  post("/capture/ask", "write", "declared", speaker),
+  post("/capture/reply", "write", "declared", speaker),
 
   // phones
   get("/devices", "signed", "declared"),

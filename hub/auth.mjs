@@ -268,6 +268,10 @@ function authorize(auth, method, P, project) {
     duty: isDutyIdentity(auth), home: callerProject(auth), grants: grantsOf(auth?.identity),
   } });
 }
+// Who did it is stored from `by` all over the hub, so a signed request says it with its key and not with its body.
+function signBody(auth, P, b) {
+  if (auth?.identity && b?.by !== undefined && !accessTo("POST", P)?.by) b.by = auth.identity.name;
+}
 function filterReadable(auth, rows, projectOf) {
   if (AUTH_MODE !== "enforce" && !auth?.identity) return rows;
   return rows.filter(row => canRead(auth, projectOf(row)));
@@ -369,7 +373,7 @@ function canUseInboxSession(auth, session) {
   }
 
   return {
-    PUBLIC_ENDPOINTS, authPath, authenticate, authorize, body, bodyCap, ownerBodyCap, rawBody, json,
+    PUBLIC_ENDPOINTS, authPath, authenticate, authorize, signBody, body, bodyCap, ownerBodyCap, rawBody, json,
     canon, cleanScope, defaultScopesFor, findIdentity, scopeAllows, canRead, isDutyIdentity,
     projectFromRequest, callerProject, crossProjectGuard, filterReadable, filterDiscoverable,
     inboxReadable, canUseInboxSession, overseerPolicy, subFp, PROPOSAL_CAP,

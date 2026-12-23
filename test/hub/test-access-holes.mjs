@@ -80,7 +80,7 @@ test("a key changes its own row among the peers and no other", async t => {
   // the phone settles a check under a person's name. The work is recorded and nobody's row moves.
   const card = await hub.send(hub.seat, "POST", "/task", { project: "home", title: "Explore: map it", status: "doing", agentType: "Explore",
     assignee: "Explore:home", by: "mac:home", source: "cc-subagent", costKind: "subagent-notional", phase: "sub-agents" });
-  assert.equal(card.body.task.by, "mac:home");
+  assert.equal(card.body.task.by, "glm:home", "the card says whose key it was");
   const gate = await hub.send(hub.seat, "POST", "/verify-gate", { project: "home", claim: "it works", by: "glm:foreign" });
   assert.equal(gate.status, 200);
   assert.equal((await hub.send(hub.phone, "POST", "/verify-gate", { project: "home", resolve: true, id: gate.body.gate.id, status: "verified", by: "Sam" })).status, 200);
@@ -197,4 +197,29 @@ test("a session that enrolls itself gets write at most", async t => {
   assert.deepEqual(await enroll({ name: "c:home", kind: "agent" }), mine);
   assert.deepEqual(await enroll({ name: "d:home", kind: "agent", role: "read" }), [{ project: "home", role: "read" }]);
   assert.deepEqual(await enroll({ name: "kim", kind: "human" }), [{ project: "*", role: "owner" }]);
+});
+
+test("who did it comes from the key, not from the body", async t => {
+  const hub = await hubWith(t, { seat: ["glm:home", "agent", "write home"], phone: ["ios-iphone", "human", "approver *"] });
+  const send = async (path, body, key = "seat") => {
+    const answer = await hub.send(hub[key], "POST", path, { project: "home", by: "sam", ...body });
+    assert.equal(answer.status, 200, path + " " + JSON.stringify(answer.body));
+    return answer.body;
+  };
+  const opened = await send("/verify-gate", { claim: "it works" });
+  assert.equal(opened.gate.by, "glm:home");
+  assert.equal((await send("/verify-gate", { resolve: true, id: opened.gate.id, status: "verified" })).gate.resolvedBy, "glm:home");
+  const { task } = await send("/task", { title: "work", note: "said by me" });
+  await send("/task/update", { id: task.id, status: "doing", note: "started" });
+  await send("/project", { brief: "what it is" });
+  await send("/phase", { phase: "build", goal: "ship" });
+  await send("/lesson", { text: "read the log first", scope: "global", role: "both" });
+  await send("/handoff", { session: "mac:home", id: "h1", trigger: "manual" });
+  const card = (await hub.send(hub.owner, "GET", "/card?id=" + task.id)).body;
+  const { events } = (await hub.send(hub.owner, "GET", "/events?project=home&limit=100")).body;
+  assert.ok(events.some(event => event.type === "handoff.written") && events.some(event => event.type === "verify.gate.resolved"));
+  assert.deepEqual([card.task, ...card.task.log, ...card.task.history, ...events].filter(entry => entry.by !== "glm:home")
+    .map(entry => [entry.type, entry.by]).filter(([, by]) => by === "sam" || by === "mac:home"), []);
+  assert.equal((await hub.send(hub.seat, "POST", "/read", { project: "home", file: "a.mjs", session: "desktop-app" })).status, 403);
+  assert.equal((await hub.send(hub.owner, "POST", "/read", { project: "home", file: "a.mjs", session: "desktop-app" })).status, 200);
 });
