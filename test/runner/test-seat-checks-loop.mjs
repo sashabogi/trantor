@@ -20,11 +20,13 @@ function world(outcomes = []) {
   const git = (...a) => execFileSync("git", ["-c", "user.name=d", "-c", "user.email=d@d", ...a], { cwd: dir, encoding: "utf8" }).trim();
   git("init", "-q", "-b", "main"); git("commit", "-q", "--allow-empty", "-m", "base");
   git("checkout", "-q", "-b", "seat/codex"); git("commit", "-q", "--allow-empty", "-m", "work");
-  const w = { root, dir, busDir, git, on: true, down: false, sent: [], runs: [], inbox: [], pending: [], logs: [], clock: 1000 };
+  const w = { root, dir, busDir, git, on: true, down: false, sent: [], runs: [], counts: [], inbox: [], pending: [], logs: [],
+    clock: 1000 };
   w.task = { id: CARD, status: "testing", gate: "npm test", log: [], history: [] };
   w.move = (status, by = ME) => { w.task.history.push({ from: w.task.status, to: status, by, ts: ++w.clock }); w.task.status = status; };
   const api = async (path, body) => {
     if (w.down) throw new Error("fetch failed");
+    if (path.startsWith("/projects/") && body) { w.counts.push(body.result); return { ok: true }; }
     if (path.startsWith("/projects/")) return { on: w.on };
     if (path === "/task/update") {
       if (body.status && body.status !== w.task.status) w.move(body.status, body.by);
@@ -88,7 +90,8 @@ test("red then fixed: the seat is woken, the assigner hears only the end, thread
   const [wake] = w.pending;
   assert.deepEqual([wake.card, wake.kind, wake.from, wake.to], [CARD, "checks", ME, ME]);
   assert.match(wake.text, /round 1 of 3/);
-  assert.equal(owedDropReason(wake, { ...w.task, assignee: ORCH }, { session: ME, nowMs: w.clock }), "", "a card assigned to its filer keeps the wake");
+  const dropped = owedDropReason(wake, { ...w.task, assignee: ORCH }, { session: ME, nowMs: w.clock });
+  assert.equal(dropped, "", "a card assigned to its filer keeps the wake");
   await w.repair();
   assert.deepEqual(w.sent.map(s => [s.to, s.re]), [[ORCH, 5]]);
   assert.notEqual(w.runs[0].sha, w.runs[1].sha);
@@ -165,6 +168,16 @@ test("killed right after the card moved: the seat still gets its result", async 
   await w.checks.tick();
   assert.equal(w.pending.length, 1);
   assert.deepEqual(w.sent, []);
+});
+
+test("G12: every ending is counted once", async () => {
+  const w = world([{ outcome: "green", exit: 0 }, red, { outcome: "green", exit: 0 }, red, red, red, { outcome: "unclear", reason: "x" }]);
+  await w.turn();
+  await w.turn([order(6)]); await w.repair();
+  await w.turn([order(7)]); await w.repair(); await w.repair();
+  w.move("testing", ORCH);
+  await w.turn([order(8)]);
+  assert.deepEqual(w.counts, ["first-green", "red", "fixed", "red", "red", "gave-up", "not-seat"]);
 });
 
 test("G2: a newer commit voids the result", async () => {

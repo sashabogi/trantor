@@ -149,6 +149,8 @@ test("three reds: exactly one message, the card is in failed and the seat stays 
     assert.match(m.text, /failed 3 times[\s\S]*1\. \w{7} exit 1[\s\S]*2\. \w{7} exit 1[\s\S]*3\. \w{7} exit 1/);
     assert.equal(s.turns(), 3);
     assert.equal((await s.task()).status, "failed");
+    const { counts } = (await call(owner, "GET", "/projects/reds/checks")).json;
+    assert.deepEqual(counts, { rounds: 3, firstGreen: 0, fixed: 0, gaveUp: 1, notSeat: 0 });
   } finally { await s.stop(); }
 });
 

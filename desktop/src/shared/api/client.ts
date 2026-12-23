@@ -213,7 +213,10 @@ export type SeatReview = {
   pendingCount: number; approvedTip: string | null; reapprove: boolean;
 };
 // #17851: GET and PUT /projects/:p/checks.
-export type SeatChecks = { on: boolean; by: string; at: number };
+export type SeatChecks = {
+  on: boolean; by: string; at: number;
+  counts: { rounds: number; firstGreen: number; fixed: number; gaveUp: number; notSeat: number };
+};
 // #14730: GET /projects/:p/git-policy (lib/git-guard.mjs gitPolicy()): the mode, its overrides and the effective rules.
 export type GitLandingRule = "auto" | "review" | "click";
 export type GitPolicy = {

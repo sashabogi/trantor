@@ -124,7 +124,8 @@ test("the tools set, show and change the check, and tell a refused seat why", as
 
 test("G10: the switch is off by default, the owner turns it, a seat cannot, and one project does not touch another", async () => {
   const path = p => `/projects/${p}/checks`;
-  assert.deepEqual((await call(seat, "GET", path(project))).json, { on: false, by: "", at: 0 });
+  assert.deepEqual((await call(seat, "GET", path(project))).json, { on: false, by: "", at: 0,
+    counts: { rounds: 0, firstGreen: 0, fixed: 0, gaveUp: 0, notSeat: 0 } });
   for (const who of [seat, orch]) assert.equal((await call(who, "PUT", path(project), { on: true })).status, 403);
   assert.equal((await call(owner, "PUT", path(project), { on: "yes" })).status, 400);
   assert.equal((await call(owner, "PUT", path(project), { on: true })).json.by, "operator");
@@ -136,13 +137,25 @@ test("G10: the switch is off by default, the owner turns it, a seat cannot, and 
   assert.equal("checks" in policy, false, "older clients read that one strictly");
 });
 
+test("G12: counts per project, and a repeated report counts once", async () => {
+  const report = (who, result, key) => post(who, `/projects/${project}/checks`, { result, key });
+  for (const [result, key] of [["first-green", "a"], ["red", "b"], ["red", "b"], ["fixed", "c"], ["gave-up", "d"], ["not-seat", "e"]]) {
+    assert.equal((await report(seat, result, key)).status, 200);
+  }
+  assert.equal((await report(seat, "nonsense", "f")).status, 400);
+  assert.equal((await post(seat, "/projects/other/checks", { result: "red", key: "x" })).status, 403);
+  const { counts, on } = (await call(owner, "GET", `/projects/${project}/checks`)).json;
+  assert.deepEqual(counts, { rounds: 4, firstGreen: 1, fixed: 1, gaveUp: 1, notSeat: 1 });
+  assert.equal(on, true, "a report does not touch the switch");
+});
+
 test("the command line reads and turns the switch", async () => {
   writeFileSync(join(busDir, "config.json"), JSON.stringify({ ownerIdentity: "operator" }));
   const run = (...args) => spawnSync(process.execPath, [join(ROOT, "bin/cli.mjs"), "autonomy", "checks", ...args, "--project", project],
     { cwd: dir, encoding: "utf8", timeout: 20_000, env: drillEnv({ HOME: dir, AGENT_BUS_DIR: busDir, RELAY_URL: hub.base }) });
   assert.match(run("off").stdout, /off for gp/);
   assert.match(run("on").stdout, /on for gp/);
-  assert.match(run().stdout, /on for gp/);
+  assert.match(run().stdout, /on for gp\n4 rounds · 1 passed first time/);
   assert.equal(run("maybe").status, 1);
 });
 

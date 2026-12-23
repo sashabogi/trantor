@@ -166,6 +166,8 @@ test("packages are linked when the lockfile matches, and a new lockfile is not t
   mkdirSync(join(f.repo, "node_modules", "dep"), { recursive: true });
   symlinkSync(join(f.repo, "node_modules"), join(f.seat, "node_modules"));
   assert.equal((await f.check("test -d node_modules/dep && test -z \"$(git status --porcelain)\"")).outcome, "green");
+  await f.check("rm -rf node_modules/* && rm -rf node_modules");
+  assert.ok(existsSync(join(f.repo, "node_modules", "dep")), "cleaning up in the copy leaves the shared packages alone");
   writeFileSync(join(f.repo, "package-lock.json"), "old");
   f.commit("package-lock.json", "{\"new\":1}");
   writeFileSync(join(f.seat, "package-lock.json"), "other");

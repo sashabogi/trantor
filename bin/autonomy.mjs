@@ -45,6 +45,9 @@ async function checks(value) {
     const json = await res.json();
     if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
     console.log(`checks on finished cards: ${json.on ? "on" : "off"} for ${project}`);
+    const c = json.counts;
+    if (c) console.log(`${c.rounds} rounds · ${c.firstGreen} passed first time · ${c.fixed} fixed by the seat after a failure · `
+      + `${c.gaveUp} given up · ${c.notSeat} not the seat's fault`);
   } catch (error) { console.error(`could not reach the setting: ${error.message}`); process.exit(1); }
 }
 

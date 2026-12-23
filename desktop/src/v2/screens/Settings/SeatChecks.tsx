@@ -8,6 +8,9 @@ import { rowMatches } from "./sections";
 export const SEAT_CHECKS_WORDS = "checks on finished cards tests failed check send back to the seat rounds";
 const CHOICES = [{ value: "off", label: "Off" }, { value: "on", label: "On" }] as const;
 
+const soFar = (c: Checks["counts"]) => `So far: ${c.rounds} rounds, ${c.firstGreen} passed first time, `
+  + `${c.fixed} fixed by the seat after a failure, ${c.gaveUp} given up, ${c.notSeat} not the seat's fault.`;
+
 type Props = { client: Pick<HubClient, "seatChecks" | "seatChecksPut">; project: string; query: string };
 
 export function SeatChecks({ client, project, query }: Props) {
@@ -36,7 +39,8 @@ export function SeatChecks({ client, project, query }: Props) {
         <DialRow label="Run the card's check when a seat finishes"
           why={"If the check fails, the same seat gets the result and tries again, up to three times. After that the card goes to failed "
             + "and the orchestrator hears about it. Only cards with a check are affected. Passing is not a review."}
-          choices={CHOICES} value={checks.on ? "on" : "off"} changed={checks.on} busy={busy} onPick={pick} />
+          choices={CHOICES} value={checks.on ? "on" : "off"} changed={checks.on} busy={busy}
+          provenance={soFar(checks.counts)} onPick={pick} />
       )}
     </Section>
   );
