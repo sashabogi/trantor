@@ -37,6 +37,12 @@ fn say(r: &Rig, choice: &str) {
     answered(Choice::parse(choice).expect("choice"));
 }
 fn commit(r: &Rig, url: &str) { r.core.apply_page_event("p", "pg1", BackendEvent::LoadStarted(url.into())); }
+/// The driver line is cleared by its own thread, which a busy machine can start late.
+fn driver_gone(r: &Rig) -> bool {
+    let end = Instant::now() + Duration::from_secs(5);
+    while r.core.state("p").driver.is_some() && Instant::now() < end { std::thread::sleep(Duration::from_millis(10)); }
+    r.core.state("p").driver.is_none()
+}
 fn used(r: &Rig) { r.core.apply_page_event("p", "pg1", BackendEvent::PersonUsed); }
 fn sample(r: &Rig) {
     r.core.apply_page_event("p", "pg1", BackendEvent::Observed { url: None, title: None, loading: false, can_back: None, can_forward: None });
@@ -289,8 +295,7 @@ fn an_agents_page_is_refused_and_cannot_use_a_remembered_yes() {
     set_eval(&r, |_| json!({ "ok": true, "name": "Join" }).to_string());
     assert_eq!(r.core.handle_request(&req("click", json!({ "ref": "e1" })))["ok"], true);
     wants(&r, 2, MIC, here(), here());
-    std::thread::sleep(Duration::from_millis(120));
-    assert!(r.core.state("p").driver.is_none());
+    assert!(driver_gone(&r));
     wants(&r, 3, MIC, here(), here());
     assert_eq!((answers(&r)[1..].to_vec(), asked(&r)), (vec!["capture 2 false".to_string(), "capture 3 false".into()], None), "while it drives and after");
     used(&r);
