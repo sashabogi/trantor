@@ -56,11 +56,15 @@ function recordingPool() {
     if (/INSERT INTO messages/.test(sql)) {
       const cols = columnsOf(sql);
       // appendMessage computes `id` in SQL and binds the rest; the snapshot/delta paths bind all.
-      const bound = vals.length === cols.length ? vals : [rows.length + 1, ...vals];
-      const row = Object.fromEntries(cols.map((c, i) => [c, bound[i]]));
-      row.refs = JSON.parse(row.refs || "[]");
-      rows.push(row);
-      return { rows: [{ id: row.id }], rowCount: 1 };
+      const bound = vals.length % cols.length ? [rows.length + 1, ...vals] : vals;
+      const added = [];
+      for (let at = 0; at < bound.length; at += cols.length) {
+        const row = Object.fromEntries(cols.map((c, i) => [c, bound[at + i]]));
+        row.refs = JSON.parse(row.refs || "[]");
+        added.push(row);
+      }
+      rows.push(...added);
+      return { rows: added.map(row => ({ id: row.id })), rowCount: added.length };
     }
     if (/^\s*SELECT \* FROM messages/.test(sql)) return { rows: rows.slice(), rowCount: rows.length };
     if (/max_id/.test(sql)) return { rows: [{ max_id: 0 }], rowCount: 1 };

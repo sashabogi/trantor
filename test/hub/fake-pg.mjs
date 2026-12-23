@@ -18,6 +18,7 @@ class FakePool {
   async connect() {
     return { query: this.query.bind(this), release() {}, on() {}, once() {} };
   }
+  on() {}
   async end() {}
 }
 
