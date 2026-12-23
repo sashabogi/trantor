@@ -57,7 +57,10 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       if (b.retiring === true && (peer?.phase === "working" || ctx.seatHasOpenContract(b.session))) {
         return json(res, 409, { error: "seat has work", ok: false });
       }
-      delete state.peers[b.session];
+      if (peer?.unmerged?.commits?.length) {
+        peer._on = false; peer.lastSeen = 0; peer.status = b.retiring ? "retired" : "offline";
+        peer.phase = b.retiring ? "retired" : "offline"; peer.phaseSince = now();
+      } else delete state.peers[b.session];
       markDirty();
       await ctx.liveActivities?.peerChanged(b.session);
       return json(res, 200, { ok: true, removed: !!peer });

@@ -52,12 +52,50 @@ test("git cherry removes patch-equivalent commits and labels WIP and docs-only w
   assert(result.commits.every(c => Number.isInteger(c.committedAt) && c.committedAt > 0));
 });
 
+test("a scan fetches the current main before trusting cherry", async t => {
+  const cwd = fs.mkdtempSync(join(outputDir, "unmerged-fetch-work-"));
+  const remote = fs.mkdtempSync(join(outputDir, "unmerged-fetch-remote-"));
+  t.after(() => { fs.rmSync(cwd, { recursive: true, force: true }); fs.rmSync(remote, { recursive: true, force: true }); });
+  git(cwd, "init", "-b", "main");
+  git(cwd, "config", "user.email", "seat@example.test");
+  git(cwd, "config", "user.name", "Seat Test");
+  const base = commit(cwd, "base.txt", "base\n", "base");
+  git(cwd, "checkout", "-b", "seat/kimi-9");
+  const finished = commit(cwd, "feature.txt", "finished\n", "feat: finished fix #17952");
+  git(cwd, "checkout", "main");
+  git(remote, "init", "--bare");
+  git(cwd, "remote", "add", "origin", remote);
+  git(cwd, "push", "origin", "main");
+  git(cwd, "cherry-pick", finished);
+  git(cwd, "push", "origin", "main");
+  git(cwd, "update-ref", "refs/remotes/origin/main", base);
+
+  let result;
+  const reporter = createUnmergedReporter({ cwd, branch: "seat/kimi-9", post: async report => { result = report; } });
+  t.after(() => reporter.stop());
+  await reporter.turnEnded();
+  assert.deepEqual(result.commits, [], "the scan sees the merge that only the remote knew about");
+});
+
+test("a failed main fetch collects and reports nothing new", async () => {
+  let scans = 0, posts = 0;
+  const reporter = createUnmergedReporter({
+    fetchMain: async () => { throw new Error("origin unavailable"); },
+    collect: async () => { scans++; return { branch: "seat/kimi-9", main: "origin/main", commits: [] }; },
+    post: async () => { posts++; },
+  });
+  await reporter.turnEnded();
+  assert.equal(scans, 0);
+  assert.equal(posts, 0);
+});
+
 test("the seat reports on turn end and hourly, at most once for the same change", async t => {
-  let scans = 0;
+  let scans = 0, fetches = 0;
   const reports = [];
   const snapshot = { branch: "seat/kimi-9", main: "origin/main", commits: [] };
   const reporter = createUnmergedReporter({
     idleMs: 20,
+    fetchMain: async () => { fetches++; },
     collect: async () => { scans++; return structuredClone(snapshot); },
     post: async report => { reports.push(report); },
   });
@@ -74,6 +112,7 @@ test("the seat reports on turn end and hourly, at most once for the same change"
   const scansAfterTurn = scans;
   await eventually(() => scans > scansAfterTurn, "an idle hourly scan");
   assert.equal(reports.length, 2, "the idle scan does not duplicate an unchanged report");
+  assert.equal(fetches, scans, "every scan fetches before it collects");
 });
 
 test("the production runner wires turn-end and idle reporting", () => {

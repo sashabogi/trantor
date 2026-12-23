@@ -87,7 +87,8 @@ CREATE TABLE public.peers (
     llm text,
     model text,
     account_identity jsonb,
-    adapter_version text
+    adapter_version text,
+    unmerged jsonb
 );
 CREATE TABLE public.schema_meta (
     version integer NOT NULL,

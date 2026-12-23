@@ -1,4 +1,5 @@
 import { remindStaleTesting } from "./testing-reminder.mjs";
+import { remindUnmerged } from "./unmerged-reminder.mjs";
 import { watchHandoffs } from "./handoff-watch.mjs";
 import { hasContractText } from "../lib/turn-policy.mjs";
 
@@ -60,7 +61,7 @@ function prunePeers() {
   let changed = false;
   for (const [session, peer] of Object.entries(state.peers)) {
     const seen = peer.lastSeen || 0;
-    if (seen < forgetCut) {                       // #8723: the memory row itself is forgotten after RELAY_PEER_FORGET_MS
+    if (seen < forgetCut && !peer.unmerged?.commits?.length) { // unfinished work outlives the memory row's quiet bound
       if (closeFocus(session)) changed = true;
       delete state.peers[session];
       changed = true;
@@ -174,6 +175,7 @@ function reapStaleCards() {
     }
   }
   if (remindStaleTesting({ state, now, ONLINE_MS, hubSend })) changed = true;
+  if (remindUnmerged({ state, now, hubSend })) changed = true;
   if (changed) markDirty();
 }
 setInterval(reapStaleCards, REAP_INTERVAL_MS).unref?.();

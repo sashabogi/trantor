@@ -45,28 +45,36 @@ function directFixture() {
     assert.equal(handled, true);
     return res;
   };
-  return { alerts, call, state };
+  return { alerts, call, ctx, state };
 }
 
-test("only the seat writes its row; stale work alerts once and failing checks stay quiet", async () => {
-  const { alerts, call, state } = directFixture();
+test("only the seat writes its row; stale work alerts once and checks can turn green", async () => {
+  const { remindUnmerged } = await import("../../hub/unmerged-reminder.mjs");
+  const { alerts, call, ctx, state } = directFixture();
   assert.equal((await call({ identity: identity("other:trantor") }, report())).code, 403);
   assert.equal((await call({ identity: identity("operator", "human") }, report())).code, 403);
   assert.equal((await call({ identity: identity("codex-19:trantor") }, report())).code, 200);
   assert.equal(state.peers["codex-19:trantor"].unmerged.commits[0].sha, SHA);
+  remindUnmerged(ctx);
   assert.equal(alerts.length, 1);
   assert.equal(alerts[0].to, "Mac:trantor");
   assert.match(alerts[0].text, /codex-19/);
   assert.match(alerts[0].text, /17952/);
 
   await call({ identity: identity("codex-19:trantor") }, report());
+  remindUnmerged(ctx);
   assert.equal(alerts.length, 1, "the same commits never alert twice");
 
   const failedSha = "b".repeat(40);
   state.tasks[0].status = "doing";
   state.tasks[0].log.push({ text: `checks failed at ${failedSha.slice(0, 7)} (round 1 of 3)` });
   assert.equal((await call({ identity: identity("codex-19:trantor") }, report(failedSha))).code, 200);
+  remindUnmerged(ctx);
   assert.equal(alerts.length, 1, "a commit whose card check is failing does not alert");
+  state.tasks[0].status = "testing";
+  state.tasks[0].log.push({ text: `checks passed at ${failedSha.slice(0, 7)}` });
+  remindUnmerged(ctx);
+  assert.equal(alerts.length, 2, "the same commit alerts after its check turns green");
 
   assert.equal((await call({ identity: identity("codex-19:trantor") }, { ...report(), commits: [] })).code, 200);
   assert.deepEqual(state.peers["codex-19:trantor"].unmerged.commits, []);
@@ -92,6 +100,26 @@ test("cards name the seat for both subject references and verified-at notes", ()
   assert.equal(decorated[1].unmerged[0].docsOnly, true);
   assert.equal(decorated[2].notOnMain, undefined);
   assert.equal(tasks[0].notOnMain, undefined, "the projection does not mutate stored cards");
+});
+
+test("400 cards and 4000 commits read each card log at most once", () => {
+  const tasks = Array.from({ length: 400 }, (_, id) => {
+    let reads = 0;
+    return { id: id + 1, project: "trantor", get log() { reads++; return [{ text: "verified at 0123456" }]; }, reads: () => reads };
+  });
+  const peers = {};
+  let serial = 0;
+  for (let seat = 0; seat < 20; seat++) {
+    const commits = Array.from({ length: 200 }, () => {
+      const sha = (++serial).toString(16).padStart(40, "0");
+      return { ...commit(sha, [(serial % 400) + 1]), subject: `work ${serial}` };
+    });
+    peers[`seat-${seat}:trantor`] = { project: "trantor", unmerged: { seat: `seat-${seat}`, commits } };
+  }
+  const decorated = decorateUnmerged(tasks, peers);
+  assert.equal(decorated.filter(task => task.notOnMain).length, 400);
+  assert.equal(tasks.reduce((sum, task) => sum + task.reads(), 0), 400);
+  assert(tasks.every(task => task.reads() <= 1));
 });
 
 test("the signed route persists its row and board labels clear after the merge", async t => {
@@ -143,6 +171,47 @@ test("the signed route persists its row and board labels clear after the merge",
 
   assert.equal((await request(seat, "POST", "/unmerged", { ...wire, commits: [] })).status, 200);
   await eventually(async () => !(await request(owner, "GET", cardPath)).body.task?.notOnMain, "the merged marker to clear");
+});
+
+test("a hub tick alerts for a stopped seat after its fresh commit ages past three hours", async t => {
+  const dir = fs.mkdtempSync(join(tmpdir(), "trantor-unmerged-tick-"));
+  const hub = await startTestHub({ dir, ticks: true, env: { RELAY_AUTH: "off" } });
+  t.after(async () => { await hub.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const owner = loadOrCreate("tick-operator", "human");
+  const seat = loadOrCreate("codex-19:trantor", "agent");
+  const orch = loadOrCreate("Mac:trantor", "agent");
+  const request = async (id, method, path, payload) => {
+    const body = payload === undefined ? undefined : JSON.stringify(payload);
+    const headers = { "content-type": "application/json", ...signRequest(id, { method, path, body }) };
+    const response = await fetch(hub.base + path, { method, headers, body });
+    return { status: response.status, body: await response.json() };
+  };
+  for (const [id, kind, scopes] of [
+    [owner, "human", [{ project: "*", role: "owner" }]],
+    [seat, "agent", [{ project: "trantor", role: "write" }]],
+    [orch, "agent", [{ project: "trantor", role: "write" }]],
+  ]) assert.equal((await request(id, "POST", "/enroll", { name: id.name, kind, scopes })).status, 200);
+  assert.equal((await request(seat, "POST", "/register", { session: seat.name, project: "trantor", kind: "agent" })).status, 200);
+  assert.equal((await request(orch, "POST", "/register", { session: orch.name, project: "trantor", kind: "orch" })).status, 200);
+  const created = await request(owner, "POST", "/task", {
+    project: "trantor", title: "stopped seat work", status: "testing", assignee: seat.name,
+    drill: "hear about the stopped seat", note: `verified at ${SHA}`, by: owner.name,
+  });
+  const card = created.body.task.id;
+  const fresh = { ...report(), commits: [{ ...commit(SHA, [card]), committedAt: Date.now() }] };
+  assert.equal((await request(seat, "POST", "/unmerged", fresh)).status, 200);
+  await hub.tick("reapStaleCards");
+  const inboxPath = `/inbox?session=${encodeURIComponent(orch.name)}&since=0&peek=1`;
+  assert.equal((await request(orch, "GET", inboxPath)).body.messages.filter(m => /not on main yet/.test(m.text)).length, 0);
+
+  assert.equal((await request(seat, "POST", "/unregister", { session: seat.name, project: "trantor", retiring: true })).status, 200);
+  await hub.tick("reapStaleCards", { later: 4 * 60 * 60_000 });
+  const inbox = (await request(orch, "GET", inboxPath)).body.messages.filter(m => /not on main yet/.test(m.text));
+  assert.equal(inbox.length, 1, "the hub notices without another seat report");
+  const board = await request(owner, "GET", `/card?project=trantor&id=${card}`);
+  assert.equal(board.body.task.notOnMain, "not on main yet, on codex-19", "retirement preserves the work row");
+  await hub.tick("reapStaleCards");
+  assert.equal((await request(orch, "GET", inboxPath)).body.messages.filter(m => /not on main yet/.test(m.text)).length, 1);
 });
 
 test("Postgres persists and reloads the same peer-row report on every write path", async () => {
