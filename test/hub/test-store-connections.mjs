@@ -78,18 +78,18 @@ pgTest("a reload that waits for failing saves holds up no request", async t => {
   const load = store.durableStore.loadSnapshot.bind(store.durableStore);
   const save = store.durableStore.saveDelta.bind(store.durableStore);
   let loads = 0;
+  const held = [];
+  t.after(() => { store.durableStore.saveDelta = save; });
   store.durableStore.loadSnapshot = async org => {
     const old = await load(org);
     if (++loads <= 3) store.markDirty();
-    if (loads === 3) store.durableStore.saveDelta = async () => { throw new Error("disk full"); };
+    if (loads === 3) store.durableStore.saveDelta = async () => { held.push(!!store.ready()); throw new Error("disk full"); };
     return old;
   };
   await store.reload();
-  await eventually(() => loads === 3 && !store.persistHealth.view().ok, "three reloads in vain and a failed save");
-  const fourth = store.reload();
-  assert.equal(store.ready(), null);
+  await eventually(() => held.length === 3, "three failed saves");
+  assert.deepEqual(held.slice(1), [false, false], "once a save has failed nobody waits");
   store.durableStore.saveDelta = save;
-  await fourth;
   await eventually(() => loads >= 4 && store.persistHealth.view().ok, "the reload once saves work again");
 });
 

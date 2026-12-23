@@ -499,6 +499,7 @@ setInterval(persist, persistTickMs).unref?.();
     try {
     for (let i = 0; i < 100 && (dirty || persisting); i++) {
       persist();
+      if (!persistHealth.view().ok) release?.();
       await new Promise(resolve => setTimeout(resolve, 50));
     }
       if (dirty || persisting) {
