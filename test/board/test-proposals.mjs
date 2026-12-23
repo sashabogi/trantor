@@ -18,7 +18,6 @@ import { startTestHub } from "../lib/test-hub.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, detail = "") => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${detail}`); } };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 const mk = (base) => ({
   post: (p, b) => fetch(base + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then(async r => ({ status: r.status, ...(await r.json()) })),
@@ -105,20 +104,9 @@ try {
   // #6447: the fixed 1.5s "let the 1s persist tick flush" raced the tick under runner load — the
   // kill landed before the flush and the restart came back with 1 proposal. Wait for the CONDITION
   // (bus.json holds all four), never for the clock.
-  {
-    const statePath = join(dirA, "bus.json");
-    const flushStart = Date.now();
-    for (;;) {
-      let flushed = false;
-      try { flushed = (JSON.parse(readFileSync(statePath, "utf8")).proposals || []).length >= 4; } catch {}
-      if (flushed) break;
-      if (Date.now() - flushStart > 15000) throw new Error("hub persist tick did not flush 4 proposals in 15s");
-      await sleep(50);
-    }
-  }
-  hubA.proc.kill();
-  for (let i = 0; hubA.proc.exitCode === null && i < 100; i++) await sleep(50);   // gone before respawn
-  hubA = await startTestHub({ dir: dirA });
+  await hubA.tick("persist");
+  await hubA.stop();
+  hubA = await startTestHub({ ticks: true, dir: dirA });
   A = mk(hubA.base);                       // restart lands on a NEW free port
   const re2 = await A.post("/propose", { session: S, project: "govtest", ...BOUND(1) });
   ok("denied memory survives restart -> 409", re2.status === 409 && re2.note === "main is protected; use PRs", JSON.stringify(re2));
@@ -157,7 +145,7 @@ try {
 }
 
 // ── Hub B (enforce mode): deciding is the OWNER's act — agents cannot approve themselves ─────────
-const hubB = await startTestHub({ env: { RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu" } });
+const hubB = await startTestHub({ ticks: true, env: { RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu" } });
 try {
   const base = hubB.base;
   const { generate, signRequest } = await import("../../lib/identity.mjs");

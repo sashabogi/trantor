@@ -102,15 +102,6 @@ console.log("persist state: exponential retry, one-minute logging and recovery")
   ok(JSON.stringify(logs.view(70000)) === JSON.stringify({ ok: true, failingSinceMs: 0, lastError: "", retries: 0 }), "a successful persist clears the failure state");
 }
 
-const waitFor = async (check, timeoutMs = 5000) => {
-  const until = Date.now() + timeoutMs;
-  while (Date.now() < until) {
-    try { const value = await check(); if (value) return value; } catch {}
-    await new Promise(resolve => setTimeout(resolve, 30));
-  }
-  return null;
-};
-
 const post = (base, path, payload) => fetch(base + path, {
   method: "POST",
   headers: { "content-type": "application/json" },
@@ -122,7 +113,7 @@ try {
   console.log("hub boundary: NUL input is stripped and the send survives a restart");
   const statePath = join(scratch, "state.json");
   const hubEnv = { RELAY_AUTH: "off", RELAY_STORE: "json", RELAY_STATE: statePath };
-  let hub = await startTestHub({ dir: scratch, env: hubEnv });
+  let hub = await startTestHub({ ticks: true, dir: scratch, env: hubEnv });
   let base = hub.base;   // `let`: each restart boots on a NEW free port
   const initialHealth = await fetch(base + "/health").then(r => r.json());   // startTestHub already gated /health
   ok(initialHealth?.persist?.ok === true, "healthy hub exposes persist.ok=true");
@@ -132,15 +123,12 @@ try {
   await post(base, "/task/update", { id: created.task.id, title: "up\0dated", note: "up\0note", by: "tester:p" });
   await post(base, "/lesson", { role: "both", scope: "global", project: "p", text: "le\0sson", by: "tester:p" });
   ok(sent.status === 200 && created.status === 200, "NUL-bearing API writes are accepted after sanitization");
-  const persisted = await waitFor(() => {
-    if (!existsSync(statePath)) return null;
-    const value = JSON.parse(readFileSync(statePath, "utf8"));
-    return value.messages?.some(message => message.id === sent.id) ? value : null;
-  });
-  ok(!!persisted && !containsNul(persisted), "persisted JSON contains no U+0000 anywhere");
+  await hub.tick("persist");
+  const persisted = JSON.parse(readFileSync(statePath, "utf8"));
+  ok(persisted.messages.some(message => message.id === sent.id) && !containsNul(persisted), "persisted JSON contains no U+0000 anywhere");
   await hub.stop();
 
-  hub = await startTestHub({ dir: scratch, env: hubEnv });
+  hub = await startTestHub({ ticks: true, dir: scratch, env: hubEnv });
   base = hub.base;
   const recent = await fetch(base + "/recent?limit=20").then(response => response.json());
   const tasks = await fetch(base + "/tasks?project=p").then(response => response.json());
@@ -152,14 +140,12 @@ try {
   console.log("hub health: an actual write failure becomes visible state");
   const badState = join(scratch, "state-is-a-directory");
   mkdirSync(badState);
-  hub = await startTestHub({ dir: scratch, env: { RELAY_AUTH: "off", RELAY_STORE: "json", RELAY_STATE: badState, RELAY_PERSIST_RETRY_BASE_MS: "30", RELAY_PERSIST_RETRY_MAX_MS: "120", RELAY_PERSIST_LOG_INTERVAL_MS: "120" } });
+  hub = await startTestHub({ ticks: true, dir: scratch, env: { RELAY_AUTH: "off", RELAY_STORE: "json", RELAY_STATE: badState, RELAY_PERSIST_RETRY_BASE_MS: "30", RELAY_PERSIST_RETRY_MAX_MS: "120", RELAY_PERSIST_LOG_INTERVAL_MS: "120" } });
   const badBase = hub.base;
   await post(badBase, "/send", { from: "tester:p", to: "reader:p", text: "cannot persist" });
-  const failedHealth = await waitFor(async () => {
-    const value = await fetch(badBase + "/health").then(response => response.json());
-    return value.persist?.retries >= 2 ? value : null;
-  });
-  ok(failedHealth?.persist?.ok === false && failedHealth.persist.failingSinceMs >= 0 && /EISDIR|directory/i.test(failedHealth.persist.lastError), "write failure is standing /health state", JSON.stringify(failedHealth?.persist));
+  for (let i = 0; i < 3; i++) await hub.tick("persist", { later: 40 });
+  const failedHealth = await fetch(badBase + "/health").then(response => response.json());
+  ok(failedHealth.persist?.retries >= 2 && failedHealth?.persist?.ok === false && failedHealth.persist.failingSinceMs >= 0 && /EISDIR|directory/i.test(failedHealth.persist.lastError), "write failure is standing /health state", JSON.stringify(failedHealth?.persist));
   ok((hub.stderr.match(/persist failing:/g) || []).length < failedHealth.persist.retries, "stderr is rate-limited instead of logging every retry");
   await hub.stop();
 

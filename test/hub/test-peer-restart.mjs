@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -82,7 +82,7 @@ const dir = mkdtempSync(join(output, "trantor-peer-restart-"));
 const port = await freePort();
 let hub;
 try {
-  hub = await startTestHub({ dir, port });
+  hub = await startTestHub({ ticks: true, dir, port });
   const response = await fetch(`${hub.base}/register`, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(registration),
   });
@@ -92,16 +92,12 @@ try {
   await fetch(`${hub.base}/register`, { method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ session: 'old:p', project: 'p', kind: 'agent', hookVersion: '0.18.159' }) });
   const data = join(dir, "bus.json");
-  const deadline = Date.now() + 5000;
-  while (Date.now() < deadline) {
-    if (existsSync(data) && JSON.parse(readFileSync(data, "utf8")).peers?.[session]?.accountIdentity) break;
-    await new Promise(resolve => setTimeout(resolve, 50));
-  }
-  assert.ok(existsSync(data), "the registration persisted before restart");
+  await hub.tick("persist");
+  assert.ok(JSON.parse(readFileSync(data, "utf8")).peers?.[session]?.accountIdentity, "the registration persisted before restart");
   await hub.stop();
   hub = null;
 
-  hub = await startTestHub({ dir, port });
+  hub = await startTestHub({ ticks: true, dir, port });
   const poll = await fetch(`${hub.base}/poll?session=${encodeURIComponent(session)}&since=0&wait=0`);
   assert.equal(poll.status, 200, "an idle heartbeat succeeds without re-registering");
   const { peers } = await (await fetch(`${hub.base}/peers?project=trantor`)).json();

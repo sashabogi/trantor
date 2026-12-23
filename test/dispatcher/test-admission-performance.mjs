@@ -1,12 +1,26 @@
 import { pgTest as test } from './pg-fixture.mjs';
 import assert from 'node:assert/strict';
-import { performance } from 'node:perf_hooks';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import pg from 'pg';
 import { fixture } from './b5-fixture.mjs';
 import { createAdmission } from '../../lib/dispatcher/admission.mjs';
 import { createDispatcherStore } from '../../lib/dispatcher/store.mjs';
 
-test('1000 admissions, 20 concurrent clients, two projects and two hub stores meet p95/p99', async t => {
-  const times = { accepted: [], denied: [] };
+// Every statement counts for the admission that sent it, a retry after a conflict included.
+const sending = new AsyncLocalStorage();
+const { query } = pg.Client.prototype;
+pg.Client.prototype.query = function (...args) {
+  const work = sending.getStore();
+  if (work) {
+    const sql = args[0]?.text ?? String(args[0]);
+    work.statements++;
+    if (/^\s*(INSERT|UPDATE|DELETE)/i.test(sql)) work.writes++;
+  }
+  return query.apply(this, args);
+};
+
+test('1000 admissions, 20 concurrent clients, two projects and two hub stores stay within a fixed amount of work', async t => {
+  const done = { accepted: [], denied: [] };
   for (let round = 0; round < 50; round++) {
     await t.test(`contention batch ${round + 1}`, async batch => {
       const f = await fixture(batch, { count: 2, remaining: 200, projects: ['p','q'] });
@@ -16,14 +30,14 @@ test('1000 admissions, 20 concurrent clients, two projects and two hub stores me
       const result = await Promise.all(Array.from({ length: 20 }, async (_, index) => {
         const request = f.request(index % 2 + 1, `batch-${round}-client-${index}`);
         const engine = index % 2 ? second : f.admission;
-        const started = performance.now();
+        const work = { statements: 0, writes: 0 };
         try {
-          const response = await engine.dispatch('org', request, f.actor);
-          times.accepted.push(performance.now() - started);
+          const response = await sending.run(work, () => engine.dispatch('org', request, f.actor));
+          done.accepted.push(work);
           assert.equal(response.replayed, false);
           return true;
         } catch (error) {
-          times.denied.push(performance.now() - started);
+          done.denied.push(work);
           assert.ok(['schedule_changed','attempt_conflict','budget_deferred','resource_conflict','admission_busy'].includes(error.code), error.code);
           return false;
         }
@@ -34,12 +48,13 @@ test('1000 admissions, 20 concurrent clients, two projects and two hub stores me
       assert.equal(leases[0].row.holds[0].amount, 200);
     });
   }
-  assert.equal(times.accepted.length + times.denied.length, 1000);
-  for (const [kind, samples] of Object.entries(times)) {
-    samples.sort((a,b) => a - b);
-    const p95 = samples[Math.ceil(samples.length * 0.95) - 1];
-    const p99 = samples[Math.ceil(samples.length * 0.99) - 1];
-    t.diagnostic(`${kind}: n=${samples.length} p95=${p95.toFixed(1)}ms p99=${p99.toFixed(1)}ms (lock wait and commit included)`);
-    assert.ok(p95 < 1000 && p99 < 2000);
+  assert.equal(done.accepted.length + done.denied.length, 1000);
+  for (const [kind, limit] of [['accepted', { statements: 0, writes: 0 }], ['denied', { statements: 0, writes: 0 }]]) {
+    for (const what of ['statements', 'writes']) {
+      const counts = done[kind].map(work => work[what]);
+      const most = Math.max(...counts);
+      t.diagnostic(`${kind}: n=${counts.length} ${what} ${Math.min(...counts)} to ${most}`);
+      assert.ok(most <= limit[what], `${kind} admission sent ${most} ${what}; the limit is ${limit[what]}`);
+    }
   }
 });

@@ -17,16 +17,6 @@ mkdirSync(nested, { recursive: true });
 execFileSync("git", ["init", "-q", checkout]);
 let passed = 0;
 const check = (value, name) => { assert.ok(value, name); console.log(`ok ${++passed} - ${name}`); };
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-async function until(read, predicate) {
-  const end = Date.now() + 8000;
-  while (Date.now() < end) {
-    const value = await read();
-    if (predicate(value)) return value;
-    await sleep(100);
-  }
-  throw new Error("timed out waiting for episode persistence");
-}
 function runHook(script, project, session, cwd, base, fixtureHome) {
   const bus = join(fixtureHome, ".agent-bus");
   mkdirSync(bus, { recursive: true });
@@ -48,14 +38,15 @@ function runHook(script, project, session, cwd, base, fixtureHome) {
 
 async function exercise(backend, env, observer) {
   const data = join(dir, backend);
-  let hub = await startTestHub({ dir: data, env: { RELAY_AUTH: "off", RELAY_OVERSEER_TICK_MS: "100", ...env } });
+  let hub = await startTestHub({ dir: data, ticks: true, env: { RELAY_AUTH: "off", ...env } });
   const post = async (path, body) => {
     const response = await fetch(hub.base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     return response.json();
   };
   const get = path => fetch(hub.base + path).then(r => r.json());
-  const snapshot = observer ? () => observer.loadSnapshot("local") : async () => {
-    try { return JSON.parse(readFileSync(join(data, "bus.json"), "utf8")); } catch { return {}; }
+  const saved = async () => {
+    await hub.tick("persist");
+    return observer ? observer.loadSnapshot("local") : JSON.parse(readFileSync(join(data, "bus.json"), "utf8"));
   };
   try {
     await post("/policy", { autonomy: { alpha: 2, beta: 2 } });
@@ -63,7 +54,7 @@ async function exercise(backend, env, observer) {
       const result = await runHook("heartbeat.mjs", project, session, cwd, hub.base, join(data, session));
       check(result.code === 0, `${backend}: real heartbeat succeeds for ${project}`);
     }
-    const roots = await until(snapshot, s => s.overseerState?.roots?.["second:beta"]);
+    const roots = await saved();
     check(roots.overseerState.roots["first:alpha"] === gitCheckoutRoot(checkout) && roots.overseerState.roots["second:beta"] === gitCheckoutRoot(checkout), `${backend}: heartbeats report the same git root from nested cwd`);
     await runHook("file-claim.mjs", "alpha", "first:alpha", checkout, hub.base, join(data, "first:alpha"));
     const second = await runHook("file-claim.mjs", "beta", "second:beta", nested, hub.base, join(data, "second:beta"));
@@ -77,21 +68,23 @@ async function exercise(backend, env, observer) {
     check(file.since > 0, `${backend}: collision reports its original start time`);
     await post("/claim", { project: "beta", session: "second:beta", gitRoot: gitCheckoutRoot(checkout), file: "src/shared.ts" });
     check((await get("/events?type=message&limit=100")).events.filter(e => e.text?.includes("OVERSEER file-conflict")).length === 2, `${backend}: reclaim does not repeat warnings`);
-    await until(snapshot, s => s.overseerState?.active?.some(([, ep]) => ep.since === file.since && ep.sessions.includes("second:beta")) && s.overseerState?.claims?.length === 2);
+    await hub.tick("overseerTick");
+    const kept = (await saved()).overseerState;
+    check(kept.active.some(([, ep]) => ep.since === file.since && ep.sessions.includes("second:beta")) && kept.claims.length === 2, `${backend}: the collision and both claims are saved`);
     await hub.stop();
-    hub = await startTestHub({ dir: data, env: { RELAY_AUTH: "off", RELAY_OVERSEER_TICK_MS: "100", ...env } });
-    await until(() => get("/overseer/context?project=beta"), c => c.warnings?.some(w => w.kind === "file-conflict"));
+    hub = await startTestHub({ dir: data, ticks: true, env: { RELAY_AUTH: "off", ...env } });
+    await hub.tick("overseerTick");
     const restored = (await get("/overseer/context?project=beta")).warnings.find(w => w.kind === "file-conflict");
     check(restored.since === file.since && restored.detail.includes("standing for"), `${backend}: restart preserves original duration`);
     check((await get("/events?type=message&limit=100")).events.filter(e => e.text?.includes("OVERSEER file-conflict")).length === 2, `${backend}: hub restart does not re-warn standing collision`);
-    const state = await snapshot();
+    const state = await saved();
     check(state.overseerState.sameProjectFired.length === 1, `${backend}: same-project verdict persisted with episode state`);
     await post("/policy", { autonomy: { beta: 3 } });
     const held = await post("/hold/check", { project: "beta", session: "second:beta", gitRoot: gitCheckoutRoot(checkout), file: "src/shared.ts" });
     check(held.hold?.other === "first:alpha", `${backend}: Gate holds later writer across project labels`);
-    await until(snapshot, s => s.overseerState?.holds?.some(([, h]) => h.id === held.hold.id));
+    check((await saved()).overseerState.holds.some(([, h]) => h.id === held.hold.id), `${backend}: the pending hold is saved`);
     await hub.stop();
-    hub = await startTestHub({ dir: data, env: { RELAY_AUTH: "off", RELAY_OVERSEER_TICK_MS: "100", ...env } });
+    hub = await startTestHub({ dir: data, ticks: true, env: { RELAY_AUTH: "off", ...env } });
     const recoveredHold = await post("/hold/check", { project: "beta", session: "second:beta", gitRoot: gitCheckoutRoot(checkout), file: "src/shared.ts" });
     check(recoveredHold.hold?.id === held.hold.id, `${backend}: restart preserves the pending hold identity`);
     check((await get("/events?type=hold.opened&limit=100")).events.length === 1, `${backend}: restart does not repeat the human hold notification`);

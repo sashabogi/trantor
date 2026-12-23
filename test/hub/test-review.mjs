@@ -4,7 +4,6 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { setTimeout } from "node:timers/promises";
 import { generate, signRequest } from "../../lib/identity.mjs";
 import { gitReviewSnapshot, reviewHunkId, reviewHunks } from "../../lib/review-hunks.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
@@ -52,7 +51,7 @@ const decide = (id, action = "approve", extra = {}, expected = 200) => api(owner
 }, expected);
 
 async function boot() {
-  hub = await startTestHub({ dir: hubDir, env: {
+  hub = await startTestHub({ ticks: true, dir: hubDir, env: {
     RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu", RELAY_STORE: "json", RELAY_STATE: statePath,
     RELAY_BOOTSTRAP_TOKEN: "", RELAY_DATABASE_URL: "", POSTGRES_URL: "",
     AGENT_BUS_DIR: hubDir, RELAY_REAP_INTERVAL_MS: "3600000",
@@ -161,11 +160,7 @@ try {
   });
 
   await test("migration and decisions survive a real hub restart", async () => {
-    for (let i = 0; i < 100; i++) {
-      const persisted = JSON.parse(readFileSync(statePath, "utf8"));
-      if (persisted.projectMeta?.[project]?.reviews?.seats?.[seat]?.approvedTip === snapshot.tip) break;
-      await setTimeout(25);
-    }
+    await hub.tick("persist");
     const persisted = JSON.parse(readFileSync(statePath, "utf8"));
     assert.equal(persisted.projectMeta[project].label, "preserved");
     assert.equal(persisted.projectMeta[project].reviews.version, 1);
