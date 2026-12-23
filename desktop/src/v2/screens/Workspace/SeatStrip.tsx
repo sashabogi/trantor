@@ -198,6 +198,10 @@ function SeatMotion({ state, pulse }: { state: SeatState; pulse: boolean }) {
 /** A sub-agent has no presence of its own: running reads as working, finished as ready, failed as idle. */
 const agentState = (s: SeatView): SeatState => (s.agentInfo?.state === "running" ? "working" : s.agentInfo?.state === "failed" ? "idle" : "ready");
 
+/** Full height under a one-line caption, shorter under a helper's two lines ("sub-agent", "28m 33s"),
+ *  so the words sit below the astronaut in the 88px strip and never on it (#17901). */
+export const TAB_ASTRONAUT = { oneLine: 64, twoLines: 50 } as const;
+
 const ORDER_DEBOUNCE_MS = 150;
 function useDebouncedSeatOrder(ordered: SeatView[]): SeatView[] {
   const orderKey = ordered.map(seat => seat.key).join("\n");
@@ -287,7 +291,7 @@ export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLay
       closeLabel: s.isHelper ? `${s.words === "finished" ? "Dismiss" : "Stop"} ${s.label}` : undefined,
       leading: compact
         ? <><SeatMotion state={state} pulse={pulse} /><SeatAstronaut vendor={vendor} name={s.label} state={state} size={18} surface={s.key === selectedKey ? "var(--v2-bg)" : "var(--v2-chrome)"} /></>
-        : <><SeatMotion state={state} pulse={pulse} /><SeatAstronaut vendor={vendor} name={s.label} state={state} size={64} variant="full" surface={s.key === selectedKey ? "var(--v2-bg)" : "var(--v2-chrome)"} /></>,
+        : <><SeatMotion state={state} pulse={pulse} /><SeatAstronaut vendor={vendor} name={s.label} state={state} size={under ? TAB_ASTRONAUT.twoLines : TAB_ASTRONAUT.oneLine} variant="full" surface={s.key === selectedKey ? "var(--v2-bg)" : "var(--v2-chrome)"} /></>,
       sub: compact && needs[s.key] ? <span data-needs-you role="img" aria-label="needs you" title={needs[s.key]} className="h-[6px] w-[6px] shrink-0 rounded-full bg-[var(--v2-warn)]" /> : undefined,
       hoverCard: hover,
       menuOpen: menu?.key === s.key,
