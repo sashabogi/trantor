@@ -88,7 +88,7 @@ async function ensureFleetIdentity(hub) {
   if (probe && probe.status !== 401) return true;          // enrolled (or hub not enforcing)
   // Not enrolled: mint an owner invite with FLEET-WIDE write (write ⊇ read) and enroll with it.
   const owner = loadOrCreate(config.ownerIdentity || "admin", "human");
-  const inv = await sfetchJson(`${hub}/invite`, { identity: owner, payload: { scopes: [{ project: "*", role: "write" }], ttlSec: 3600 }, signal: AbortSignal.timeout(5000) });
+  const inv = await sfetchJson(`${hub}/invite`, { identity: owner, payload: { scopes: [{ project: "*", role: "write" }], ttlSec: 3600, name: SESSION, replace: true }, signal: AbortSignal.timeout(5000) });
   const invJson = await inv.json().catch(() => ({}));
   if (!inv.ok || !invJson.token) { console.error(`could not mint duty invite on ${hub}: ${invJson.error || inv.status} — is ${config.ownerIdentity || "admin"} the owner there?`); return false; }
   const enr = await sfetchJson(`${hub}/enroll`, { identity: id, payload: { token: invJson.token, pubkey: id.pubkey, name: SESSION, kind: "agent" }, signal: AbortSignal.timeout(5000) });

@@ -69,10 +69,10 @@ const WRITERS = {
   patrol: "trantor patrol [--json] [--reap]",
   disk: "trantor disk [--dry-run] [--clean] [--json] [--hourly|--daily|--weekly] | install",
   retire: "trantor retire [--hours N] [--yes] [--auto] [--quiet] [--json] [--keep <names>]",
-  identity: "trantor identity <show|rotate> [name]",
-  invite: "trantor invite --name <name> --scope <project>:<role>",
+  identity: "trantor identity <show|rotate> [name] [--force]",
+  invite: "trantor invite --name <name> --scope <project>:<role> [--replace]",
   pair: "trantor pair [--role owner] [--sim] [--tailnet] [--json]",
-  enroll: "trantor enroll <token>",
+  enroll: "trantor enroll <token> [--name <name>]",
   duty: "trantor duty up [--hub <url>] [--agent claude] [--model M] [--window] | down | status",
   state: "trantor state <show|validate|reset|gc> [args] [--project P] [--json] [--force] [--apply] [--older 14d]",
   helper: "trantor helper run [--project P] [--label L] [--cwd DIR] -- <command…> | list | stop <pane>",
@@ -336,6 +336,13 @@ switch (cmd) {
       const { randomBytes } = await import("node:crypto");
       const { pubkey, privkey } = generate();
       const nId = { name: String(name), kind: "human", pubkey, privkey, createdAt: Date.now() };
+      const { passName } = await import(join(ROOT, "lib/enroll.mjs"));
+      const { resolveHubInfo } = await import(join(ROOT, "lib/project.mjs"));
+      const passed = await passName(resolveHubInfo().url, load(name), nId);
+      if (!passed.ok && !args.includes("--force")) {
+        console.error(`Not rotated: ${passed.reason}. With --force the new key is written anyway; the owner then has to let it in: trantor invite --name ${name} --scope <project>:<role> --replace`);
+        process.exit(1);
+      }
       const f = keyPath(name);
       mkdirSync(join(f, ".."), { recursive: true, mode: 0o700 });
       try { chmodSync(join(f, ".."), 0o700); } catch {}
@@ -355,29 +362,31 @@ switch (cmd) {
     const nameIdx = args.indexOf("--name"), scopeIdx = args.indexOf("--scope");
     const name = nameIdx >= 0 ? args[nameIdx + 1] : "";
     const scopeRaw = scopeIdx >= 0 ? (args[scopeIdx + 1] || "") : "";
-    if (!name || !scopeRaw) { console.error("usage: trantor invite --name <name> --scope <project>:<role>"); process.exit(1); }
+    if (!name || !scopeRaw) { console.error("usage: trantor invite --name <name> --scope <project>:<role> [--replace]"); process.exit(1); }
     const [project, role = "write"] = scopeRaw.split(":");
     const { resolveHubInfo } = await import(join(ROOT, "lib/project.mjs"));
     const hub = resolveHubInfo().url;
     const id = await resolveOwnerIdentity(hub);
-    const payload = { scopes: [{ project, role }], ttlSec: 86400 };
+    const payload = { scopes: [{ project, role }], ttlSec: 86400, name, replace: args.includes("--replace") };
     const body = JSON.stringify(payload);
     const sig = signRequest(id, { method: "POST", path: "/invite", body });
     const r = await fetch(`${hub}/invite`, { method: "POST", headers: { "content-type": "application/json", ...sig }, body });
     const j = await r.json();
-    if (r.ok) console.log(`Invite token: ${j.token}\nShare this with the new member: trantor enroll ${j.token}`);
+    if (r.ok) console.log(`Invite token: ${j.token}\nShare this with the new member: trantor enroll ${j.token} --name ${name}`);
     else console.error(`Invite failed: ${j.error || r.statusText}`);
     break;
   }
   case "pair":    run("bin/pair.mjs"); break;
   case "enroll": {
     const token = args[0];
-    if (!token) { console.error("usage: trantor enroll <token>"); process.exit(1); }
+    if (!token) { console.error("usage: trantor enroll <token> [--name <name>]"); process.exit(1); }
+    const nameAt = args.indexOf("--name");
+    const name = (nameAt >= 0 && args[nameAt + 1]) || "human";
     let hub = "http://127.0.0.1:4477";
     try { hub = JSON.parse(readFileSync(join(process.env.HOME || "", ".agent-bus", "config.json"), "utf8")).url || hub; } catch {}
     const { loadOrCreate, signRequest } = await import(join(ROOT, "lib/identity.mjs"));
-    const id = loadOrCreate("human", "human");
-    const payload = { token, name: "human", pubkey: id.pubkey, kind: "human" };
+    const id = loadOrCreate(name, "human");
+    const payload = { token, name, pubkey: id.pubkey, kind: "human" };
     const body = JSON.stringify(payload);
     const sig = signRequest(id, { method: "POST", path: "/enroll", body });
     const r = await fetch(`${hub}/enroll`, { method: "POST", headers: { "content-type": "application/json", ...sig }, body });

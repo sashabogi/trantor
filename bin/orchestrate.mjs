@@ -49,7 +49,7 @@ async function ensureIdentity(hub) {
   const probe = await sfetchJson(`${hub}/peers`, { method: "GET", identity: id, signal: AbortSignal.timeout(5000) }).catch(() => null);
   if (probe && probe.status !== 401) return true;
   const owner = loadOrCreate(config.ownerIdentity || "admin", "human");
-  const inv = await sfetchJson(`${hub}/invite`, { identity: owner, payload: { scopes: [{ project: PROJ, role: "write" }], ttlSec: 3600 }, signal: AbortSignal.timeout(5000) }).catch(() => null);
+  const inv = await sfetchJson(`${hub}/invite`, { identity: owner, payload: { scopes: [{ project: PROJ, role: "write" }], ttlSec: 3600, name: SESSION, replace: true }, signal: AbortSignal.timeout(5000) }).catch(() => null);
   const invJson = await inv?.json().catch(() => ({})) ?? {};
   if (!inv?.ok || !invJson.token) { console.error(`could not mint invite on ${hub}: ${invJson.error || (inv ? inv.status : "unreachable")}`); return false; }
   const enr = await sfetchJson(`${hub}/enroll`, { identity: id, payload: { token: invJson.token, pubkey: id.pubkey, name: SESSION, kind: "agent" }, signal: AbortSignal.timeout(5000) });

@@ -8,6 +8,7 @@ import { IDENTITY_KINDS } from "../lib/store-contract.mjs";
 import { hasContractText } from "../lib/turn-policy.mjs";
 import { ACCESS, accessTo, decide, grantsAllow } from "./access-table.mjs";
 import { createProjectSources } from "./access-projects.mjs";
+import { claimName, handOver } from "./key-names.mjs";
 
 export function createAuthRuntime({ state, markDirty, AUTH_MODE, SUPERSEDE_GRACE_MS, LOOPBACK_BIND, ENROLL_MODE, seenNonces = new Map(), diagnostics = null }) {
 const now = () => Date.now();
@@ -307,6 +308,7 @@ function canUseInboxSession(auth, session) {
     if (existing) return json(res, 200, { ok: true, identity: publicView(existing), scopes: existing.scopes || [] });
     let enrolledBy = "";
     let scopes = [];
+    let invite;
     const token = String(b0.token || "");
     const bootstrap = String(process.env.RELAY_BOOTSTRAP_TOKEN || "");
     const noIdentitiesYet = Object.keys(state.identities || {}).length === 0;
@@ -316,18 +318,23 @@ function canUseInboxSession(auth, session) {
       scopes = [cleanScope({ project: "*", role: "owner" })].filter(Boolean);
       enrolledBy = "bootstrap";
     } else if (token) {
-      const invite = state.inviteTokens?.[token];
+      invite = state.inviteTokens?.[token];
       if (!invite || invite.used || (invite.expiresAt && invite.expiresAt < now())) return json(res, 403, { error: "invalid invite" });
       // #17873: an invite made for an agent must not become a person's key.
       if (invite.kind && invite.kind !== "human" && requestedKind === "human") return json(res, 403, { error: "this invite is not for a person" });
       scopes = Array.isArray(invite.scopes) ? invite.scopes.map(cleanScope).filter(Boolean) : [];
-      invite.used = true; invite.usedAt = now(); invite.pubkey = verified.pubkey; enrolledBy = "invite";
+      enrolledBy = "invite";
     } else {
       if (!LOOPBACK_BIND || ENROLL_MODE !== "tofu") return json(res, 403, { error: "tofu enrollment refused" });
       enrolledBy = "tofu";
     }
+    const claim = claimName(state, { wanted: String(b0.name || "").slice(0, 120) || verified.pubkey.slice(0, 16),
+      pubkey: verified.pubkey, invite, person: requestedKind === "human" });
+    if (claim.error) return json(res, 409, { error: claim.error });
+    if (invite) Object.assign(invite, { used: true, usedAt: now(), pubkey: verified.pubkey });
+    handOver(claim.replaced, { pubkey: verified.pubkey, at: now() });
     const identity = {
-      name: String(b0.name || "").slice(0, 120) || verified.pubkey.slice(0, 16),
+      name: claim.name,
       kind: requestedKind, pubkey: verified.pubkey, createdAt: now(), enrolledBy, scopes,
     };
     identity.scopes = scopes.length ? scopes : defaultScopesFor(identity, b0);
@@ -351,7 +358,8 @@ function canUseInboxSession(auth, session) {
     if (!guard.ok) return json(res, guard.code, { error: guard.error });
     const ttlSec = Math.min(Math.max(Number(b0.ttlSec) || 86400, 1), 30 * 86400);
     const token = randomBytes(32).toString("hex");
-    state.inviteTokens[token] = { scopes, kind: b0.kind === undefined ? "" : invitedKind, expiresAt: now() + ttlSec * 1000, used: false,
+    state.inviteTokens[token] = { scopes, name: String(b0.name || "").slice(0, 120), replace: !!b0.name && b0.replace === true,
+      kind: b0.kind === undefined ? "" : invitedKind, expiresAt: now() + ttlSec * 1000, used: false,
       createdBy: auth.identity?.pubkey || "", createdAt: now() };
     markDirty();
     return json(res, 200, { ok: true, token, scopes, expiresAt: state.inviteTokens[token].expiresAt });

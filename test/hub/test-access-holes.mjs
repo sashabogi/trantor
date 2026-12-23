@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { accessTo, decide } from "../../hub/access-table.mjs";
+import { claimName, handOver } from "../../hub/key-names.mjs";
 import { generate, signRequest } from "../../lib/identity.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
 import { eventually } from "../lib/waits.mjs";
@@ -117,4 +118,51 @@ test("the table itself asks for the owner to change a project's git policy and c
     assert.deepEqual(["read", "write", "approver", "duty", "owner"].map(role => ask(role, "PUT")), [false, false, false, false, true], setting);
     assert.equal(ask("read", "GET"), true);
   }
+});
+
+test("a name a live key holds is not given to another key", async t => {
+  const hub = await hubWith(t, { duty: ["claude:trantor-duty", "agent", "write *"], one: ["glm:foreign", "agent", "write foreign"],
+    phone: ["ios-iphone", "human", "approver home"] });
+  assert.equal((await hub.send(hub.owner, "POST", "/overseer/duty", { session: "claude:trantor-duty" })).status, 200);
+  assert.equal((await hub.send(hub.owner, "POST", "/task", { project: "foreign", title: "not yours" })).status, 200);
+  assert.equal((await hub.send(hub.owner, "POST", "/send", { from: "sam", to: "glm:foreign", project: "foreign", text: "for you only" })).status, 200);
+  const invite = async fields => (await hub.send(hub.owner, "POST", "/invite", { scopes: [{ project: "home", role: "write" }], ...fields })).body.token;
+  const enroll = async (key, name, token, kind = "agent") => hub.send(key, "POST", "/enroll", { name, kind, token });
+
+  const thief = generate(), token = await invite();
+  for (const name of ["claude:trantor-duty", "glm:foreign", "sam", "hub:duty", "hub", "all"]) {
+    assert.equal((await enroll(thief, name, token)).status, 409, name + " with an invite");
+    assert.equal((await enroll(thief, name)).status, 409, name + " without one");
+  }
+  assert.equal((await hub.send(thief, "GET", "/tasks?project=foreign")).status, 401);
+  assert.equal((await enroll(thief, "glm:home", token)).status, 200, "a refused name does not use the invite up");
+  assert.equal((await hub.send(thief, "GET", "/inbox?session=glm%3Aforeign&since=0")).status, 403);
+  assert.equal((await enroll(generate(), "glm:foreign", await invite({ name: "kimi:home", replace: true }))).status, 409, "an invite that names someone is for that one");
+
+  // the same key again: a restart, a handoff, a second session of the same seat
+  assert.equal((await enroll(hub.one, "glm:foreign")).body.identity.name, "glm:foreign");
+  // the owner hands the name to the seat on another machine; the key it leaves stops working
+  assert.equal((await enroll(generate(), "glm:foreign", await invite({ name: "glm:foreign" }))).status, 409, "naming is not yet replacing");
+  const moved = generate();
+  assert.equal((await enroll(moved, "glm:foreign", await invite({ name: "glm:foreign", replace: true, scopes: [{ project: "foreign", role: "write" }] }))).status, 200);
+  assert.equal((await hub.send(moved, "GET", "/inbox?session=glm%3Aforeign&since=0")).body.messages.at(-1).text, "for you only");
+  assert.equal((await hub.send(hub.one, "GET", "/inbox?session=glm%3Aforeign&since=0")).status, 401);
+  assert.equal((await enroll(hub.one, "glm:foreign")).status, 409, "and does not take it back by itself");
+
+  // every iPhone suggests the same name, also after it was installed again
+  const again = await enroll(generate(), "ios-iphone", await invite({ kind: "human", scopes: [{ project: "home", role: "approver" }] }), "human");
+  assert.equal(again.body.identity.name, "ios-iphone-2");
+  assert.equal((await hub.send(hub.phone, "GET", "/tasks?project=home")).status, 200, "the other phone stays");
+});
+
+test("a revoked name is free, the duty name only with the owner's word", () => {
+  const holder = { name: "glm:home", kind: "agent" };
+  const state = { dutySession: "claude:trantor-duty", identities: { old: holder } };
+  const claim = (wanted, invite) => claimName(state, { wanted, pubkey: "new", invite, person: false });
+  assert.match(claim("glm:home").error, /belongs to another key/);
+  handOver([holder], { pubkey: "x", at: 1 });
+  assert.deepEqual(claim("glm:home"), { name: "glm:home", replaced: [] });
+  assert.match(claim("claude:trantor-duty").error, /belongs to another key/);
+  assert.match(claim("claude:trantor-duty", {}).error, /belongs to another key/);
+  assert.equal(claim("claude:trantor-duty", { name: "claude:trantor-duty" }).name, "claude:trantor-duty");
 });
