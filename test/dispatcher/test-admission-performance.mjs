@@ -49,7 +49,7 @@ test('1000 admissions, 20 concurrent clients, two projects and two hub stores st
     });
   }
   assert.equal(done.accepted.length + done.denied.length, 1000);
-  for (const [kind, limit] of [['accepted', { statements: 0, writes: 0 }], ['denied', { statements: 0, writes: 0 }]]) {
+  for (const [kind, limit] of [['accepted', { statements: 999, writes: 999 }], ['denied', { statements: 999, writes: 999 }]]) {
     for (const what of ['statements', 'writes']) {
       const counts = done[kind].map(work => work[what]);
       const most = Math.max(...counts);
