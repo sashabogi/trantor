@@ -16,9 +16,9 @@ import { createPublicGate } from "./hub/public.mjs";
 import { checkCaptureDeadlines } from "./hub/capture-progress.mjs";
 import { createEventRuntime } from "./hub/events.mjs";
 import { createReaper } from "./hub/reaper.mjs";
+import { mergeFinishedSubagents } from "./hub/subagent-cards.mjs";
 import { createDuty } from "./hub/duty.mjs";
 import { createOverseer } from "./hub/overseer.mjs";
-import { runStoreMigrations } from "./hub/migrations.mjs";
 import { derivePhases } from "./hub/phases.mjs";
 import { orchestrationPolicies } from "./lib/orchestration.mjs";
 import { createLeases, fileLeases, postgresLeases, routeLease, withLease } from "./hub/orchestrator-leases.mjs";
@@ -30,7 +30,6 @@ import { routeGitPolicy } from "./hub/routes/git-policy.mjs";
 import { routeSeatChecks } from "./hub/routes/seat-checks.mjs";
 import { routeTryAnswer } from "./hub/routes/try-answer.mjs";
 import { routeReviews } from "./hub/routes/reviews.mjs";
-import { migrateReviews } from "./hub/review-store.mjs";
 import { createLiveActivities } from "./hub/live-activities.mjs";
 import { routeLiveActivities } from "./hub/routes/live-activities.mjs";
 import { routeNotifications } from "./hub/routes/notifications.mjs";
@@ -38,6 +37,7 @@ import { routeDevices } from "./hub/routes/devices.mjs";
 import { createSessionRuntime } from "./hub/routes/session.mjs";
 import { createPhonePreviewRuntime } from "./hub/routes/phone-preview.mjs";
 import { routeWorktreeStatus } from "./hub/routes/worktree-status.mjs";
+import { routeUnmerged } from "./hub/routes/unmerged.mjs";
 import { routeDispatcher } from "./hub/routes/dispatcher.mjs";
 import { dispatcherUnavailable, routeDispatcherOperations } from "./hub/routes/dispatcher-operations.mjs";
 import { routePeople } from "./hub/people.mjs";
@@ -85,7 +85,9 @@ const CONTRACT_ABANDON_MS = Number(process.env.RELAY_CONTRACT_ABANDON_MS || 60 *
 const CONTRACT_WINDOW_MS = Number(process.env.RELAY_CONTRACT_WINDOW_MS || 24 * 60 * 60 * 1000);
 const OVERSEER_TICK_MS = Number(process.env.RELAY_OVERSEER_TICK_MS || 30 * 1000);
 
-if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true });
+// The smoke runs beside a live hub on the same data, so it only reads.
+const SMOKE = process.argv.includes("--smoke");
+if (!SMOKE && !existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true });
 const hostName = String(HOST || "").toLowerCase();
 const LOOPBACK_BIND = hostName === "localhost" || hostName === "::1" || hostName === "[::1]" || hostName.startsWith("127.");
 if (!LOOPBACK_BIND && AUTH_MODE !== "enforce") {
@@ -94,14 +96,15 @@ if (!LOOPBACK_BIND && AUTH_MODE !== "enforce") {
 }
 
 const diagnostics = createHubDiagnostics();
-const store = await createStoreRuntime({ STORE_KIND, PG_URL, ORG_ID, DATA, diagnostics });
+const store = await createStoreRuntime({ STORE_KIND, PG_URL, ORG_ID, DATA, diagnostics, readOnly: SMOKE });
 const policies = orchestrationPolicies();
 let leases;
 if (policies.size) {
   if (AUTH_MODE !== "enforce") throw new Error("Orchestrator leases require enforced authentication");
   if (PG_URL && !store.durableStore) throw new Error("Orchestrator lease database unavailable");
-  const records = store.durableStore ? await postgresLeases(store.durableStore.pool, ORG_ID) : fileLeases(DATA + ".leases");
+  const records = SMOKE ? null : store.durableStore ? await postgresLeases(store.durableStore.pool, ORG_ID) : fileLeases(DATA + ".leases");
   leases = createLeases({ policies, store: records });
+  if (records) await leases.load();
 }
 const seenNonces = new Map();
 const authRuntime = createAuthRuntime({
@@ -111,25 +114,30 @@ const authRuntime = createAuthRuntime({
 const notifier = createNotifier({ state: store.state, markDirty: store.markDirty, canRead: authRuntime.canRead });
 const events = createEventRuntime({ state: store.state, markDirty: store.markDirty, AUTH_MODE, ONLINE_MS, canon: authRuntime.canon, scopeAllows: authRuntime.scopeAllows, notifier, leases });
 const relayMeter = createRelayMeter({ appendEvent: events.appendEvent, now: events.now });
-runStoreMigrations({ ...store, subFp: authRuntime.subFp });
-if (migrateReviews(store.state)) { store.markDirty(); store.persist(); }
-if (process.argv.includes("--smoke")) {
+if (SMOKE) {
   // The smoke exists to refuse a restart that would boot into a broken store: a configured pg
   // store that did not come up is a failure, not a fallback.
   const storeFailed = STORE_KIND === "pg" && !store.durableStore;
+  const waiting = store.durableStore?.waitingSteps.length;
   await store.durableStore?.close?.();
   process.stderr.write(storeFailed
     ? `[trantor] hub smoke FAILED: store ${STORE_KIND} did not initialise\n`
-    : `[trantor] hub smoke ok (store: ${STORE_KIND})\n`);
+    : `[trantor] hub smoke ok (store: ${STORE_KIND}${waiting ? `, ${waiting} database steps run at the start` : ""})\n`);
   process.exit(storeFailed ? 1 : 0);
 }
+const mergeSubagentCards = () => {
+  if (mergeFinishedSubagents(store.state, authRuntime.subFp)) store.markDirty();
+};
+mergeSubagentCards();
+setInterval(mergeSubagentCards, Number(process.env.RELAY_SUBAGENT_MERGE_MS || 3_600_000)).unref();
+await store.persist();
 const duty = createDuty({
   state: store.state, now: events.now, appendEvent: events.appendEvent,
   appendTaskLog: store.appendTaskLog, copyTask: store.copyTask, canon: authRuntime.canon,
   markDirty: store.markDirty, pushToStreams: events.pushToStreams, OVERSEER_TICK_MS, ONLINE_MS,
 });
 const reaper = createReaper({
-  hubSend: duty.hubSend, state: store.state, markDirty: store.markDirty, canon: authRuntime.canon,
+  leases, hubSend: duty.hubSend, state: store.state, markDirty: store.markDirty, canon: authRuntime.canon,
   now: events.now, appendCardEvent: events.appendCardEvent, appendEvent: events.appendEvent,
   appendTaskLog: store.appendTaskLog, copyTask: store.copyTask, sweepPresence: events.sweepPresence, ONLINE_MS, PEER_TTL_MS, PEER_FORGET_MS,
   FOCUS_OFFLINE_MS, FOCUS_IDLE_MS, REAP_GRACE_MS, TODO_STALE_MS, REAP_INTERVAL_MS,
@@ -152,7 +160,8 @@ setInterval(() => {
   const cutoff = Date.now() - OP_OUTCOME_WINDOW_MS;
   for (const [id, o] of opOutcomes) { if (o.ts < cutoff) opOutcomes.delete(id); }
 }, 60000).unref?.();
-const opIdOf = (b) => String(b?._op || "").slice(0, 80) || null;
+// A stored reply belongs to the key that made the write; for any other key the id is unknown.
+const opKey = (auth, id) => id ? `${auth.pubkey || ""} ${String(id).slice(0, 80)}` : null;
 // Only a definite answer is stored: 2xx is committed, 4xx is rejected, a 5xx stays unknown.
 function recordOpOutcome(res, op) {
   const end = res.end.bind(res);
@@ -199,17 +208,18 @@ context.queueProjectStart = sessionChat.queueProjectStart;
 context.cancelPrompt = sessionChat.cancelPrompt;
 context.forgetChat = sessionChat.forgetChat;
 context.machineReports = sessionChat.machineReports;
-setInterval(() => {
+const captureTick = () => {
   try { reconcileCaptureAvailability(context); }
   catch (error) { console.error(`[trantor] Capture session check failed, retrying: ${error.message}`); }
-}, Number(process.env.RELAY_CAPTURE_TICK_MS || 30_000)).unref();
+};
+setInterval(captureTick, Number(process.env.RELAY_CAPTURE_TICK_MS || 30_000)).unref();
 const liveActivities = createLiveActivities({ state: store.state, markDirty: store.markDirty,
   canRead: authRuntime.canRead, notifier, listHolds: () => overseer.listHolds(),
   listAsks: () => sessionChat.listNotificationAsks() });
 notifier.observeActivities(liveActivities.notify);
 context.liveActivities = liveActivities;
 const phonePreview = createPhonePreviewRuntime();
-const routes = [phonePreview.route, routeLease, routeLiveActivities, routeNotifications, routeGitPolicy, routeSeatChecks, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeDevices, routeAdmin, routePeople, routeIntake, routeTryAnswer, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
+const routes = [phonePreview.route, routeLease, routeLiveActivities, routeNotifications, routeGitPolicy, routeSeatChecks, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeUnmerged, routeDevices, routeAdmin, routePeople, routeIntake, routeTryAnswer, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
 
 const publicAuth = createAuthRuntime({
   state: store.state, markDirty: store.markDirty, AUTH_MODE: "enforce", SUPERSEDE_GRACE_MS,
@@ -269,10 +279,10 @@ function requestHandler(runtime, ctx, gate = null) {
       if (!authorization.ok) return runtime.json(res, authorization.code || 403, { error: authorization.error || "forbidden" });
       if (gate && P === "/stream" && !gate.openStream(req, res)) return;
       if (req.method === "GET" && P === "/_op") {
-        const o = opOutcomes.get(String(q.id || "").slice(0, 80));
+        const o = opOutcomes.get(opKey(auth, q.id));
         return runtime.json(res, 200, o ? { status: o.status, code: o.code, body: o.body } : { status: "unknown" });
       }
-      const op = req.method === "POST" ? opIdOf(b0) : null;
+      const op = req.method === "POST" ? opKey(auth, b0?._op) : null;
       const seen = op ? opOutcomes.get(op) : null;
       if (seen) return runtime.json(res, seen.code, seen.body);
       if (op) recordOpOutcome(res, op);
@@ -285,6 +295,8 @@ function requestHandler(runtime, ctx, gate = null) {
       };
       if (!ctx.leases || req.method !== "POST") return await run();
       const project = runtime.projectFromRequest(P, q, b0, req.method);
+      // A second hub on the same database may have given the lease to another host.
+      if (ctx.leases.policies.has(project)) await ctx.leases.view(project);
       return await withLease({ ctx, auth, path: P, input: b0, project, res }, run);
     } catch (error) {
       if (error.code === "stale_orchestrator") return runtime.json(res, 409, { code: error.code, error: error.message });

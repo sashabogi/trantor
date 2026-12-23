@@ -62,7 +62,8 @@ test("a seat's result may quote its contract, but a seat still can't send one", 
     assert.equal((await send(result)).status, 409, asked);
     assert.equal(await send(quoteOrder(result)), "ok", asked);
   }
-  assert.equal(quoteOrder("Contract #17919: fix it"), "card #17919: fix it");
+  assert.equal(quoteOrder("Contract #17919: fix it"), "#17919: fix it");
+  assert.equal(quoteOrder("contract: #12 make it good"), "#12 make it good");
   assert.equal(quoteOrder("a contractor signed 3 contracts"), "a contractor signed 3 contracts");
 });
 

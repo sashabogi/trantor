@@ -4,13 +4,14 @@ import { useMachineHealthRefreshMs, setMachineHealthRefreshMs } from "../../../f
 import { Section } from "../../ui/Section";
 import { ConfigNumber, ConfigReadOnly, ConfigToggle, type SettingsConfigApi } from "./ConfigControls";
 import { useKeptRows } from "./sections";
+import { settingText } from "./settingPlaces";
 
 export const ACCOUNT_WORDS = {
-  USD: "low balance (USD) threshold prepaid currency USD lowBalance.USD",
-  EUR: "low balance (EUR) threshold prepaid currency EUR lowBalance.EUR",
-  CNY: "low balance (CNY) threshold prepaid currency CNY lowBalance.CNY",
-  quota: "low quota (%) percent percentage remaining lowQuotaPct",
-  publish: "publish usage snapshots hubs publishUsage",
+  USD: `${settingText("lowBalance.USD")} threshold prepaid currency`,
+  EUR: `${settingText("lowBalance.EUR")} threshold prepaid currency`,
+  CNY: `${settingText("lowBalance.CNY")} threshold prepaid currency`,
+  quota: `${settingText("lowQuotaPct")} percent percentage remaining`,
+  publish: `${settingText("publishUsage")} snapshots hubs`,
 };
 export function AccountUsageSettings({ query = "", api }: { query?: string; api?: SettingsConfigApi }) {
   const keep = useKeptRows(query, "Accounts and providers", ACCOUNT_WORDS);
@@ -22,8 +23,8 @@ export function AccountUsageSettings({ query = "", api }: { query?: string; api?
 }
 
 export const CLI_UPDATE_WORDS = {
-  check: "check for CLI updates at session start updateCheck",
-  notice: "desktop notice for CLI updates notifications updateDesktopNotify",
+  check: settingText("updateCheck"),
+  notice: `${settingText("updateDesktopNotify")} notifications`,
 };
 export function CliUpdateSettings({ query = "", api }: { query?: string; api?: SettingsConfigApi }) {
   const keep = useKeptRows(query, "General Updates", CLI_UPDATE_WORDS);
@@ -33,7 +34,7 @@ export function CliUpdateSettings({ query = "", api }: { query?: string; api?: S
   </>;
 }
 
-export const MACHINE_WORDS = { label: "this machine label local hostname machineLabel", heartbeat: "health heartbeat healthHeartbeat publish runner", refresh: "load meter refresh interval poll per core" };
+export const MACHINE_WORDS = { label: `${settingText("machineLabel")} this local hostname`, heartbeat: `${settingText("healthHeartbeat")} publish runner`, refresh: "load meter refresh interval poll per core" };
 export function LocalMachineSettings({ query = "", api }: { query?: string; api?: SettingsConfigApi }) {
   const keep = useKeptRows(query, "Machines", MACHINE_WORDS);
   const refreshMs = useMachineHealthRefreshMs();

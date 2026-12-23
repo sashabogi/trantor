@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, wr
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CONFIG_SCHEMA, resolveConfigSetting, validateConfigValue } from "../../lib/config-schema.mjs";
+import { CONFIG_PLACES } from "../../lib/config-places.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 mkdirSync(join(root, ".agent-bus-out"), { recursive: true });
@@ -36,6 +37,11 @@ test("schema declares documented defaults and validators for the spec", () => {
   assert.equal(resolveConfigSetting("updateDesktopNotify").default, false);
   assert.equal(resolveConfigSetting("resourceGuardian.treeBytes").default, 8 * 1024 ** 3);
   assert.equal(validateConfigValue("contextWindow", "auto"), 0);
+});
+
+test("every setting row carries a section and a label, and no place is left over", () => {
+  for (const row of CONFIG_SCHEMA) assert.ok(row.section && row.label, `${row.key} needs a section and a label`);
+  assert.deepEqual(Object.keys(CONFIG_PLACES).sort(), CONFIG_SCHEMA.map(row => row.key).sort());
 });
 
 test("validation rejects wrong types, bounds, malformed identities and unknown paths", () => {

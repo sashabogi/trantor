@@ -9,9 +9,9 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { drillEnv } from "../drill-env.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
+import { eventually } from "../lib/waits.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 let pass = 0, fail = 0;
 const ok = (c, name) => { c ? pass++ : fail++; console.log(`  ${c ? "✓" : "✗"} ${name}`); };
 
@@ -30,19 +30,8 @@ process.stdin.on("end", () => {
 `);
 chmodSync(stub, 0o755);
 
-// #6447: under the parallel runner a single in-flight request can be refused while the box is
-// saturated (the hub is up — the boot gate below proved it). Retry the TRANSPORT a bounded 3×,
-// 250ms apart; a hub that is actually dead fails every retry and the suite still goes red.
-async function fetchJson(url, opts) {
-  let last;
-  for (let i = 0; i < 3; i++) {
-    try {
-      const r = await fetch(url, opts);
-      return await r.json();
-    } catch (e) { last = e; await sleep(250); }
-  }
-  throw last;
-}
+// #6447: a busy machine can refuse a request to a hub that is up, so ask again until it answers.
+const fetchJson = (url, opts) => eventually(async () => (await fetch(url, opts)).json(), `an answer from ${url}`);
 const api = {
   post: (p, b) => fetchJson(`${hub.base}${p}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }),
   get: (p) => fetchJson(`${hub.base}${p}`),
@@ -57,17 +46,8 @@ writeFileSync(join(dir, ".agent-bus", "config.json"),
 // from HOME/.agent-bus/config.json (there is no env override), and until the hub writes it they
 // fall back to 127.0.0.1:4477 — the operator's LIVE hub. Wait for the config to name THIS hub
 // (#6084 doctrine: wait for the condition).
-{
-  const bootStart = Date.now();
-  const cfgPath = join(dir, ".agent-bus", "config.json");
-  for (;;) {
-    let ready = false;
-    try { ready = JSON.parse(readFileSync(cfgPath, "utf8")).url === hub.base; } catch {}
-    if (ready) break;
-    if (Date.now() - bootStart > 15000) throw new Error("hub config did not name the drill hub in 15s");
-    await sleep(50);
-  }
-}
+const cfgPath = join(dir, ".agent-bus", "config.json");
+await eventually(() => JSON.parse(readFileSync(cfgPath, "utf8")).url === hub.base, "the hub config to name this hub");
 try {
   // one machine-titled card (candidate), one human-titled (must be skipped), one already summarized
   const a = await api.post("/task", { project: "p", title: "subagent: You are grounding a concrete BUILD: instrumenting <task-notification> noise", by: "host:p" });

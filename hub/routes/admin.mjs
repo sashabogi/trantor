@@ -1,5 +1,6 @@
 import { seatUsageProvider } from "../../lib/seat-usage-provider.mjs";
 import { markKey } from "../card-rights.mjs";
+import { leadMarks } from "../project-lead.mjs";
 import { wakeApprovedCapture } from "../capture-handoff.mjs";
 import { approveCapture } from "./intake.mjs";
 import { keyUsageSnapshot } from "../key-usage.mjs";
@@ -57,7 +58,10 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       if (b.retiring === true && (peer?.phase === "working" || ctx.seatHasOpenContract(b.session))) {
         return json(res, 409, { error: "seat has work", ok: false });
       }
-      delete state.peers[b.session];
+      if (peer?.unmerged?.commits?.length) {
+        peer._on = false; peer.lastSeen = 0; peer.status = b.retiring ? "retired" : "offline";
+        peer.phase = b.retiring ? "retired" : "offline"; peer.phaseSince = now();
+      } else delete state.peers[b.session];
       markDirty();
       await ctx.liveActivities?.peerChanged(b.session);
       return json(res, 200, { ok: true, removed: !!peer });
@@ -66,6 +70,7 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       const b = await body(req);
       const cpg = crossProjectGuard(auth, P, b);
       if (!cpg.ok) return json(res, cpg.code, { error: cpg.error });
+      if (b.session && !ctx.canUseInboxSession(auth, b.session)) return json(res, 403, { error: "session must match signer" });
       touch(b.session, b.status, b.project, b.hookVersion, auth, b.machine);
       // WHO is this, really: the LLM brand + the exact model currently loaded. These runner-owned
       // fields persist with the peer so an idle seat survives a hub restart without another turn.
@@ -106,7 +111,13 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       // #8723: memory rows (quiet past PEER_TTL_MS) are internal state — a peer listing never shows them.
       return json(res, 200, { ok: true, session: b.session, peers: Object.keys(state.peers).filter(s => (state.peers[s]?.lastSeen || 0) >= now() - PEER_TTL_MS) });
     }
-    if (req.method === "POST" && P === "/status") { const b = await body(req); touch(b.session, b.status ?? "", b.project, b.hookVersion, auth); await ctx.liveActivities?.peerChanged(b.session); return json(res, 200, { ok: true }); }
+    if (req.method === "POST" && P === "/status") {
+      const b = await body(req);
+      if (b.session && !ctx.canUseInboxSession(auth, b.session)) return json(res, 403, { error: "session must match signer" });
+      touch(b.session, b.status ?? "", b.project, b.hookVersion, auth);
+      await ctx.liveActivities?.peerChanged(b.session);
+      return json(res, 200, { ok: true });
+    }
     // Single-peer lookup, including the read receipt (how far this session's inbox has actually been
     // handed over). Kept out of /peers, which feeds the dashboard and wants presence, not delivery state.
     // Does NOT touch(), so asking about a peer can never make it look alive.
@@ -456,10 +467,12 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
         return { id, project, title, status, assignee, updated };
       };
       const peerRows = filterDiscoverable(auth, Object.entries(state.peers), ([, v]) => v.project || "").filter(([, v]) => (v.lastSeen || 0) >= ttlCut);
+      const leadMark = leadMarks(ctx);
       return json(res, 200, { hubVersion: HUB_VERSION, authMode: AUTH_MODE, peers: peerRows.map(([s, v]) => ({ session: s, lastSeen: v.lastSeen, online: v.lastSeen > cutoff, status: v.status || "", health: healthOf(v.status), project: v.project || "", phase: v.phase || "", phaseSince: v.phaseSince || 0,
         provider: seatUsageProvider({ session: s, llm: v.llm, agent: v.agent }),
         currentCard: currentCard(s, v.project),
         pubkey: v.pubkey || "", identity: v.identity || null, authWarning: v.authWarning || "",
+        lead: leadMark(s, v),
         kind: peerKindOf(v),   // #8723 bounce-3: same resolver declaredCrewFor reads — never a roster-only answer
         llm: v.llm || "", model: v.model || "", machine: v.machine || undefined, adapterVersion: v.adapterVersion || null, hookVersion: v.hookVersion || "", staleHooks: !!(v.lastSeen > cutoff && v.hookVersion && HUB_VERSION && cmpSemver(v.hookVersion, HUB_VERSION) < 0) })) });
     }

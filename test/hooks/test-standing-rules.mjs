@@ -54,6 +54,9 @@ ok("the rules carry the same crew rule", standingRules().includes(CREW_ORDER_RUL
 for (const must of ["trantor capacity", "Verify from the commit", "verified at <sha>", "worker limit", "relay_inbox"])
   ok(`rules name: ${must}`, standingRules().includes(must));
 
+ok("only the orchestrator merges and closes; no secrets on the bus", /only you merge and close/.test(standingRules()) && /No keys or tokens in messages, cards or commits/.test(standingRules()));
+ok("the brief can leave the rules to the hook", !orchestratorBrief({ rules: false }).includes(CREW_ORDER_RULE));
+
 console.log("# UserPromptSubmit: every Nth prompt, never more than once per N");
 {
   const sid = "sess-every";
@@ -104,6 +107,17 @@ try {
     ok(`${source}: the rules are the last block`, ctx.trimEnd().endsWith("</trantor-standing-rules>"));
     ok(`${source}: start prints its character count`, /start context \d+ chars/.test(r.stderr));
   }
+  // #17855: the same rule used to reach one start in three blocks, each in other words.
+  const full = startCtx(runStart("startup", "sess-once", ORCH));
+  const count = (text) => full.split(text).length - 1;
+  ok("a start says the crew order once", count(CREW_ORDER_RULE) === 1, String(count(CREW_ORDER_RULE)));
+  for (const once of ["relay_inbox", "badge and cwd", "verified at <sha>", "One card per contract", "operator’s Inbox"])
+    ok(`a start says "${once}" once`, count(once) === 1, String(count(once)));
+  const instructions = ["trantor-orchestrator-role", "trantor-dispatch-brief", "trantor-standing-rules"]
+    .reduce((sum, tag) => sum + (full.match(new RegExp(`<${tag}[\\s\\S]*?</${tag}>`))?.[0].length || 0), 0);
+  ok("a start's instructions stay under 3,500 characters", instructions > 0 && instructions < 3500, String(instructions));
+  const off = startCtx(runStart("startup", "sess-rules-off", { ...ORCH, TRANTOR_STANDING_RULES: "0" }));
+  ok("with the rules block off, the brief still carries the rules once", off.split(CREW_ORDER_RULE).length === 2 && !off.includes("<trantor-standing-rules"));
   ok("a start restarts the prompt counter", JSON.parse(readFileSync(join(busDir, "standing-rules", "sess-compact.json"), "utf8")).sinceInject === 0);
   const seat = startCtx(runStart("compact", "sess-seat"));
   ok("a non-orchestrator start gets no standing rules", !seat.includes("<trantor-standing-rules"));

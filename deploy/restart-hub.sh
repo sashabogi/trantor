@@ -38,9 +38,7 @@ echo "hub module imports resolved"
 
 # Boot the hub once with the SERVICE's own environment (never a store the unit does not use) and
 # refuse the restart if it cannot come up: a green unit-test suite booted a crash loop on 09-04.
-UNIT_ENV="$(systemctl show trantor-hub -p Environment --value 2>/dev/null || true)"
-# shellcheck disable=SC2086
-if ! env $UNIT_ENV node "$REPO_ROOT/hub.mjs" --smoke; then
+if ! node "$REPO_ROOT/deploy/smoke-hub.mjs"; then
   echo "REFUSED: the hub does not boot with the service's environment (see the smoke output above); nothing was restarted." >&2
   exit 1
 fi

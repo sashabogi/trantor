@@ -4,11 +4,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { join } from "node:path";
 import { test } from "node:test";
 import { drillEnv } from "../drill-env.mjs";
+import { eventually } from "../lib/waits.mjs";
 
 const ROOT = new URL("../../", import.meta.url).pathname.replace(/\/$/, "");
 const OUT = join(ROOT, ".agent-bus-out");
 const WRAPPER = join(ROOT, "bin", "heavy-gate.mjs");
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 mkdirSync(OUT, { recursive: true });
 
 function workspace(t, slots) {
@@ -51,13 +51,7 @@ function gated(workspace, id, duration, extra = {}) {
   return { child, done, output: () => output };
 }
 
-async function waitFor(path, timeout = 10000) {
-  const end = Date.now() + timeout;
-  while (!existsSync(path)) {
-    if (Date.now() >= end) throw new Error(`timed out waiting for ${path}`);
-    await sleep(25);
-  }
-}
+const waitFor = path => eventually(() => existsSync(path), path);
 
 function timing(dir, id, kind) {
   return JSON.parse(readFileSync(join(dir, `${id}.${kind}`), "utf8"));
@@ -93,7 +87,7 @@ test("a SIGKILLed holder's stale slot is reclaimed", async t => {
   const stopped = await holder.done;
   assert.notEqual(stopped.code, 0);
   const next = gated(w, "next", 100);
-  await waitFor(join(w.dir, "next.start"), 3000);
+  await waitFor(join(w.dir, "next.start"));
   assert.equal((await next.done).code, 0);
 });
 
@@ -102,7 +96,7 @@ test("a nested gate inherits its parent's slot instead of deadlocking", async t 
   const holder = gated(w, "outer", 1200);
   await waitFor(join(w.dir, "outer.start"));
   const nested = gated(w, "nested", 100, { env: { TRANTOR_HEAVY_GATE_HELD: "1" } });
-  await waitFor(join(w.dir, "nested.start"), 1500);
+  await waitFor(join(w.dir, "nested.start"));
   assert.equal((await nested.done).code, 0);
   assert.equal((await holder.done).code, 0);
 });
@@ -129,7 +123,7 @@ setTimeout(() => writeFileSync(new URL("../" + id + ".end", import.meta.url), JS
   };
   const check = cargo("check");
   const build = cargo("--manifest-path", "ignored", "build");
-  await waitFor(join(w.dir, "cargo-check.start"), 1500);
+  await waitFor(join(w.dir, "cargo-check.start"));
   assert.equal(existsSync(join(w.dir, "cargo-build.start")), false, "cargo build waits for the heavy holder");
   assert.equal((await check.done).code, 0);
   assert.equal((await holder.done).code, 0);
@@ -185,17 +179,16 @@ test("queued gates move the watchdog deadline and do not count as silence", asyn
   t.after(() => { try { watchdog.kill("SIGKILL"); } catch {} });
   const record = join(waitDir, "wait.json");
   const waitStart = Date.now();
-  const interval = setInterval(() => {
+  await eventually(() => {   // waits longer than the box and three silence windows
     writeFileSync(record, JSON.stringify({ pid: process.pid, waiting: true, updatedAt: Date.now(), totalMs: Date.now() - waitStart }));
-  }, 100);
-  await sleep(1400);
-  clearInterval(interval);
+    return existsSync(stall) || Date.now() - waitStart >= 1400;
+  }, "the queued gate to outlast the box");
   assert.equal(existsSync(stall), false, "a queued gate must not trip the stall watchdog");
   const waitedMs = Date.now() - waitStart;
   writeFileSync(record, JSON.stringify({ pid: process.pid, waiting: false, updatedAt: Date.now(), totalMs: waitedMs }));
   const deadline = Number(readFileSync(deadlineFile, "utf8")) * 1000;
   assert.ok(deadline >= startedAt + 1000 + waitedMs - 1100, `deadline ${deadline}, start ${startedAt}, wait ${waitedMs}`);
-  await waitFor(stall, 4000);
+  await waitFor(stall);
 });
 
 

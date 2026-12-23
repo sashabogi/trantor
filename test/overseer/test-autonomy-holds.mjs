@@ -16,7 +16,6 @@ mkdirSync(join(root, ".agent-bus-out"), { recursive: true });
 const dir = mkdtempSync(join(root, ".agent-bus-out/holds-test-"));
 let passed = 0;
 function check(value, message) { assert.ok(value, message); passed++; console.log(`ok ${passed} - ${message}`); }
-const sleep = ms => new Promise(r => setTimeout(r, ms));
 const run = (script, args, env, input = "") => new Promise((done, reject) => {
   const child = spawn(process.execPath, [join(root, script), ...args], { cwd: root, env, stdio: ["pipe", "pipe", "pipe"] });
   let out = "", err = "";
@@ -122,7 +121,6 @@ try {
     const events = [], sends = [];
     const overseer = createOverseer({ state, fileClaims: claims, now: () => time,
       markDirty() {}, appendEvent: (...e) => events.push(e), duty: { session: "duty", hubSend: (...m) => sends.push(m) } });
-    while (!overseer.engine || !overseer.sameProject) await sleep(10);
     overseer.overseerTick();
     check(events.some(e => e[0] === "overseer.warn"), `level ${level} records collisions`);
     check(level === 1 ? sends.length === 0 : sends.length > 0, `level ${level} obeys notification boundary`);

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { DISPATCHER_INTEGRATION_SQL } from '../../lib/store-contract.mjs';
 import { createDispatcherOperations, requireRole } from '../../lib/dispatcher/operations.mjs';
@@ -9,6 +8,7 @@ import { createSnapshot } from '../../lib/dispatcher/snapshot.mjs';
 import { shadowSummary } from '../../lib/dispatcher/rollout.mjs';
 import { fixture, NOW } from './b5-fixture.mjs';
 import { pgTest } from './pg-fixture.mjs';
+import { eventually } from '../lib/waits.mjs';
 
 test('first eligible comparison replaces an unbound observation, never a rated disagreement', () => {
   const row = (card, category) => ({ project: 'p', card, category });
@@ -109,8 +109,7 @@ pgTest('empty policy derives from stored turns and live seats; granted timer rec
   const scheduled = async () => (await f.pool.query(`SELECT row FROM dispatcher_audit
     WHERE row->>'action'='rollout-shadow' AND row->>'grantId'='shadow' ORDER BY at_ms`)).rows;
   const waitForTicks = async count => {
-    const deadline = Date.now() + 5000;
-    while ((await scheduled()).length < count && Date.now() < deadline) await delay(10);
+    await eventually(async () => (await scheduled()).length >= count, `${count} shadow ticks`);
     assert.equal((await scheduled()).length, count);
   };
   await service.registerShadowGrant('org', { grantId: 'shadow', projects: ['p'], revoked: false }, owner);
@@ -127,7 +126,8 @@ pgTest('empty policy derives from stored turns and live seats; granted timer rec
   assert.ok(planned.length > 0, JSON.stringify(first.decision));
   assert.ok(planned.every(row => ['seat-0', 'seat-1'].includes(row.candidate.seatId)));
   f.setNow(NOW + 1999);
-  await delay(1100);
+  // One tick run by hand, so "not due yet" does not depend on the timer firing in time.
+  await service.tickShadow();
   assert.equal((await scheduled()).length, 1);
   f.setNow(NOW + 2000);
   await waitForTicks(2);

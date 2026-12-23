@@ -4,16 +4,18 @@
 // finished turn — a mid-turn write once summarized work seconds from its own conclusions, the
 // main-loop case subagentsActive() never covered (promoted from quarantine per #6447, #7771).
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { drillEnv } from "../drill-env.mjs";
+import { eventually } from "../lib/waits.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
 let pass = 0, fail = 0;
 const ok = (n, c, x = "") => { if (c) { pass++; console.log(`  ✓ ${n}`); } else { fail++; console.log(`  ✗ ${n}${x ? " — " + x : ""}`); } };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+// For "nothing should happen" checks: there is no result to wait for, so a wrong background baton gets time to show.
+const settle = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 console.log("# trantor baton turn-boundary drill");
 
@@ -52,7 +54,6 @@ function runHook(hook, W, stdin) {
     let so = "", se = ""; kid.stdout.on("data", d => (so += d)); kid.stderr.on("data", d => (se += d));
     kid.on("close", () => resolve({ so, se }));
     kid.stdin.end(JSON.stringify(stdin));
-    setTimeout(() => { try { kid.kill("SIGKILL"); } catch {} }, 20000).unref?.();
   });
 }
 const handoffs = (W) => { try { return readdirSync(join(W.BUS, "handoffs")).filter(f => f.endsWith(".json")); } catch { return []; } };
@@ -62,7 +63,7 @@ console.log("\nA heartbeat over the warn line ARMS the baton; it does not fire i
 const W1 = makeWorld();
 {
   const r = await runHook("heartbeat.mjs", W1, { session_id: "s-1", cwd: W1.proj, transcript_path: W1.transcript });
-  await sleep(1200);
+  await settle(1200);
   ok("no handoff is written mid-turn", handoffs(W1).length === 0, `${handoffs(W1).length}: ${handoffs(W1).join(", ")}`);
   ok("…but it is armed for the next turn boundary", armedFile(W1).length === 1, `armed: ${armedFile(W1).join(", ")}`);
   ok("…and it says so", /arm/i.test(r.se), r.se.slice(0, 160));
@@ -71,7 +72,7 @@ const W1 = makeWorld();
 console.log("\nThe next Stop — a real turn boundary — fires it:");
 {
   const r = await runHook("stop-inbox.mjs", W1, { session_id: "s-1", cwd: W1.proj, stop_hook_active: false });
-  await sleep(2500);
+  await eventually(() => handoffs(W1).length >= 1 && !armedFile(W1).length, "the baton at the turn boundary");
   ok("the handoff is written at the boundary", handoffs(W1).length === 1, `${handoffs(W1).length}: ${handoffs(W1).join(", ")}`);
   ok("…and the arming is cleared", armedFile(W1).length === 0, `still armed: ${armedFile(W1).join(", ")}`);
   ok("…and the stop is not blocked by it", !/"decision":"block"/.test(r.so) || /outstanding|unread/i.test(r.so), r.so.slice(0, 140));
@@ -80,7 +81,7 @@ console.log("\nThe next Stop — a real turn boundary — fires it:");
 console.log("\nExactly one baton per armed context — a second Stop does not fire another:");
 {
   await runHook("stop-inbox.mjs", W1, { session_id: "s-1", cwd: W1.proj, stop_hook_active: false });
-  await sleep(1500);
+  await settle(1500);
   ok("still exactly one handoff", handoffs(W1).length === 1, `${handoffs(W1).length}: ${handoffs(W1).join(", ")}`);
 }
 
@@ -92,9 +93,8 @@ console.log("\nBelow the warn line nothing is armed at all:");
     const kid = spawn(process.execPath, [join(ROOT, "hooks", "heartbeat.mjs")], { cwd: ROOT, stdio: ["pipe", "ignore", "ignore"], env: e });
     kid.on("close", resolve);
     kid.stdin.end(JSON.stringify({ session_id: "s-2", cwd: W2.proj, transcript_path: W2.transcript }));
-    setTimeout(() => { try { kid.kill("SIGKILL"); } catch {} }, 15000).unref?.();
   });
-  await sleep(800);
+  await settle(800);
   ok("nothing armed", armedFile(W2).length === 0, armedFile(W2).join(", "));
   ok("nothing written", handoffs(W2).length === 0, handoffs(W2).join(", "));
 }
@@ -105,21 +105,21 @@ console.log("\nA session that never reaches a Stop still hands off eventually:")
   // Arming must not become a way to never hand off. If no turn boundary arrives within the bound,
   // the heartbeat fires it directly and says that is what happened.
   const W3 = makeWorld();
-  // RELAY_HEARTBEAT_MS too: the hook throttles itself per session, so without shortening that
-  // window the second tick returns before any of the baton logic runs.
-  const e = { ...env(W3), TRANTOR_BATON_ARM_MAX_MS: "1200", RELAY_HEARTBEAT_MS: "200" };
+  // RELAY_HEARTBEAT_MS too: the hook throttles itself per session, so without turning that
+  // window off the second tick can return before any of the baton logic runs.
+  const e = { ...env(W3), TRANTOR_BATON_ARM_MAX_MS: "600000", RELAY_HEARTBEAT_MS: "0" };
   const run = () => new Promise((resolve) => {
     const kid = spawn(process.execPath, [join(ROOT, "hooks", "heartbeat.mjs")], { cwd: ROOT, stdio: ["pipe", "ignore", "pipe"], env: e });
     let se = ""; kid.stderr.on("data", d => (se += d));
     kid.on("close", () => resolve(se));
     kid.stdin.end(JSON.stringify({ session_id: "s-3", cwd: W3.proj, transcript_path: W3.transcript }));
-    setTimeout(() => { try { kid.kill("SIGKILL"); } catch {} }, 15000).unref?.();
   });
   const first = await run();
   ok("the first heartbeat arms, it does not fire", /arming the baton/.test(first) && handoffs(W3).length === 0, first.slice(0, 120));
-  await sleep(1600);                                   // let the arm age past the bound
+  const armed = join(W3.BUS, armedFile(W3)[0]);                      // age the arm past the bound
+  writeFileSync(armed, JSON.stringify({ ...JSON.parse(readFileSync(armed, "utf8")), ts: Date.now() - 700_000 }));
   const second = await run();
-  await sleep(2500);
+  await eventually(() => handoffs(W3).length >= 1 && !armedFile(W3).length, "the baton past the bound");
   ok("a heartbeat past the bound fires it anyway", /firing anyway/.test(second), second.slice(0, 140));
   ok("…and the handoff exists", handoffs(W3).length === 1, `${handoffs(W3).length}`);
   ok("…and the arming is cleared, so it cannot fire twice", armedFile(W3).length === 0, armedFile(W3).join(", "));
@@ -130,7 +130,7 @@ console.log("\nA session that never reaches a Stop still hands off eventually:")
   const W4 = makeWorld();
   writeFileSync(join(W4.BUS, "autonomy.json"), JSON.stringify({ version: 1, defaults: {}, projects: {} }));
   const r = await runHook("heartbeat.mjs", W4, { session_id: "s-ask", cwd: W4.proj, transcript_path: W4.transcript });
-  await sleep(1200);
+  await settle(1200);
   ok("ask (default): past the warn line the heartbeat says the banner offers", /dial is 'ask'/.test(r.se), r.se.slice(0, 160));
   ok("ask (default): nothing armed", armedFile(W4).length === 0, armedFile(W4).join(", "));
   ok("ask (default): no handoff written", handoffs(W4).length === 0, `${handoffs(W4).length}`);

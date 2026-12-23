@@ -7,7 +7,6 @@ import { mkdtempSync, mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateKeyPairSync } from "node:crypto";
-import { setTimeout as sleep } from "node:timers/promises";
 import { startTestHub } from "../lib/test-hub.mjs";
 import { generate, signRequest } from "../../lib/identity.mjs";
 import { createAuthRuntime } from "../../hub/auth.mjs";
@@ -37,7 +36,7 @@ const hubEnv = {
   AGENT_BUS_DIR: join(dir, ".agent-bus"), RELAY_HOST: "127.0.0.1", RELAY_AUTH: "enforce",
   RELAY_ENROLL: "tofu", RELAY_OVERSEER_TICK_MS: "600000", RELAY_PERSIST_RETRY_BASE_MS: "20",
 };
-let hub = await startTestHub({ dir, env: hubEnv });
+let hub = await startTestHub({ ticks: true, dir, env: hubEnv });
 const owner = generate(), reader = generate(), other = generate();
 const tokenA = "a".repeat(64), tokenB = "b".repeat(64);
 try {
@@ -73,7 +72,7 @@ try {
   });
   ok("re-register updates name and project mutes", updated.status === 200 && updated.json.device?.name === "reader-renamed" && updated.json.device?.muted_projects?.[0] === "projA");
   ok("re-register preserves creation and last-success timestamps", updated.json.device?.created === readerRegistered.json.device?.created && updated.json.device?.last_ok === 0);
-  await sleep(80);
+  await hub.tick("persist");
   const disk = JSON.parse(readFileSync(join(dir, "bus.json"), "utf8"));
   ok("JSON store persists the device collection", disk.devices?.length === 2 && disk.devices.some(d => d.apns_token === tokenB));
 
@@ -96,12 +95,12 @@ try {
   ok("re-registering the same token replaces nothing", again.status === 200 && again.json.replaced === 0);
   // put the restart checks below back on tokenA
   await signed(hub.base, other, "POST", "/device/register", { apnsToken: tokenA, env: "sandbox", name: "re-paired" });
-  await sleep(80);
+  await hub.tick("persist");
 } finally {
   await hub.stop();
 }
 
-hub = await startTestHub({ dir, env: hubEnv });
+hub = await startTestHub({ ticks: true, dir, env: hubEnv });
 try {
   const restored = await signed(hub.base, reader, "GET", "/devices");
   ok("JSON device registry survives restart", restored.json.devices?.length === 1 && restored.json.devices[0].name === "reader-renamed");

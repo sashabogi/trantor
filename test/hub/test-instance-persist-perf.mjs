@@ -16,6 +16,12 @@ function recorder() {
   return { queries, store: new PgStore({ pool: { connect: async () => client } }) };
 }
 const metaWrite = queries => queries.find(q => q.sql.includes("INSERT INTO kv") && q.args[1] === "meta");
+// Counts every look at a row, so a snapshot that goes over the registry more than a fixed number of times fails.
+function countReads(rows) {
+  const seen = { reads: 0 };
+  seen.rows = new Proxy(rows, { get(target, key) { seen.reads++; return target[key]; } });
+  return seen;
+}
 const state = instances => ({ instances, tasks: [], events: [], messages: [] });
 
 test("snapshots preserve nested values, reuse unchanged rows and isolate later mutations", () => {
@@ -43,21 +49,25 @@ test("18,482 retained instances produce a one-row heartbeat patch under 2 KB", a
   const fixtureBytes = Buffer.byteLength(JSON.stringify(live));
   assert.ok(fixtureBytes > 5_500_000);
   live["10"].lastSeen = 2;
-  const start = performance.now();
-  const after = state(snapshotInstances(live, before.instances));
+  const current = countReads(live), previous = countReads(before.instances);
+  const after = state(snapshotInstances(current.rows, previous.rows));
+  assert.ok(current.reads <= 18482, `${current.reads} reads of the live rows`);
+  assert.ok(previous.reads <= 2 * 18482, `${previous.reads} reads of the last snapshot`);
+  assert.deepEqual(Object.keys(after.instances).filter(key => after.instances[key] !== before.instances[key]), ["10"], "only the changed row is copied");
   const { queries, store } = recorder();
   assert.equal(await store.saveDelta("local", before, after), 1);
-  const elapsed = performance.now() - start;
   const write = metaWrite(queries);
   assert.deepEqual(Object.keys(JSON.parse(write.args[2]).instances), ["10"]);
   assert.ok(Buffer.byteLength(write.args[2]) < 2000);
   assert.deepEqual(write.args[3], []);
-  assert.equal(after.instances["11"], before.instances["11"]);
-  assert.ok(elapsed < 1000, `snapshot + delta took ${elapsed}ms`);
+  assert.equal(queries.filter(q => /^\s*(INSERT|UPDATE|DELETE)/.test(q.sql)).length, 1, "one row changed, one write");
+  const sent = queries.reduce((sum, q) => sum + Buffer.byteLength(q.sql + JSON.stringify(q.args ?? [])), 0);
+  assert.ok(sent < 4000, `the whole save sends ${sent} bytes`);
+  const statements = queries.length;
   queries.length = 0;
   assert.equal(await store.saveDelta("local", after, after), 0);
   assert.equal(queries.length, 0);
-  console.log(`instances=${fixtureBytes}B patch=${Buffer.byteLength(write.args[2])}B snapshot+delta=${elapsed.toFixed(1)}ms`);
+  console.log(`instances=${fixtureBytes}B patch=${Buffer.byteLength(write.args[2])}B statements=${statements} sent=${sent}B`);
 });
 
 test("instance inserts, updates and deletes stay inside the persistence transaction", async () => {

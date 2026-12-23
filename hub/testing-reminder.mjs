@@ -1,6 +1,6 @@
 import { standingAge } from "../lib/doctor-standing.mjs";
 import { captureWaiting } from "./capture-waiting.mjs";
-import { orchestratorPresence } from "./orchestrator.mjs";
+import { projectOrchestrator } from "./project-lead.mjs";
 import { waitsForTry } from "./card-try.mjs";
 
 const TESTING_WAIT_MS = 4 * 60 * 60 * 1000;
@@ -14,7 +14,7 @@ export function staleTesting(ctx, task) {
   const since = Math.max(entered, task.tryAnswer?.at || 0);
   const now = ctx.now();
   if (!Number.isFinite(since) || now - since <= TESTING_WAIT_MS) return null;
-  const presence = orchestratorPresence(ctx.state.peers, task.project, { now, onlineMs: ctx.ONLINE_MS });
+  const presence = projectOrchestrator(ctx, task.project);
   if (presence.state === "absent") return null;
   if (task.source === "capture" && captureWaiting(ctx, task).waiting_on !== "orchestrator") return null;
   return { since, session: presence.session, age: standingAge(now - since) };

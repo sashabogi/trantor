@@ -6,6 +6,8 @@ import { timingSafeEqual, randomBytes } from "node:crypto";
 import { publicView } from "../lib/identity.mjs";
 import { IDENTITY_KINDS } from "../lib/store-contract.mjs";
 import { hasContractText } from "../lib/turn-policy.mjs";
+import { ACCESS, accessTo, decide, grantsAllow } from "./access-table.mjs";
+import { createProjectSources } from "./access-projects.mjs";
 
 export function createAuthRuntime({ state, markDirty, AUTH_MODE, SUPERSEDE_GRACE_MS, LOOPBACK_BIND, ENROLL_MODE, seenNonces = new Map(), diagnostics = null }) {
 const now = () => Date.now();
@@ -93,23 +95,7 @@ function cmpSemver(a, b) {
   return 0;
 }
 const AUTH_HEADERS = ["x-trantor-pubkey", "x-trantor-sig", "x-trantor-ts", "x-trantor-nonce"];
-const PUBLIC_ENDPOINTS = new Set(["/", "/ui", "/health", "/enroll"]);
-const OWNER_ENDPOINTS = new Set(["/project/delete", "/sweep", "/reconcile", "/invite", "/policy", "/session/prompts", "/session/prompt/claim", "/session/prompt/ack", "/session/attachment"]);
-const APPROVER_ENDPOINTS = new Set(["/review/decision", "/capture/approve", "/session/control", "/task/try-answer"]);
-// #17873: these reach a session as the operator's own words. An agent key may not, whatever its role.
-const PERSON_ENDPOINTS = new Set(["/session/prompt", "/session/answer", "/session/prompt/cancel", "/session/control"]);
-const DEVICE_ENDPOINTS = new Set(["/device/register", "/device/unregister", "/devices", "/device/live-activity/register", "/device/live-activity/unregister"]);
-// These reads apply project/signer checks to every returned row or stream frame.
-const FILTERED_READ_ENDPOINTS = new Set(["/peers", "/tasks", "/events", "/inbox", "/poll", "/peer", "/card", "/stream", "/history", "/projects", "/handoffs", "/recent", "/claims", "/proposals", "/grants", "/focus", "/holds", "/verify-gates", "/telemetry/turns", "/telemetry/attempts", "/capacity", "/learning", "/requests"]);
-// Fleet inventory is deliberately shared; capacity filters its per-seat telemetry separately.
-const SHARED_READ_ENDPOINTS = new Set(["/crew/roster", "/machines/health"]);
-// A project supplied in the payload must not turn a fleet operation into a project operation.
-const HUB_OWNER_ENDPOINTS = new Set(["/overseer/duty", "/policy", "/lesson/update", "/keys/usage", "/intake", "/intake/announce", "/intake/file", "/people", "/requests/answer", "/requests/redirect"]);
-const HUB_ENDPOINTS = new Set(["/overseer/status", "/balances", "/usage/claude", "/subagent-recost", "/economics", "/crew/roster"]);
-// every enrolled session publishes and reads these fleet figures; a wildcard-only rule froze usage (#15114)
-const FLEET_SHARED_ENDPOINTS = new Set(["/overseer/status", "/balances", "/usage/claude", "/subagent-recost", "/economics"]);
-const READ_ENDPOINTS = new Set(["/peers", "/tasks", "/events", "/inbox", "/peer", "/card", "/stream", "/history", "/projects", "/catchup", "/phases", "/recent", "/handoffs", "/verify-gates", "/claims", "/proposals", "/grants", "/overseer/context", "/overseer/status", "/session/chat", "/session/prompt", "/session/prompts/status", "/crew/roster", "/machines/health"]);
-const roleRank = { read: 1, write: 2, approver: 3, owner: 4 };
+const PUBLIC_ENDPOINTS = new Set(ACCESS.filter(entry => entry.needs === "public").map(entry => entry.path));
 const hasAuthHeaders = (req) => AUTH_HEADERS.some(h => !!req.headers[h]);
 const authPath = (u) => `${u.pathname}${u.search || ""}`;
 function cleanScope(s) {
@@ -131,16 +117,8 @@ function findIdentity(pubkey) {
   if (!id || id.revoked) return null;
   return id;
 }
-function scopeAllows(identity, project, minRole) {
-  if (!identity) return false;
-  const need = roleRank[minRole] || roleRank.read;
-  const proj = canon(project || "");
-  for (const s of identity.scopes || []) {
-    const role = roleRank[s.role] || 0;
-    if (role >= need && (s.project === "*" || (proj && canon(s.project) === proj))) return true;
-  }
-  return false;
-}
+const grantsOf = (identity) => (identity?.scopes || []).map(s => ({ project: s.project === "*" ? "*" : canon(s.project), role: s.role }));
+const scopeAllows = (identity, project, minRole) => grantsAllow(grantsOf(identity), canon(project || ""), minRole);
 // The configured duty seat is a hub-level service identity, not a project participant. It must
 // inspect every project this hub serves and deliver escalations into those projects; requiring a
 // pairwise policy link turns every newly-added project into a silent wake-chain outage. The exact
@@ -152,50 +130,8 @@ function isDutyIdentity(auth) {
 const canRead = (auth, project) => AUTH_MODE !== "enforce" && !auth?.identity
   ? true
   : isDutyIdentity(auth) || scopeAllows(auth?.identity, project, "read");
-function projectFromRequest(P, q, b, method) {
-  if (HUB_OWNER_ENDPOINTS.has(P) || HUB_ENDPOINTS.has(P)) return "";
-  const gitPolicyPath = /^\/projects\/([^/]+)\/(?:git-policy|checks)$/.exec(P);
-  if (gitPolicyPath) {
-    try { return canon(decodeURIComponent(gitPolicyPath[1])); }
-    catch { return ""; }
-  }
-  if (P === "/task/update" || P === "/task/checklist-toggle" || P === "/card" || P === "/capture/approve"
-      || P === "/task/try-answer") {
-    const t = state.tasks.find(x => x.id === Number(b?.id ?? q?.id));
-    // A missing card has no project to authorize; admit its declared project only to return 404.
-    if (!t && P === "/task/update") return canon(b?.project || "");
-    return t?.project || "";
-  }
-  if (P === "/send") {
-    const from = String(b?.from || "");
-    const fromProj = state.peers[from]?.project || (from.includes(":") ? from.split(":").pop() : "");
-    return canon(String(b?.project || fromProj || "").slice(0, 80));
-  }
-  if (P === "/project/merge") return canon(String(b?.to || b?.from || "").slice(0, 80));
-  if (P === "/status" || P === "/contracts") {
-    const session = String(b?.session || q?.session || "");
-    return canon(b?.project || q?.project || state.peers[session]?.project || (session.includes(":") ? session.slice(session.lastIndexOf(":") + 1) : ""));
-  }
-  // decide/withdraw carry only an id — authorization must run against the PROPOSAL's project, or a
-  // project-scoped owner could decide any proposal on the hub through the empty-project wildcard.
-  if (P === "/proposal/decide" || P === "/proposal/withdraw") {
-    const p = state.proposals.find(x => x.id === Number(b?.id ?? q?.id));
-    return p?.project || "";
-  }
-  // claim/ack/cancel and the single-prompt GET carry only an id — authorization runs against the
-  // PROMPT's project (#12129); the attachment download is keyed the same way. POST
-  // /session/prompt is the exception: it CREATES a row in b.project, so an id in the body must
-  // not borrow an existing row's project to write elsewhere (#12161 review).
-  if (P === "/session/prompt" || P === "/session/prompt/claim" || P === "/session/prompt/ack" || P === "/session/prompt/cancel" || P === "/session/attachment") {
-    if (P === "/session/prompt" && method === "POST") return canon(String(b?.project || q?.project || "").slice(0, 80));
-    const pr = (state.sessionPrompts || []).find(x => x.id === Number(b?.id ?? q?.id));
-    if (pr) return pr.project || "";
-    if (P !== "/session/prompt") return "";
-  }
-  return canon(String(b?.project || q?.project || "").slice(0, 80));
-}
-// Cross-project actions require a declared link or the operator identity, even with wildcard scopes (#6228).
-const CROSS_PROJECT_ENDPOINTS = new Set(["/send", "/task", "/task/update", "/register", "/invite", "/dispatch", "/lesson"]);
+const projectFrom = createProjectSources({ state, canon });
+const projectFromRequest = (P, q, b, method) => projectFrom(accessTo(method, P)?.project || "declared", { path: P, q, b });
 function projectsLinked(a, b) {
   if (!a || !b || a === b) return true;
   return overseerPolicy().links.some(l => {
@@ -233,32 +169,14 @@ function callerProject(auth) {
   if (scoped.length === 1 && (!suffix || suffix === scoped[0] || instanceOfProject(suffix, scoped[0]))) return scoped[0];
   return suffix;
 }
-function crossProjectTarget(P, b) {
-  if (P === "/send") {
-    if (!b?.to || b.to === "all") return "";
-    if (String(b.to).startsWith("person:")) return canon(String(b.project || ""));
-    const to = String(b.to);
-    return canon(state.peers[to]?.project || (to.includes(":") ? to.slice(to.lastIndexOf(":") + 1) : ""));
-  }
-  if (P === "/task" || P === "/register" || P === "/dispatch" || P === "/lesson") return canon(String(b?.project || "").slice(0, 80));
-  if (P === "/task/update") {
-    const t = state.tasks.find(x => x.id === Number(b?.id));
-    return t?.project || "";
-  }
-  if (P === "/invite") {
-    // an invite MINTS access into whatever project(s) its scopes name — a wildcard scope names none.
-    const scopes = Array.isArray(b?.scopes) ? b.scopes : [];
-    return scopes.map(s => canon(String(s?.project || ""))).find(p => p && p !== "*") || "";
-  }
-  return "";
-}
 function crossProjectGuard(auth, P, b) {
-  if (!CROSS_PROJECT_ENDPOINTS.has(P) || AUTH_MODE === "off" || !auth?.identity) return { ok: true };
+  const crosses = accessTo("POST", P)?.crosses;
+  if (!crosses || AUTH_MODE === "off" || !auth?.identity) return { ok: true };
   // Human operators need global owner scope; agents retain their separate home-project fence.
   if (auth.identity.kind === "human" && scopeAllows(auth.identity, "", "owner")) return { ok: true };
   if (P === "/send" && isDutyIdentity(auth)) return { ok: true }; // fleet escalation delivery
   const home = callerProject(auth);
-  const target = crossProjectTarget(P, b);
+  const target = projectFrom(crosses, { path: P, q: {}, b });
   if (!home) return !target || scopeAllows(auth.identity, target, "write")
     ? { ok: true } : { ok: false, code: 403, error: "cross-project: target is outside the signer's scopes" };
   if (!target || target === home || projectsLinked(home, target)) return { ok: true };
@@ -341,32 +259,10 @@ async function authenticate(req, path, strict = false) {
   return { ok: true, mode: AUTH_MODE, trusted: true, pubkey: verified.pubkey, identity };
 }
 function authorize(auth, method, P, project) {
-  if (auth?.retired && method !== "GET") return { ok: false, code: 409, error: "orchestrator instance retired by switch" };
-  if (AUTH_MODE === "off" || PUBLIC_ENDPOINTS.has(P)) return { ok: true };
-  if (auth?.warning && AUTH_MODE === "warn") return { ok: true };
-  if (!auth?.identity) return { ok: false, code: 401, error: "signature required" };
-  if (method === "POST" && PERSON_ENDPOINTS.has(P) && auth.identity.kind !== "human") {
-    return { ok: false, code: 403, error: "only a person can write to a session as the operator" };
-  }
-  // Device management is self-keyed, not project-scoped; the route enforces the signer boundary.
-  if (DEVICE_ENDPOINTS.has(P)) return { ok: true };
-  // The policy route filters links to the enrolled caller's scopes. Writes remain owner-only.
-  if (method === "GET" && P === "/policy") return { ok: true };
-  const need = OWNER_ENDPOINTS.has(P) || HUB_OWNER_ENDPOINTS.has(P) ? "owner" : APPROVER_ENDPOINTS.has(P) ? "approver"
-    : (method === "POST" ? "write" : (READ_ENDPOINTS.has(P) ? "read" : "read"));
-  if (isDutyIdentity(auth) && (need === "read" || P === "/send" || P === "/duty/failure")) return { ok: true };
-  if (HUB_OWNER_ENDPOINTS.has(P) || HUB_ENDPOINTS.has(P)) project = "";
-  // Admission to these handlers is not authorization over an unspecified project: they
-  // enforce row visibility, signer ownership, or the supersession identity boundary themselves.
-  const checkedByRoute = method === "GET" && (FILTERED_READ_ENDPOINTS.has(P) || SHARED_READ_ENDPOINTS.has(P) || P === "/session/prompts" || P === "/notification/resolve")
-    || method === "POST" && ["/instance/supersede", "/instance/unretire", "/telemetry/turns", "/delivered", "/hold/decide", "/project/start", "/crew/command"].includes(P)
-    || P.startsWith("/dispatch/") || P.startsWith("/dispatcher/");
-  if (!project && (checkedByRoute || FLEET_SHARED_ENDPOINTS.has(P))) {
-    return auth.identity.scopes.some(s => scopeAllows(auth.identity, s.project, need))
-      ? { ok: true } : { ok: false, code: 403, error: "forbidden" };
-  }
-  if (!project && P === "/lesson") project = callerProject(auth);
-  return scopeAllows(auth.identity, project, need) ? { ok: true } : { ok: false, code: 403, error: "forbidden" };
+  return decide({ mode: AUTH_MODE, method, entry: accessTo(method, P), project: canon(project || ""), signer: {
+    retired: auth?.retired, warning: auth?.warning, identity: auth?.identity,
+    duty: isDutyIdentity(auth), home: callerProject(auth), grants: grantsOf(auth?.identity),
+  } });
 }
 function filterReadable(auth, rows, projectOf) {
   if (AUTH_MODE !== "enforce" && !auth?.identity) return rows;

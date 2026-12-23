@@ -9,10 +9,10 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
 import { spawnRunner, killRunner } from "../lib/runner-process.mjs";
+import { whileRunning, morePolls } from "../lib/drill-waits.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const read = (p) => { try { return readFileSync(p, "utf8"); } catch { return ""; } };
 
 console.log("# trantor wake-message redelivery drill");
@@ -44,7 +44,7 @@ await new Promise(r => hub.listen(0, "127.0.0.1", r));
 const HUB = `http://127.0.0.1:${hub.address().port}`;
 
 // ---- harness: the REAL runner + a fake `codex` that fails the first N message turns ----
-async function drill({ failTurns = 0, seedPending = null, noMsg = false, waitMs = 9000, noBackoffOverride = false }) {
+async function drill({ failTurns = 0, seedPending = null, noMsg = false, until, polls = 6, noBackoffOverride = false }) {
   sends.length = 0; served = 0; serveMsg = !noMsg;
   const work = mkdtempSync(join(tmpdir(), "tt-redeliver-"));
   const HOME = join(work, "home");
@@ -53,11 +53,13 @@ async function drill({ failTurns = 0, seedPending = null, noMsg = false, waitMs 
   const fakebin = join(work, "bin"); mkdirSync(fakebin, { recursive: true });
   const LOGF = join(work, "turns.log"), CNTF = join(work, "count");
   const PROJ = "tt-redeliver";
+  const PENDF = join(BUS, `pending-codex-${PROJ}.json`), OWEDF = join(work, "owed-at-retry");
   writeFileSync(join(fakebin, "codex"), `#!/bin/sh
 P="$HOME/.agent-bus/turn-codex-${PROJ}.txt"
 { echo "===TURN==="; cat "$P"; } >> "${LOGF}"
 if grep -q "NEW BUS MESSAGE" "$P"; then
   n=$(cat "${CNTF}" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "${CNTF}"
+  if [ "$n" -gt 1 ] && [ -f "${PENDF}" ]; then : > "${OWEDF}"; fi
   if [ "$n" -le ${failTurns} ]; then echo "API Error: 529 overloaded" >&2; exit 1; fi
 fi
 # #5481: a turn with NO output and exit 0 is now the Inception/Mercury failure shape — a real
@@ -69,7 +71,6 @@ echo "the gate ran green, so this turn consumed the wake message and cleared the
 exit 0
 `);
   chmodSync(join(fakebin, "codex"), 0o755);
-  const PENDF = join(BUS, `pending-codex-${PROJ}.json`);
   if (seedPending) writeFileSync(PENDF, JSON.stringify(seedPending));
 
   // TRANTOR_RETRY_MS shortens the backoff ladder so a drill exercises a real retry in seconds;
@@ -82,22 +83,22 @@ exit 0
     cwd: process.cwd(), stdio: "ignore",
     env: runnerEnv,
   });
-  // sample the pending file WHILE the batch is undelivered — it must exist between attempts
-  let sawPendingOnDisk = false;
-  const probe = setInterval(() => { if (existsSync(PENDF)) sawPendingOnDisk = true; }, 120);
-  await sleep(waitMs);
-  clearInterval(probe);
-  killRunner(runner); await sleep(150);
+  const wakes = () => read(LOGF).split("===TURN===").filter(t => t.includes("NEW BUS MESSAGE"));
+  await whileRunning(runner, () => until({ wakes: wakes().length, owed: existsSync(PENDF), said: text => sends.some(s => text.test(s.text || "")) }),
+    "the outcome of the wake");
+  // Each poll is held 250 ms, so six of them outlast the 1200 ms retry of a batch that is still owed.
+  await morePolls(runner, () => served, polls);
+  await killRunner(runner);
   const turns = read(LOGF).split("===TURN===").filter(t => t.trim());
-  return { turns, wakeTurns: turns.filter(t => t.includes("NEW BUS MESSAGE")),
-    sends: [...sends], sawPendingOnDisk, pendingLeft: existsSync(PENDF), PENDF };
+  return { turns, wakeTurns: wakes(),
+    sends: [...sends], sawPendingOnDisk: existsSync(OWEDF), pendingLeft: existsSync(PENDF), PENDF };
 }
 
 // ---- drill 1: one failed turn, then a good one. The message must survive the crash --------
 // (#6289: was failTurns 2 — two consecutive exit-1s now PARK the seat, see drill 3, so the
 // redelivery mechanics are proven with a single crash followed by a success.)
 {
-  const r = await drill({ failTurns: 1 });
+  const r = await drill({ failTurns: 1, until: r => r.wakes >= 2 && !r.owed && r.said(/recovered/) });
   ok("the wake message is delivered twice (1 crash + 1 success), not once",
     r.wakeTurns.length === 2, `got ${r.wakeTurns.length} wake turn(s)`);
   ok("the redelivery still carries the ORIGINAL message text",
@@ -120,16 +121,16 @@ exit 0
 // ---- drill 1b: PRODUCTION defaults — a failure must NOT retry instantly ----------------
 // The bug this pins: an unset TRANTOR_RETRY_MS once became ladder [0] ("".split(",") numeric
 // cast) and a failing seat retry-STORMED — 43 crashed turns in ~3 minutes on the first dsh seat.
-// With the default 30s ladder, a 10s window must see exactly ONE delivery attempt.
+// With the default 30s ladder, 40 polls (10s) after the failure must see exactly ONE delivery attempt.
 {
-  const r = await drill({ failTurns: 99, waitMs: 10000, noBackoffOverride: true });
+  const r = await drill({ failTurns: 99, until: r => r.said(/retrying in/), polls: 40, noBackoffOverride: true });
   ok("with NO env override, a failed delivery does not retry within 10s (default ladder is 30s+)",
     r.wakeTurns.length === 1, `got ${r.wakeTurns.length} attempts in 10s`);
 }
 
 // ---- drill 2: a runner killed mid-outage still owes the message on restart -------------
 {
-  const r = await drill({ failTurns: 0, noMsg: true, waitMs: 6000,
+  const r = await drill({ failTurns: 0, noMsg: true, until: r => r.wakes >= 1 && !r.owed,
     seedPending: { agent: "codex", project: "tt-redeliver", ts: Date.now(),
       wake: [{ from: "owner@laptop", to: "codex:tt-redeliver", text: "ESCALATION #4242: prod is down, fix it now" }], bcast: [] } });
   ok("a message left over from a killed runner is redelivered on the next boot",
@@ -144,7 +145,7 @@ exit 0
 // the SAME contract as a full turn, the seat re-read and re-did the work, then died to the same
 // error again. Two strikes and the ladder stops: the queue is kept; `trantor up` is the way back.
 {
-  const r = await drill({ failTurns: 99, waitMs: 9000 });
+  const r = await drill({ failTurns: 99, until: r => r.said(/PARKED/) });
   ok("#6289: an exit-1 contract is attempted exactly TWICE — no third attempt",
     r.wakeTurns.length === 2, `got ${r.wakeTurns.length} attempt(s)`);
   const parks = r.sends.filter(s => /PARKED/.test(s.text || "") && s.to === "all");

@@ -1,5 +1,6 @@
 import { sendCaptureMessage, sendMessage } from "../send-message.mjs";
 import { redirectRequest } from "../request-redirect.mjs";
+import { projectOrchestrator } from "../project-lead.mjs";
 import { routeContractTransfer } from "./contract-transfer.mjs";
 import { setTimeout, setInterval, clearInterval } from "node:timers";
 
@@ -28,7 +29,7 @@ export async function routeMessages({ req, res, q, P, auth, ctx }) {
       const b = await body(req);
       if (P !== "/send" && P !== "/requests/answer" && ctx.leases?.policies.has(ctx.canon(b.project))) {
         const project = ctx.canon(b.project);
-        auth.captureHolder = (await ctx.leases.view(project)).session || ctx.leases.policies.get(project)[0].session;
+        auth.captureHolder = projectOrchestrator(ctx, project).session;
       }
       const result = P === "/send" ? sendMessage(ctx, auth, b) : sendCaptureMessage(ctx, auth, b, P === "/capture/ask", P === "/requests/answer");
       const answer = await onceStored(ctx, result);

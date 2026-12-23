@@ -163,7 +163,7 @@ try {
   {
     const failSecret = "sk-" + "failstderr9876543210";
     writeProbes("proj", [
-      { name: "slow-launchd", command: "sleep 10", timeoutMs: 200 },
+      { name: "slow-launchd", command: "exec sleep 10", timeoutMs: 200 },
       { name: "broken-db", command: `echo "auth error ${failSecret}" >&2; exit 2`, timeoutMs: 2000 },
       { name: "missing-cmd", command: "" },
       { name: "after-slow", command: "echo still-ran", timeoutMs: 2000 },
@@ -241,7 +241,7 @@ try {
     writeProbes("proj", [
       { name: "launchd", command: "printf 'com.app.worker running\\ncom.app.sync idle\\n'" },
       { name: "creds-e2e", command: `echo "key=${liveSecret}"` },
-      { name: "slow-e2e", command: "sleep 10", timeoutMs: 150 },
+      { name: "slow-e2e", command: "exec sleep 10", timeoutMs: 150 },
       { name: "fail-e2e", command: "echo 'boom' >&2; exit 1" },
     ]);
     const { record, file } = writeHandoff({

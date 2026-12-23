@@ -1,9 +1,10 @@
 import { remindStaleTesting } from "./testing-reminder.mjs";
+import { remindUnmerged } from "./unmerged-reminder.mjs";
 import { watchHandoffs } from "./handoff-watch.mjs";
 import { hasContractText } from "../lib/turn-policy.mjs";
 
 export function createReaper({
-  state, now, canon, hubSend, appendCardEvent, appendEvent, appendTaskLog, copyTask, markDirty, sweepPresence,
+  state, now, canon, leases, hubSend, appendCardEvent, appendEvent, appendTaskLog, copyTask, markDirty, sweepPresence,
   ONLINE_MS, PEER_TTL_MS, PEER_FORGET_MS, FOCUS_OFFLINE_MS, FOCUS_IDLE_MS,
   REAP_GRACE_MS, TODO_STALE_MS, REAP_INTERVAL_MS,
   CONTRACT_ABANDON_MS, CONTRACT_WINDOW_MS,
@@ -60,7 +61,7 @@ function prunePeers() {
   let changed = false;
   for (const [session, peer] of Object.entries(state.peers)) {
     const seen = peer.lastSeen || 0;
-    if (seen < forgetCut) {                       // #8723: the memory row itself is forgotten after RELAY_PEER_FORGET_MS
+    if (seen < forgetCut && !peer.unmerged?.commits?.length) { // unfinished work outlives the memory row's quiet bound
       if (closeFocus(session)) changed = true;
       delete state.peers[session];
       changed = true;
@@ -173,11 +174,13 @@ function reapStaleCards() {
       t.status = "stale"; t.updated = reapedAt; t._reaped = true; changed = true;
     }
   }
-  if (remindStaleTesting({ state, now, ONLINE_MS, hubSend })) changed = true;
+  if (remindStaleTesting({ state, now, ONLINE_MS, leases, hubSend })) changed = true;
+  if (remindUnmerged({ state, now, ONLINE_MS, leases, hubSend })) changed = true;
   if (changed) markDirty();
 }
 setInterval(reapStaleCards, REAP_INTERVAL_MS).unref?.();
-setInterval(() => { if (watchHandoffs({ state, now, ONLINE_MS, appendEvent })) markDirty(); }, 60000).unref?.();
+function handoffTick() { if (watchHandoffs({ state, now, ONLINE_MS, appendEvent })) markDirty(); }
+setInterval(handoffTick, 60000).unref?.();
 
 // ---- the contract ledger: ONE derivation shared by GET /contracts and the reaper below ---------
 // A contract is a DIRECT message from `session` to one peer, closed when that peer answers:

@@ -88,14 +88,14 @@ test("catch-up includes older work beyond the eight recent cards without sending
 });
 
 test("the running hub delivers once and drops moved cards from catch-up", async () => {
-  const hub = await startTestHub({ env: { RELAY_REAP_INTERVAL_MS: "60" } });
+  const hub = await startTestHub({ ticks: true });
   const post = (path, body) => fetch(hub.base + path, { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify(body) }).then(response => response.json());
   const get = path => fetch(hub.base + path).then(response => response.json());
   try {
     await post("/register", { project, session, kind: "orch" });
     const { task } = await post("/task", { project, title: "Awaiting review", status: "testing", ts: Date.now() - 5 * hour });
-    await new Promise(resolve => setTimeout(resolve, 450));
+    for (let i = 0; i < 3; i++) await hub.tick("reapStaleCards");
     const inbox = await get(`/inbox?session=${session}&since=0`);
     assert.deepEqual(inbox.messages.map(row => row.text), [`Stale testing cards awaiting your review:\n#${task.id} Awaiting review, 0.2 days in testing`]);
     await post("/task/update", { id: task.id, status: "doing", by: session });

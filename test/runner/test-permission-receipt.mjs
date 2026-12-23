@@ -5,19 +5,20 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { drillEnv } from "../drill-env.mjs";
+import { whileRunning, morePolls, stopRunner } from "../lib/drill-waits.mjs";
 
 const CARD = 13942;
 const PROJ = "tt-permission-receipt";
 const sends = [];
 const card = { id: CARD, status: "doing", log: [] };
 let handed = false;
+let polls = 0;
 let pass = 0;
 let fail = 0;
 const ok = (name, condition, extra = "") => {
   console.log(`  ${condition ? "PASS" : "FAIL"}  ${name}${condition || !extra ? "" : `\n          ${extra}`}`);
   condition ? pass++ : fail++;
 };
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const read = path => { try { return readFileSync(path, "utf8"); } catch { return ""; } };
 
 const hub = http.createServer((req, res) => {
@@ -51,6 +52,7 @@ const hub = http.createServer((req, res) => {
     if (P("/lessons")) return reply({ lessons: [] });
     if (P("/policy")) return reply({ links: [], autonomy: { "*": 1 } });
     if (P("/poll")) {
+      polls++;
       if (!handed) {
         handed = true;
         return reply({ messages: [{ id: 7, from: "owner@laptop", to: url.searchParams.get("session"), project: PROJ,
@@ -97,12 +99,10 @@ const runner = spawn(process.execPath, ["bin/crew-runner.mjs", "opencode", REPO]
     CREW_KICKOFF: "say hi and end your turn", TRANTOR_NO_DESKTOP_NOTIFY: "1" },
   stdio: "ignore",
 });
-const started = Date.now();
-while (Date.now() - started < 15000 && !sends.some(message => message.to === "owner@laptop"
-  && (/✅ done on/.test(message.text || "") || /permission rejected:/.test(message.text || "")))) await sleep(100);
-await sleep(1000);
-runner.kill("SIGKILL");
-await sleep(150);
+await whileRunning(runner, () => sends.some(message => message.to === "owner@laptop"
+  && (/✅ done on/.test(message.text || "") || /permission rejected:/.test(message.text || ""))), "the outcome of the contract");
+await morePolls(runner, () => polls, 10);   // each is held 100 ms: a second notice or a late receipt has come by now
+await stopRunner(runner);
 hub.close();
 
 const direct = sends.filter(message => message.to === "owner@laptop");

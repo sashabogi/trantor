@@ -10,11 +10,11 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { drillEnv } from "../drill-env.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
+import { eventually } from "../lib/waits.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
 let pass = 0, fail = 0;
 const ok = (name, cond, detail = "") => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${detail}`); } };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 const HOME = mkdtempSync(join(tmpdir(), "trantor-bridge-"));
 const hubA = await startTestHub({ dir: join(HOME, "hubA") });
@@ -79,7 +79,6 @@ try {
 
   // [7] --since cutoff: pre-existing A cards older than the cutoff stay unmirrored
   await a.post("/task", { project: "brtest", title: "old history card", status: "done", by: "old:brtest" });
-  await sleep(30);
   const cutoff = Date.now() + 60000;                      // everything so far is older than this
   const r7 = spawnSync("node", [join(ROOT, "bin", "bridge.mjs"), "brtest", "--from", A, "--to", B, "--once",
     "--since", String(cutoff), "--map", join(HOME, "map2.json")],
@@ -93,10 +92,9 @@ try {
   const seedProj = "brseed";
   // stale diverged twin: A says done, B says failed — must be left alone
   const s1a = (await a.post("/task", { project: seedProj, title: "old shared card", status: "done", by: "old:x" })).task;
-  await b.post("/task", { project: seedProj, title: "old shared card", status: "failed", by: "old:x" });
-  await sleep(50);
-  const cutoff8 = Date.now();
-  await sleep(50);
+  const s1b = (await b.post("/task", { project: seedProj, title: "old shared card", status: "failed", by: "old:x" })).task;
+  const cutoff8 = Math.max(s1a.updated, s1b.updated) + 1;
+  await eventually(() => Date.now() >= cutoff8, "the clock to pass the cutoff");
   // live twin: crew re-activated it on A after the cutoff — B must follow
   const s2a = (await a.post("/task", { project: seedProj, title: "reactivated card", status: "todo", by: "old:x" })).task;
   await b.post("/task", { project: seedProj, title: "reactivated card", status: "failed", by: "old:x" });

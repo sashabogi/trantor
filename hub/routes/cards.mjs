@@ -13,10 +13,11 @@ import { approvalRefusal, captureNeedsApproval, startsWork } from "../capture-ap
 import { LESSON_ROLES, classifyLesson, lessonProjects, migrateLessons } from "../../lib/lessons.mjs";
 import { recordCardVerdict } from "../../lib/card-acceptance.mjs";
 import { seatWorkFlags } from "../../lib/capacity.mjs";
-import { orchestratorPresence } from "../orchestrator.mjs";
+import { isOrchestrator, projectOrchestrator } from "../project-lead.mjs";
 import { tasksResponse } from "../tasks-response.mjs";
 import { applyGate, gateChange } from "../card-gate.mjs";
 import { applyTry, leaveTesting, tryChange, waitsForTry } from "../card-try.mjs";
+import { decorateUnmerged } from "../../lib/unmerged.mjs";
 
 // Board reads need counts. Keep logs, history, checklists and Capture conversations on detail reads (#6983).
 const SLIM_DROP = new Set(["log", "history", "checklist", "captureThread", "captureReplyKeys", "captureRedirectKeys", "captureBumps", "crewQuestion", "tryAnswer"]);
@@ -259,9 +260,9 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
         appendCardEvent("created", bt, b.by, null, target);
         markDirty(); return json(res, 200, { ok: true, task: bt, created: true });
       }
-      const gate = gateChange({ state, authMode: AUTH_MODE, scopeAllows, canon }, auth, b);
+      const gate = gateChange({ state, leases: ctx.leases, authMode: AUTH_MODE, scopeAllows, canon }, auth, b);
       if (gate?.error) return json(res, gate.code, { error: gate.error });
-      const tryIt = tryChange({ state, authMode: AUTH_MODE, scopeAllows, canon }, auth, b, null, st0);
+      const tryIt = tryChange({ state, leases: ctx.leases, authMode: AUTH_MODE, scopeAllows, canon }, auth, b, null, st0);
       if (tryIt?.error) return json(res, tryIt.code, { error: tryIt.error });
       const t = fileCard(ctx, b, { project: proj0, status: st0, ts: ts0, capture, signer: auth?.identity?.name || b.by });
       applyGate(t, gate, appendTaskLog);
@@ -282,7 +283,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
         if (!card || b.status !== "testing" || card.status === "testing" || card.source === "bridge") return null;
         if (!Array.isArray(card.checklist) || !card.checklist.length) return null;
         const mover = String(auth?.identity?.name || b.by || "").slice(0, 120);
-        if (!isSeatMover(state, auth, mover)) return null;
+        if (!isSeatMover(state, auth, mover) || isOrchestrator(ctx, card.project, mover)) return null;
         const missing = missingChecklistEvidence(card.checklist);
         if (!missing.length) return null;
         const list = missing.map(m => `#${m.index} "${m.text}" (${m.reason})`).join("; ");
@@ -299,9 +300,8 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       }
       if (b.live !== undefined) {
         const signer = auth?.identity?.name;
-        const peer = state.peers[signer];
         const project = waiting?.project;
-        if (!auth?.pubkey || auth.warning || peer?.kind !== "orch" || !project || peer.project !== project
+        if (!auth?.pubkey || auth.warning || !isOrchestrator(ctx, project, signer)
             || callerProject(auth) !== project || b.project !== project || !scopeAllows(auth.identity, project, "write")) {
           return json(res, 403, { error: "signed project orchestrator required for deployment verification" });
         }
@@ -317,9 +317,9 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
         b = { id: waiting.id, by: signer, live: { at: now(), where, sha }, note: b.note,
           expectedRevision: waiting.dispatcherRevision };
       }
-      const gate = gateChange({ state, authMode: AUTH_MODE, scopeAllows, canon }, auth, b, waiting);
+      const gate = gateChange({ state, leases: ctx.leases, authMode: AUTH_MODE, scopeAllows, canon }, auth, b, waiting);
       if (gate?.error) return json(res, gate.code, { error: gate.error, id: waiting?.id, status: waiting?.status });
-      const tryIt = tryChange({ state, authMode: AUTH_MODE, scopeAllows, canon }, auth, b, waiting, b.status ?? waiting?.status);
+      const tryIt = tryChange({ state, leases: ctx.leases, authMode: AUTH_MODE, scopeAllows, canon }, auth, b, waiting, b.status ?? waiting?.status);
       if (tryIt?.error) return json(res, tryIt.code, { error: tryIt.error, id: waiting?.id, status: waiting?.status });
       if (startsWork(waiting, b)) return json(res, 409, { error: approvalRefusal(waiting), id: waiting.id, status: waiting.status, needsApproval: true });
       if (ctx.dispatcher) {
@@ -504,6 +504,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       const session = String(b.session || b.by || "").slice(0, 120);
       const project = canon(String(b.project || "").slice(0, 80));
       if (!session || !project) return json(res, 400, { error: "session and project required" });
+      if (!ctx.canUseInboxSession(auth, session)) return json(res, 403, { error: "session must match signer" });
       touch(session, undefined, project, undefined, auth);
       const ST = { pending: "todo", in_progress: "doing", completed: "done" };
       const todos = Array.isArray(b.todos) ? b.todos : [];
@@ -549,6 +550,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       // the session that spawned it.
       const cc = String(b.cc || "").slice(0, 120);
       if (!session || !project || !title) return json(res, 400, { error: "session, project, title required" });
+      if (!ctx.canUseInboxSession(auth, session)) return json(res, 403, { error: "session must match signer" });
       touch(session, undefined, project, undefined, auth);
       // Match on cc when the client sends one — but never let a cc-bearing prompt adopt a card
       // from a DIFFERENT session. A client too old to send cc keeps the original assignee match.
@@ -596,7 +598,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
     // drops exactly those (log becomes logCount, 16.8% of full) and `card=<id>[,<id>]` (#7763)
     // re-attaches full rows for the cards actually opened — opt-in, additive, old clients safe.
     if (req.method === "GET" && P === "/tasks") {
-      const proj = q.project ? canon(q.project) : ""; const ts = filterReadable(auth, proj ? state.tasks.filter(t => canon(t.project) === proj) : state.tasks, t => t.project || "");
+      const proj = q.project ? canon(q.project) : ""; const ts = decorateUnmerged(filterReadable(auth, proj ? state.tasks.filter(t => canon(t.project) === proj) : state.tasks, t => t.project || ""), state.peers);
       if (String(q.fields || "") !== "slim") return json(res, 200, tasksResponse({ tasks: ts }, q.since));
       // #7763: comma-separated ids too — relay_board's mine view re-attaches EVERY card the seat
       // owns in one request instead of one per card. Single-id and no-param behavior unchanged.
@@ -645,7 +647,8 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
     if (req.method === "GET" && P === "/card") {
       const id = Number(q.id);
       if (!Number.isInteger(id)) return json(res, 400, { error: "numeric id required" });
-      const task = state.tasks.find(t => t.id === id) || null;
+      const stored = state.tasks.find(t => t.id === id) || null;
+      const task = stored ? decorateUnmerged([stored], state.peers)[0] : null;
       if (task && !canRead(auth, task.project || "")) return json(res, 404, { task: null, events: [], messages: [] });
       const events = filterReadable(auth, state.events.filter(e => e.taskId === id), e => e.project || "");
       const re = new RegExp("#" + id + "(?![0-9])");   // #5 but not #50
@@ -719,6 +722,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       const b = await body(req);
       const from = String(b.from || "").slice(0, 80), to = String(b.to || "").slice(0, 80);
       if (!from || !to || from === to) return json(res, 400, { error: "distinct from+to required" });
+      if (AUTH_MODE !== "off" && !scopeAllows(auth?.identity, from, "owner")) return json(res, 403, { error: "owner permission required on both projects" });
       let cards = 0, events = 0, peers = 0, msgs = 0;
       for (const t of state.tasks) if (t.project === from) { const copy = copyTask(t); copy.project = to; cards++; }
       for (let i = 0; i < state.events.length; i++) {
@@ -805,8 +809,8 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       // derive a one-line phase ("where it is in the process") from the board
       for (const e of Object.values(byProj)) {
         const mu = state.projectMeta[e.project]?.updated || 0; if (mu > e.lastActivity) e.lastActivity = mu;
-        e.orchestrator = orchestratorPresence(state.peers, e.project, { now: now(), onlineMs: ONLINE_MS });
-        if (ctx.leases?.policies.has(e.project)) {
+        if (!ctx.leases?.policies.has(e.project)) e.orchestrator = projectOrchestrator(ctx, e.project);
+        else {
           const holder = await ctx.leases.view(e.project);
           e.orchestratorLease = holder;
           const working = state.peers[holder.session]?.phase === "working";

@@ -16,15 +16,6 @@ const ok = (name, cond, detail = "") => {
   if (cond) { pass++; console.log(`  PASS  ${name}`); }
   else { fail++; console.log(`  FAIL  ${name}${detail ? `\n        ${detail}` : ""}`); }
 };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-
-async function stopHub(hub) {
-  hub.proc.kill();
-  await Promise.race([
-    new Promise(r => hub.proc.once("close", r)),
-    sleep(1500).then(() => hub.proc.kill("SIGKILL")),
-  ]);
-}
 
 // Unlike the shared client in other tests, this one surfaces the HTTP status so the
 // test can distinguish a 409 refusal from a 200 ok without trusting the body shape.
@@ -97,7 +88,7 @@ try {
   fail++;
   console.log(`  FAIL  test threw\n        ${e?.stack || e}`);
 } finally {
-  if (hub?.proc?.exitCode === null) await stopHub(hub);
+  if (hub?.proc?.exitCode === null) await hub.stop();
   rmSync(dir, { recursive: true, force: true });
 }
 

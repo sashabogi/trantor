@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { createDuty } from "../../hub/duty.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
 import { mkdtempSync, rmSync } from "node:fs";
-import { setTimeout as sleep } from "node:timers/promises";
 
 process.env.RELAY_DUTY_SESSION = "duty:test";
 delete process.env.RELAY_DUTY_DARK_MS;
@@ -41,15 +40,15 @@ assert.deepEqual(events, ["duty-dark", "duty-back"]);
 console.log("duty presence: expiry, dark age, recovery, and declared down passed");
 
 const dir = mkdtempSync(new URL("../../.agent-bus-out/duty-presence-", import.meta.url));
-const hub = await startTestHub({ dir, env: {
+const hub = await startTestHub({ ticks: true, dir, env: {
   RELAY_DUTY_SESSION: "duty:test", RELAY_ONLINE_MS: "600",
-  RELAY_OVERSEER_TICK_MS: "3600000", RELAY_DUTY_DARK_MS: "600000",
+  RELAY_DUTY_DARK_MS: "600000",
 } });
 try {
   await fetch(`${hub.base}/inbox?session=duty:test&since=0`);
   let health = await fetch(`${hub.base}/health`).then(r => r.json());
   assert.equal(health.duty.online, true);
-  await sleep(750);
+  await hub.later(750);
   health = await fetch(`${hub.base}/health`).then(r => r.json());
   assert.equal(health.duty.online, false);
   assert.equal(health.duty.beating, false);

@@ -4,6 +4,7 @@
 import { PgStore } from "../../lib/store-pg.mjs";
 import { CHANGE_CHANNEL } from "../../lib/store-contract.mjs";
 import { routeAdmin } from "../../hub/routes/admin.mjs";
+import { eventually } from "../lib/waits.mjs";
 
 let pass = 0, fail = 0;
 const ok = (cond, name) => {
@@ -381,7 +382,7 @@ if (!PG_URL) {
   ok(snap.tasks.some(t => t.id === 999 && t.title === "foreign"), "foreign row SURVIVES the hub's persist tick");
   ok(snap.tasks.some(t => t.id === 1 && t.status === "done"), "hub's own delta landed");
 
-  await new Promise(r => setTimeout(r, 300));   // NOTIFY delivery
+  await eventually(() => ["writer-B", "hub-A"].every(src => notes.some(p => p.src === src)), "both change notices");
   ok(notes.some(p => p.src === "writer-B"), "hub RECEIVES the second writer's NOTIFY");
   ok(notes.some(p => p.src === "hub-A"), "hub's own saveDelta also NOTIFYs (for other hub instances)");
 
@@ -428,9 +429,10 @@ if (!PG_URL) {
       PRIMARY KEY (org_id, session))`);
     await A.pool.query("INSERT INTO peers(session, org_id, project, status, last_seen) VALUES($1,$2,$3,$4,$5)",
       ["old:p6170", orgId, "p6170", "here before the migration", 42]);
+    await A.pool.query("DELETE FROM schema_meta WHERE version > 1");   // that shape was only ever recorded as 1
 
     const C = new PgStore({ url: PG_URL });
-    await C.init();                                   // boots SCHEMA_SQL over the old table
+    await C.init();                                   // applies the pending steps to the old table
     const cols = await C.pool.query("SELECT column_name FROM information_schema.columns WHERE table_name='peers'");
     ok(cols.rows.some(r => r.column_name === "kind"), "#6170: booting over an OLD peers table adds the kind column");
     const kept = await C.readPeer(orgId, "old:p6170");

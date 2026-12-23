@@ -11,11 +11,11 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { drillEnv } from "../drill-env.mjs";
 import { resolveStateFlags, stateFeatureOn, stateMasterOff, STATE_ENV } from "../../lib/state/flags.mjs";
+import { ended, eventually } from "../lib/waits.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 console.log("# trantor state-flag resolution drill");
 
@@ -71,6 +71,7 @@ const hub = http.createServer((req, res) => {
   req.on("end", () => {
     const u = new URL(req.url, "http://x"), P = u.pathname;
     const reply = (o) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
+    // The mock long-poll holds an empty answer briefly so the runner does not spin.
     if (P === "/poll") return setTimeout(() => reply({ messages: [], cursor: 1 }), 250);
     if (P === "/inbox") return reply({ messages: queued.splice(0), cursor: 0 });
     return reply({ ok: true });
@@ -105,8 +106,8 @@ exit 0
   });
   let out = "";
   runner.stdout.on("data", c => (out += c));
-  await sleep(6000);
-  runner.kill("SIGKILL"); await sleep(150);
+  await eventually(() => /turn starting/.test(out), "the runner's first turn");
+  runner.kill("SIGKILL"); await ended(runner);
   return { out, schema: join(HOME, ".agent-bus", `state-schema-claude-${PROJ}.json`) };
 }
 

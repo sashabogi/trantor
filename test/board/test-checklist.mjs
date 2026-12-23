@@ -11,18 +11,13 @@ const ok = (name, cond, detail = "") => {
   if (cond) { pass++; console.log(`  PASS  ${name}`); }
   else { fail++; console.log(`  FAIL  ${name}${detail ? `\n        ${detail}` : ""}`); }
 };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
-async function stopHub(hub) {
-  hub.proc.kill();
-  await Promise.race([new Promise(r => hub.proc.once("close", r)), sleep(1500).then(() => hub.proc.kill("SIGKILL"))]);
-}
 const post = (base, path, bodyObj) =>
   fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(bodyObj) });
 
 console.log("# trantor checklist tests");
 const W = mkdtempSync(join(tmpdir(), "trantor-checklist-"));
-let hub = await startTestHub({ dir: W });
+let hub = await startTestHub({ ticks: true, dir: W });
 let BASE = hub.base;
 try {
 
@@ -56,9 +51,9 @@ try {
   // survives a hub restart (rides `extra`)
   await post(BASE, "/task/update", { id: t.id, checklist: ["persisted item"] });
   await post(BASE, "/task/checklist-toggle", { id: t.id, index: 0, done: true });
-  await sleep(1200);   // let the dirty flush land before the restart
-  await stopHub(hub);
-  hub = await startTestHub({ dir: W });
+  await hub.tick("persist");
+  await hub.stop();
+  hub = await startTestHub({ ticks: true, dir: W });
   BASE = hub.base;
   const tasks = (await (await fetch(`${BASE}/tasks?project=clproj`)).json()).tasks || [];
   const back = tasks.find(x => x.id === t.id);
@@ -67,7 +62,7 @@ try {
 } catch (e) {
   ok("suite ran", false, String(e?.stack || e).slice(0, 300));
 } finally {
-  if (hub) await stopHub(hub);
+  if (hub) await hub.stop();
   rmSync(W, { recursive: true, force: true });
 }
 console.log(`\n${pass} passed, ${fail} failed`);

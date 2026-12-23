@@ -1,23 +1,18 @@
 #!/usr/bin/env node
-// trantor session-focus card tests — the "regular session" bridge (2026-06-23).
-//
-// A non-crew Claude session's OWN work was invisible on the board until it committed/dispatched a sub-agent.
-// hooks/prompt-focus.mjs (UserPromptSubmit) now POSTs /focus on each substantive prompt; the hub keeps ONE
-// rolling "doing" card per session (source:"session"), re-titled as the focus shifts, auto-closed to "done"
-// when the session is pruned offline. These tests spin up the REAL hub.mjs and assert the /focus contract.
-// (The hook's ack-filter / title-cleanup is verified separately; this locks the durable hub behavior.)
+// The hub keeps one rolling "doing" card per session (source:"session"), re-titled as the focus shifts and
+// closed when the session is pruned offline. hooks/prompt-focus.mjs posts /focus; its own filter is tested apart.
 import { startTestHub } from "../lib/test-hub.mjs";
+import { eventually } from "../lib/waits.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, detail = "") => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${detail}`); } };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const PROJ = "focusproj";
 
 console.log("# trantor session-focus card tests");
 
 const post0 = (base, p, b) => fetch(base + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then(r => r.json());
 const get = (p) => fetch(base + p).then(r => r.json());
-const focus = (session, title, cc) => post("/focus", { session, project: PROJ, title, by: session, ...(cc ? { cc } : {}) });
+const focus = (session, title, cc) => post("/focus", { session, project: PROJ, title, by: session, cc: cc || undefined });
 const sessionCards = async () => (await get(`/tasks?project=${PROJ}`)).tasks.filter(t => t.source === "session");
 
 let base, post, herr, hub;
@@ -124,9 +119,12 @@ try {
   await fetch(base2 + "/focus", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session: "host:focusproj", project: PROJ, title: "work that will go stale", by: "host:focusproj" }) });
   let f = (await fetch(`${base2}/tasks?project=${PROJ}`).then(r => r.json())).tasks.filter(t => t.source === "session");
   ok("focus card starts doing", f[0]?.status === "doing", `(got "${f[0]?.status}")`);
-  await sleep(60);
-  await fetch(base2 + "/peers");   // any read triggers prunePeers(); stale peer → closeFocus()
-  f = (await fetch(`${base2}/tasks?project=${PROJ}`).then(r => r.json())).tasks.filter(t => t.source === "session");
+  const closedCards = (session, count) => eventually(async () => {
+    await fetch(base2 + "/peers");   // any read triggers prunePeers(); stale peer → closeFocus()
+    const cards = (await fetch(`${base2}/tasks?project=${PROJ}`).then(r => r.json())).tasks.filter(t => t.source === "session" && t.assignee === session);
+    return cards.filter(t => t.status === "done").length >= count && cards;
+  }, `${count} closed focus card(s) of ${session}`);
+  f = await closedCards("host:focusproj", 1);
   ok("pruned session → focus auto-closed to done", f[0]?.status === "done", `(got "${f[0]?.status}")`);
 
   // One bus id can now own SEVERAL open focus cards. The old close() took the first match and
@@ -135,9 +133,7 @@ try {
     await fetch(base2 + "/focus", { method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ session: "multi:focusproj", project: PROJ, title: `work ${cc}`, by: "multi:focusproj", cc }) });
   }
-  await sleep(60);
-  await fetch(base2 + "/peers");
-  const multi = (await fetch(`${base2}/tasks?project=${PROJ}`).then(r => r.json())).tasks.filter(t => t.source === "session" && t.assignee === "multi:focusproj");
+  const multi = await closedCards("multi:focusproj", 3);
   ok("EVERY focus card on a pruned bus id is closed, not just the first",
     multi.length === 3 && multi.every(t => t.status === "done"), `(got ${multi.map(t => t.status).join(",")})`);
 } catch (e) {

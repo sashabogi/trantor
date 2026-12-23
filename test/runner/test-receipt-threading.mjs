@@ -1,23 +1,16 @@
 #!/usr/bin/env node
-// trantor receipt-threading drill (#6987) — the REAL runner, a mock hub.
-//
-// notifyAssigners threads its outcome receipt onto a wake message id; which one decides whether
-// the assigner's ledger closes the RIGHT contract. pendingWake is append-ordered, and first-wins
-// picked the OLDEST id in the batch — in the ask flow the previous turn's original contract rather
-// than the answer that released the turn, so the contract that actually woke the seat kept reading
-// WAITING while the assigner's stop hook chased. The fix: the receipt carries the NEWEST wake id
-// the runner holds for that assigner. This drill hands the runner two contracts from one assigner
-// in a single batch and asserts the receipt names the newer one, never the stale one.
+// #6987: a receipt carries the NEWEST wake id the runner holds for that assigner. The oldest id closed the
+// wrong contract in the assigner's ledger, and the one that woke the seat kept reading WAITING.
 import http from "node:http";
 import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
+import { whileRunning, morePolls, stopRunner } from "../lib/drill-waits.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = "") => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const read = (p) => { try { return readFileSync(p, "utf8"); } catch { return ""; } };
 
 console.log("# trantor receipt threading (#6987)");
@@ -46,7 +39,7 @@ await new Promise(r => hub.listen(0, "127.0.0.1", r));
 const HUB = `http://127.0.0.1:${hub.address().port}`;
 
 // ---- the REAL runner + a fake CLI whose success turns are substantive, not hollow ----
-async function drill({ batch, waitMs = 8000 }) {
+async function drill({ batch }) {
   sends.length = 0; served = 0;
   wakeBatch = batch.map(([id, text]) => ({ id, from: "operator@mac", text, ts: Date.now() }));
   const work = mkdtempSync(join(tmpdir(), "tt-receipt-"));
@@ -69,8 +62,9 @@ exit 0
       RELAY_URL: HUB, RELAY_AGENT: "codex", RELAY_PROJECT: PROJ,
       CREW_KICKOFF: "say hi and end your turn", TRANTOR_RETRY_MS: "1200" },
   });
-  await sleep(waitMs);
-  runner.kill("SIGKILL"); await sleep(150);
+  await whileRunning(runner, () => sends.some(s => s.kind === "receipt"), "the receipt of the turn");
+  await morePolls(runner, () => served, 6);   // each is held 250 ms: a second receipt or turn would have come by now
+  await stopRunner(runner);
   const turns = read(LOGF).split("===TURN===").filter(t => t.trim());
   return { sends: [...sends], wakeTurns: turns.filter(t => t.includes("NEW BUS MESSAGE")) };
 }

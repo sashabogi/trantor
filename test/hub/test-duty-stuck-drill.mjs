@@ -21,7 +21,6 @@ import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { setTimeout as sleep } from "node:timers/promises";
 import { randomBytes } from "node:crypto";
 import { drillEnv } from "../drill-env.mjs";
 
@@ -40,14 +39,13 @@ const env = {
   // Generous, so duty stays comfortably BEATING for the whole run: the point is that a healthy
   // heartbeat must not be enough to keep it online.
   RELAY_DUTY_DARK_MS: "60000",
-  RELAY_OVERSEER_TICK_MS: "300",
   RELAY_ONLINE_MS: "60000",
   // The stuck floors, shrunk to drill scale. Production is 10 escalations / 30 minutes.
   RELAY_DUTY_STUCK_MAX: "3",
   RELAY_DUTY_STUCK_MS: "1500",
 };
 delete env.RELAY_URL;
-const hub = await startTestHub({ dir, env });
+const hub = await startTestHub({ ticks: true, dir, env });
 const B = hub.base;
 const j = (r) => r.json();
 const post = (p, b) => fetch(B + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then(j);
@@ -60,7 +58,7 @@ try {
 
   // Duty is alive and polling from the start. Nothing here is a corpse.
   await dutyBeatOnly();
-  await sleep(500);
+  await hub.tick("dutyTick", { later: 500 });
   let h = await get("/health");
   ok("duty starts ONLINE — beating and consuming, nothing to do yet", h.duty?.online === true, JSON.stringify(h.duty));
 
@@ -69,7 +67,7 @@ try {
     await post("/send", { from: "arch:projA", to: "ghost:projA", text: `work item ${i}`, project: "projA" });
   }
   // Duty keeps heartbeating the whole time and consumes NOTHING — the parked-seat signature.
-  for (let i = 0; i < 10; i++) { await dutyBeatOnly(); await sleep(300); }
+  for (let i = 0; i < 10; i++) { await dutyBeatOnly(); await hub.tick("dutyTick", { later: 300 }); }
 
   h = await get("/health");
   ok("duty is still BEATING — the heartbeat never stopped", h.duty?.beating === true, JSON.stringify(h.duty));
@@ -80,7 +78,7 @@ try {
 
   // The payoff: with duty dark, #5686 re-routes to the party owed the reply.
   await post("/send", { from: "arch:projA", to: "ghost:projA", text: "the one that matters", project: "projA" });
-  await sleep(1500);
+  await hub.tick("dutyTick", { later: 1500 });
   const senderBox = await get(`/inbox?session=${encodeURIComponent("arch:projA")}&since=0&peek=1`);
   const routed = (senderBox.messages || []).filter(m => m.from === "hub:duty" && /UNDELIVERED/.test(m.text));
   ok("the escalation reaches the SENDER instead of the stuck seat — the loop self-heals",
@@ -96,7 +94,7 @@ try {
 
   // Recovery: duty starts consuming again (a real read, no peek) and the hub lets it back.
   await get(`/inbox?session=${encodeURIComponent(DUTY)}&since=0`);
-  await sleep(700);
+  await hub.tick("dutyTick");
   h = await get("/health");
   ok("consuming again flips duty back ONLINE", h.duty?.online === true, JSON.stringify(h.duty));
   const back = await get("/events?type=duty-back&limit=10");
@@ -104,7 +102,7 @@ try {
 } catch (e) {
   ok("suite ran", false, String(e?.stack || e).slice(0, 300));
 } finally {
-  hub.proc.kill(); await sleep(200);
+  await hub.stop();
   rmSync(dir, { recursive: true, force: true });
 }
 console.log(`\n${pass} passed, ${fail} failed`);

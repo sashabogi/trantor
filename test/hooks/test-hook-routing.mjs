@@ -62,6 +62,7 @@ function runHook(hook, cwd, event, procCwd, prompt, extraEnv = {}) {
     const p = spawn("node", [join(ROOT, hook)], { cwd: procCwd, env, stdio: ["pipe", "pipe", "pipe"] });
     let out = "", err = "";
     p.stdout.on("data", d => (out += d)); p.stderr.on("data", d => (err += d));
+    // The dead hook's last request may not be read yet, and how many to expect is what is under test.
     p.on("close", status => setTimeout(() => {
       if (process.env.DRILL_DEBUG) console.log(`     [${hook}] status=${status} stderr=${err.trim().slice(0, 300)}`);
       resolve({ local: [...hits.local], remote: [...hits.remote], err });

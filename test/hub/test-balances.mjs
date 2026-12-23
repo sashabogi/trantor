@@ -298,7 +298,7 @@ ok(isLow({ ok: true, kind: "windows", windows: [{ name: "5h", usedPct: 91 }] }) 
     '[providers."managed:kimi-code".oauth]', 'storage = "file"', 'oauth_host = "https://auth.kimi.ai"', "",
     '[services.moonshot_search]', 'base_url = "https://api.moonshot.cn/v1"', "",
   ];
-  const NETCUP = [
+  const REMOTE = [
     '[providers."managed:kimi-code"]', 'type = "kimi"', 'base_url = "https://api.kimi.com/coding/v1"', "",
     '[providers."managed:kimi-code".oauth]', 'storage = "file"', 'key = "oauth/kimi-code"', "",
   ];
@@ -333,7 +333,7 @@ ok(isLow({ ok: true, kind: "windows", windows: [{ name: "5h", usedPct: 91 }] }) 
 
     seen.length = 0;
     const mainland = macHome();
-    writeConfig(mainland, NETCUP);
+    writeConfig(mainland, REMOTE);
     const [mainlandRow] = await fetchBalances({}, { only: ["kimi"], home: mainland });
     ok(mainlandRow?.ok && mainlandRow.host === "https://api.kimi.com/coding/v1"
       && hosts().every((h) => h.endsWith(".kimi.com")) && !seen.some((s) => /kimi\.ai/.test(s.url)),
@@ -393,7 +393,7 @@ writeFileSync(join(dir, ".agent-bus", "profile.json"), JSON.stringify({ provider
   claude: { plan: "max", tier: "capped-sub" }, kimi: { plan: "coding-plan", tier: "capped-sub" },
   openrouter: { plan: "api", tier: "api" }, deepseek: { plan: "api", tier: "api" }, zai: { plan: "coding-plan", tier: "capped-sub" },
 } }));
-const hub = await startTestHub({ dir });
+const hub = await startTestHub({ ticks: true, dir });
 const post = (p, b) => fetch(hub.base + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then(r => r.json());
 const get = (p) => fetch(hub.base + p).then(r => r.json());
 
@@ -475,13 +475,13 @@ ok((await get("/balances?machine=MacBook")).ts === 3000, "machine: an older push
 }
 
 // per-machine snapshots survive a hub restart (JSON store whitelist)
-await new Promise(r => setTimeout(r, 1500));   // let the 1s persist tick flush
+await hub.tick("persist");
 await hub.stop();
-const hub2 = await startTestHub({ dir });
+const hub2 = await startTestHub({ ticks: true, dir });
 const gR = await fetch(hub2.base + "/balances?machine=MacBook").then(r => r.json());
 ok(gR.by === "mac:a" && gR.entries.some(e => e.provider === "mistral"), "machine: the per-machine snapshot and its profile persist across a hub restart");
 await hub2.stop();
-const hub3 = await startTestHub({ dir });
+const hub3 = await startTestHub({ ticks: true, dir });
 hub.base = hub3.base; hub.stop = () => hub3.stop();
 
 // --- hub guard: an old/buggy client can't inject an inflated cc-subagent cost (v0.17.37) ---
