@@ -57,8 +57,10 @@ describe("a terminal whose letters vanished", () => {
     vi.useFakeTimers();
     traces = [];
     mockIPC((command, payload) => {
+      if (command !== "app_log") return null;
       // SAFETY: app_log is invoked with { line }.
-      if (command === "app_log") traces.push((payload as { line: string }).line);
+      const { line } = payload as { line: string };
+      traces.push(line);
       return null;
     });
     host = document.createElement("div");

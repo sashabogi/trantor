@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { CrewNotice, SeatBar } from "./SeatBar";
+import { onRedrawTerminals } from "../../../features/workspace/terminalRedraw";
 import type { SeatView } from "./seatModel";
 import { stopFailureReason, useCrew } from "./useCrew";
 
@@ -84,6 +85,18 @@ const press = async (label: string) => {
   await settle();
 };
 const notice = () => host.querySelector('[role="status"], [role="alert"]');
+
+it("Redraw terminal in the same menu asks the terminals to draw again", async () => {
+  let asked = 0;
+  const off = onRedrawTerminals(() => { asked++; });
+  await act(async () => root.render(<Harness />));
+  await settle();
+  await press("More actions for kimi-9");
+  await press("Redraw terminal");
+  off();
+  expect(asked).toBe(1);
+  expect(host.querySelector('[role="menu"]')).toBeNull();
+});
 
 describe("Stop seat from the seat bar menu (#14843)", () => {
   it("clicking through More > Stop seat > Stop kimi-9 runs trantor down and says stopped", async () => {
