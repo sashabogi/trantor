@@ -106,12 +106,15 @@ function cleanScope(s) {
   return { project, role };
 }
 function defaultScopesFor(identity, b) {
-  const explicit = Array.isArray(b.scopes) ? b.scopes.map(cleanScope).filter(Boolean) : [];
+  // A session names its own scopes only on a loopback hub, and never more than write: owner rights come from an owner.
+  const person = identity.kind === "human";
+  const own = scope => person || scope.role === "read" ? scope : { ...scope, role: "write" };
+  const explicit = Array.isArray(b.scopes) ? b.scopes.map(cleanScope).filter(Boolean).map(own) : [];
   if (explicit.length) return explicit.slice(0, 20);
   const name = String(b.name || identity.name || "");
   const project = canon(String(b.project || (name.includes(":") ? name.split(":").pop() : "*")).slice(0, 80)) || "*";
-  const role = ["read", "write", "approver", "owner"].includes(b.role) ? b.role : (String(b.kind || identity.kind || "") === "agent" ? "write" : "owner");
-  return [{ project, role }];
+  const role = ["read", "write", "approver", "owner"].includes(b.role) ? b.role : person ? "owner" : "write";
+  return [own({ project, role })];
 }
 function findIdentity(pubkey) {
   const id = state.identities?.[pubkey];

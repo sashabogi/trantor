@@ -18,6 +18,9 @@ const post = (path, needs, project, more) => row("POST", path, needs, project, m
 const byRoute = { unnamed: "route" }, shared = { unnamed: "shared" };
 // These reach a session as the operator's own words (#17873).
 const person = { person: "write to a session as the operator" };
+// Approving is for people: the operator, or the phone's approver key. Many orchestrator keys own their project
+// from old invites, and that must not let them say yes to themselves (#17969).
+const approves = { person: "approve or decide this" };
 
 export const ACCESS = Object.freeze([
   get("/", "public", "declared"),
@@ -55,7 +58,7 @@ export const ACCESS = Object.freeze([
   post("/task", "write", "declared", { crosses: "declared" }),
   post("/task/update", "write", "card or declared", { crosses: "card" }),
   post("/task/checklist-toggle", "write", "card"),
-  post("/task/try-answer", "approver", "card"),
+  post("/task/try-answer", "approver", "card", approves),
   post("/todos", "write", "declared"),
   post("/sweep", "owner", "declared"),
   get("/phases", "read", "declared"),
@@ -89,14 +92,14 @@ export const ACCESS = Object.freeze([
   post("/policy", "owner", "none"),
   get("/proposals", "read", "declared", byRoute),
   post("/propose", "write", "declared"),
-  post("/proposal/decide", "write", "proposal"), // the route asks for an approver
+  post("/proposal/decide", "write", "proposal", approves), // the route asks for an approver
   post("/proposal/withdraw", "write", "proposal"),
   get("/grants", "read", "declared", byRoute),
   get("/claims", "read", "declared", byRoute),
   post("/claim", "write", "declared"),
   get("/holds", "read", "declared", byRoute),
   post("/hold/check", "write", "declared"),
-  post("/hold/decide", "write", "declared", byRoute),
+  post("/hold/decide", "write", "declared", { ...byRoute, ...approves }),
 
   // sessions
   get("/session/chat", "read", "declared"),
@@ -151,10 +154,10 @@ export const ACCESS = Object.freeze([
   get("/people", "owner", "none"),
   post("/people", "owner", "none"),
   get("/requests", "read", "declared", byRoute),
-  post("/requests/answer", "owner", "none"),
-  post("/requests/redirect", "owner", "none"),
+  post("/requests/answer", "owner", "none", approves),
+  post("/requests/redirect", "owner", "none", approves),
   get("/capture/status", "read", "declared"),
-  post("/capture/approve", "approver", "card"),
+  post("/capture/approve", "approver", "card", approves),
   post("/capture/ask", "write", "declared"),
   post("/capture/reply", "write", "declared"),
 

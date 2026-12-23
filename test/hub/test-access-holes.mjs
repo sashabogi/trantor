@@ -24,8 +24,9 @@ async function hubWith(t, people, env = {}) {
   const keys = {};
   for (const [key, [name, kind, ...scopes]] of Object.entries({ owner: ["sam", "human", "owner *"], ...people })) {
     keys[key] = generate();
-    const enrolled = await send(keys[key], "POST", "/enroll", { name, kind,
-      scopes: scopes.map(scope => ({ role: scope.split(" ")[0], project: scope.split(" ")[1] })) });
+    const wanted = scopes.map(scope => ({ role: scope.split(" ")[0], project: scope.split(" ")[1] }));
+    const token = key === "owner" ? undefined : (await send(keys.owner, "POST", "/invite", { scopes: wanted, kind, name })).body.token;
+    const enrolled = await send(keys[key], "POST", "/enroll", { name, kind, scopes: wanted, token });
     assert.equal(enrolled.status, 200, JSON.stringify(enrolled.body));
   }
   return { ...keys, send, stream };
@@ -165,4 +166,35 @@ test("a revoked name is free, the duty name only with the owner's word", () => {
   assert.match(claim("claude:trantor-duty").error, /belongs to another key/);
   assert.match(claim("claude:trantor-duty", {}).error, /belongs to another key/);
   assert.equal(claim("claude:trantor-duty", { name: "claude:trantor-duty" }).name, "claude:trantor-duty");
+});
+
+test("approving takes a person's key, whatever an agent key owns", async t => {
+  const hub = await hubWith(t, { orch: ["mac:home", "agent", "owner home"], fleet: ["ops:home", "agent", "owner *"],
+    seat: ["glm:home", "agent", "write home"], phone: ["ios-iphone", "human", "approver *"] });
+  const file = async () => (await hub.send(hub.seat, "POST", "/propose", { session: "glm:home", project: "home",
+    scope: "push to main " + Math.random(), condition: "always", exclusions: "none" })).body.proposal.id;
+  const id = await file();
+  for (const key of ["orch", "fleet"]) {
+    for (const [path, body] of [["/proposal/decide", { id, status: "approved" }], ["/hold/decide", { id: 1, project: "home", status: "go" }],
+      ["/capture/approve", { id: 1 }], ["/task/try-answer", { id: 1, ok: true }], ["/requests/answer", { card: 1, project: "home" }], ["/requests/redirect", { card: 1, project: "home" }]]) {
+      const answer = await hub.send(hub[key], "POST", path, body);
+      assert.equal(answer.status, 403, key + " " + path);
+      assert.match(answer.body.error, /person|forbidden/, path);
+    }
+  }
+  assert.equal((await hub.send(hub.phone, "POST", "/proposal/decide", { id, status: "approved" })).body.proposal.decidedBy, "ios-iphone");
+  assert.equal((await hub.send(hub.owner, "POST", "/proposal/decide", { id: await file(), status: "denied" })).body.proposal.decidedBy, "sam");
+  assert.equal((await hub.send(hub.seat, "POST", "/proposal/withdraw", { id: await file() })).status, 200, "taking your own back is not approving");
+});
+
+test("a session that enrolls itself gets write at most", async t => {
+  const hub = await hubWith(t, {});
+  const enroll = async fields => (await hub.send(generate(), "POST", "/enroll", fields)).body.scopes;
+  const mine = [{ project: "home", role: "write" }];
+  assert.deepEqual(await enroll({ name: "a:home", kind: "agent", scopes: [{ project: "home", role: "owner" }] }), mine);
+  assert.deepEqual(await enroll({ name: "b:home", kind: "agent", role: "approver" }), mine);
+  assert.deepEqual(await enroll({ name: "genesis:home", kind: "tool" }), mine);
+  assert.deepEqual(await enroll({ name: "c:home", kind: "agent" }), mine);
+  assert.deepEqual(await enroll({ name: "d:home", kind: "agent", role: "read" }), [{ project: "home", role: "read" }]);
+  assert.deepEqual(await enroll({ name: "kim", kind: "human" }), [{ project: "*", role: "owner" }]);
 });

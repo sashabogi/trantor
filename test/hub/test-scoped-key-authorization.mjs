@@ -116,7 +116,8 @@ try {
   });
   await check("wildcard agent owner retains its home-project fence", async () => {
     const service = loadOrCreate("service:project-a", "agent");
-    assert.equal((await post(service, "/enroll", { name: service.name, kind: "agent", scopes: [{ project: "*", role: "owner" }] })).status, 200);
+    const { token } = (await post(owner, "/invite", { scopes: [{ project: "*", role: "owner" }], kind: "agent" })).body;
+    assert.equal((await post(service, "/enroll", { name: service.name, kind: "agent", token })).status, 200);
     assert.equal((await post(service, "/overseer/duty", { session: "" })).status, 200);
     assert.equal((await post(service, "/send", { from: service.name, to: victim.name, project: "project-a", text: "owner service DM" })).status, 403);
     assert.equal((await post(service, "/task", { project: "project-b", title: "cross-project probe" })).status, 403);
@@ -175,7 +176,8 @@ try {
     assert.equal((await post(person, "/session/prompt/cancel", { id: queued.body.id })).status, 200);
     assert.equal((await post(writer, "/session/prompt", { project: "project-a", text: "a person with write" })).status, 200);
     const agentOwner = loadOrCreate("codex:project-b", "agent");
-    assert.equal((await post(agentOwner, "/enroll", { name: agentOwner.name, kind: "agent", scopes: [{ project, role: "owner" }] })).status, 200);
+    const { token } = (await post(owner, "/invite", { scopes: [{ project, role: "owner" }], kind: "agent" })).body;
+    assert.equal((await post(agentOwner, "/enroll", { name: agentOwner.name, kind: "agent", token })).status, 200);
     for (const path of ["/session/prompt", "/session/control"]) assert.equal((await post(agentOwner, path, { project, text: "x" })).status, 403);
   });
   await check("an invite made for an agent cannot enroll a person (#17873)", async () => {
