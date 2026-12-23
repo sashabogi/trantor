@@ -17,6 +17,7 @@ async function hubWith(t, people) {
       headers: { "content-type": "application/json", ...signRequest(identity, { method, path, body }) } });
     return { status: response.status, body: await response.json() };
   };
+  const stream = (identity, path, signal) => fetch(hub.base + path, { signal, headers: signRequest(identity, { method: "GET", path }) });
   const keys = {};
   for (const [key, [name, kind, ...scopes]] of Object.entries({ owner: ["sam", "human", "owner *"], ...people })) {
     keys[key] = generate();
@@ -24,7 +25,7 @@ async function hubWith(t, people) {
       scopes: scopes.map(scope => ({ role: scope.split(" ")[0], project: scope.split(" ")[1] })) });
     assert.equal(enrolled.status, 200, JSON.stringify(enrolled.body));
   }
-  return { ...keys, send };
+  return { ...keys, send, stream };
 }
 
 test("only a person who owns both projects merges them", async t => {
@@ -53,4 +54,38 @@ test("the stored reply of a write is for the key that made it", async t => {
   assert.deepEqual((await hub.send(hub.other, "GET", "/_op?id=op-1")).body, { status: "committed", code: 200, body: written.body },
     "a client that lost the reply asks without naming a project");
   assert.deepEqual((await hub.send(hub.other, "POST", "/task", { project: "foreign", title: "not yours", _op: "op-1" })).body, written.body);
+});
+
+test("a key changes its own row among the peers and no other", async t => {
+  const hub = await hubWith(t, { seat: ["glm:home", "agent", "write home"], orch: ["mac:home", "agent", "write home"],
+    other: ["glm:foreign", "agent", "write foreign"], phone: ["phone", "human", "approver *"] });
+  for (const [key, session, project] of [["orch", "mac:home", "home"], ["other", "glm:foreign", "foreign"]]) {
+    assert.equal((await hub.send(hub[key], "POST", "/register", { session, project, status: "working" })).status, 200);
+  }
+  const rows = async () => Object.fromEntries((await hub.send(hub.owner, "GET", "/peers")).body.peers
+    .filter(p => ["glm:foreign", "mac:home"].includes(p.session)).map(p => [p.session, [p.project, p.status, p.identity?.name, p.lastSeen]]));
+  const before = await rows();
+  assert.deepEqual(before["glm:foreign"].slice(0, 3), ["foreign", "working", "glm:foreign"]);
+  const attacks = [["/status", { status: "taken" }], ["/register", { status: "taken", kind: "orch", model: "x" }], ["/focus", { title: "taken" }],
+    ["/todos", { todos: [{ content: "taken", status: "pending" }] }]];
+  for (const [path, fields] of attacks) for (const session of ["glm:foreign", "mac:home"]) {
+    assert.equal((await hub.send(hub.seat, "POST", path, { session, project: "home", ...fields })).status, 403, path + " as " + session);
+  }
+  assert.deepEqual(await rows(), before);
+  // Real use where the name in the body is not the signer: a sub-agent card of a seat names the orchestrator,
+  // the phone settles a check under a person's name. The work is recorded and nobody's row moves.
+  const card = await hub.send(hub.seat, "POST", "/task", { project: "home", title: "Explore: map it", status: "doing", agentType: "Explore",
+    assignee: "Explore:home", by: "mac:home", source: "cc-subagent", costKind: "subagent-notional", phase: "sub-agents" });
+  assert.equal(card.body.task.by, "mac:home");
+  const gate = await hub.send(hub.seat, "POST", "/verify-gate", { project: "home", claim: "it works", by: "glm:foreign" });
+  assert.equal(gate.status, 200);
+  assert.equal((await hub.send(hub.phone, "POST", "/verify-gate", { project: "home", resolve: true, id: gate.body.gate.id, status: "verified", by: "Sam" })).status, 200);
+  const stream = new AbortController();
+  await hub.stream(hub.seat, "/stream?session=glm%3Aforeign&status=taken", stream.signal);
+  stream.abort();
+  assert.deepEqual(await rows(), before);
+  // and each still keeps its own row
+  assert.equal((await hub.send(hub.other, "POST", "/status", { session: "glm:foreign", project: "foreign", status: "done" })).status, 200);
+  assert.equal((await hub.send(hub.other, "POST", "/focus", { session: "glm:foreign", project: "foreign", title: "my own work" })).status, 200);
+  assert.equal((await rows())["glm:foreign"][1], "done");
 });
