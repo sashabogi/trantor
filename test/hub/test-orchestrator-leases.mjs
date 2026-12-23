@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { PassThrough } from "node:stream";
+import { quoteOrder } from "../../lib/turn-policy.mjs";
 import { leaseClient, releaseLeaseOnEnd } from "../../lib/orchestration.mjs";
 import { createLeases, fileLeases, routeLease, withLease } from "../../hub/orchestrator-leases.mjs";
 
@@ -47,6 +48,22 @@ test("signed primary establishes the lease, renews, expires exactly at five minu
   assert.equal((await beat(0)).body.generation, 4);
   assert.equal((await beat(1, 2)).status, 409);
   assert.equal((await ctx.leases.view("demo")).session, "laptop:demo");
+});
+
+// #17919: the hub refused every result that quoted its contract, so the lead only read "look at the card".
+test("a seat's result may quote its contract, but a seat still can't send one", async t => {
+  const { ctx, beat } = fixture(t);
+  await beat(0);
+  const auth = { identity: { name: "seat" }, trusted: true, pubkey: "signed" };
+  ctx.state.peers.seat = { project: "demo", pubkey: "signed", kind: "agent" };
+  const send = text => withLease({ ctx, auth, project: "demo", path: "/send", input: { to: "laptop:demo", kind: "receipt", text } }, () => "ok");
+  for (const asked of ["Contract #17919: fix it", "contract: card #7101, build", "the contract for #12 waits", "CONTRACT #3 and contract #4"]) {
+    const result = `done on seat (exit 0, 90s) · asked: "${asked}"`;
+    assert.equal((await send(result)).status, 409, asked);
+    assert.equal(await send(quoteOrder(result)), "ok", asked);
+  }
+  assert.equal(quoteOrder("Contract #17919: fix it"), "card #17919: fix it");
+  assert.equal(quoteOrder("a contractor signed 3 contracts"), "a contractor signed 3 contracts");
 });
 
 test("only opted-in writes are fenced and worker evidence remains scoped", async t => {
