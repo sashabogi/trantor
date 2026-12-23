@@ -32,13 +32,15 @@ function fixture(t) {
   utimesSync(graph, graphTime, graphTime);
   const note = (name, pins) => writeFileSync(join(memoryDir, name), `---\npins: ${JSON.stringify(pins)}\n---\nA note.\n`);
   const pin = { symbol: "src/code.mjs#advice", fp: fingerprint(source) };
-  // Correctness runs get a loaded-CI-sized budget; the slow-worker test passes the real 500 ms.
-  const run = (preload, cwd = project, budget = "4000") => {
+  // Freeze only the parent's deadline clock; workers still parse real files and deliver messages.
+  const clock = join(dir, "clock.mjs");
+  writeFileSync(clock, 'import { mock } from "node:test"; import { isMainThread } from "node:worker_threads"; if (isMainThread) mock.timers.enable({ apis: ["setTimeout"] });');
+  const run = (preload, cwd = project, realDeadline = false) => {
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(RELAY_|TRANTOR_|HERDR_|CREW_|RUNNER_|CLAUDE_|AGENT_BUS_)/.test(key)));
-    const result = spawnSync(process.execPath, [...(preload ? ["--import", preload] : []), join(root, "hooks/sessionstart.mjs")], {
-      cwd: root, encoding: "utf8", timeout: 10000,
+    const result = spawnSync(process.execPath, [...(!realDeadline ? ["--import", clock] : []), ...(preload ? ["--import", preload] : []), join(root, "hooks/sessionstart.mjs")], {
+      cwd: root, encoding: "utf8", timeout: 30000,
       input: JSON.stringify({ cwd, source: "startup" }),
-      env: { ...env, TRANTOR_PIN_CHECK_BUDGET_MS: budget, HOME: join(dir, "home"), AGENT_BUS_DIR: join(dir, "bus"), CLAUDE_CONFIG_DIR: config,
+      env: { ...env, HOME: join(dir, "home"), AGENT_BUS_DIR: join(dir, "bus"), CLAUDE_CONFIG_DIR: config,
         RELAY_URL: "http://127.0.0.1:1", RELAY_SESSION: "memory-drill:fixture", RELAY_PROJECT: "fixture",
         TRANTOR_NO_UPDATE_CHECK: "1", TRANTOR_NO_BALANCE_CHECK: "1" },
     });
@@ -105,7 +107,7 @@ test("a slow worker is stopped at the budget and session start emits just the sk
   const finished = join(f.dir, "worker-finished");
   // The worker records finishing its five-second wait; a session that waited for it would leave that mark behind.
   writeFileSync(slow, `import { writeFileSync } from "node:fs"; import { isMainThread } from "node:worker_threads"; if (!isMainThread) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000); writeFileSync(${JSON.stringify(finished)}, ""); }`);
-  const context = f.run(slow, undefined, "500");
+  const context = f.run(slow, undefined, true);
   assert.equal(existsSync(finished), false, "session waited for the five-second worker");
   assert.deepEqual(memoryLines(context), ["pin check skipped (slow), run trantor memory check"]);
 });
@@ -131,4 +133,12 @@ test("broken and unchecked notes share one memory check instruction", t => {
   f.note("mixed.md", [f.pin, { file: "missing.mjs" }]);
   utimesSync(join(f.project, "src/code.mjs"), new Date(), new Date(Date.now() + 1000));
   assert.equal(memoryLines(f.run())[0], "0 stale, 1 broken notes: mixed.md; 1 pinned notes unchecked (graph older than code), run trantor memory check");
+});
+
+test("correctness checks survive worker startup beyond the old test budget", t => {
+  const f = fixture(t);
+  f.note("broken.md", [{ file: "missing.mjs" }]);
+  const delayed = join(f.dir, "delayed-worker.mjs");
+  writeFileSync(delayed, 'import { isMainThread } from "node:worker_threads"; if (!isMainThread) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 4500);');
+  assert.deepEqual(memoryLines(f.run(delayed)), ["0 stale, 1 broken notes: broken.md; run trantor memory check"]);
 });
