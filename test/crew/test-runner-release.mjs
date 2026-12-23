@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { parkOf } from "../lib/seat-file.mjs";
 
 mkdirSync(".agent-bus-out", { recursive: true });
 const root = mkdtempSync(resolve(".agent-bus-out/runner-release-"));
@@ -145,7 +146,7 @@ try {
   runner = startRunner({ cursor: heldCursor, retryAt: Number.MAX_SAFE_INTEGER, turn: 5 });
   await waitFor(() => rows().some(r => r.prompt.includes("OOM_HELD")), "release restart must retry the OOM-held message");
   await waitFor(() => rows().some(r => r.prompt.includes("AFTER_OOM_RESTART")), "release restart must accept a new waking direct message");
-  assert.equal(existsSync(parkFile), false, "release restart clears the OOM park record");
+  assert.equal(parkOf(parkFile), null, "release restart clears the OOM park record");
   console.log("PASS runner release drill: held wake, cursor, stable PID, one exec per version, mid-turn deferral, interrupted contract recovery, saved cursor, bus and seat logs");
 } finally {
   try { process.kill(-runner.pid, "SIGKILL"); } catch {}

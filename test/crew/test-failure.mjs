@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
 import { spawnRunner, killRunner } from "../lib/runner-process.mjs";
+import { owes } from "../lib/seat-file.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, detail = "") => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${!cond && detail ? ` — ${detail}` : ""}`); cond ? pass++ : fail++; };
@@ -624,7 +625,7 @@ sleep 30
   ok("#6289: the assigner is told the contract is parked, once, directly",
     sends.filter((m) => /PARKED/.test(m.text || "") && m.to === "host:tt-fail-claude").length === 1);
   ok("#6289: the queue survives the park (a restart resumes it)",
-    existsSync(join(home, ".agent-bus", "pending-claude-tt-fail-claude.json")));
+    owes(join(home, ".agent-bus", "pending-claude-tt-fail-claude.json")));
   const rows = turnRows(home, "claude");
   const cutRows = rows.filter((r) => r.outcome === "cut");
   // The kickoff chain is cut too (every invocation hangs): 3 chains × 2 turns = 6 cut rows.

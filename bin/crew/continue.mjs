@@ -1,6 +1,6 @@
 // A quota swap keeps the source runner and its reset timer alive. The ordinary up path
 // validates credentials, placement and readiness; the hub transfers ownership atomically.
-import { readPending } from './swap.mjs';
+import { readSeatState } from '../../lib/seat-state.mjs';
 import { spawn } from 'node:child_process';
 import { setTimeout as pause } from 'node:timers/promises';
 import { join } from 'node:path';
@@ -54,9 +54,9 @@ export async function continueParkedSeat(ctx, options, { run = runCrewCommand, g
     }
     await pause(100);
   }
-  const pending = ctx.home ? readPending(ctx, options.from) : { wake: [], ask: 0 };
+  const pending = ctx.home && readSeatState(join(ctx.home, '.agent-bus'), options.from, ctx.project);
   const response = await post(`${ctx.hub}/contracts/transfer`, { from, to, project: ctx.project,
-    readySession: to, redeliver: true, pendingIds: pending.wake.map(m => m.id), heldAsk: pending.ask || 0, _op: `quota-${from}-${source.phaseSince || source.lastSeen}` }, request);
+    readySession: to, redeliver: true, pendingIds: pending?.wake.map(m => m.id) || [], heldAsk: pending?.ask?.id || 0, _op: `quota-${from}-${source.phaseSince || source.lastSeen}` }, request);
   if (!response.ok || !response.json?.ok) throw new Error(response.json?.error || response.reason || 'contract transfer failed; source remains parked');
   return { ok: true, action: 'swap', seat: options.from, to: persona, moved: response.json.moved, keptParked: true };
 }

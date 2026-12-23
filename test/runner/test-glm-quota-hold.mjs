@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { drillEnv } from '../drill-env.mjs';
 import { spawnRunner, killRunner } from '../lib/runner-process.mjs';
 import { reasonWithBalances, quotaResetAt, isBoundedPark } from '../../lib/turn-policy.mjs';
+import { owes } from '../lib/seat-file.mjs';
 
 const spent = { provider: 'zai', ok: true, kind: 'quota', remainingPct: 0 };
 test('a silent watchdog stall needs balance evidence; explicit errors retain their cause', () => {
@@ -110,7 +111,7 @@ globalThis.fetch = async (url, opts) => {
   const until = Number(readFileSync(reset, 'utf8'));
   assert.ok(until > Date.now());
   assert.ok(notices()[0].text.includes(new Date(until).toLocaleString()), 'notice names the provider reset time');
-  assert.ok(existsSync(join(home, '.agent-bus', 'pending-glm-glm-hold.json')), 'contract remains owed');
+  assert.ok(owes(join(home, '.agent-bus', 'pending-glm-glm-hold.json')), 'contract remains owed');
   while (Date.now() < until - 200) {
     assert.equal(count(), 1, 'no retries before quota reset');
     await new Promise(resolve => setTimeout(resolve, 100));

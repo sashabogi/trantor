@@ -3,13 +3,16 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { performSwap, pendingPath, swapOptions, validateReplacement } from "../../bin/crew/swap.mjs";
+import { performSwap, swapOptions, validateReplacement } from "../../bin/crew/swap.mjs";
 import { providerStatus } from "../../lib/providers.mjs";
 import { runnerRecord, seatProcesses, signalProcesses } from "../../bin/crew/processes.mjs";
 import { spawnCmux } from "../../bin/crew/cmux.mjs";
 import { spawnHerdr } from "../../bin/crew/herdr.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
 import { drillEnv } from "../drill-env.mjs";
+import { owed as queueOf, owes } from "../lib/seat-file.mjs";
+
+const pendingPath = (ctx, persona) => join(ctx.home, ".agent-bus", `pending-${persona}-${ctx.project}.json`);
 
 const root = resolve(".agent-bus-out");
 mkdirSync(root, { recursive: true });
@@ -80,7 +83,7 @@ try {
     stop() {
       order.push("stop");
       assert.match(replacementPersona, /^codex-\d+$/);
-      const pending = JSON.parse(readFileSync(pendingPath(ctx, replacementPersona)));
+      const pending = queueOf(pendingPath(ctx, replacementPersona));
       check("replacement queue is durable before old seat stops", pending.wake.length === 2);
     },
     release() { order.push("release"); },
@@ -90,7 +93,7 @@ try {
   check("happy swap moved pending and hub-only contracts", swapped.ok && swapped.moved.includes(held.id) && swapped.moved.includes(owed.id) && !swapped.moved.includes(answered.id));
   check("startup, readiness and transfer precede teardown", order.join(",") === "start,ready,freeze,transfer,stop,release");
   check("replacement owns transferred contracts without losing original message ids", (await ledger()).contracts.filter(c => swapped.moved.includes(c.id)).every(c => c.to === `${swapped.to}:swap-drill`));
-  check("pending wakes move to replacement and old queue is removed", !existsSync(pendingPath(ctx, "kimi")) && JSON.parse(readFileSync(pendingPath(ctx, swapped.to))).wake.length === 2);
+  check("pending wakes move to replacement and old queue is removed", !owes(pendingPath(ctx, "kimi")) && queueOf(pendingPath(ctx, swapped.to)).wake.length === 2);
   await post("/send", { from: `${swapped.to}:swap-drill`, to: "orch:swap-drill", text: "done", project: ctx.project, re: held.id });
   check("replacement reply settles original sender's contract", (await ledger()).contracts.find(c => c.id === held.id).answered);
 
@@ -122,7 +125,7 @@ try {
   const question = await post("/send", { from: "kimi:swap-drill", to: "orch:swap-drill", text: "which target?", project: ctx.project, kind: "ask", re: questionContract.id });
   writeFileSync(pendingPath(ctx, "kimi"), JSON.stringify({ wake: [], bcast: [], seen: [], ask: question.id, askTo: "orch:swap-drill" }));
   const heldAsk = await performSwap(ctx, swapOptions(["kimi", "codex"]), { ...runtime, stop() {} });
-  const restored = JSON.parse(readFileSync(pendingPath(ctx, heldAsk.to)));
+  const restored = queueOf(pendingPath(ctx, heldAsk.to));
   check("held ask metadata survives handoff", heldAsk.ok && restored.ask === question.id && restored.askTo === "orch:swap-drill");
   const questions = await get(`/contracts?session=${heldAsk.to}:swap-drill&project=swap-drill`);
   check("held ask now belongs to replacement's ledger", questions.contracts.some(c => c.id === question.id && c.kind === "ask"));

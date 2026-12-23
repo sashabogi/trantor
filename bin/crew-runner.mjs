@@ -77,6 +77,8 @@ import { createWorktreeStatusReporter } from "../lib/worktree-status.mjs";
 
 import { awaitSwapRelease } from "./crew/stage.mjs";
 import { installedVersion, newerVersion } from "../lib/release-restart.mjs";
+import { openSeatState } from "../lib/seat-state.mjs";
+import { startLine } from "../lib/seat-wait.mjs";
 import { OWED_TTL_MS, cancelledOwedIds, owedDropNote, pruneOwedWake } from "../lib/owed-queue.mjs";
 import { resolveOrchestratorTarget } from "../lib/orchestrator-target.mjs";
 import { codexRelayFlags, codexSeatProfileFlags } from "./crew/codex-relay.mjs";
@@ -451,12 +453,11 @@ function startDutyNudgeWatcher(plan, sinceMs) {
 // ---- undelivered wake messages (the runner owns delivery, not the hub) ----
 // The hub hands a message out exactly once, so a turn that died took its wake with it. Here a
 // message is consumed only when a turn exits 0; the queue lives on disk and retries on backoff.
-const PENDF = join(homedir(), ".agent-bus", `pending-${PERSONA}-${PROJ}.json`);
-// #7914: the park, on disk, for everyone who is not on the bus. A park announces itself once and
-// then the seat looks exactly like an idle one — which is how three seats sat 46 minutes while
-// `trantor seat-why` read "live, last turn failed". This file is the state behind that event, so a
-// reader who missed the message still finds the reason, the evidence and when it lifts.
-const PARKF = join(homedir(), ".agent-bus", `park-${PERSONA}-${PROJ}.json`);
+// #17932: the queue, the position on the bus, an open question and a park live in the seat's one record.
+const seatState = openSeatState(join(homedir(), ".agent-bus"), PERSONA, PROJ, { agent: AGENT, session: SESSION });
+function saveSeat(patch) {
+  try { seatState.update(patch); } catch (error) { log(`seat record not saved: ${error.message}`); }
+}
 // #9778: the seat's recorded containers, persisted per seat so a card close, a park or
 // `trantor down <seat>` can stop what the seat started even after this runner is gone.
 const DOCKERF = dockerStatePathFor(PERSONA, PROJ);
@@ -520,13 +521,7 @@ async function askAnswer(ask, messages, orchestrator) {
 }
 
 function savePending(wake, bcast) {
-  try {
-    // the seen-set (#7778) and a held ask (#7756) keep the file alive even with both queues empty:
-    // the dedupe ledger outlives the deliveries it guards, and a restarted runner must wait for
-    // the answer instead of redelivering the very contract the seat already asked about.
-    if (!wake.length && !bcast.length && !seenLedger.length && !awaitingAsk) { try { unlinkSync(PENDF); } catch {} return; }
-    writePending({ persona: PERSONA, agent: AGENT, project: PROJ, ts: Date.now(), cursor: pendingCursor, wake, bcast, seen: seenLedger, ask: awaitingAsk?.id || 0, askTo: awaitingAsk?.to || "" });
-  } catch {}
+  saveSeat({ cursor: pendingCursor, wake, bcast, seen: seenLedger, ask: awaitingAsk });
 }
 // #15362: owed entries end when their work is over — card done, card reassigned, past the TTL.
 const OWED_TTL = Number(process.env.TRANTOR_OWED_TTL_MS) > 0 ? Number(process.env.TRANTOR_OWED_TTL_MS) : OWED_TTL_MS;
@@ -540,26 +535,6 @@ async function pruneOwed(messages, when) {
   }
   return r;
 }
-function writePending(snapshot) {
-  const tmp = `${PENDF}.tmp-${process.pid}`;
-  writeFileSync(tmp, JSON.stringify(snapshot));
-  renameSync(tmp, PENDF);
-}
-function loadPending() {
-  try {
-    const j = JSON.parse(readFileSync(PENDF, "utf8"));
-    return {
-      cursor: Number.isFinite(j.cursor) ? j.cursor : null,
-      wake: Array.isArray(j.wake) ? j.wake : [],
-      bcast: Array.isArray(j.bcast) ? j.bcast : [],
-      seen: Array.isArray(j.seen)
-        ? j.seen.filter(e => e && Number.isFinite(Number(e.id))).map(e => ({ id: Number(e.id), ts: Number(e.ts) || 0, completedCards: e.completedCards || [] }))
-        : [],
-      ask: Number(j.ask) || 0, askTo: String(j.askTo || ""),
-    };
-  } catch { return { wake: [], bcast: [], seen: [], ask: 0, askTo: "" }; }
-}
-
 // Auth failures in TURN OUTPUT: opencode prints its auth error and still exits 0 (#5405). The rules
 // live in lib/classify-failure.mjs (#5868); runTurn judges only the CLI's own output, not the echo.
 function classify(exit) {
@@ -644,11 +619,11 @@ async function reportFailure(exit, trigger, undelivered = 0, reasonOverride = ""
 // ---- a dead seat is not retried (#6134) -------------------------------------------------------
 // Against a spent plan or a rejected key the ladder never succeeds, so those two reasons PARK:
 // queue kept, ladder stopped, room told once with the reset time. `trantor up` resumes.
-let parkAnnounced = false;
 let parkAlertTarget = "";
 // #7914: the park this seat is currently sitting in, or null. Read by the poll loop, which ends a
 // bounded one the moment somebody sends a waking direct message, and cleared by any turn that lands.
 let parkState = restorePark(releaseState);
+let parkAnnounced = !!parkState;   // the runner before a release restart already told the room
 // #13949: unpark already told the room the episode ended, so the next reportHealthy must not echo
 // a second "recovered" for the same landing. Consumed on every reportHealthy call, used or not.
 let parkRecovered = false;
@@ -660,7 +635,7 @@ const sameParkEpisode = (reason) => !!(parkState && parkState.reason === reason)
 // #13949: a park notice owes its reader the END of the wait, not only its cause — a bounded park
 // names the resume clock (and the shortcut), a wall says it holds. Read after parkSeat sets it.
 function parkLifts() {
-  if (parkState?.reason === "exhausted") return ` · ${parkDescription(parkState)}`;
+  if (parkState?.reason === "exhausted") return ` · ${parkDescription(parkState, Date.now(), REVIVE_COMMAND)}`;
   if (parkState?.bounded) return ` · resumes ${new Date(parkState.until).toLocaleTimeString()} (a waking direct message ends it now)`;
   // #15489: a wall with a known reset (the weekly window's end) says when it lifts, not "never".
   return parkState && parkState.until < Number.MAX_SAFE_INTEGER
@@ -685,11 +660,11 @@ async function parkSeat(reason, undelivered, resetHint = 0, { evidence = "", ann
   parkState = nextPark(parkState, { reason, resetAt, windowMs: PARK_WINDOW_MS, evidence, held: undelivered });
   const { until, bounded } = parkState;
   const when = until < Number.MAX_SAFE_INTEGER ? new Date(until).toLocaleString() : "";
-  const waitFor = reason === "exhausted" ? parkDescription(parkState)
+  const waitFor = reason === "exhausted" ? parkDescription(parkState, Date.now(), REVIVE_COMMAND)
     : when ? `until ${when}` : `until \`${REVIVE_COMMAND}\``;
   // The park is a STATE, and every reader of it is off the bus: `trantor seat-why`, the app, the
-  // operator at a terminal an hour later. The message below is the event; this file is the state.
-  try { writeFileSync(PARKF, JSON.stringify({ session: SESSION, persona: PERSONA, agent: AGENT, project: PROJ, ...parkState })); } catch {}
+  // operator at a terminal an hour later. The message below is the event; the record is the state.
+  persistPark();
   if (announce && !parkAnnounced) {
     parkAnnounced = true;
     // #7752: a stalled park names the CLI and its model — the swap decision needs both, and this
@@ -721,29 +696,40 @@ async function parkSeat(reason, undelivered, resetHint = 0, { evidence = "", ann
   return until;
 }
 
-function persistPark() {
-  try { writeFileSync(PARKF, JSON.stringify({ session: SESSION, persona: PERSONA, agent: AGENT, project: PROJ, ...parkState })); } catch {}
-}
+function persistPark() { saveSeat({ park: parkState }); }
 
-async function refreshQuotaPark() {
-  const reviewed = await reviewQuotaPark(parkState, {
-    readBalances: balanceRows, provider: cachedAccountIdentity.provider, machine: MACHINE_LABEL,
+async function refreshQuotaPark(holdsWork) {
+  const { park, retry, why } = await reviewQuotaPark(parkState, {
+    readBalances: balanceRows, provider: cachedAccountIdentity.provider, subject: cachedAccountIdentity.subject, machine: MACHINE_LABEL,
   });
-  if (parkState && !reviewed.park) { await unpark(reviewed.why); return true; }
-  if (reviewed.park !== parkState) { parkState = reviewed.park; persistPark(); }
+  if (parkState && !park) {
+    if (!retry || !holdsWork) { await unpark(why); return true; }
+    log(`still parked (${parkState.reason}), one attempt: ${why}`);
+    parkState = retry;
+    persistPark();
+    return true;
+  }
+  if (park !== parkState) { parkState = park; persistPark(); }
   return false;
 }
 
+// Receipts the hub refused or never got; they are sent again while the park lasts.
+let unansweredContracts = [];
 async function answerParkedContracts(messages, heldMessages) {
-  for (const message of messages.flatMap(owedRows)) {
-    const receipt = parkReceipt(parkState, message, SESSION, heldMessages.some(m => m.id === message.id));
+  const due = [...unansweredContracts, ...messages.flatMap(owedRows)];
+  unansweredContracts = [];
+  for (const message of due) {
+    const receipt = parkReceipt(parkState, message, SESSION, heldMessages.some(m => m.id === message.id), Date.now(), REVIVE_COMMAND);
     if (!receipt) continue;
-    try {
-      const result = await api("/send", { from: SESSION, project: PROJ, ...receipt.payload });
-      if (result?.ok === false) continue;
-      parkState = recordParkReceipt(parkState, receipt.key);
-      persistPark();
-    } catch {}
+    // api() hands back the body of a refusal too, and that body says { error }.
+    const result = await api("/send", { from: SESSION, project: PROJ, ...receipt.payload }).catch(error => ({ error: error.message }));
+    if (!result || result.error || result.ok === false) {
+      log(`park receipt for #${message.id} not delivered: ${result?.error || "no answer"}`);
+      unansweredContracts.push(message);
+      continue;
+    }
+    parkState = recordParkReceipt(parkState, receipt.key);
+    persistPark();
   }
 }
 
@@ -768,7 +754,7 @@ async function continueExhaustedCard(messages) {
   const record = { ...decision, card, status: "planned", at: Date.now() };
   const persist = () => {
     parkState.continuation = record;
-    try { writeFileSync(PARKF, JSON.stringify({ session: SESSION, persona: PERSONA, agent: AGENT, project: PROJ, ...parkState })); } catch {}
+    persistPark();
   };
   persist();
   let result = null;
@@ -805,7 +791,7 @@ async function unpark(why, contractMessages = []) {
   parkState = null;
   parkAnnounced = false;
   parkAlertTarget = "";
-  try { unlinkSync(PARKF); } catch {}
+  persistPark();
   const durMs = Date.now() - (Number(ts) || Date.now());
   const dur = durMs >= 120_000 ? `${Math.round(durMs / 60_000)}m` : `${Math.max(1, Math.round(durMs / 1000))}s`;
   const text = `✅ ${SESSION} recovered — ${reason} park over after ${dur} (${why})`;
@@ -1962,14 +1948,14 @@ async function resolveWakeCard(messages, { session }) {
 
 (async () => {
   await loadLessons();
-  const restored = loadPending();
-  // An owed queue owns its cursor; only a fresh seat starts at the current hub tip.
-  let cursor = 0;
+  const restored = seatState.state;
+  // The record owns the position, also when nothing is queued: only a seat without one starts at the hub's newest message.
+  let cursor = 0, positioned = true;
   if (releaseState) cursor = releaseState.cursor;
   else if (process.env.CREW_SWAP_STAGE) cursor = JSON.parse(readFileSync(`${process.env.CREW_SWAP_STAGE}.release`, "utf8")).cursor;
   else if (restored.cursor != null) cursor = restored.cursor;
-  else try { const r = await api(`/inbox?session=${encodeURIComponent(SESSION)}&since=0`); cursor = r.cursor || 0; } catch {}
-  pendingCursor = cursor;
+  else try { const r = await api(`/inbox?session=${encodeURIComponent(SESSION)}&since=0`); cursor = r.cursor || 0; } catch { positioned = false; }
+  if (positioned) pendingCursor = cursor;
   // #15362: a restart is where finished contracts used to come back — prune before announcing.
   const restoredPrune = await pruneOwed(restored.wake.filter(shouldWake), "on runner restart");
   const owedWake = restoredPrune.kept;
@@ -1978,10 +1964,17 @@ async function resolveWakeCard(messages, { session }) {
   // no crew-windows.txt to fall back to. /register preserves absent fields, so a seat running an
   // older runner never loses a kind an updated one stamped.
   await api("/register", { session: SESSION, project: PROJ, status: "crew member booting", persona: PERSONA, agent: AGENT, llm: AGENT, model: MODEL, kind: "agent", adapterVersion: CREW_ADAPTER_VERSION }).catch(() => {});
-  const savedAnswer = restored.ask && await askAnswer({ id: restored.ask, to: restored.askTo }, owedWake);
-  if (savedAnswer || (!owedWake.length && restoredPrune.dropped.length)) restored.ask = 0;
-  const quotaReleasedAtBoot = await refreshQuotaPark();
-  await answerParkedContracts(owedWake, owedWake);
+  const savedAnswer = restored.ask && await askAnswer(restored.ask, owedWake);
+  awaitingAsk = savedAnswer || (!owedWake.length && restoredPrune.dropped.length) ? null : restored.ask;
+  seenLedger = restored.seen;
+  let pendingWake = owedWake;
+  let pendingBcast = restored.bcast.filter(m => !isExpiredHubAlert(m) && !isReceipt(m) && !isStatusBroadcast(m));
+  const quotaReleasedAtBoot = await refreshQuotaPark(owedWake.length > 0 && !awaitingAsk);
+  if (!parkState?.trial) await answerParkedContracts(owedWake, owedWake);
+  // Before the first line about this seat: what it says and what `trantor duty status` reads must agree.
+  // #7914: a park belongs to the runner that made it, so a cold start drops the one before it.
+  saveSeat({ park: parkState });
+  savePending(pendingWake, pendingBcast);
   // Announce runner-side, signed as THIS seat: the runner process is per-seat by construction, so
   // its signature cannot be borrowed the way a shared opencode MCP daemon once borrowed identities.
   try {
@@ -1989,11 +1982,7 @@ async function resolveWakeCard(messages, { session }) {
     const { loadOrCreate } = await import("../lib/identity.mjs");
     await sfetchJson(`${HUB}/send`, {
       identity: loadOrCreate(SESSION, "agent"),
-      payload: { from: SESSION, to: "all", project: PROJ, kind: "status", text: parkState
-        ? `${AGENT} reporting — ${parkDescription(parkState)}`
-        : owedWake.length
-        ? `${AGENT} reporting — ${owedWake.length} owed message(s) re-queued after runner restart${restored.ask ? "; waiting for the assigner’s answer" : ""}`
-        : `${AGENT} reporting — ready for a contract${MODEL ? ` (${MODEL})` : ""}` },
+      payload: { from: SESSION, to: "all", project: PROJ, kind: "status", text: startLine(AGENT, seatState.state, { model: MODEL, revive: REVIVE_COMMAND }) },
       signal: AbortSignal.timeout(2500),
     });
   } catch {}
@@ -2004,14 +1993,8 @@ async function resolveWakeCard(messages, { session }) {
     await registerStatus(parkState ? `parked (${parkState.reason}) · ${parkState.continuation?.summary || ""}` : "idle", { phase, phaseSince: since });
   }
 
-  // #7914: a park belongs to the runner that made it. This process is starting fresh and will
-  // re-park if the CLI is still cutting, so a record left by the runner before it is stale state —
-  // and stale state in a health read is the same failure as no state at all.
-  if (!parkState && (!releaseState || restartRetryAt(releaseState.retryAt) === 0)) { try { unlinkSync(PARKF); } catch {} }
-  seenLedger = restored.seen;
-  if (seenLedger.length) log(`\x1b[33m${seenLedger.length} consumed message id(s) restored from the pending file — the poll keeps standing down on them\x1b[0m`);
-  if (restored.ask) {
-    awaitingAsk = { id: restored.ask, to: restored.askTo };
+  if (seenLedger.length) log(`\x1b[33m${seenLedger.length} consumed message id(s) restored from the seat record — the poll keeps standing down on them\x1b[0m`);
+  if (awaitingAsk) {
     log(`resuming a held ask (#${awaitingAsk.id}) — the queue stays owed until ${awaitingAsk.to || "the assigner"} answers`);
   }
   // Say what the restore SHED, not just what it kept. A queue that quietly halves itself on restart
@@ -2019,19 +2002,13 @@ async function resolveWakeCard(messages, { session }) {
   // actually bites — a wedged seat comes back carrying only what still means something.
   const shed = restored.wake.filter(isExpiredHubAlert).length +
                restored.bcast.filter(isExpiredHubAlert).length;
-  let pendingWake = owedWake;
   // #14920: a swap's saved work may have been reassigned after transfer. Read newer messages first.
   let refreshSwapInbox = !!process.env.CREW_SWAP_STAGE && pendingWake.length > 0;
   stampWakeDelivery(pendingWake);
-  let pendingBcast = restored.bcast.filter(m => !isExpiredHubAlert(m) && !isReceipt(m) && !isStatusBroadcast(m));
-  if (savedAnswer || restoredPrune.dropped.length) savePending(pendingWake, pendingBcast);
   if (shed) {
     log(`\x1b[33mdropped ${shed} expired hub staleness alert(s) older than ${Math.round(HUB_ALERT_TTL_MS / 60000)}m — they describe conditions that have long since changed\x1b[0m`);
-    // Persist the shed queue NOW: `trantor duty status` reads the FILE, and disk and memory
-    // disagreeing makes a health check lie.
-    savePending(pendingWake, pendingBcast);
   }
-  let retryAt = quotaReleasedAtBoot ? 0 : parkState?.until || restartRetryAt(releaseState?.retryAt);            // 0 = deliver at the next opportunity
+  let retryAt = quotaReleasedAtBoot || parkState?.trial ? 0 : parkState?.until || restartRetryAt(releaseState?.retryAt);            // 0 = deliver at the next opportunity
   let deliveryFails = releaseState?.deliveryFails || 0;      // consecutive failed attempts at the SAME pending batch
   let noDeliveryRetry = releaseState?.noDeliveryRetry || false;
   askReleased = releaseState?.askReleased || Boolean(savedAnswer && sessionCard && !owesReadContract(savedAnswer, SESSION));
@@ -2182,8 +2159,7 @@ async function resolveWakeCard(messages, { session }) {
     }
     try {
       // Persist before exec: a held contract and a released ask both survive the boundary.
-      writePending({ persona: PERSONA, agent: AGENT, project: PROJ, ts: Date.now(), cursor,
-        wake: pendingWake, bcast: pendingBcast, seen: seenLedger, ask: awaitingAsk?.id || 0, askTo: awaitingAsk?.to || "" });
+      seatState.update({ cursor: positioned ? cursor : null, wake: pendingWake, bcast: pendingBcast, seen: seenLedger, ask: awaitingAsk, park: parkState });
       const state = { cursor, turn: TURN, sid, sessionCard, retryAt, deliveryFails,
         noDeliveryRetry, askReleased, lastTurnAt, lastTurnStartedAt, turnlessAlertKey, attempted: [...attemptedVersions], bootTs: BOOT_TS,
         cardTokens, cardCommits, cardStartedAt, budgetStop, budgetRetryAt,
@@ -2210,15 +2186,20 @@ async function resolveWakeCard(messages, { session }) {
 
   let hubUnreachableSince = 0;
   while (true) {
+    // Everything the last poll handed over is queued or answered by now, so its position may be kept.
+    if (positioned) pendingCursor = cursor;
+    savePending(pendingWake, pendingBcast);
+    saveSeat({ card: sessionCard, sid: sid || "", attempts: { fails: deliveryFails, retryAt, noDelivery: noDeliveryRetry } });
     restartForRelease();
     sweepDeadRows();
     await seatChecks.tick();
-    if (await refreshQuotaPark()) {
+    if (await refreshQuotaPark(pendingWake.length > 0 && !awaitingAsk)) {
       retryAt = 0; deliveryFails = 0; lastTurnAt = Date.now();
       const idle = { phase: "idle", phaseSince: Date.now() };
       if (!pendingWake.length) idle.card = 0;
       await registerStatus("idle", idle);
-    } else if (parkState?.reason === "exhausted") retryAt = parkState.until;
+    } else if (parkState?.reason === "exhausted" && !parkState.trial) retryAt = parkState.until;
+    if (unansweredContracts.length && !parkState?.trial) await answerParkedContracts([], pendingWake);
     // pulse first: a due mission beat runs even on a silent bus. Measured from the END of the
     // last turn, so a long turn doesn't stack an immediate pulse on top of itself.
     if (!refreshSwapInbox && !parkState && PULSE_MS && Date.now() - lastTurnAt >= PULSE_MS) {
@@ -2264,7 +2245,7 @@ async function resolveWakeCard(messages, { session }) {
         const reportedCursor = Number(r.cursor);
         if (reportedCursor < cursor) log(`cursor rewound by hub ${cursor} -> ${reportedCursor}`);
         cursor = reportedCursor;
-        pendingCursor = cursor;
+        positioned = true;
       }
       refreshSwapInbox = false;
     } catch (e) {
@@ -2300,7 +2281,7 @@ async function resolveWakeCard(messages, { session }) {
       const gone = pendingWake.filter(m => cancelled.has(String(m.id)));
       pendingWake = pendingWake.filter(m => !cancelled.has(String(m.id)));
       msgs = msgs.filter(m => !(m.to === SESSION && cancelled.has(String(m.re))));
-      if (!pendingWake.length) { awaitingAsk = null; retryAt = 0; deliveryFails = 0; }
+      if (!pendingWake.length) { awaitingAsk = null; deliveryFails = 0; if (!parkState) retryAt = 0; }
       savePending(pendingWake, pendingBcast);
       const text = owedDropNote(SESSION, gone.map(m => ({ message: m, reason: "cancelled by its sender" })), "on request");
       log(`\x1b[33m${text}\x1b[0m`);
@@ -2375,6 +2356,7 @@ async function resolveWakeCard(messages, { session }) {
       await api("/send", { from: SESSION, to: "all", project: PROJ,
         kind: "status", text: `⚠️ ${SESSION} dropped ${dropped.length} undelivered message(s) — queue hit its ${PENDING_MAX} cap during a failure streak` }).catch(() => {});
     }
+    pendingCursor = cursor;   // the queue saved here holds every message of this poll
     savePending(pendingWake, pendingBcast);
     const answer = awaitingAsk && await askAnswer(awaitingAsk, wake, hasCancelCandidate ? cancelOrch : undefined);
     if (answer) {
@@ -2384,8 +2366,8 @@ async function resolveWakeCard(messages, { session }) {
       askReleased = Boolean(sessionCard && !owesReadContract(answer, SESSION));
       savePending(pendingWake, pendingBcast);
     }
-    if (await refreshQuotaPark()) { retryAt = 0; deliveryFails = 0; }
-    await answerParkedContracts(wake, pendingWake);
+    if (await refreshQuotaPark(!awaitingAsk)) { retryAt = 0; deliveryFails = 0; }
+    if (!parkState?.trial) await answerParkedContracts(wake, pendingWake);
     if (awaitingAsk) { log(`holding for the answer to ask #${awaitingAsk.id} — ${wake.length} new message(s) queued behind it`); continue; }
     // #7914: a fresh waking DIRECT message to a parked seat is somebody asking for a turn now, so
     // it ends a bounded park instead of queueing behind the window; a mention or wake:false note
@@ -2397,7 +2379,7 @@ async function resolveWakeCard(messages, { session }) {
       await unpark("new wake after no-delivery", wake);
       retryAt = 0; deliveryFails = 0; noDeliveryRetry = false;
     }
-    if (parkState && directWake.length) {
+    if (parkState && !parkState.trial && directWake.length) {
       if (isBoundedPark(parkState.reason)) {
         await unpark(`direct message from ${directWake[0].from || "?"}`, directWake);
         retryAt = 0; deliveryFails = 0; cutChain = [];
@@ -2704,6 +2686,8 @@ async function resolveWakeCard(messages, { session }) {
     }
     finally { stopDutyNudgeWatcher(); }
     const secs = Math.round((Date.now() - tStart) / 1000);
+    const trial = !!parkState?.trial;
+    if (trial && !ec) await unpark("a turn ran", wakeForTurn);
     // #13474: enforced on EVERY turn ending, failed ones included (the burn came from failing turns
     // the old exit-0-only check never saw). One note and one message per episode: budgetStop latches.
     const burn = burnVerdict({ card: sessionCard, tokens: cardTokens, commits: cardCommits, ceiling: CARD_TOKEN_BUDGET, agent: AGENT, stopped: !!budgetStop });
@@ -2802,7 +2786,7 @@ async function resolveWakeCard(messages, { session }) {
         const note = `turn failed with an unrecognized error (exit ${ec}); redacted stderr tail:\n${lastFailureTail.slice(-1600)}`;
         await api("/task/update", { id: sessionCard, note, by: SESSION }).catch(() => {});
       }
-      if (!balanceQuota && !(reason === "exhausted" && sessionCard)) await reportFailure(ec, "message", pendingWake.length, reason, wakeForTurn);
+      if (!balanceQuota && !(reason === "exhausted" && (sessionCard || trial))) await reportFailure(ec, "message", pendingWake.length, reason, wakeForTurn);
       // #6289: TWO consecutive failed turns on one contract PARK the seat — "stalled" for a
       // silent chain (#7752), time-box when the chain died to cuts, api-error otherwise —
       // holding the queue until `trantor up`.
@@ -2817,6 +2801,7 @@ async function resolveWakeCard(messages, { session }) {
       if (PARKING_REASONS.has(reason) || deliveryFails >= 2) {
         const renewed = sameParkEpisode(parkReason);   // #13949: a window-lift retry re-parking
         retryAt = await parkSeat(parkReason, pendingWake.length, quotaReset, { evidence, assigners, announce: !balanceQuota && !(reason === "exhausted" && sessionCard) });
+        if (trial && renewed) await answerParkedContracts(wakeForTurn, pendingWake);   // the wait goes on; only a sender who has not heard yet is told
         if (reason === "exhausted" && sessionCard) {
           const moved = await continueExhaustedCard(wakeForTurn);
           if (moved?.ok) {
@@ -2824,7 +2809,7 @@ async function resolveWakeCard(messages, { session }) {
             pendingWake = pendingWake.filter(m => !ids.has(m.id) && !cardRefs(m.text).includes(sessionCard) && m.card !== sessionCard);
             awaitingAsk = null; sessionCard = 0; sid = null;
             parkState.held = pendingWake.length;
-            try { writeFileSync(PARKF, JSON.stringify({ session: SESSION, persona: PERSONA, agent: AGENT, project: PROJ, ...parkState })); } catch {}
+            persistPark();
             savePending(pendingWake, pendingBcast);
           }
         }

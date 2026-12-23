@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { restorePark, reviewQuotaPark } from '../../lib/runner-park.mjs';
 import assert from 'node:assert/strict';
 import { chooseQuotaContinuation } from '../../lib/quota-continuation.mjs';
 import { resolveAutonomy, DEFAULTS } from '../../lib/autonomy.mjs';
@@ -67,7 +68,7 @@ function harness({ allowed = true, rows = [quota('linuxbox')], fail = false } = 
   const calls = [], writes = [], commands = [];
   const context = createRunnerContext({}, {
     sessionCard: 42, parkState: { reason: 'exhausted', until: now + 60000 }, PERSONA: seat.persona,
-    AGENT: seat.agent, MODEL: seat.model, MACHINE_LABEL: seat.machine, PROJ: 'drill', SESSION: 'kimi-1:drill', DIR: '/fixture', PARKF: '/fixture/park',
+    AGENT: seat.agent, MODEL: seat.model, MACHINE_LABEL: seat.machine, PROJ: 'drill', SESSION: 'kimi-1:drill', DIR: '/fixture',
     cachedAccountIdentity: { provider: 'kimi', subject: 's-one' },
     chooseQuotaContinuation: args => chooseQuotaContinuation({ ...args, fitness, nowMs: now }),
     aggregateFitness: () => fitness,
@@ -79,7 +80,7 @@ function harness({ allowed = true, rows = [quota('linuxbox')], fail = false } = 
       return { ok: true, attempts: [] };
     },
     mayAct: (action, project, opts) => { assert.equal(action, 'auto-swap'); assert.equal(opts.mode, 'orchestrator'); return allowed; },
-    writeFileSync: (path, data) => writes.push(JSON.parse(data)),
+    persistPark: () => writes.push(JSON.parse(JSON.stringify(context.parkState))),
     runCrewCommand: async args => { commands.push(args); if (fail) throw new Error('unavailable'); return { ok: true, to: 'kimi-2', moved: [10] }; },
     orchestratorTarget: async () => 'orch:drill', registerStatus: async () => {},
   });
@@ -115,8 +116,10 @@ test('moved queue is removed and reset resumes idle without replaying the contra
   assert.equal(h.context.pendingWake.length, 0);
   assert.equal(h.context.sessionCard, 0);
   let unparks = 0;
-  Object.assign(h.context, { parkState: { reason: 'exhausted', until: 1 }, unpark: async () => { unparks++; h.context.parkState = null; } });
-  const reset = RUNNER_SOURCE.slice(RUNNER_SOURCE.indexOf('    if (parkState?.reason === "exhausted" && Date.now() >= parkState.until && !pendingWake.length)'), RUNNER_SOURCE.indexOf('    // pulse first:'));
+  Object.assign(h.context, { parkState: { reason: 'exhausted', until: 1 }, unpark: async () => { unparks++; h.context.parkState = null; },
+    reviewQuotaPark, balanceRows: async () => [], unansweredContracts: [], lastTurnAt: 0 });
+  const refresh = RUNNER_SOURCE.slice(RUNNER_SOURCE.indexOf('async function refreshQuotaPark('), RUNNER_SOURCE.indexOf('// Receipts the hub refused'));
+  const reset = refresh + RUNNER_SOURCE.slice(RUNNER_SOURCE.indexOf('    if (await refreshQuotaPark(pendingWake.length > 0'), RUNNER_SOURCE.indexOf('    // pulse first:'));
   await runInContext(`(async () => { ${reset} })()`, h.context);
   assert.equal(unparks, 1);
   assert.equal(h.context.retryAt, 0);
@@ -127,7 +130,7 @@ test('runner upgrades retain an exhaustion decision and deadline without changin
   const retryLine = RUNNER_SOURCE.split('\n').find(line => line.trimStart().startsWith('let retryAt ='));
   for (const reason of ['exhausted', 'auth']) {
     const context = createRunnerContext({}, { releaseState: { retryAt: Number.MAX_SAFE_INTEGER,
-      parkState: { reason, until: Number.MAX_SAFE_INTEGER, continuation: { status: 'suggested' } } }, restartRetryAt: () => 0 });
+      parkState: { reason, until: Number.MAX_SAFE_INTEGER, continuation: { status: 'suggested' } } }, restartRetryAt: () => 0, restorePark, quotaReleasedAtBoot: false });
     runInContext(`${stateLine}\n${retryLine}`, context);
     assert.equal(runInContext('retryAt', context), reason === 'exhausted' ? Number.MAX_SAFE_INTEGER : 0);
     assert.equal(runInContext('parkState?.continuation?.status', context), reason === 'exhausted' ? 'suggested' : undefined);

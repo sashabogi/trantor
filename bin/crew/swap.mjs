@@ -1,6 +1,6 @@
 import { unregisterSwapStage } from "./stage.mjs";
 import { allocatePersona, updatePersona } from "../../lib/persona.mjs";
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
@@ -14,6 +14,7 @@ import { resolveKeys } from "../../lib/provider-keys.mjs";
 import { resolveSecrets } from "../../lib/secrets.mjs";
 import { signedGet, signedPost } from "../../hooks/lib/api.mjs";
 import { resolveProjectSigner } from "../../lib/identity.mjs";
+import { openSeatState } from "../../lib/seat-state.mjs";
 import { takeMachine } from "./remote-up.mjs";
 import { SWAP_HERE_ENV } from "./remote-swap.mjs";
 
@@ -72,19 +73,8 @@ export async function validateReplacement(ctx, options, status = providerStatus)
   return { ...seat, agent: options.agent, driver: native ? "" : "opencode" };
 }
 
-export function pendingPath(ctx, agent) { return join(ctx.home, ".agent-bus", `pending-${agent}-${ctx.project}.json`); }
-
-export function readPending(ctx, agent) {
-  const file = pendingPath(ctx, agent);
-  if (!existsSync(file)) return { wake: [], bcast: [], seen: [], ask: 0, askTo: "" };
-  return JSON.parse(readFileSync(file, "utf8"));
-}
-
-function savePending(ctx, agent, pending) {
-  const file = pendingPath(ctx, agent);
-  writeFileSync(`${file}.swap`, JSON.stringify({ ...pending, agent, project: ctx.project, ts: Date.now() }));
-  renameSync(`${file}.swap`, file);
-}
+const seatOf = (ctx, persona) => openSeatState(join(ctx.home, ".agent-bus"), persona, ctx.project);
+const byId = messages => [...new Map(messages.map(m => [m.id, m])).values()];
 
 // #14856: the remote half of a swap (`trantor swap` over ssh) has no seat session, and the
 // machine's host key is often not enrolled on the hub, so it signs as a local human key the hub
@@ -183,18 +173,21 @@ export async function performSwap(ctx, options, runtime) {
     const readySession = await runtime.ready(stage);
     frozen = true;
     await runtime.freeze(options.from);
-    const pending = readPending(ctx, options.from);
-    const target = readPending(ctx, persona);
+    const oldSeat = seatOf(ctx, options.from), newSeat = seatOf(ctx, persona);
+    const pending = oldSeat.state, target = newSeat.state;
     const from = `${options.from}:${ctx.project}`, to = `${persona}:${ctx.project}`;
-    const handoff = await runtime.transfer({ from, to, project: ctx.project, readySession, _op: `swap-${stage.label}`, heldAsk: pending.ask || 0, pendingIds: pending.wake.map(m => m.id) });
+    const handoff = await runtime.transfer({ from, to, project: ctx.project, readySession, _op: `swap-${stage.label}`, heldAsk: pending.ask?.id || 0, pendingIds: pending.wake.map(m => m.id) });
     transferred = true;
     result.moved = [...new Set([...pending.wake.map(m => m.id), ...handoff.moved])];
-    const wake = new Map([...target.wake, ...pending.wake, ...handoff.messages].map(m => [m.id, { ...m, to }]));
-    savePending(ctx, persona, { ...target, wake: [...wake.values()], bcast: [...new Map([...target.bcast, ...pending.bcast].map(m => [m.id, m])).values()], seen: [...new Set([...target.seen, ...pending.seen])], ask: handoff.messages.some(m => m.re === pending.ask) ? 0 : pending.ask || target.ask, askTo: pending.askTo || target.askTo });
+    const answered = pending.ask && handoff.messages.some(m => m.re === pending.ask.id);
+    newSeat.update({ agent: seat.agent, wake: byId([...target.wake, ...pending.wake, ...handoff.messages].map(m => ({ ...m, to }))),
+      bcast: byId([...target.bcast, ...pending.bcast]), seen: byId([...target.seen, ...pending.seen]),
+      ask: answered ? null : pending.ask || target.ask });
     await runtime.stop(options.from);
     frozen = false;
     await runtime.release(stage, persona, handoff.cursor);
-    if (existsSync(pendingPath(ctx, options.from))) unlinkSync(pendingPath(ctx, options.from));
+    // Its work moved; its position stays, so a later start of the old seat still sees what comes after the swap.
+    oldSeat.update({ cursor: handoff.cursor ?? pending.cursor, wake: [], bcast: [], seen: [], ask: null });
     return { ...result, ok: true };
   } catch (error) {
     if (!transferred) {

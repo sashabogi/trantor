@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { drillEnv } from "../drill-env.mjs";
 import { killRunner, spawnRunner } from "../lib/runner-process.mjs";
+import { owed, owes } from "../lib/seat-file.mjs";
 
 const root = resolve(".agent-bus-out");
 mkdirSync(root, { recursive: true });
@@ -78,7 +79,7 @@ console.log('The isolated replacement read the complete handoff and recorded its
       releaseFailedPoll();
       await until(() => output.includes("hub unreachable"));
       assert.equal(readTurns(turns).length, 0, "failed refresh must not release stale work");
-      assert.equal(JSON.parse(readFileSync(pending)).wake[0].id, old.id, "outage preserves the owed contract");
+      assert.equal(owed(pending).wake[0].id, old.id, "outage preserves the owed contract");
     }
     await until(() => readTurns(turns).some(prompt => prompt.includes(oldText)));
     const work = readTurns(turns).find(prompt => prompt.includes(oldText));
@@ -86,7 +87,7 @@ console.log('The isolated replacement read the complete handoff and recorded its
     const first = readTurns(turns)[0];
     assert.ok(first.includes(oldText), "first CLI turn receives the durable handoff, without an earlier kickoff");
     assert.ok(polls >= (failPoll ? 2 : 1), "inbox is refreshed before carried work runs");
-    await until(() => !existsSync(pending));
+    await until(() => !owes(pending));
     assert.equal(readTurns(turns).length, 1, "handoff and correction share one turn");
     console.log(`PASS swap inbox: ${wake === null ? "unchanged contract" : wake ? "direct correction" : "context correction"}${failPoll ? " after outage" : ""}`);
   } finally {

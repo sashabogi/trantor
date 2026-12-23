@@ -11,6 +11,7 @@ import { execSync } from "node:child_process";
 import { drillEnv } from "../drill-env.mjs";
 import { spawnRunner, killRunner } from "../lib/runner-process.mjs";
 import { substantiveOutput, verdictFor, classifyFailure, SUBSTANTIVE_MIN } from "../../lib/classify-failure.mjs";
+import { owes } from "../lib/seat-file.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
@@ -141,7 +142,7 @@ exit 0
   const rows = read(JSONL).split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } });
   return {
     turns, wakeTurns: turns.filter(t => t.includes("NEW BUS MESSAGE")), rows, handed,
-    sends: [...sends], pendingLeft: existsSync(PENDF), PENDF,
+    sends: [...sends], pendingLeft: owes(PENDF), PENDF,
   };
 }
 

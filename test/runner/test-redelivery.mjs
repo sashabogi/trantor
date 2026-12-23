@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
 import { spawnRunner, killRunner } from "../lib/runner-process.mjs";
+import { owes } from "../lib/seat-file.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
@@ -84,13 +85,13 @@ exit 0
   });
   // sample the pending file WHILE the batch is undelivered — it must exist between attempts
   let sawPendingOnDisk = false;
-  const probe = setInterval(() => { if (existsSync(PENDF)) sawPendingOnDisk = true; }, 120);
+  const probe = setInterval(() => { if (owes(PENDF)) sawPendingOnDisk = true; }, 120);
   await sleep(waitMs);
   clearInterval(probe);
   killRunner(runner); await sleep(150);
   const turns = read(LOGF).split("===TURN===").filter(t => t.trim());
   return { turns, wakeTurns: turns.filter(t => t.includes("NEW BUS MESSAGE")),
-    sends: [...sends], sawPendingOnDisk, pendingLeft: existsSync(PENDF), PENDF };
+    sends: [...sends], sawPendingOnDisk, pendingLeft: owes(PENDF), PENDF };
 }
 
 // ---- drill 1: one failed turn, then a good one. The message must survive the crash --------

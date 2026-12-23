@@ -7,6 +7,7 @@ import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync, existsS
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
+import { owed, owes } from "../lib/seat-file.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
@@ -107,7 +108,7 @@ exit 0
   });
   // the persisted seen-set gaining the id IS the boundary reconcile having consumed it —
   // both the restart gate and the late-probe gate hang off that event, not off a clock.
-  const seenHas = (id) => { try { const j = JSON.parse(readFileSync(PENDF, "utf8")); return (j.seen || []).some(e => e.id === id); } catch { return false; } };
+  const seenHas = (id) => { try { const j = owed(PENDF); return (j.seen || []).some(e => e.id === id); } catch { return false; } };
   let runner = spawnRunner();
   const session = `codex:${PROJ}`;
   let probe1Id = 0;
@@ -150,8 +151,8 @@ exit 0
   return {
     probe1Turns: turns.filter(t => t.includes(probe)),
     probe2Turns: turns.filter(t => t.includes("SECOND-PROBE")),
-    fileHadSeen, PENDF, pendingLeft: existsSync(PENDF),
-    pendingSeen: (() => { try { const j = JSON.parse(readFileSync(PENDF, "utf8")); return j.seen || []; } catch { return []; } })(),
+    fileHadSeen, PENDF, pendingLeft: owes(PENDF),
+    pendingSeen: (() => { try { const j = owed(PENDF); return j.seen || []; } catch { return []; } })(),
     probe1Id, probe2Id,
   };
 }

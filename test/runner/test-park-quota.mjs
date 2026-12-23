@@ -5,6 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { once } from 'node:events';
 import { drillEnv, reapOnExit } from '../drill-env.mjs';
+import { parkOf } from '../lib/seat-file.mjs';
 
 const NOW = 1_800_000_000_000;
 const HOUR = 3_600_000;
@@ -94,7 +95,7 @@ async function runnerCase(name, until, rows = []) {
     });
     check('future reset does not run a turn', () => assert.equal(ran, false));
     check('park file retains reset and contract receipt for the next release', () => {
-      const saved = JSON.parse(readFileSync(join(home, '.agent-bus/park-codex-tt-quota.json'), 'utf8'));
+      const saved = parkOf(join(home, '.agent-bus/park-codex-tt-quota.json'));
       assert.equal(saved.until, until); assert.deepEqual(saved.notifiedContracts, ['owner@fixture:77']);
     });
   } else check(`${name}: quota park releases the next contract`, () => assert.equal(ran, true));
@@ -166,6 +167,48 @@ park = nextPark(park, { reason: 'exhausted' }, clock);
 check('same contract is not answered again after park renewal', () => assert.equal(parkReceipt(park, message, 'codex:fixture'), null));
 check('new contract receives its own answer', () => assert.ok(parkReceipt(park, { ...message, id: 78 }, 'codex:fixture')));
 check('dropped contract explicitly says not held', () => assert.match(parkReceipt(park, { ...message, id: 79 }, 'codex:fixture', false, clock).payload.text, /not held/));
+const local = at => new Date(at).toLocaleString();
+check('a notice names the local time and how to start the seat now', () => {
+  assert.ok(parkDescription({ reason: 'exhausted', until: NOW + HOUR }, NOW, 'trantor up codex').includes(local(NOW + HOUR)));
+  const blindLine = parkDescription(nextPark(null, { reason: 'exhausted' }, NOW), NOW, 'trantor up codex');
+  assert.ok(blindLine.includes(local(NOW + HOUR))); assert.match(blindLine, /`trantor up codex` starts it now/);
+  assert.match(parkReceipt(nextPark(null, { reason: 'exhausted' }, NOW), message, 'codex:fixture', true, NOW, 'trantor up codex').payload.text, /trantor up codex/);
+});
+const look = (park, rows, seat = {}) => reviewQuotaPark(park, { provider: 'codex', machine: 'fixture', now: () => clock, readBalances: async () => rows, ...seat });
+clock = NOW + HOUR;
+const waiting = () => nextPark(null, { reason: 'exhausted' }, NOW);
+for (const [provider, plan] of [['openai', 'codex'], ['anthropic', 'claude'], ['zhipu', 'zai'], ['glm', 'zai']]) {
+  const seen = await look(waiting(), [{ ...good, provider: plan }], { provider, subject: 's-seat' });
+  check(`a ${provider} seat reads the ${plan} row`, () => assert.equal(seen.park, null));
+}
+const mine = await look(waiting(), [{ ...good, subject: 's-one' }], { subject: 's-one' });
+const other = await look(waiting(), [{ ...good, subject: 's-two' }], { subject: 's-one' });
+check('room counts on the same account only', () => { assert.equal(mine.park, null); assert.ok(other.park); });
+const qwen = { provider: 'qwen', machine: 'fixture', kind: 'quota', ok: true, remainingPct: null };
+const early = await look(waiting(), [qwen], { provider: 'qwen' });
+clock = NOW + 5 * HOUR;
+const late = await look({ ...waiting(), quotaCheckAt: clock }, [qwen], { provider: 'qwen' });
+const spentRow = await look({ ...waiting(), quotaCheckAt: clock }, [{ ...qwen, remainingPct: 0 }], { provider: 'qwen' });
+check('a seat without a readable balance gets one attempt after five hours', () => {
+  assert.ok(early.park); assert.equal(late.park, null); assert.equal(late.retry.trial, true); assert.ok(spentRow.park);
+});
+let again = waiting();
+const pauses = [];
+for (let round = 0; round < 5; round++) {
+  clock = again.quotaCheckAt;
+  const { retry } = await look(again, [good]);
+  again = nextPark(retry, { reason: 'exhausted' }, clock);
+  pauses.push((again.quotaCheckAt - clock) / HOUR);
+}
+check('each refused attempt lengthens the same wait', () => {
+  assert.deepEqual(pauses, [2, 4, 8, 8, 8]); assert.equal(again.ts, NOW); assert.equal(again.trial, undefined);
+});
+const stale = await look({ ...again, quotaCheckAt: clock }, [{ ...good, observedAt: again.failedAt - 1 }]);
+check('a reading older than the last refusal is no evidence', () => assert.ok(stale.park));
+check('a release keeps a park that has an end and drops one without', () => {
+  assert.equal(restorePark({ parkState: { reason: 'time-box', bounded: true, until: Date.now() + HOUR } })?.reason, 'time-box');
+  assert.equal(restorePark({ parkState: { reason: 'out-of-memory', until: Number.MAX_SAFE_INTEGER } }), null);
+});
 check('auth park still requires manual revival', () => assert.match(parkDescription({ reason: 'auth', until: Number.MAX_SAFE_INTEGER }), /manual revival/));
 console.log(`${passed} passed, ${failed} failed`);
 process.exitCode = failed ? 1 : 0;

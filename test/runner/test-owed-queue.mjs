@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
 import { spawnRunner, killRunner } from "../lib/runner-process.mjs";
 import { cancelledOwedIds, owedDropReason, pruneOwedWake } from "../../lib/owed-queue.mjs";
+import { owed, owes } from "../lib/seat-file.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
@@ -129,8 +130,8 @@ exit 0
   killRunner(runner); await sleep(150);
   const turns = read(LOGF).split("===TURN===").filter(t => t.trim());
   let pending = null;
-  try { pending = JSON.parse(read(PENDF)); } catch {}
-  return { turns, wakeTurns: turns.filter(t => t.includes("NEW BUS MESSAGE")), sends: [...sends], pending, pendingLeft: existsSync(PENDF),
+  try { pending = owed(PENDF); } catch {}
+  return { turns, wakeTurns: turns.filter(t => t.includes("NEW BUS MESSAGE")), sends: [...sends], pending, pendingLeft: owes(PENDF),
     reached, ms: Date.now() - started, runner: runnerState };
 }
 const seed = (wake) => ({ persona: "codex", agent: "codex", project: "tt-owed", ts: Date.now(), cursor: 0, wake, bcast: [], seen: [] });
