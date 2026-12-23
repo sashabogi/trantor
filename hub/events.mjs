@@ -30,6 +30,9 @@ function applyPeerAuth(p, auth) {
 }
 function touch(session, status, project, hookVersion, auth, machine) {
   if (!session || session === "all") return;   // "all" is a wildcard, not a real peer
+  // A key speaks for its own row only: a seat's sub-agent card names the orchestrator in `by`, and that
+  // must not put the seat's key, project or heartbeat on the orchestrator's row.
+  if (auth?.identity && String(auth.identity.name || "") !== String(session)) return;
   const p = state.peers[session] || { lastSeen: 0, status: "", project: "" };
   // Peers carry no terminal address: /send is unauthenticated and `from` is self-asserted, so one
   // would turn any local process into arbitrary keystrokes. Messages reach agents only through

@@ -5,6 +5,7 @@ import { resolveProject, hostId } from "../lib/project.mjs";
 import { recordHarvest, receiptsPath, run } from "../lib/harvest.mjs";
 import { commitCards, receiptNote } from "../lib/harvest-share.mjs";
 import { signedPost } from "../hooks/lib/api.mjs";
+import { runUnmerged } from "./unmerged.mjs";
 
 const args = process.argv.slice(2);
 const flag = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : ""; };
@@ -41,3 +42,5 @@ if (receipt.card && !args.includes("--no-note")) {
   if (r.ok) console.log(`card #${receipt.card} noted: ${line}`);
   else console.error(`warning: card #${receipt.card} not noted (${r.status || r.reason || "hub unreachable"}); the receipt is recorded on this machine only`);
 } else console.log("No card noted, so only this machine knows the receipt. Add --card N for a seat on another machine.");
+try { await runUnmerged({ cwd: repo, project }); }
+catch (error) { console.error(`warning: unmerged report failed (${error.message}); the harvest receipt is recorded`); }

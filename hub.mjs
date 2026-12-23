@@ -39,6 +39,7 @@ import { routeDevices } from "./hub/routes/devices.mjs";
 import { createSessionRuntime } from "./hub/routes/session.mjs";
 import { createPhonePreviewRuntime } from "./hub/routes/phone-preview.mjs";
 import { routeWorktreeStatus } from "./hub/routes/worktree-status.mjs";
+import { routeUnmerged } from "./hub/routes/unmerged.mjs";
 import { routeDispatcher } from "./hub/routes/dispatcher.mjs";
 import { dispatcherUnavailable, routeDispatcherOperations } from "./hub/routes/dispatcher-operations.mjs";
 import { routePeople } from "./hub/people.mjs";
@@ -105,7 +106,7 @@ if (policies.size) {
   if (PG_URL && !store.durableStore) throw new Error("Orchestrator lease database unavailable");
   const records = SMOKE ? null : store.durableStore ? await postgresLeases(store.durableStore.pool, ORG_ID) : fileLeases(DATA + ".leases");
   leases = createLeases({ policies, store: records });
-  await leases.load();
+  if (records) await leases.load();
 }
 const seenNonces = new Map();
 const authRuntime = createAuthRuntime({
@@ -138,7 +139,7 @@ const duty = createDuty({
   markDirty: store.markDirty, pushToStreams: events.pushToStreams, OVERSEER_TICK_MS, ONLINE_MS,
 });
 const reaper = createReaper({
-  hubSend: duty.hubSend, state: store.state, markDirty: store.markDirty, canon: authRuntime.canon,
+  leases, hubSend: duty.hubSend, state: store.state, markDirty: store.markDirty, canon: authRuntime.canon,
   now: events.now, appendCardEvent: events.appendCardEvent, appendEvent: events.appendEvent,
   appendTaskLog: store.appendTaskLog, copyTask: store.copyTask, sweepPresence: events.sweepPresence, ONLINE_MS, PEER_TTL_MS, PEER_FORGET_MS,
   FOCUS_OFFLINE_MS, FOCUS_IDLE_MS, REAP_GRACE_MS, TODO_STALE_MS, REAP_INTERVAL_MS,
@@ -161,7 +162,8 @@ setInterval(() => {
   const cutoff = Date.now() - OP_OUTCOME_WINDOW_MS;
   for (const [id, o] of opOutcomes) { if (o.ts < cutoff) opOutcomes.delete(id); }
 }, 60000).unref?.();
-const opIdOf = (b) => String(b?._op || "").slice(0, 80) || null;
+// A stored reply belongs to the key that made the write; for any other key the id is unknown.
+const opKey = (auth, id) => id ? `${auth.pubkey || ""} ${String(id).slice(0, 80)}` : null;
 // Only a definite answer is stored: 2xx is committed, 4xx is rejected, a 5xx stays unknown.
 function recordOpOutcome(res, op) {
   const end = res.end.bind(res);
@@ -219,7 +221,7 @@ const liveActivities = createLiveActivities({ state: store.state, markDirty: sto
 notifier.observeActivities(liveActivities.notify);
 context.liveActivities = liveActivities;
 const phonePreview = createPhonePreviewRuntime();
-const routes = [phonePreview.route, routeLease, routeLiveActivities, routeNotifications, routeGitPolicy, routeSeatChecks, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeDevices, routeAdmin, routePeople, routeIntake, routeTryAnswer, routeRequests, routeProposals, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
+const routes = [phonePreview.route, routeLease, routeLiveActivities, routeNotifications, routeGitPolicy, routeSeatChecks, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeUnmerged, routeDevices, routeAdmin, routePeople, routeIntake, routeTryAnswer, routeRequests, routeProposals, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
 
 const publicAuth = createAuthRuntime({
   state: store.state, markDirty: store.markDirty, AUTH_MODE: "enforce", SUPERSEDE_GRACE_MS,
@@ -279,10 +281,10 @@ function requestHandler(runtime, ctx, gate = null) {
       if (!authorization.ok) return runtime.json(res, authorization.code || 403, { error: authorization.error || "forbidden" });
       if (gate && P === "/stream" && !gate.openStream(req, res)) return;
       if (req.method === "GET" && P === "/_op") {
-        const o = opOutcomes.get(String(q.id || "").slice(0, 80));
+        const o = opOutcomes.get(opKey(auth, q.id));
         return runtime.json(res, 200, o ? { status: o.status, code: o.code, body: o.body } : { status: "unknown" });
       }
-      const op = req.method === "POST" ? opIdOf(b0) : null;
+      const op = req.method === "POST" ? opKey(auth, b0?._op) : null;
       const seen = op ? opOutcomes.get(op) : null;
       if (seen) return runtime.json(res, seen.code, seen.body);
       if (op) recordOpOutcome(res, op);

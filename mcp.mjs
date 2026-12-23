@@ -610,6 +610,7 @@ function cardView(tasks, id, proj) {
     // hub refuses done without one, so a card view says so up front.
     card.drill ? `drill: ${card.drill}` : `drill: (none on the card — the hub refuses a move to done until a drill line exists: relay_task_move with \`drill\`, a checklist item or a note starting "Drill:")`];
 
+  if (card.notOnMain) out.splice(2, 0, card.notOnMain);
   if (card.gate) out.push(`check: ${card.gate}`);
   if (card.tryIt) {
     const { what, lookFor, build } = card.tryIt;
@@ -652,6 +653,7 @@ const boardCardShape = {
   assignee: z.string().optional(),
   difficulty: z.string().optional(),
   model: z.string().optional(),
+  notOnMain: z.string().optional(),
   noteCount: z.number().optional(),
   drill: z.boolean().optional(),
 };
@@ -663,6 +665,7 @@ const fullCardShape = {
   difficulty: z.string().optional(),
   model: z.string().optional(),
   drill: z.string().optional(),
+  notOnMain: z.string().optional(),
   gate: z.string().optional(),
   tryIt: z.object({ what: z.string(), lookFor: z.string(), build: z.string().optional(), id: z.string(), by: z.string(), at: z.number() }).optional(),
   dependsOn: z.array(z.object({ id: z.number(), title: z.string(), status: z.string() })),
@@ -677,6 +680,7 @@ const boardRef = (t) => ({
   assignee: t.assignee || undefined,
   difficulty: t.difficulty || undefined,
   model: t.model || undefined,
+  notOnMain: t.notOnMain || undefined,
   noteCount: noteCount(t),
   drill: !!t.drill,
 });
@@ -702,7 +706,7 @@ function cardStructured(tasks, id) {
     .map(t => ({ id: t.id, title: String(t.title || ""), noteCount: noteCount(t) }));
   return { id: card.id, title: String(card.title || ""), status: card.status || "unknown", assignee: card.assignee || undefined,
     difficulty: card.difficulty || undefined, model: card.model || undefined, drill: card.drill || undefined,
-    gate: card.gate || undefined, tryIt: card.tryIt || undefined, dependsOn, checklist, notes, relatedDone };
+    notOnMain: card.notOnMain || undefined, gate: card.gate || undefined, tryIt: card.tryIt || undefined, dependsOn, checklist, notes, relatedDone };
 }
 server.registerTool("relay_board", {
   description: "Show a project's Kanban board (cards, status, assignee; ·N = note count). Defaults to this project.",
@@ -764,7 +768,7 @@ server.registerTool("relay_board", {
   if (card) return { content: [{ type: "text", text: cardView(tasks, card, proj) }],
     structuredContent: { project: proj, mode: "card", cards: [], card: cardStructured(tasks, card) } };
   const by = { todo: [], doing: [], testing: [], failed: [], done: [], blocked: [] };
-  for (const t of tasks) (by[t.status] || by.todo).push(`#${t.id} ${t.title}${t.assignee ? ` (@${t.assignee})` : ""}${noteCount(t) ? ` ·${noteCount(t)}` : ""}${t.drill ? " ·drill" : ""}`);
+  for (const t of tasks) (by[t.status] || by.todo).push(`#${t.id} ${t.title}${t.assignee ? ` (@${t.assignee})` : ""}${noteCount(t) ? ` ·${noteCount(t)}` : ""}${t.drill ? " ·drill" : ""}${t.notOnMain ? ` · ${t.notOnMain}` : ""}`);
   const cols = Object.entries(by).filter(([, v]) => v.length).map(([k, v]) => `${k.toUpperCase()}:\n  ${v.join("\n  ")}`);
   return { content: [{ type: "text", text: `${proj} board\n${cols.join("\n")}` }],
     structuredContent: { project: proj, mode: "board", cards: tasks.map(boardRef) } };

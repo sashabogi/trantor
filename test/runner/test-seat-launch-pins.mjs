@@ -26,6 +26,9 @@ const CODE = [
   RUN_TURN_SOURCE,
 ].join("\n");
 
+// A complete run sets these before the runner can add them.
+for (const name of Object.keys(process.env)) if (name.startsWith("TRANTOR_HEAVY_GATE")) delete process.env[name];
+
 const BASE_ENV = ["PATH", "RELAY_AGENT", "RELAY_PROJECT", "RELAY_SESSION", "RELAY_URL", "TRANTOR_DOCKER_SEAT",
   "TRANTOR_HEAVY_GATE_BUS_DIR", "TRANTOR_HEAVY_GATE_WAIT_DIR", "TRANTOR_NO_BATON_SPAWN", "TRANTOR_NO_FOCUS",
   "TRANTOR_NO_HANDOFF_SPAWN", "TRANTOR_SEAT", "TRANTOR_TRANSCRIPT_DIR"];

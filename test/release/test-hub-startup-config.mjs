@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
@@ -47,6 +47,18 @@ test('hub smoke succeeds with release configs present', () => {
   const result = runHub();
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stderr, /hub smoke ok/);
+});
+
+test('hub smoke succeeds with an orchestration policy, whose leases it never opens', () => {
+  const policy = join(fixture, 'orchestration.json');
+  writeFileSync(policy, JSON.stringify({ projects: { demo: { enabled: true, hub: 'http://127.0.0.1', mode: 'ask', concurrency: 1, hosts: [
+    { machine: 'laptop', session: 'laptop:demo', pubkey: 'a'.repeat(64), checkout: fixture, agent: 'claude' },
+    { machine: 'studio-mac', session: 'studio-mac:demo', pubkey: 'b'.repeat(64), checkout: fixture, agent: 'claude' }] } } }));
+  const result = spawnSync(process.execPath, [join(fixture, 'hub.mjs'), '--smoke'], {
+    cwd: root, env: { ...env, RELAY_AUTH: 'enforce', TRANTOR_ORCHESTRATION_FILE: policy }, encoding: 'utf8', timeout: 15_000 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /hub smoke ok/);
+  assert.equal(existsSync(join(fixture, 'data', 'bus.json.leases')), false);
 });
 
 test('missing configs directory exits with one actionable line before imports', () => {
