@@ -112,7 +112,7 @@ test("the answer route answers, declines and withdraws a question once", async (
   assert.equal((await settle(seat, { id: off.id, state: "withdrawn", text: "found it" })).json.request.state, "withdrawn");
   assert.deepEqual(await asked(off.ref), { state: "resolved", reason: "found it" });
   assert.equal((await settle(phone, { id: off.id, state: "answered", text: "late" })).status, 409);
-  assert.equal((await settle(phone, { id: 999999, state: "answered", text: "x" })).status, 403);
+  assert.equal((await settle(phone, { id: 999999, state: "answered", text: "x" })).status, 404);
 });
 
 test("a try is one request: replaced and left tries are withdrawn, and only an approver person answers", async () => {
@@ -204,7 +204,8 @@ test("a question to a person is answered by the owner, and its request card clos
 
 test("only readers of the project see its requests, and they survive a restart", async () => {
   const outsider = await enroll("codex:elsewhere", { scope: "elsewhere" });
-  assert.deepEqual(await list("&state=all", outsider), []);
+  assert.equal((await call(outsider, "GET", `/person-requests?project=${project}`)).status, 403);
+  assert.deepEqual((await call(outsider, "GET", "/person-requests?state=all")).json.requests, []);
   const before = await list("&state=all");
   assert.ok(before.length > 10);
   await eventually(() => JSON.parse(readFileSync(join(dir, "bus.json"), "utf8")).requests?.length === before.length
