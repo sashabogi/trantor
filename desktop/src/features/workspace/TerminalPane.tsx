@@ -10,7 +10,6 @@ import { addSelectionToChat, selectionContext } from "../../v2/screens/Workspace
 // fallback; an offline peer keeps the no-pane ghost, never an imitation of a live terminal.
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { FitAddon } from "@xterm/addon-fit";
-import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import "@xterm/xterm/css/xterm.css";
@@ -20,6 +19,7 @@ import { describeHit, dropPointToCss } from "../../shared/dropPoint";
 import { createDragTrace } from "../../shared/dragTrace";
 import { attachTerminalInput } from "../chat/composerDraft";
 import { quotePaths } from "./quotePaths";
+import { keepGlyphs, ownAtlasFont } from "./terminalGlyphs";
 import { SLOW_ECHO_MS, TERMINAL_FONT, TERMINAL_THEME } from "./terminalTheme";
 import {
   orchestratorOpen,
@@ -59,6 +59,8 @@ export type PaneSession = {
   writeln(text: string): void;
   drain?(): Promise<void>;
   fit(): void | false;
+  /** Draws every letter again from a fresh glyph atlas. */
+  redraw?(): void;
   readonly cols: number;
   readonly rows: number;
   dispose(): void;
@@ -78,17 +80,6 @@ export type TerminalDeps = {
   subscribeDragDrop(handler: (event: PaneDragDropEvent) => void): () => void;
 };
 
-/** After a lost WebGL context: drop the addon (xterm swaps its DOM renderer back in) and repaint
- *  every row, since the fallback renderer starts empty and would otherwise wait for new output. */
-export function recoverFromContextLoss(
-  term: { refresh(start: number, end: number): void; readonly rows: number },
-  addon: { dispose(): void },
-): void {
-  void invoke("app_log", { line: "terminal #14686 webgl context lost; falling back to the DOM renderer" }).catch(() => {});
-  try { addon.dispose(); } catch { /* already gone */ }
-  try { term.refresh(0, Math.max(0, term.rows - 1)); } catch { /* terminal disposed meanwhile */ }
-}
-
 // The real xterm wiring lives here and nowhere else, so its concrete types line up naturally
 // instead of being asserted into place at a call site.
 function createXtermSession(host: HTMLElement, context: { project: string; agent: string }): PaneSession {
@@ -96,28 +87,16 @@ function createXtermSession(host: HTMLElement, context: { project: string; agent
     convertEol: true,
     ...TERMINAL_SELECTION_OPTIONS,
     ...TERMINAL_FONT,
+    fontFamily: ownAtlasFont(),
     theme: { ...TERMINAL_THEME },
     scrollback: 5000,
   });
   const fit = new FitAddon();
   term.loadAddon(fit);
 
-  // WebGL is an optimisation, not always available in a WKWebView, and mishandling its lifecycle
-  // can freeze the whole app, not just the renderer: only hold the addon if loadAddon actually
-  // accepted it (disposing one that never activated throws inside a React effect cleanup), and a
-  // lost context must dispose the addon or xterm keeps drawing into a dead surface.
-  let webgl: WebglAddon | null = null;
-  try {
-    const addon = new WebglAddon();
-    term.loadAddon(addon);
-    // #14686: the addon is pinned to xterm 5's line; a mismatched one threw in dispose, leaked its
-    // context and left the evicted orchestrator terminal blank (held by TerminalPane.test.tsx).
-    addon.onContextLoss(() => { webgl = null; recoverFromContextLoss(term, addon); });
-    webgl = addon;
-  } catch { webgl = null; }
-
   term.attachCustomKeyEventHandler(event => !copyTerminalSelection(event, term.getSelection()));
   term.open(host);
+  const glyphs = keepGlyphs(term, host);
   const detachInteraction = attachTerminalInteraction(term, host, context.project, context.agent);
   const recordGrid = () => {
     host.dataset.terminalCols = String(term.cols);
@@ -127,6 +106,7 @@ function createXtermSession(host: HTMLElement, context: { project: string; agent
   recordGrid();
   return {
     viewport: term,
+    redraw: glyphs.redraw,
     getSelection: () => term.getSelection(),
     onSelectionChange: cb => term.onSelectionChange(cb),
     onData: cb => term.onData(data => { if (terminalDataAllowed(data)) cb(data); }),
@@ -143,7 +123,7 @@ function createXtermSession(host: HTMLElement, context: { project: string; agent
     // is independent: one failing addon must not strand the terminal itself undisposed.
     dispose() {
       detachInteraction();
-      try { webgl?.dispose(); } catch { /* never activated, or context already lost */ }
+      try { glyphs.dispose(); } catch { /* context already lost */ }
       try { fit.dispose(); } catch { /* addon may be detached already */ }
       try { term.dispose(); } catch { /* nothing further we can do here */ }
     },
@@ -287,6 +267,7 @@ function trackViewport(host: HTMLElement, session: PaneSession, scroll: TermScro
       }
       history.show(true);
       if (shown && slot === nextSlot && !fitted) return;
+      if (!shown || slot !== nextSlot) session.redraw?.();
       shown = true;
       slot = nextSlot;
       if (reading) return;
