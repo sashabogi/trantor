@@ -1,14 +1,4 @@
 // projectMeta is already durable in both JSON and Postgres snapshots and delta writes.
-export function migrateReviews(state) {
-  let changed = false;
-  for (const meta of Object.values(state.projectMeta)) {
-    if (meta.reviews) continue;
-    meta.reviews = { version: 1, seats: {} };
-    changed = true;
-  }
-  return changed;
-}
-
 export function readReview(state, project, seat) {
   const review = state.projectMeta[project]?.reviews?.seats[seat];
   return review ? withReapproval(review) : null;

@@ -429,9 +429,10 @@ if (!PG_URL) {
       PRIMARY KEY (org_id, session))`);
     await A.pool.query("INSERT INTO peers(session, org_id, project, status, last_seen) VALUES($1,$2,$3,$4,$5)",
       ["old:p6170", orgId, "p6170", "here before the migration", 42]);
+    await A.pool.query("DELETE FROM schema_meta WHERE version > 1");   // that shape was only ever recorded as 1
 
     const C = new PgStore({ url: PG_URL });
-    await C.init();                                   // boots SCHEMA_SQL over the old table
+    await C.init();                                   // applies the pending steps to the old table
     const cols = await C.pool.query("SELECT column_name FROM information_schema.columns WHERE table_name='peers'");
     ok(cols.rows.some(r => r.column_name === "kind"), "#6170: booting over an OLD peers table adds the kind column");
     const kept = await C.readPeer(orgId, "old:p6170");
