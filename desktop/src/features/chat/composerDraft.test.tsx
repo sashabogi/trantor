@@ -158,6 +158,42 @@ describe("the composer draft is per project (#11665)", () => {
     expect(draftSlots.get("c")?.chips.map(c => c.path)).toEqual(["/x/shot.png"]);
   });
 
+  // #16846: the save travels through the main thread, so while that is stuck nothing answers.
+  it("a relaunch out of a hang restores words whose save was never answered, and a sent draft stays gone", async () => {
+    const bridge = w.__TAURI_INTERNALS__;
+    if (!bridge) throw new Error("the bridge is mocked above");
+    const answering = bridge.invoke;
+    const relaunch = () => {
+      act(() => root.unmount());
+      draftSlots.reset();
+      root = createRoot(host);
+      bridge.invoke = answering;
+      show("a");
+    };
+    try {
+      disk.set("a", JSON.stringify({ text: "older words", chips: [] }));
+      show("a");
+      await settle();
+      bridge.invoke = () => new Promise(() => {});
+      type("typed as it froze");
+      flushSaves();
+      type("typed as it froze, and one more");
+      relaunch();
+      await settle();
+      expect(box().value).toBe("typed as it froze, and one more");
+      flushSaves();
+      await settle();
+      expect(disk.get("a")).toContain("and one more");
+      expect(localStorage.getItem("trantor.draft.a")).toBeNull();
+
+      bridge.invoke = cmd => cmd === "pane_send" ? answering(cmd) : new Promise(() => {});
+      enter();
+      relaunch();
+      await settle();
+      expect(box().value).toBe("");
+    } finally { bridge.invoke = answering; }
+  });
+
   it("sending clears the persisted row too", async () => {
     show("a");
     type("will send");

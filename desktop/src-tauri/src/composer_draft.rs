@@ -44,7 +44,10 @@ fn write_config(v: &Value) -> Result<(), String> {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let text = serde_json::to_string_pretty(v).map_err(|e| e.to_string())?;
-    fs::write(&path, text).map_err(|e| e.to_string())
+    // Whole or not at all: a relaunch can end this process in the middle of a write.
+    let temp = path.with_extension("draft.tmp");
+    fs::write(&temp, text).map_err(|e| e.to_string())?;
+    fs::rename(temp, path).map_err(|e| e.to_string())
 }
 
 fn legacy_project(slot: &str) -> Option<String> {
