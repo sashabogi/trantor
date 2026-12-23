@@ -18,7 +18,7 @@ for (const location of ['symlink', 'seat', 'moved']) test('review3 5: offline re
   if (location === 'symlink') fs.symlinkSync(b.dir, place);
   if (location === 'seat') b.git('worktree', 'add', '-q', '--detach', place);
   fs.rmSync(w.vault, {recursive: true});
-  const result = await b.restore({dir: place}); ok(result, 'restored');
+  const result = await b.restore({dir: place}); ok(result, 'fresh');
   const root = location === 'moved' ? place : b.dir;
   assert.equal(fs.existsSync(join(root, '.git/index.lock')), false);
   assert.equal(fs.readFileSync(join(root, 'README.txt'), 'utf8'), 'incoming');

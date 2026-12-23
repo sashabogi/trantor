@@ -21,7 +21,7 @@ test("8 omissions are not deletions", async () => {
   const row = await a.restore();
   assert.equal(a.read("notes"), "needed"); assert.equal(a.read("draft"), "local");
   assert.deepEqual(manifest.deleted, ["gone"]);
-  assert.ok(["restored", "decision"].includes(row.status));
+  assert.ok(["restored", "decision", "fresh"].includes(row.status));
 });
 
 test("9 backup commands recover offline on success and error", async () => {
@@ -35,7 +35,7 @@ test("9 backup commands recover offline on success and error", async () => {
   rmSync(vault, { recursive: true });
   const listing = JSON.parse(run(b, "backups", PROJECT, "--json")).projects[0];
   assert.ok(listing.backups.length >= 2);
-  const backup = listing.backups.at(-1);
+  const backup = listing.backups.find(row => row.id === failed.backup.id);
   assert.ok(existsSync(backup.dir));
   const row = JSON.parse(run(b, ...backup.command.split(" ").slice(2), "--json")).projects[0];
   assert.equal(readFileSync(join(row.dir, "README.txt"), "utf8"), "hello\n");
@@ -62,11 +62,10 @@ test("11 push all excludes parked edits", async () => {
   const { laptop: a, desk: b, origin } = cloned(started());
   a.put("mine", "private-marker"); await saved(a);
   b.put("mine", "different");
-  const result = ok(await b.restore(), "decision");
+  const result = ok(await b.restore(), "fresh");
   b.git("push", "-q", "--all", "origin");
   assert.doesNotMatch(allContent(origin, b.env), /private-marker/);
-  assert.match(result.branch, /^refs\/trantor\//);
-  assert.equal(b.git("--git-dir", result.store, "show", result.branch + ":mine"), "private-marker");
+  assert.equal(readFileSync(join(result.dir, "mine"), "utf8"), "private-marker");
 });
 
 test("12 ssh aliases and home relative remotes", async () => {
@@ -116,7 +115,7 @@ test("15 global ignore blocks before apply", async () => {
   writeFileSync(path, "*.swp\n"); b.git("config", "--global", "core.excludesfile", path);
   const result = await b.restore();
   assert.equal(b.read("README.txt"), "hello\n"); assert.ok(!b.has("notes.swp"));
-  assert.match(ok(result, "decision").decisions.join(), /ignore/);
+  assert.match(ok(result, "fresh").message, /ignore/);
 });
 
 test("16 branch prefix clash precedes writes", async () => {
@@ -125,7 +124,7 @@ test("16 branch prefix clash precedes writes", async () => {
   b.git("branch", "feature"); await saved(a);
   const result = await b.restore();
   assert.equal(b.read("README.txt"), "hello\n");
-  assert.match(ok(result, "decision").decisions.join(), /feature/);
+  assert.match(ok(result, "fresh").message, /branch name conflicts/);
 });
 
 test("17 held staged bytes remain staged", async () => {
@@ -134,7 +133,7 @@ test("17 held staged bytes remain staged", async () => {
   b.put("README.txt", FAKE_SECRET); b.git("add", "README.txt"); b.put("README.txt", "hello\n");
   const result = await b.restore();
   assert.equal(b.git("show", ":README.txt"), FAKE_SECRET);
-  assert.match(ok(result, "decision").decisions.join(), /staged/);
+  assert.match(ok(result, "fresh").message, /held file/i);
 });
 
 test("18 hidden index flags survive restore", async () => {

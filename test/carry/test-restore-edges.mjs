@@ -28,7 +28,7 @@ test("empty repos, detached commits, shallow clones and submodules come back", a
   ok(await s.desk.restore(), "restored"); assert.equal(s.desk.git("rev-parse", "--is-shallow-repository"), "true"); assert.equal(s.desk.git("fsck", "--no-dangling"), "");
 
   const m = started(); m.laptop.git("submodule", "--quiet", "add", m.origin, "lib/sub"); await saved(m.laptop);
-  const row = ok(await m.desk.restore(), "restored"); assert.match(row.notes.join(), /1 submodule recorded/); assert.equal(m.desk.git("ls-files", "-s", "lib/sub"), m.laptop.git("ls-files", "-s", "lib/sub"));
+  const row = ok(await m.desk.restore(), "fresh"); assert.match(row.notes.join(), /1 submodule recorded/); assert.equal(m.desk.has("lib/sub"), false);
 });
 
 test("Git LFS working files stay here and no filter runs", async () => {
@@ -38,7 +38,7 @@ test("Git LFS working files stay here and no filter runs", async () => {
   b.env.GIT_CONFIG_GLOBAL = join(b.home, ".gitconfig");
   execFileSync("git", ["config", "--global", "filter.lfs.smudge", `touch ${join(w.root, "smudged")}; cat`], { env: b.env });
   await saved(a);
-  const row = ok(await b.restore(), "restored");
+  const row = ok(await b.restore(), "fresh");
   assert.equal(b.has("art.psd"), false); assert.match(row.notes.join(), /filter/); assert.ok(!existsSync(join(w.root, "smudged")));
 });
 
@@ -49,8 +49,8 @@ test("names that differ only in case are never merged on a disk that ignores cas
   a.git("commit", "-qm", "twins"); a.put("Twin.txt", "hello\n"); if (!existsSync(a.at("twin.txt"))) a.put("twin.txt", "hello\n");
   await saved(a);
   b.git("config", "core.ignoreCase", "true");
-  const row = ok(await untouched(b, () => b.restore()), "decision");
-  assert.match(row.decisions[0], /same name on this disk/);
+  const row = ok(await untouched(b, () => b.restore()), "fresh");
+  assert.match(row.message, /names conflict on this disk/);
 });
 
 test("a hostile snapshot cannot write outside the checkout, into git's folder or through a link", async () => {
@@ -91,7 +91,7 @@ test("an ignored link in the target is never followed", async () => {
   mkdirSync(outside); execFileSync("ln", ["-s", outside, b.at("ignored")]);
   w.laptop.put("ignored/file.txt", "x\n"); w.laptop.git("add", "-f", "ignored/file.txt"); await saved(w.laptop);
   b.put(".git/info/exclude", "ignored\n");
-  ok(await untouched(b, () => b.restore()), "decision");
+  ok(await untouched(b, () => b.restore()), "fresh");
   assert.ok(!existsSync(join(outside, "file.txt"))); assert.ok(lstatSync(b.at("ignored")).isSymbolicLink());
 });
 
@@ -111,7 +111,7 @@ test("cleaning up or moving the checkout does not break the next save or restore
   ok(await b.restore(), "restored"); b.put("y.txt", "y\n"); await saved(b); ok(await a.restore(), "restored"); await saved(a);
   a.git("checkout", "-q", "-f", "main"); a.git("branch", "-D", "gone"); a.git("reflog", "expire", "--expire=now", "--all"); a.git("gc", "-q", "--prune=now");
   await saved(a);
-  ok(await a.restore({ from: "desk" }), "decision");
+  ok(await a.restore({ from: "desk" }), "fresh");
   execFileSync("mv", [a.dir, `${a.dir}-moved`]);
   const moved = await a.save({ dir: `${a.dir}-moved`, force: true });
   ok(moved, "saved");

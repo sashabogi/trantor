@@ -3,7 +3,7 @@ import { PROJECT, cloned, files, messy, ok, saved, started, untouched, refsOf } 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 for (const existing of [true, false]) {
@@ -67,11 +67,11 @@ test("a checkout with other work is left alone and the incoming work gets a priv
     a.put("fresh.log", "theirs\n"); a.git("add", "-f", "fresh.log"); a.put("src/app.js", "theirs\n");
     await saved(a);
     change(b);
-    const row = ok(await untouched(b, () => b.restore()), "decision");
-    assert.ok(row.decisions[0].length); assert.match(row.branch, /^refs\/trantor\/incoming\/laptop\./);
-    assert.equal(b.git("--git-dir", row.store, "show", `${row.branch}:src/app.js`), "theirs");
-    const again = ok(await untouched(b, () => b.restore()), "decision");
-    assert.equal(again.branch, row.branch);
+    const row = ok(await untouched(b, () => b.restore()), "fresh");
+    assert.match(row.message, /Complete incoming files/);
+    assert.equal(readFileSync(join(row.dir, "src/app.js"), "utf8"), "theirs\n");
+    const again = ok(await untouched(b, () => b.restore()), "fresh");
+    assert.notEqual(again.dir, row.dir);
     assert.equal(b.git("--git-dir", row.store, "for-each-ref", "refs/trantor/carry").split("\n").length, 1);
   }
 });

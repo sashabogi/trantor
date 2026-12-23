@@ -18,7 +18,7 @@ test("1 folder swaps preserve ignored siblings", async () => {
     assert.equal(b.read("src/mine.log"), "mine");
     assert.equal(b.read("src/app.js"), "let a = 1;\n");
     assert.equal(b.read("README.txt"), "hello\n");
-    ok(result, "decision");
+    ok(result, "fresh");
   }
 });
 
@@ -31,7 +31,7 @@ test("2 submodule swaps preserve local work", async () => {
   await saved(a);
   const result = await b.restore();
   assert.equal(b.read("module/local"), "mine");
-  ok(result, "decision");
+  ok(result, "fresh");
 });
 
 test("3 concurrent editor bytes survive replacement", async () => {
@@ -39,17 +39,17 @@ test("3 concurrent editor bytes survive replacement", async () => {
   a.put("README.txt", "new"); a.git("add", "-A"); await saved(a);
   const result = await interrupt(b, "editor");
   assert.equal(b.read("README.txt"), "editor");
-  assert.match(result.message, /not uptodate|changed/i);
+  assert.match(result.message, /not uptodate|changed|left as it is/i);
 });
 
-test("4 killed restore retries without recycling backups", async () => {
+test("4 killed restore keeps originals and labels its later backup", async () => {
   const { laptop: a, desk: b } = cloned(started());
   a.put("README.txt", "new"); a.git("add", "-A"); await saved(a);
   await interrupt(b);
-  const result = ok(await b.restore(), "restored");
+  const result = ok(await b.restore(), "fresh");
   assert.match(result.message, /recover/);
   assert.equal(b.read("README.txt"), "new");
-  assert.equal((await carryBackups({project: PROJECT, env: b.env})).backups.length, 1);
+  assert.equal((await carryBackups({project: PROJECT, env: b.env})).backups.length, 2);
   assert.ok(!b.has(".git/index.lock"));
 });
 

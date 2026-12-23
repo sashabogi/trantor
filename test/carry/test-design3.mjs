@@ -23,7 +23,7 @@ test('review3 1: owner add and commit are refused at each index step; the next c
       return result;
     };
     cp.spawnSync = (...args) => {
-      if (args[0] === 'git' && args[1].includes('read-tree') && fs.existsSync(root + '/.git/index.lock')) {
+      if (args[1].includes('read-tree') && args[1].includes('-u') && fs.existsSync(root + '/.git/index.lock')) {
         fs.writeFileSync(root + '/z', 'owner stages only this\\n');
         for (const command of [['add', 'z'], ['commit', '-qm', 'owner']]) {
           const result = originalSpawn('git', ['-C', root, ...command], { env: process.env, timeout: 10000 });
@@ -35,7 +35,7 @@ test('review3 1: owner add and commit are refused at each index step; the next c
       return originalSpawn(...args);
     };
   ` });
-  assert.ok(['restored', 'decision'].includes(result.status), result.message);
+  assert.ok(['restored', 'decision', 'fresh'].includes(result.status), result.message);
   assert.equal(existsSync(b.at('.git/index.lock')), false);
   b.git('add', 'z'); b.git('commit', '-qm', 'only z');
   assert.equal(b.git('diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD'), 'z');
@@ -74,7 +74,7 @@ for (const point of ['link', 'read-tree', 'head']) test(`review3 5: offline reco
     : `name === 'spawnSync' && args[1]?.includes('read-tree') && args[1]?.includes('-u') || name === 'renameSync' && String(args[0]) === root + '/README.txt'`;
   assert.equal((await fault(b, { match })).killed, true);
   const result = await recoverCarry({ project: 'demo-app', env: b.env });
-  assert.ok(['restored', 'decision'].includes(result.status), result.message);
+  assert.ok(['restored', 'decision', 'fresh'].includes(result.status), result.message);
   assert.equal(existsSync(b.at('.git/index.lock')), false);
   b.put('z', 'owner\n'); b.git('add', 'z'); b.git('commit', '-qm', 'only z');
   assert.equal(b.git('diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD'), 'z');

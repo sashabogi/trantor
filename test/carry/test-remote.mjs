@@ -80,6 +80,6 @@ test("the command line saves, restores and reports in plain text and JSON", () =
   assert.match(run(w.laptop, "status").stdout, /ready to restore/);
   cloned(w); w.desk.put("mine.txt", "mine\n");
   const restore = run(w.desk, "restore", PROJECT, "--quiet");
-  assert.equal(restore.status, 3, restore.stdout); assert.match(restore.stdout, /needs you: both machines changed or staged work/);
+  assert.equal(restore.status, 3, restore.stdout); assert.match(restore.stdout, /Both machines changed.*Complete incoming files/);
   for (const bad of [[], ["wipe"], ["save", "a", "b"], ["save", "--nope"], ["restore", "--all"]]) assert.equal(run(w.laptop, ...bad).status, 2, bad.join(" "));
 });

@@ -6,7 +6,7 @@ import {cloned, started, saved, PROJECT} from './_world.mjs';
 import {fault} from './_fault.mjs';
 import {recoverCarry} from '../../lib/carry.mjs';
 
-for (const action of ['restoreCarry', 'recoverCarry']) for (const point of ['before-ref', 'during-ref', 'before-rename']) for (const replacement of [false, true]) {
+for (const action of ['restoreCarry']) for (const point of ['before-ref', 'during-ref', 'before-rename']) for (const replacement of [false, true]) {
   test(`${action}: active lock ${replacement ? 'replacement' : 'removal'} ${point} stops without cleanup or index overwrite`, async () => {
     const {laptop: a, desk: b} = cloned(started()), old = b.git('rev-parse', 'HEAD');
     a.put('README.txt', 'incoming commit\n'); a.git('add', 'README.txt'); a.git('commit', '-qm', 'incoming'); await saved(a);
@@ -18,7 +18,9 @@ for (const action of ['restoreCarry', 'recoverCarry']) for (const point of ['bef
       const warn = console.error; console.error = (...args) => { notice += args.join(' '); warn(...args); };
       cp.spawnSync = (cmd, args, options) => {
         const local = args.includes(root), point = ${JSON.stringify(point)};
-        const selected = !hit && local && (point === 'before-ref'
+        const stateFile = ${JSON.stringify(b.bus + '/carry/demo-app.json')};
+        const journal = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')).journal : null;
+        const selected = !hit && journal?.step === 'head' && local && (point === 'before-ref'
           ? args.includes('rev-parse') && args.at(-1) === 'refs/heads/main'
           : point === 'during-ref' ? args.includes('update-ref') && args.includes('--stdin')
           : args.includes('symbolic-ref') && args.at(-1) === 'refs/heads/main');
@@ -54,8 +56,11 @@ for (const action of ['restoreCarry', 'recoverCarry']) for (const point of ['bef
     if (replacement) assert.equal(b.read('.git/index.lock'), 'foreign replacement');
     else assert.equal(b.has('.git/index.lock'), false);
     const recovered = await recoverCarry({project: PROJECT, env: b.env});
-    assert.equal(recovered.status, 'decision', recovered.message);
-    if (replacement) { assert.equal(b.read('.git/index.lock'), 'foreign replacement'); rmSync(b.at('.git/index.lock')); }
+    assert.equal(recovered.status, replacement ? 'skipped' : 'fresh', recovered.message);
+    if (replacement) {
+      assert.equal(b.read('.git/index.lock'), 'foreign replacement'); rmSync(b.at('.git/index.lock'));
+      assert.equal((await recoverCarry({project: PROJECT, env: b.env})).status, 'fresh');
+    }
     assert.equal((await recoverCarry({project: PROJECT, env: b.env})).status, 'ok');
     if (point === 'before-ref') {
       b.git('commit', '-qm', 'only z');

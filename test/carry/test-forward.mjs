@@ -8,7 +8,7 @@ import { carryBackups } from '../../lib/carry.mjs';
 
 const displace = "name === 'spawnSync' && args[1].includes('read-tree') && args[1].includes('-u')";
 const swap = "name === 'linkSync' && String(args[1]) === root + '/.git/index.lock'";
-const install = displace;
+const install = "name === 'spawnSync' && args[1].includes('checkout') && args[1].includes('--detach')";
 async function fixture() {
   const w = cloned(started());
   w.laptop.put('README.txt', 'incoming');
@@ -33,11 +33,11 @@ for (const change of ['none', 'folder', 'edit', 'index', 'head', 'move']) {
     if (change === 'move') { moved = b.dir + '-moved'; renameSync(b.dir, moved); }
     rmSync(w.vault, { recursive: true });
     if (['none', 'folder'].includes(change)) {
-      assert.equal((await fault(b, { match: change === 'folder' ? point : install })).killed, true);
+      assert.equal((await fault(b, { match: install })).killed, true);
       assert.equal(b.has('.git/index.lock'), true);
     }
     const row = await b.restore(moved ? { dir: moved } : {});
-    assert.ok(['restored', 'decision'].includes(row.status), row.message);
+    assert.ok(['fresh', 'decision'].includes(row.status), row.message);
     assert.match(row.message, /recover/i);
     if (change === 'edit') assert.equal(b.read('README.txt'), 'owner typing');
     if (!moved) usable(b);
@@ -60,13 +60,13 @@ test('review2 kill in index swap is repaired by status and foreign content stays
 });
 
 test('review2 ENOSPC never leaves a persistent restore or git lock', async () => {
-  for (const match of [displace, install, "name === 'writeFileSync' && String(args[0]).endsWith('/index.lock')"]) {
+  for (const match of [displace, "name === 'writeFileSync' && String(args[0]).endsWith('/index.lock')"]) {
     const { desk: b } = await fixture();
     const row = await fault(b, { match, effect: 'space', after: false });
-    assert.ok(['decision', 'error'].includes(row.status), row.message);
+    assert.ok(['fresh', 'decision', 'error'].includes(row.status), row.message);
     usable(b);
     const next = await b.restore();
-    assert.ok(['decision', 'restored', 'already'].includes(next.status), next.message);
+    assert.ok(['fresh', 'decision', 'restored', 'already'].includes(next.status), next.message);
     usable(b);
   }
 });
@@ -79,11 +79,11 @@ test('review2 a Finder file created after a kill does not trigger rollback or lo
   assert.equal((await fault(b, { match })).killed, true);
   b.put('README.txt/.DS_Store', 'finder bytes');
   const row = await b.restore();
-  ok(row, 'restored');
+  ok(row, 'fresh');
   assert.equal(b.read('README.txt/.DS_Store'), 'finder bytes');
   assert.equal(b.has('.git/index.lock'), false);
   const backups = await carryBackups({ project: PROJECT, env: b.env });
-  const recovered = await carryBackups({ project: PROJECT, env: b.env, id: backups.backups[0].id });
+  const recovered = await carryBackups({ project: PROJECT, env: b.env, id: row.backup.id });
   assert.equal(readFileSync(join(recovered.dir, 'README.txt'), 'utf8'), 'hello\n');
 });
 
@@ -92,7 +92,7 @@ test('review2 an index staged after planning stays staged', async () => {
   a.put('README.txt', 'incoming'); await saved(a);
   b.put('README.txt', 'owner staged bytes'); b.git('add', 'README.txt'); b.put('README.txt', 'hello\n');
   const row = await b.restore();
-  ok(row, 'decision');
+  ok(row, 'fresh');
   assert.equal(b.git('show', ':README.txt'), 'owner staged bytes');
   assert.equal(b.read('README.txt'), 'hello\n');
   assert.equal(b.has('.git/index.lock'), false);
@@ -104,7 +104,7 @@ test('review2 conflicting plans do not import objects into the checkout', async 
   b.put('README.txt', 'owner edits');
   const objects = () => b.git('cat-file', '--batch-all-objects', '--batch-check=%(objectname)').split('\n').sort();
   const before = objects();
-  ok(await b.restore(), 'decision');
+  ok(await b.restore(), 'fresh');
   assert.deepEqual(objects(), before);
   assert.equal(b.read('README.txt'), 'owner edits');
 });

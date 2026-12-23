@@ -31,8 +31,8 @@ test('review2 status clears an owned lock offline after two interruptions and pr
 test('lock ownership journals every bit of a large inode', async () => {
   const {laptop: a, desk: b} = cloned(started()); a.put('new', 'incoming'); await saved(a);
   assert.equal((await fault(b, {match: "name === 'linkSync' && String(args[1]).endsWith('/index.lock')", setup: `
-    const original = fs.statSync;
-    fs.statSync = (path, options) => {
+    const original = fs.lstatSync;
+    fs.lstatSync = (path, options) => {
       const result = original(path, options);
       if (String(path).includes('/.git/carry-')) return {...result, dev: 1n, ino: 9007199254740993n};
       return result;
@@ -47,7 +47,7 @@ test('missing private snapshot folder ends once and leaves Git usable', async ()
   const {laptop: a, desk: b} = cloned(started()); a.put('new', 'incoming'); await saved(a);
   assert.equal((await fault(b, {match: "name === 'spawnSync' && args[1].includes('read-tree') && args[1].includes('-u')"})).killed, true);
   rmSync(join(b.bus, 'carry', PROJECT + '.git', 'tmp'), {recursive: true});
-  const row = await b.status(); assert.ok(['restored', 'decision'].includes(row.status), row.message);
+  const row = await b.status(); assert.ok(['fresh', 'decision'].includes(row.status), row.message);
   assert.equal(b.has('.git/index.lock'), false); b.git('add', 'README.txt');
   assert.equal(JSON.parse(readFileSync(join(b.bus, 'carry', PROJECT + '.json'))).journal, null);
 });

@@ -23,7 +23,7 @@ async function finish(b) {
   if (b.has('.git/index.lock')) await b.status();
   b.git('status', '--porcelain');
   const row = await b.restore();
-  assert.ok(['restored', 'already', 'decision'].includes(row.status), row.message);
+  assert.ok(['restored', 'already', 'decision', 'fresh'].includes(row.status), row.message);
   assert.equal(b.has('.git/index.lock'), false);
   bytesRemain(b);
   ok(await carryBackups({ project: PROJECT, env: b.env }), 'ok');
