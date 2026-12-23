@@ -112,3 +112,14 @@ test('review4 medium: quiet refusal exits four and help names mode limits', () =
   const help = spawnSync(process.execPath, [cli, '--help'], {env: b.env, encoding: 'utf8'});
   assert.match(help.stdout + help.stderr, /600.*444|444.*600/);
 });
+
+test('review4 6: the plain recover command finds a journal from the renamed checkout', async () => {
+  const {desk: b} = await incoming(); await fault(b, {match: applying});
+  const dir = b.dir + '-renamed'; fs.renameSync(b.dir, dir);
+  const cli = new URL('../../bin/carry.mjs', import.meta.url).pathname;
+  const row = spawnSync(process.execPath, [cli, 'recover', PROJECT, '--json'], {env: b.env, cwd: dir, encoding: 'utf8'});
+  assert.equal(row.status, 3, row.stdout + row.stderr);
+  assert.equal(JSON.parse(row.stdout).projects[0].status, 'fresh');
+  assert.equal(fs.existsSync(join(dir, '.git/index.lock')), false);
+  assert.equal(fs.readFileSync(join(dir, 'README.txt'), 'utf8'), 'incoming\n');
+});
