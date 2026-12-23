@@ -34,7 +34,8 @@ for (const change of ['none', 'folder', 'edit', 'index', 'head', 'move']) {
     rmSync(w.vault, { recursive: true });
     if (['none', 'folder'].includes(change)) {
       assert.equal((await fault(b, { match: install })).killed, true);
-      assert.equal(b.has('.git/index.lock'), true);
+      assert.equal(b.has('.git/index.lock'), false);
+      assert.equal(JSON.parse(readFileSync(join(b.bus, 'carry', PROJECT + '.json'))).journal.copying, true);
     }
     const row = await b.restore(moved ? { dir: moved } : {});
     assert.ok(['fresh', 'decision'].includes(row.status), row.message);
