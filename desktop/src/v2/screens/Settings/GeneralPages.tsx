@@ -15,6 +15,7 @@ import { APPEARANCE_STORAGE_KEY, setAppearance, useAppearance, type AppearancePr
 import { Toggle } from "../../ui/Toggle";
 import { chooseFolder, projectsRoot, setProjectsRoot, type ProjectsRoot } from "../../projectsFolder";
 import { CliUpdateSettings } from "./OperatorSettings";
+import { settingText, settingsIn } from "./settingPlaces";
 import { HANG_WORDS, keptRows, LAYOUT_SETTINGS_WORDS } from "./sections";
 import { WorkspaceLayoutSettings } from "./WorkspaceLayoutSettings";
 import { CrewSettings, CREW_SETTINGS_WORDS } from "./CrewSettings";
@@ -177,7 +178,7 @@ const GENERAL_WORDS = {
   appearance: "appearance vitality calm standard lively density compact comfortable reduce motion animations contrast transparency",
   projects: "projects folder root directory checkout development TRANTOR_DEV_ROOT",
   editor: "open code in editor app vs code cursor zed finder repos",
-  update: "updates check now release version install check for CLI updates at session start desktop notice for CLI updates notifications updateCheck updateDesktopNotify",
+  update: `updates check now release version install notifications ${settingText(...settingsIn("general"))}`,
   onboarding: "onboarding show again walk through providers identity",
 } as const;
 

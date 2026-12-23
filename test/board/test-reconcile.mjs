@@ -16,7 +16,6 @@ import { startTestHub } from "../lib/test-hub.mjs";
 const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
 let pass = 0, fail = 0;
 const ok = (name, cond, detail = "") => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${detail}`); } };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const PROJ = "reconproj";
 
 console.log("# trantor reconcile tests");

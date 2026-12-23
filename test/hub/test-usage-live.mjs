@@ -15,7 +15,6 @@ const ok = (name, cond, detail = "") => {
   if (cond) { pass++; console.log(`  PASS  ${name}`); }
   else { fail++; console.log(`  FAIL  ${name}${detail ? `\n        ${detail}` : ""}`); }
 };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 console.log("# trantor live-usage tests (statusline sidechannel, hub half)");
 const W = mkdtempSync(join(tmpdir(), "trantor-usage-"));

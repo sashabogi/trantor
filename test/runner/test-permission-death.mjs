@@ -4,11 +4,12 @@ import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  classifyFailure, verdictFor, looksLikePermissionDeath, permissionRejection, permissionTool,
+  classifyFailure, cleanExitFailure, verdictFor, permissionRejection, permissionTool,
   PERMISSION_RE, PERMISSION_TAIL,
 } from "../../lib/classify-failure.mjs";
 import { PARKING_REASONS } from "../../lib/turn-policy.mjs";
 
+const looksLikePermissionDeath = text => cleanExitFailure(text, true)?.reason === "permission-rejected";
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
 const DEMO = readFileSync(join(FIXTURES, "synthetic-permission-demo-app.txt"), "utf8");
 const SAMPLE = readFileSync(join(FIXTURES, "synthetic-permission-sample-api.txt"), "utf8");

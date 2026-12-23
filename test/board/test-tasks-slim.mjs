@@ -24,7 +24,6 @@ const ok = (name, cond, detail = "") => {
   if (cond) { pass++; console.log(`  PASS  ${name}`); }
   else { fail++; console.log(`  FAIL  ${name}${detail ? `\n        ${detail}` : ""}`); }
 };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 console.log("# /tasks slim projection (#6983)");
 
@@ -122,8 +121,7 @@ try {
   const unknown = JSON.parse((await get("/tasks?project=slim&fields=tiny")).body);
   ok("unknown fields= falls back to full", unknown.tasks.every(t => Array.isArray(t.log)) && unknown.fields === undefined);
 } finally {
-  hub.proc.kill();
-  await Promise.race([new Promise(r => hub.proc.once("close", r)), sleep(1500).then(() => hub.proc.kill("SIGKILL"))]);
+  await hub.stop();
   rmSync(dir, { recursive: true, force: true });
 }
 

@@ -51,7 +51,7 @@ function turnRow(overrides = {}) {
 
 let hub;
 try {
-  hub = await startTestHub({ dir, env: { RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu", RELAY_HEALTH_STALE_MS: "400" } });
+  hub = await startTestHub({ ticks: true, dir, env: { RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu", RELAY_HEALTH_STALE_MS: "400" } });
   const base = hub.base;
   ok((await request(base, owner, "/enroll", { name: owner.name, kind: "human", scopes: [{ project: "*", role: "owner" }] })).status === 200, "owner enrolls");
   for (const seat of [seatA, seatB]) {
@@ -204,7 +204,7 @@ try {
   ok(spend24?.turns === 3 && spend24?.tokens === 1084, "adding spend leaves the turn/token burn untouched");
 
   // ---- staleness and auth -------------------------------------------------------------------
-  await new Promise((resolve) => setTimeout(resolve, 500));   // > RELAY_HEALTH_STALE_MS=400
+  await hub.later(500);   // > RELAY_HEALTH_STALE_MS=400
   capacity = await request(base, reader, "/capacity", undefined, "GET");
   machines = capacity.body.machines || [];
   ok(machines.every((m) => m.stale === true) && capacity.body.staleAfterMs === 400,
@@ -223,7 +223,7 @@ try {
   const { providerBudgetState, budgetsView } = await import("../../lib/capacity.mjs");
   const nowMs = Date.now();
   const live = { provider: "kimi", label: "Kimi Code", kind: "quota", ok: true, via: "oauth", remainingPct: 96, resetTime: new Date(nowMs + 5 * 86400e3).toISOString() };
-  const [row] = budgetsView({ state: { balancesByMachine: { netcup: { ts: nowMs, entries: [live] } } }, nowMs }).providers;
+  const [row] = budgetsView({ state: { balancesByMachine: { remotehost: { ts: nowMs, entries: [live] } } }, nowMs }).providers;
   ok(row.resetTime === nowMs + 5 * 86400e3, "an ISO resetTime (Kimi's shape) reaches the ledger as epoch ms");
   ok(providerBudgetState(row, { nowMs }).usable === true && row.low === false, "a live quota row is a budget");
 

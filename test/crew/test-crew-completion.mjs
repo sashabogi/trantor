@@ -115,7 +115,7 @@ console.log("\nA seat that finishes its contract reports back, without being ask
     done.some(s => /exit 0|✅/.test(s.text || "")), done.map(s => s.text).join(" | ").slice(0, 160));
   ok("…tagged as a machine-readable receipt", done.length >= 1 && done.every(s => s.kind === "receipt"));
   const asked = /asked: "([^"]*)"/.exec(done[0]?.text || "")?.[1] || "";
-  ok("…quotes at most one 120-character asked level", asked.length === 120 && !asked.includes("older nested"), asked);
+  ok("…quotes at most one 120-character asked level", asked === `#6079 ${"x".repeat(104)}` && !asked.includes("older nested"), asked);   // 120 with "contract: ", which the hub would take for an order
   console.log(`     ↳ what the orchestrator receives: ${JSON.stringify(done[0]?.text || "")}`);
 }
 

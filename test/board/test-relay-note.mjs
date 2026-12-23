@@ -15,7 +15,6 @@ import { startTestHub } from "../lib/test-hub.mjs";
 const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
 let pass = 0, fail = 0;
 const ok = (n, c, x = "") => { if (c) { pass++; console.log(`  ✓ ${n}`); } else { fail++; console.log(`  ✗ ${n}${x ? " — " + x : ""}`); } };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 console.log("# trantor card-note MCP drill");
 

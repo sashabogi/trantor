@@ -42,7 +42,7 @@ console.log("\n## every other 401 shape keeps its old reading");
     classifyFailure(1, apiKey).reason);
   ok("a 401 with no url at all stays auth", classifyFailure(1, "error: 401 unauthorized").reason === "auth");
   ok("a 403 from the chatgpt backend is not provider-rejected (rule is 401-only)",
-    classifyFailure(1, "unexpected status 403 Forbidden, url: https://chatgpt.com/backend-api/codex/responses").reason === "auth",
+    classifyFailure(1, "unexpected status 403 Forbidden, url: https://chatgpt.com/backend-api/codex/responses").reason === "refused",
     classifyFailure(1, "unexpected status 403 Forbidden, url: https://chatgpt.com/backend-api/codex/responses").reason);
   const fivehundred = "unexpected status 500 Internal Server Error, url: https://chatgpt.com/backend-api/codex/responses";
   ok("a 5xx from the chatgpt backend stays backend-error", classifyFailure(1, fivehundred).reason === "backend-error",

@@ -10,13 +10,12 @@ import { startTestHub } from "../lib/test-hub.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, detail = "") => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${detail}`); } };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 async function spawnHub({ seed = null, extraEnv = {} } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "trantor-events-"));
   mkdirSync(join(dir, ".agent-bus"), { recursive: true });
   if (seed) writeFileSync(join(dir, "bus.json"), JSON.stringify(seed));
-  return startTestHub({ dir, env: extraEnv });
+  return startTestHub({ dir, ticks: true, env: extraEnv });
 }
 const mk = (base) => ({
   post: (p, b) => fetch(base + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then(r => r.json()),
@@ -112,9 +111,8 @@ try {
   const rd = res.body.getReader(); const dec = new TextDecoder();
   let buf = "";
   const reading = (async () => { for (let i = 0; i < 60; i++) { const { value, done } = await rd.read(); if (done) break; buf += dec.decode(value); if (/event: ev\ndata: [^\n]*sse probe/.test(buf)) break; } })();
-  await sleep(200);
   await A.post("/send", { from: "kimi:evtA", to: "all", project: PROJ, text: "sse probe" });
-  await Promise.race([reading, sleep(2000)]);
+  await reading;
   try { rd.cancel(); } catch {}
   ok("events push on the named 'ev' SSE channel", buf.includes("event: ev"));
   ok("/stream itself logs the probe session's presence edge", buf.includes("presence.online"));
@@ -154,7 +152,7 @@ try {
   ok("the migrated card events keep ids 1 and 2", ev2[0].id === 1 && ev2[1].id === 2);
 
   // downgrade safety: the persisted file mirrors a card-only `cardEvents` key for an older hub
-  await sleep(1400);
+  await hubB.tick("persist");
   const onDisk = JSON.parse(readFileSync(join(hubB.dir, "bus.json"), "utf8"));
   ok("persists the unified log under `events`", Array.isArray(onDisk.events) && onDisk.events.length === ev2.length && onDisk.events.some(e => e.type === "message"));
   ok("mirrors a card-only `cardEvents` for downgrade", Array.isArray(onDisk.cardEvents)
@@ -187,7 +185,7 @@ try {
   const perFile = (await C.get(`/events?project=${PROJ}&type=file.read`)).events;
   ok("the throttle is keyed per file", perFile.length === 2 && perFile.some(e => e.file === "lib/b.mjs"), `(got ${perFile.length})`);
 
-  await sleep(1500);
+  await hubC.later(1500);
   await C.post("/read", { project: PROJ, file: "lib/a.mjs", session: "host:evtC", seat: "glm" });
   const reads2 = (await C.get(`/events?project=${PROJ}&type=file.read`)).events;
   ok("a third post AFTER the window appends another", reads2.length === 3 && reads2[2]?.file === "lib/a.mjs", `(got ${reads2.length})`);
