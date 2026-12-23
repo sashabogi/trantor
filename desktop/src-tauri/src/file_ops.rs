@@ -73,25 +73,24 @@ pub(crate) fn create_file(
     create_file_in(&root, &path, &text, seat.is_some())
 }
 
+fn git_change(root: &Path, args: &[&str]) -> std::io::Result<std::process::Output> {
+    crate::git_call::change(root).args(args).output_at_last(&crate::git_call::doing(root, args))
+}
+
 /// Stage `paths` and commit exactly them with `msg`: the seat-worktree leg of #14639, where a
 /// seat's file ops land as commits the hub can harvest. Returns the new short sha, or "" when
 /// git had nothing to commit.
 fn stage_and_commit(root: &Path, msg: &str, paths: &[&str]) -> Result<String, String> {
     for path in paths {
-        let add = std::process::Command::new("git")
-            .args(["add", "--", path])
-            .current_dir(root)
-            .output_within(crate::bounded::WORK)
+        let add = git_change(root, &["add", "--", path])
             .map_err(|e| format!("git add failed: {e}"))?;
         if !add.status.success() {
             return Err(String::from_utf8_lossy(&add.stderr).trim().to_string());
         }
     }
-    let mut commit = std::process::Command::new("git");
-    commit.args(["commit", "-q", "-m", msg]).arg("--").args(paths);
-    let out = commit
-        .current_dir(root)
-        .output_within(crate::bounded::WORK)
+    let mut commit = vec!["commit", "-q", "-m", msg, "--"];
+    commit.extend(paths);
+    let out = git_change(root, &commit)
         .map_err(|e| format!("git commit failed: {e}"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stdout).to_string()
@@ -101,10 +100,9 @@ fn stage_and_commit(root: &Path, msg: &str, paths: &[&str]) -> Result<String, St
         }
         return Err(err.trim().to_string());
     }
-    let sha = std::process::Command::new("git")
+    let sha = crate::git_call::read(root)
         .args(["rev-parse", "--short", "HEAD"])
-        .current_dir(root)
-        .output_within(crate::bounded::WORK)
+        .output_within(crate::bounded::READ)
         .map_err(|e| format!("git rev-parse failed: {e}"))?;
     Ok(String::from_utf8_lossy(&sha.stdout).trim().to_string())
 }

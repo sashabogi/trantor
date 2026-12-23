@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 const DEFAULT_SECONDS: u64 = 20;
 /// How long a relaunch may wait for the recorded stack.
@@ -230,6 +230,9 @@ fn monitor(app: AppHandle, guard: Arc<Watchdog>, recovering: bool) {
                 }
             }
             Action::Wait | Action::Recover { .. } => {}
+        }
+        for news in crate::slow_work::news(crate::slow_work::PATIENCE) {
+            let _ = app.emit("slow-work", news);
         }
         for name in crate::command_lanes::overdue(BUSY_LANE) {
             log(&format!("still running after {}s: {name}", BUSY_LANE.as_secs()), "");

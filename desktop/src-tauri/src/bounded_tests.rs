@@ -27,15 +27,24 @@ fn a_command_that_never_ends_is_killed_and_named_late() {
 }
 
 #[test]
+fn a_change_outlives_every_limit_and_gives_its_real_result() {
+    let began = Instant::now();
+    let out = sh("sleep 2; echo done; exit 4").output_at_last("testing").unwrap();
+    assert!(began.elapsed() >= SHORT);
+    assert_eq!((out.stdout.as_slice(), out.status.code()), (b"done\n".as_slice(), Some(4)));
+}
+
+#[test]
 fn a_pipe_kept_open_by_a_grandchild_does_not_wait_for_ever() {
     let began = Instant::now();
     assert!(sh("sleep 300 & echo done").output_within(SHORT).is_err());
     assert!(began.elapsed() < Duration::from_secs(60));
 }
 
-/// Async commands and startup only: none of these runs in a lane.
+/// Async commands and startup only: none of these runs in a lane. bounded.rs has the one place
+/// that waits for a change.
 const ELSEWHERE: &[&str] = &[
-    "code_attribution.rs", "graft_cli.rs", "identity_env.rs", "provider_accounts.rs", "update.rs",
+    "bounded.rs", "code_attribution.rs", "graft_cli.rs", "identity_env.rs", "provider_accounts.rs", "update.rs",
 ];
 
 fn waits_for_ever(source: &str) -> usize {

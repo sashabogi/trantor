@@ -66,9 +66,7 @@ fn with_exit_line(message: String, status: &std::process::ExitStatus) -> String 
 }
 
 pub(crate) fn run_git_text(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    let out = crate::git_call::read(dir)
         .args(args)
         .output_within(crate::bounded::READ)
         .map_err(|e| format!("git could not start: {e}"))?;
@@ -153,9 +151,7 @@ pub(crate) fn seat_diff_from_bus_dir(bus: &Path, project: &str, agent: &str) -> 
         }
     }
 
-    let patch_out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&worktree)
+    let patch_out = crate::git_call::read(&worktree)
         .args(["diff", &base])
         .output_within(crate::bounded::READ)
         .map_err(|e| format!("git diff could not start: {e}"))?;
@@ -473,9 +469,8 @@ pub(crate) fn seat_worktree(bus: &Path, project: &str, agent: &str) -> Result<st
 /// the panel surfaces it verbatim, because "error: Your branch has no upstream" beats any
 /// paraphrase we could write.
 pub(crate) async fn git_run(dir: &Path, args: &[&str]) -> Result<(), String> {
-    let out = tokio::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    let _work = crate::slow_work::begin(&crate::git_call::doing(dir, args));
+    let out = crate::git_call::change_io(dir)
         .args(args)
         .output()
         .await
@@ -504,9 +499,7 @@ pub(crate) async fn git_run(dir: &Path, args: &[&str]) -> Result<(), String> {
 /// async runtime instead of the caller. run_git_text stays sync because the frozen seat_diff
 /// path uses it; nothing here touches that path.
 pub(crate) async fn run_git_text_io(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = tokio::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    let out = crate::git_call::read_io(dir)
         .args(args)
         .output()
         .await
@@ -632,9 +625,7 @@ pub(crate) fn is_no_upstream_error(err: &str) -> bool {
 /// The upstream answer in one place, normalized to a state object. No upstream → `has_upstream:
 /// false` with ahead measured against the merge base with the default branch; any other git failure surfaces.
 pub(crate) async fn upstream_state(worktree: &Path) -> Result<(Option<String>, UpstreamStatus), String> {
-    let out = tokio::process::Command::new("git")
-        .arg("-C")
-        .arg(worktree)
+    let out = crate::git_call::read_io(worktree)
         .args(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
         .output()
         .await
@@ -678,9 +669,7 @@ pub(crate) const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 /// False on an unborn branch (a repo with no commits yet). Any other reason HEAD is unreadable
 /// still counts as "has commits", so the normal path runs and surfaces the real error.
 pub(crate) async fn has_commits(worktree: &Path) -> bool {
-    let out = tokio::process::Command::new("git")
-        .arg("-C")
-        .arg(worktree)
+    let out = crate::git_call::read_io(worktree)
         .args(["rev-parse", "--verify", "--quiet", "HEAD"])
         .output()
         .await;
@@ -693,11 +682,9 @@ pub(crate) async fn has_commits(worktree: &Path) -> bool {
 }
 
 fn is_repo(worktree: &Path) -> bool {
-    std::process::Command::new("git")
-        .arg("-C")
-        .arg(worktree)
+    crate::git_call::read(worktree)
         .args(["rev-parse", "--git-dir"])
-        .output()
+        .output_within(crate::bounded::READ)
         .map(|o| o.status.success())
         .unwrap_or(false)
 }

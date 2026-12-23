@@ -486,7 +486,7 @@ pub fn orchestrator_open(project: String) -> Result<String, String> {
         .arg("open")
         .arg(&project)
         .current_dir(&dir)
-        .output_within(crate::bounded::WORK)
+        .output_at_last(&format!("opening {project}"))
         .map_err(|e| format!("trantor open: {e}"))?;
     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
     if !out.status.success() {

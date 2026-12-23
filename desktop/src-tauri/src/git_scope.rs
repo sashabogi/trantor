@@ -190,17 +190,14 @@ pub(crate) fn fetch_error(stderr: &str) -> String {
 
 pub(crate) async fn git_fetch_at(dir: &Path) -> Result<(), String> {
     let remote = require_sync_remote(dir).await?;
-    let mut command = tokio::process::Command::new("git");
-    command
-        .arg("-C")
-        .arg(dir)
-        .args(fetch_args(&remote))
+    let args = fetch_args(&remote);
+    let _work = crate::slow_work::begin(&crate::git_call::doing(dir, &args));
+    let out = crate::git_call::change_io(dir)
+        .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(std::process::Stdio::null())
-        .kill_on_drop(true);
-    let out = tokio::time::timeout(Duration::from_secs(30), command.output())
+        .output()
         .await
-        .map_err(|_| "git fetch timed out after 30 seconds".to_string())?
         .map_err(|e| format!("git could not start: {e}"))?;
     if out.status.success() {
         Ok(())

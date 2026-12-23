@@ -222,13 +222,19 @@ pub(crate) fn pane_agent(pane: String) -> Option<String> {
     sessions::open_code_pane_agent(&desktop_bus_dir(), &id, cwd.as_deref())
 }
 
+/// herdr did not answer in time: nobody knows yet whether an agent is there.
+pub(crate) const SLOW: &str = "slow";
+
 /// Is the orchestrator mid-turn? Resolved by PANE id rather than by agent label, because "claude"
 /// is not unique — a crew could run one as a seat. The pane is.
 #[tauri::command]
 pub(crate) fn orchestrator_status(project: String, generation: Option<u64>) -> Result<String, String> {
     if let Some(generation) = generation {
         let binding = live_chat_binding(generation)?;
-        let (status, sid) = herdr::agent_status_and_session(&binding.pane);
+        let (status, sid) = match herdr::ask_status_and_session(&binding.pane) {
+            Err(error) if herdr::is_late(&error) => return Ok(SLOW.into()),
+            answer => answer.unwrap_or_default(),
+        };
         if binding.project != project || sid.as_ref() != Some(&binding.session_id) {
             return Ok("unknown".into());
         }
@@ -243,14 +249,19 @@ pub(crate) fn orchestrator_status(project: String, generation: Option<u64>) -> R
         Some(p) => p,
         None => return Ok("none".into()),
     };
-    if !crate::local_sessions::herdr_pane_alive(&pane) {
-        return Ok("none".into());
+    match crate::local_sessions::herdr_pane_answers(&pane) {
+        Ok(true) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::TimedOut => return Ok(SLOW.into()),
+        _ => return Ok("none".into()),
     }
-    let out = identity_env::command("herdr")
+    let out = match identity_env::command("herdr")
         .args(["agent", "list"])
         .env("PATH", terminal_path())
         .output_within(crate::bounded::HERDR)
-        .map_err(|_| "herdr is not answering".to_string())?;
+    {
+        Err(error) if error.kind() == std::io::ErrorKind::TimedOut => return Ok(SLOW.into()),
+        answer => answer.map_err(|_| "herdr is not answering".to_string())?,
+    };
     let v: serde_json::Value = serde_json::from_str(String::from_utf8_lossy(&out.stdout).trim())
         .unwrap_or(serde_json::Value::Null);
     let agents = v
@@ -290,7 +301,7 @@ pub(crate) fn pane_keys(target: String, keys: String) -> Result<(), String> {
     let out = identity_env::command("herdr")
         .args(["pane", "send-keys", &target, &keys])
         .env("PATH", terminal_path())
-        .output_within(crate::bounded::HERDR)
+        .output_at_last("sending a key to the session")
         .map_err(|e| format!("herdr: {e}"))?;
     if out.status.success() {
         Ok(())
@@ -318,7 +329,7 @@ pub(crate) fn press_keys(target: &str, keys: &[&str]) -> Result<(), String> {
         let out = identity_env::command("herdr")
             .args(["pane", "send-keys", target, key])
             .env("PATH", terminal_path())
-            .output_within(crate::bounded::HERDR)
+            .output_at_last("sending a key to the session")
             .map_err(|e| format!("herdr: {e}"))?;
         if !out.status.success() {
             return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());

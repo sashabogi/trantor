@@ -35,17 +35,16 @@ pub(crate) const TREE_SKIP: &[&str] = &[
 
 /// +N/−N per path vs HEAD from one `git diff --numstat HEAD` per request. Untracked and binary
 /// rows map to nothing: a fake zero would read as "known small" (#5811).
-pub(crate) fn git_numstat_vs_head(dir: &Path) -> std::collections::HashMap<String, (u64, u64)> {
+pub(crate) fn git_numstat_vs_head(dir: &Path) -> Result<std::collections::HashMap<String, (u64, u64)>, String> {
     let mut map = std::collections::HashMap::new();
-    let out = match std::process::Command::new("git")
+    let out = crate::git_call::read(dir)
         .args(["diff", "--numstat", "HEAD"])
-        .current_dir(dir)
         .output_within(crate::bounded::READ)
-    {
-        Ok(o) if o.status.success() => o,
-        // A repo with no commits yet has no HEAD to diff against; the tree still renders.
-        _ => return map,
-    };
+        .map_err(|e| format!("Could not count the changes in {}: {e}", dir.display()))?;
+    // A repo with no commits yet has no HEAD to diff against; the tree still renders.
+    if !out.status.success() {
+        return Ok(map);
+    }
     for line in String::from_utf8_lossy(&out.stdout).lines() {
         let mut it = line.split('\t');
         let plus = it.next().unwrap_or("");
@@ -60,23 +59,26 @@ pub(crate) fn git_numstat_vs_head(dir: &Path) -> std::collections::HashMap<Strin
             map.insert(path, (p, m));
         }
     }
-    map
+    Ok(map)
 }
 
 /// git status for the whole repo, as a map of relative path -> code. Read ONCE per tree request
 /// rather than per entry: `git status` on a large repo is the expensive part, and asking per file
-/// would make an O(n) tree into O(n) subprocesses.
-pub(crate) fn git_status_map(dir: &Path) -> std::collections::HashMap<String, String> {
-    let map = std::collections::HashMap::new();
-    let out = match std::process::Command::new("git")
+/// would make an O(n) tree into O(n) subprocesses. A git that did not answer is an error: an empty
+/// map would say that nothing has changed.
+pub(crate) fn git_status_map(dir: &Path) -> Result<std::collections::HashMap<String, String>, String> {
+    git_status_map_within(dir, crate::bounded::READ)
+}
+
+pub(crate) fn git_status_map_within(
+    dir: &Path,
+    limit: std::time::Duration,
+) -> Result<std::collections::HashMap<String, String>, String> {
+    let out = crate::git_call::read(dir)
         .args(["status", "--porcelain=v1", "--untracked-files=normal"])
-        .current_dir(dir)
-        .output_within(crate::bounded::READ)
-    {
-        Ok(o) => o,
-        Err(_) => return map,
-    };
-    parse_status_porcelain(&String::from_utf8_lossy(&out.stdout))
+        .output_within(limit)
+        .map_err(|e| format!("Could not read the changes in {}: {e}", dir.display()))?;
+    Ok(parse_status_porcelain(&String::from_utf8_lossy(&out.stdout)))
 }
 
 pub(crate) fn parse_status_porcelain(raw: &str) -> std::collections::HashMap<String, String> {
@@ -225,9 +227,8 @@ pub(crate) fn read_file_at_head(
     if path.contains("..") {
         return Err("path escapes the project".into());
     }
-    let out = std::process::Command::new("git")
+    let out = crate::git_call::read(&root)
         .args(["show", &format!("HEAD:{path}")])
-        .current_dir(&root)
         .output_within(crate::bounded::READ)
         .map_err(|e| format!("git show failed: {e}"))?;
     // A file git has never seen has no HEAD version, and that is not an error: it means the whole
@@ -261,14 +262,14 @@ pub(crate) fn file_diff_at(root: &Path, path: &str, side: Option<FileDiffSide>) 
     if path.contains("..") || Path::new(path).is_absolute() {
         return Err("path escapes the project".into());
     }
-    let mut command = std::process::Command::new("git");
+    let mut command = crate::git_call::read(root);
     command.args(["diff", "--no-ext-diff", "--no-color"]);
     match side {
         Some(FileDiffSide::Staged) => { command.arg("--cached"); }
         Some(FileDiffSide::Unstaged) => {}
         None => { command.arg("HEAD"); }
     }
-    let out = command.args(["--", path]).current_dir(root).output_within(crate::bounded::READ)
+    let out = command.args(["--", path]).output_within(crate::bounded::READ)
         .map_err(|e| format!("git diff failed: {e}"))?;
     if side.is_some() && !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).to_string());
@@ -278,9 +279,8 @@ pub(crate) fn file_diff_at(root: &Path, path: &str, side: Option<FileDiffSide>) 
         return Ok(text);
     }
     // #14268: untracked content belongs only to the working tree diff.
-    let untracked = std::process::Command::new("git")
+    let untracked = crate::git_call::read(root)
         .args(["ls-files", "--others", "--exclude-standard", "--", path])
-        .current_dir(root)
         .output_within(crate::bounded::READ)
         .map_err(|e| format!("git ls-files failed: {e}"))?;
     if !untracked.status.success() {
@@ -289,9 +289,8 @@ pub(crate) fn file_diff_at(root: &Path, path: &str, side: Option<FileDiffSide>) 
     if untracked.stdout.is_empty() {
         return Ok(String::new());
     }
-    let no_index = std::process::Command::new("git")
+    let no_index = crate::git_call::read(root)
         .args(["diff", "--no-ext-diff", "--no-color", "--no-index", "--", "/dev/null", path])
-        .current_dir(root)
         .output_within(crate::bounded::READ)
         .map_err(|e| format!("git diff failed: {e}"))?;
     if !no_index.status.success() && no_index.status.code() != Some(1) {
@@ -366,8 +365,8 @@ pub(crate) fn project_files(
     } else {
         root.join(&rel)
     };
-    let status = git_status_map(&root);
-    let counts = git_numstat_vs_head(&root);
+    let status = git_status_map(&root)?;
+    let counts = git_numstat_vs_head(&root)?;
     let mut out: Vec<FileEntry> = Vec::new();
     for entry in
         std::fs::read_dir(&dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?

@@ -159,6 +159,13 @@ describe("sessionLiveness (#5477)", () => {
     expect(sessionLiveness("none", "w2:pB").live).toBe(false);
   });
 
+  it("says herdr is slow instead of saying that no session is there", () => {
+    const v = sessionLiveness("slow", "w2:pB");
+    expect(v.live).toBe(false);
+    expect(v.why).toContain("herdr is slow to answer");
+    expect(v.why).not.toContain("no orchestrator session");
+  });
+
   it("is live for every status herdr vouches for — working, idle, and ones we have not met", () => {
     expect(sessionLiveness("working", "w2:pB").live).toBe(true);
     expect(sessionLiveness("idle", "w2:pB").live).toBe(true);

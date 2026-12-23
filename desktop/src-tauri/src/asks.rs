@@ -1394,7 +1394,7 @@ fn herdr_output(args: &[&str], cwd: &Path) -> Result<serde_json::Value, String> 
         .args(args)
         .current_dir(cwd)
         .env("PATH", crate::terminal_path())
-        .output_within(crate::bounded::HERDR)
+        .output_at_last("preparing the drill")
         .map_err(|error| format!("herdr {}: {error}", args.join(" ")))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     if !output.status.success() {

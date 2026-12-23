@@ -2,7 +2,7 @@
 // like one only becomes a link once the project's checkout confirms it is real.
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// One batch never checks more than this many names: a transcript reply holds a handful, and a
 /// pasted wall of text must not turn into a thousand filesystem or repository probes.
@@ -76,9 +76,8 @@ pub(crate) fn commits_exist_in(root: &Path, shas: &[String]) -> Vec<bool> {
     if asked.is_empty() {
         return answers;
     }
-    let Ok(mut child) = Command::new("git")
+    let Ok(mut child) = crate::git_call::read(root)
         .args(["cat-file", "--batch-check"])
-        .current_dir(root)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -170,7 +169,7 @@ mod tests {
     fn commits_are_confirmed_by_the_checkout() {
         let root = scratch("commits");
         let run = |args: &[&str]| {
-            let out = Command::new("git").args(args).current_dir(&root).output().unwrap();
+            let out = std::process::Command::new("git").args(args).current_dir(&root).output().unwrap();
             assert!(out.status.success(), "git {args:?}");
             String::from_utf8_lossy(&out.stdout).trim().to_string()
         };

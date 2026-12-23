@@ -87,8 +87,17 @@ fn guarded(handler: Handler, invoke: Invoke) -> bool {
 
 fn invoke_arg(invoke: &Invoke, name: &str) -> Option<String> {
     let tauri::ipc::InvokeBody::Json(args) = invoke.message.payload() else { return None };
-    let value = args.get(name)?;
-    Some(value.as_str().map_or_else(|| value.to_string(), str::to_string))
+    argument(name, args.get(name)?)
+}
+
+/// A pane has one line whatever it is called by: `chat:7` counts as the pane behind it.
+fn argument(name: &str, value: &serde_json::Value) -> Option<String> {
+    let text = match value {
+        serde_json::Value::Null => return None,
+        serde_json::Value::String(text) => text.clone(),
+        other => other.to_string(),
+    };
+    Some(if name == "target" { crate::watchers::pane_behind(&text) } else { text })
 }
 
 /// Keeps blocking commands off the main thread (command_lanes.rs).
@@ -573,6 +582,17 @@ pub fn run() {
 #[cfg(test)]
 mod panic_guard_tests {
     use super::*;
+
+    #[test]
+    fn a_missing_seat_and_a_null_seat_are_the_same_lane() {
+        let lane_of = |args: serde_json::Value| {
+            crate::command_lanes::lane("rename_file", |name| argument(name, args.get(name)?))
+        };
+        assert_eq!(
+            lane_of(serde_json::json!({"project": "a", "seat": null})),
+            lane_of(serde_json::json!({"project": "a"}))
+        );
+    }
 
     #[test]
     fn payload_message_reads_both_string_shapes_and_survives_anything_else() {

@@ -145,13 +145,14 @@ pub(crate) fn autonomy_set(project: Option<String>, dial: String, value: String)
         }
     }
     let out = cmd
-        .output_within(crate::bounded::READ)
+        .output_at_last("saving a permission")
         .map_err(|e| format!("trantor autonomy set: {e}"))?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
     // Hand back the resolved state, because the dependencies may have refused what was just asked.
     read_autonomy(project)
+        .map_err(|e| format!("{dial} was saved as {value}, but the settings could not be read again: {e}"))
 }
 
 pub(crate) fn policy_project_arg(project: &str) -> Result<String, String> {

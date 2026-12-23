@@ -22,7 +22,7 @@ fn threaded(job: Job) {
 
 #[test]
 fn herdr_reads_never_run_on_the_main_thread() {
-    // The three the spin reports of 2026-12-22 caught in recvfrom on the main thread.
+    // The three that spin reports caught in recvfrom on the main thread (#16846).
     for command in ["pane_agent", "subagents_list", "orchestrator_status"] {
         assert_eq!(plain(command), Lane::Any, "{command}");
     }
@@ -112,6 +112,20 @@ fn an_emptied_lane_starts_again() {
         run(Lane::Ordered("again".into()), threaded, Box::new(move || tell.send(n).unwrap()));
         assert_eq!(heard.recv_timeout(SOON), Ok(n));
     }
+}
+
+#[test]
+fn unsaved_words_never_wait_for_a_commit() {
+    let seat = |command: &str, seat: &str| {
+        lane(command, |name| match name {
+            "project" => Some("a".into()),
+            "seat" => Some(seat.to_string()),
+            _ => None,
+        })
+    };
+    assert_ne!(seat("rename_file", "glm"), seat("draft_persist", "glm"));
+    assert_ne!(seat("rename_file", "glm"), seat("rename_file", "kimi"));
+    assert_eq!(seat("rename_file", "glm"), seat("file_write_plain", "glm"));
 }
 
 /// The lane of `command` when it is called for `project`.

@@ -1,5 +1,5 @@
-//! `Command::output` waits for ever, and a command that never ends would hold its lane, and all
-//! that is queued behind it (#16846).
+//! `Command::output` waits for ever and says nothing. A read gets a time limit; a change gets as
+//! long as it needs, and the window is told (#16846).
 use std::io::Read;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::mpsc::{self, Receiver};
@@ -9,12 +9,13 @@ use std::time::{Duration, Instant};
 pub(crate) const HERDR: Duration = Duration::from_secs(10);
 /// A CLI, git, ps, ssh or sqlite read on a busy Mac.
 pub(crate) const READ: Duration = Duration::from_secs(30);
-/// Work with hooks, signing or a starting agent behind it.
-pub(crate) const WORK: Duration = Duration::from_secs(120);
 
 pub(crate) trait Bounded {
-    /// `output`, but the child is killed after `limit` and the error says so.
+    /// Only for a command that reads: after `limit` the child is killed and the error says so.
     fn output_within(&mut self, limit: Duration) -> std::io::Result<Output>;
+    /// For a command that changes something: it is never stopped. When it takes long the window
+    /// says "Still" and `doing`, and the caller gets the real result when it comes.
+    fn output_at_last(&mut self, doing: &str) -> std::io::Result<Output>;
     fn status_within(&mut self, limit: Duration) -> std::io::Result<ExitStatus>;
 }
 
@@ -26,6 +27,11 @@ impl Bounded for Command {
             .stderr(Stdio::piped())
             .spawn()?;
         collect(child, limit)
+    }
+
+    fn output_at_last(&mut self, doing: &str) -> std::io::Result<Output> {
+        let _work = crate::slow_work::begin(doing);
+        self.output()
     }
 
     fn status_within(&mut self, limit: Duration) -> std::io::Result<ExitStatus> {

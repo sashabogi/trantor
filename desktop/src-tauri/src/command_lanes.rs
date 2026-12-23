@@ -47,10 +47,11 @@ const CONFIG: &[&str] = &[
 /// These wait only for others of the same group in the same project.
 const BY_PROJECT: &[(&str, &[&str])] = &[
     ("checkout", &["operator_checkout_set"]),
+    // Apart from "files": unsaved words must reach the disk while a commit runs its hooks.
+    ("drafts", &["draft_forget", "draft_load", "draft_persist"]),
     ("files", &[
-        "create_file", "delete_file", "delete_folder", "draft_forget", "draft_load",
-        "draft_persist", "file_write_plain", "move_path", "rename_file", "rename_folder",
-        "replace_text",
+        "create_file", "delete_file", "delete_folder", "file_write_plain", "move_path",
+        "rename_file", "rename_folder", "replace_text",
     ]),
     ("model", &["project_model_get", "project_model_pick"]),
     ("open", &["orchestrator_open", "orchestrator_switch_start"]),
@@ -72,7 +73,14 @@ pub(crate) fn lane(command: &str, arg: impl Fn(&str) -> Option<String>) -> Lane 
         c => BY_PROJECT
             .iter()
             .find(|(_, commands)| commands.contains(&c))
-            .map_or(Lane::Main, |(group, _)| keyed(group, "project")),
+            .map_or(Lane::Main, |(group, _)| {
+                // A seat works in a checkout of its own, so its commits hold up nobody else.
+                let seat = arg("seat").map(|seat| format!("/{seat}")).unwrap_or_default();
+                match (keyed(group, "project"), *group) {
+                    (Lane::Ordered(key), "files") => Lane::Ordered(key + &seat),
+                    (lane, _) => lane,
+                }
+            }),
     }
 }
 
