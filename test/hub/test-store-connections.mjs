@@ -71,6 +71,28 @@ pgTest("what was accepted while a reload was loading is not thrown away", async 
   assert.equal(nextMessageId(store.state), last + 1, "a reload leaves no gap in the ids");
 });
 
+pgTest("a reload that waits for failing saves holds up no request", async t => {
+  const { c } = await database(t);
+  const store = await createStoreRuntime({ STORE_KIND: "pg", PG_URL: url(c), ORG_ID: `reload-fail-${process.pid}`, DATA: join(tempDir(t), "bus.json") });
+  t.after(() => store.durableStore.close());
+  const load = store.durableStore.loadSnapshot.bind(store.durableStore);
+  const save = store.durableStore.saveDelta.bind(store.durableStore);
+  let loads = 0;
+  store.durableStore.loadSnapshot = async org => {
+    const old = await load(org);
+    if (++loads <= 3) store.markDirty();
+    if (loads === 3) store.durableStore.saveDelta = async () => { throw new Error("disk full"); };
+    return old;
+  };
+  await store.reload();
+  await eventually(() => loads === 3 && !store.persistHealth.view().ok, "three reloads in vain and a failed save");
+  const fourth = store.reload();
+  assert.equal(store.ready(), null);
+  store.durableStore.saveDelta = save;
+  await fourth;
+  await eventually(() => loads >= 4 && store.persistHealth.view().ok, "the reload once saves work again");
+});
+
 pgTest("cut connections: the hub lives on, saves, and still hears of changes by others", async t => {
   const { c, db } = await database(t);
   const org = `cut-${process.pid}`;

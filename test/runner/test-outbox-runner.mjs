@@ -25,7 +25,7 @@ async function drill(t, { project, exit, lose, wakes = 1 }) {
 if grep -q "NEW BUS MESSAGE" "$HOME/.agent-bus/turn-codex-${project}.txt"; then
   echo "the work is in the file and the check ran green on it" ; date >> "${repo}/work.txt"
   n=$(cat "$HOME/turns" 2>/dev/null || echo 0); echo $((n+1)) > "$HOME/turns"
-  while [ "$n" -ge 1 ] && [ ! -f "$HOME/go" ]; do sleep 0.2; done
+  while [ "$n" -ge 1 ] && [ ! -f "$HOME/go" ] && [ -d "$HOME" ]; do sleep 0.2; done
   exit ${exit}
 fi
 echo "ready and waiting for the first message from the lead"

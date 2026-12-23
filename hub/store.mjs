@@ -474,6 +474,7 @@ setInterval(persist, persistTickMs).unref?.();
     keepCounting(state, own, Number(loaded.seq) || 0);
   };
   // A hub that is never quiet would never get to reload, so after a few tries new requests wait for it.
+  // Not while saves fail: then waiting brings the reload no nearer.
   let gate = null;
   let missed = 0;
   const holdRequests = () => {
@@ -494,7 +495,7 @@ setInterval(persist, persistTickMs).unref?.();
     if (!durableStore || reloading) { reloadAgain = reloading; return false; }
     reloading = true;
     let loaded = false;
-    const release = missed >= 3 ? holdRequests() : null;
+    const release = missed >= 3 && persistHealth.view().ok ? holdRequests() : null;
     try {
     for (let i = 0; i < 100 && (dirty || persisting); i++) {
       persist();

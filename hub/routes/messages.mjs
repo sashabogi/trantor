@@ -7,7 +7,7 @@ import { setTimeout, setInterval, clearInterval } from "node:timers";
 // #14765: a parked long poll is a live seat; refresh lastSeen while it waits, under the 90 s seat TTL.
 const POLL_TOUCH_MS = Math.max(1000, Number(process.env.RELAY_POLL_TOUCH_MS) || 30_000);
 
-// Everything else keeps its fast answer and is saved with the next tick.
+// Work under a lease must let go of it before it waits (hub/orchestrator-leases.mjs).
 function answerOnceStored({ res, ctx, auth }, result) {
   const answer = async () => { const { code, payload } = await onceStored(ctx, result); return ctx.json(res, code, payload); };
   if (!auth?.afterLease || result.code !== 200 || !result.lasting) return answer();
@@ -15,6 +15,7 @@ function answerOnceStored({ res, ctx, auth }, result) {
   return true;
 }
 
+// Everything that is not lasting keeps its fast answer and is saved with the next tick.
 async function onceStored(ctx, result) {
   if (result.code !== 200 || !result.lasting) return result;
   try { await ctx.stored(); return result; }
