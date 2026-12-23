@@ -48,7 +48,7 @@ const first=requests[0];
 check('APNs activity headers and sandbox host',first.headers['apns-push-type']==='liveactivity'&&first.headers['apns-topic']==='ai.trantor.companion.push-type.liveactivity'&&first.headers['apns-priority']==='5'&&first.host==='api.sandbox.push.apple.com');
 check('activity update has no duplicate alert',!payload().alert&&!payload().sound&&payload().event==='update');
 const heartbeat={session:'codex:proj',project:'proj',kind:'agent',phase:'working',phaseSince:time-10000,status:'SECRET_STATUS',llm:'codex'};
-async function beat(data=heartbeat) {return routeAdmin({req:{method:'POST',data},P:'/register',q:{},auth,ctx});}
+async function beat(data=heartbeat) {return routeAdmin({req:{method:'POST',data},P:'/register',q:{},auth:{...auth,identity:{...auth.identity,name:data.session}},ctx});}
 const beforeHuman=requests.length;
 await beat({...heartbeat,session:'human:proj',kind:'human',phase:'idle'});
 check('human presence cannot turn no fleet data into confirmed zero',requests.length===beforeHuman&&payload()['content-state'].state==='unavailable');

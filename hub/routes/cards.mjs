@@ -733,7 +733,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       const b = await body(req);
       const from = String(b.from || "").slice(0, 80), to = String(b.to || "").slice(0, 80);
       if (!from || !to || from === to) return json(res, 400, { error: "distinct from+to required" });
-      if (AUTH_MODE !== "off" && !scopeAllows(auth?.identity, from, "owner")) return json(res, 403, { error: "owner permission required on both projects" });
+      if (auth?.identity && !scopeAllows(auth.identity, from, "owner")) return json(res, 403, { error: "owner permission required on both projects" });
       let cards = 0, events = 0, peers = 0, msgs = 0;
       for (const t of state.tasks) if (t.project === from) { const copy = copyTask(t); copy.project = to; cards++; }
       for (let i = 0; i < state.events.length; i++) {

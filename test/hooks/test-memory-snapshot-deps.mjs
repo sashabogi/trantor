@@ -34,10 +34,10 @@ writeFileSync(join(memory, "note.md"), `---\nname: note\npins:\n  - symbol: a.mj
 
 // A script file, not --input-type: the session-start worker inherits the parent's execArgv.
 const probe = join(snapshot, "probe.mjs");
-writeFileSync(probe, `const m = await import("./hooks/lib/memory-start.mjs"); console.log(JSON.stringify(await m.memoryStartLine(${JSON.stringify(project)})));`);
+writeFileSync(probe, `import { mock } from "node:test"; mock.timers.enable({ apis: ["setTimeout"] }); const m = await import("./hooks/lib/memory-start.mjs"); console.log(JSON.stringify(await m.memoryStartLine(${JSON.stringify(project)})));`);
 const run = spawnSync(process.execPath, [probe], {
   cwd: work, encoding: "utf8",
-  env: { ...process.env, TRANTOR_PIN_CHECK_BUDGET_MS: "10000", CLAUDE_CONFIG_DIR: config, npm_config_prefix: prefix, NODE_PATH: "" },
+  env: { ...process.env, CLAUDE_CONFIG_DIR: config, npm_config_prefix: prefix, NODE_PATH: "" },
 });
 let line = "";
 try { line = JSON.parse(run.stdout.trim().split("\n").pop()); } catch {}

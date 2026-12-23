@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { drillEnv } from "../drill-env.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
@@ -18,14 +18,16 @@ const fakebin = join(work, "bin");
 const calls = join(work, "herdr-calls.log");
 const sessionState = join(work, "herdr-session");
 // a unix socket path over 104 bytes is truncated on macOS (on CI it truncated to `work` itself)
-const socketDir = mkdtempSync("/tmp/tt-hsr-");
-const socketPath = join(socketDir, "herdr.sock");
+const socketPath = relative(ROOT, join(work, "herdr.sock"));
 mkdirSync(projectDir, { recursive: true });
 mkdirSync(bus, { recursive: true });
 mkdirSync(fakebin, { recursive: true });
 writeFileSync(join(fakebin, "herdr"), `#!/bin/sh
 printf '%s\\n' "$*" >> "$HERDR_CALLS"
 STORED=$(cat "$HERDR_STATE")
+if [ "$1" = pane ] && [ "$2" = process-info ]; then
+  printf '{"result":{"process_info":{"foreground_process_group_id":%s,"foreground_processes":[{"pid":%s,"name":"claude"}]}}}\\n' "$PANE_OWNER_PID" "$PANE_OWNER_PID"
+fi
 if [ "$1" = agent ] && [ "$2" = list ]; then
   printf '{"result":{"agents":[{"pane_id":"w1:p1","agent_session":{"value":"%s"}}]}}\\n' "$STORED"
 fi
@@ -55,7 +57,10 @@ const hubDir = join(work, "hub");
 mkdirSync(hubDir, { recursive: true });
 const hub = await startTestHub({ dir: hubDir, env: { RELAY_HOST: "127.0.0.1" } });
 
-async function runHook(source, storedSession, sessionId = "live-session") {
+async function runHook(source, storedSession, sessionId = "live-session", ownerSession = sessionId) {
+  const registry = join(work, ".claude", "sessions");
+  mkdirSync(registry, { recursive: true });
+  writeFileSync(join(registry, `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: ownerSession }));
   writeFileSync(calls, "");
   writeFileSync(sessionState, storedSession);
   reports.length = 0;
@@ -79,6 +84,7 @@ async function runHook(source, storedSession, sessionId = "live-session") {
       HERDR_SOCKET_PATH: socketPath,
       HERDR_CALLS: calls,
       HERDR_STATE: sessionState,
+      PANE_OWNER_PID: String(process.pid),
       PATH: `${fakebin}:${process.env.PATH}`,
       TRANTOR_NO_UPDATE_CHECK: "1",
       TRANTOR_NO_BALANCE_CHECK: "1",
@@ -105,6 +111,9 @@ const resumePrefix = ["env", ...strip.flatMap(name => ["-u", name]),
   "RELAY_SESSION=restore-host:trantor", "RELAY_PROJECT=trantor", `RELAY_URL=${hub.base}`,
   "TRANTOR_ORCHESTRATION_FILE=", "TRANTOR_ORCH=trantor", "claude"];
 try {
+  const foreign = await runHook("startup", "real-orchestrator", "fake-drill-session", "real-orchestrator");
+  assert.equal(foreign.reports.length, 0, "child shell must not replace the foreground owner's session");
+  assert.equal(readFileSync(sessionState, "utf8"), "real-orchestrator");
   writeFileSync(join(bus, "orch-sessions.txt"), "trantor\tprior-codex\tcodex\t/prior-rollout.jsonl\n");
   const restored = await runHook("startup", "stale-session");
   assert.equal(restored.reports.length, 1);
@@ -139,11 +148,10 @@ try {
   assert.equal(bypass.reports.length, 1);
   assert.deepEqual(bypass.reports[0].params.resume_argv, [...resumePrefix,
     "--dangerously-skip-permissions", "--resume", "bypass-session"]);
-  console.log("sessionstart herdr restore: 4 passed");
+  console.log("sessionstart herdr restore: 5 passed");
 } finally {
   await hub.stop();
   for (const socket of sockets) socket.destroy();
   await new Promise(resolve => herdr.close(resolve));
   rmSync(work, { recursive: true, force: true });
-  rmSync(socketDir, { recursive: true, force: true });
 }

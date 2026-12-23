@@ -128,10 +128,14 @@ try {
   equal((await request(hub.base, owner, "POST", "/machines/health", {
     machine: "mac-a", cpuPct: 34, memUsed: 1024, memTotal: 4096,
   })).status, 200, "capacity fixture has machine headroom");
-  equal((await request(hub.base, owner, "POST", "/register", {
+  const kimis = { demo: generate(), other: generate() };
+  for (const [project, key] of Object.entries(kimis)) {
+    equal((await request(hub.base, key, "POST", "/enroll", { name: `kimi:${project}`, kind: "agent" })).status, 200, `capacity seat of ${project} enrolls`);
+  }
+  equal((await request(hub.base, kimis.demo, "POST", "/register", {
     session: "kimi:demo", project: "demo", kind: "agent", machine: "mac-a", status: "idle",
   })).status, 200, "capacity fixture has a visible project seat");
-  equal((await request(hub.base, owner, "POST", "/register", {
+  equal((await request(hub.base, kimis.other, "POST", "/register", {
     session: "kimi:other", project: "other", kind: "agent", machine: "mac-b", status: "idle",
   })).status, 200, "capacity fixture has another project's seat");
   const capacity = await request(pub, phone, "GET", "/capacity");
