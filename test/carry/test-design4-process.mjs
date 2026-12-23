@@ -87,3 +87,28 @@ test('review4 3: recovery stops a stuck Git group and releases the owned index l
     fs.writeFileSync(release, 'go'); await Promise.all([running.done, recovery?.done]);
   }
 });
+
+test('review6 F3: state retains the live Git identity when both journal files are damaged', {timeout: 30000}, async () => {
+  const {b, ready, release, start} = await fixture();
+  const running = start('restore'); let recovery;
+  try {
+    await waitFor(() => fs.existsSync(ready));
+    const pointer = JSON.parse(fs.readFileSync(join(b.bus, 'carry', PROJECT + '.json'))).journal;
+    const journal = JSON.parse(fs.readFileSync(pointer.file));
+    assert.deepEqual(pointer.child, journal.child, 'state must identify the Git process before it can write checkout files');
+    const exited = once(running.child, 'exit'); running.child.kill('SIGKILL'); await exited;
+    fs.writeFileSync(pointer.file, ''); fs.writeFileSync(pointer.file + '.copy', '');
+    recovery = start('recover');
+    await delay(1000);
+    assert.equal(recovery.exited(), false, recovery.diagnostics());
+    fs.writeFileSync(release, 'go');
+    await recovery.done;
+    assert.equal(recovery.result().status, 'fresh', recovery.diagnostics());
+    assert.equal(b.has('.git/index.lock'), false);
+    b.put('x.slow', 'owner after recovery'); await delay(200);
+    assert.equal(b.read('x.slow'), 'owner after recovery');
+  } finally {
+    fs.writeFileSync(release, 'go');
+    await Promise.all([running.done, recovery?.done]);
+  }
+});
