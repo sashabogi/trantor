@@ -11,9 +11,8 @@
 //      project) is refused WITH the operator's note — and the memory survives a hub restart.
 // Plus: deciding is owner-gated under enforce (never auto, never agent-side), decisions DM the
 // proposer, and everything lands in the ONE event log so the app streams it.
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { startTestHub } from "../lib/test-hub.mjs";
 import { ended } from "../lib/waits.mjs";
 

@@ -2,7 +2,7 @@
 // Regression drill for persistence data loss: a single NUL poisoned every Postgres delta for
 // hours, while retries stayed invisible and a restart discarded the in-memory-only tail.
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
