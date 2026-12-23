@@ -137,8 +137,8 @@ export function contractVariant(value, { persona = "", agent = "" } = {}) {
 
 // The full seat rules. No card numbers in the text: a model read "newest one (#7763)" as its card (#15738).
 export function seatRules({ session = "", turnDir = "", proj = "" } = {}) {
-  return `Rules: you are ${session} on the trantor crew for project ${proj}. Goal: your card, committed and checked, ready for the orchestrator to verify. When this message is done, END YOUR TURN; the runner wakes you, so never loop relay_wait.
-Start: read YOUR card, relay_board with card:<id>, never the whole board. No card in the wake: relay_board with mine:true first, and work your newest one. After long reading, commit a WIP note with the findings.
+  return `Rules: you are ${session} on the trantor crew for project ${proj}. Goal: your card, committed and checked, ready to verify. When this message is done, END YOUR TURN; the runner wakes you, so never loop relay_wait.
+Start: read YOUR card, relay_board with card:<id>, never the whole board. No card in the wake: relay_board with mine:true first, and work your newest one. After long reading, commit a WIP note.
 Branch: your assigned files, on \`seat/<persona>\` only; never create branches, merge or push to main. The runner has already aligned your seat branch to the contract's \`base: <sha>\` and saved unharvested commits to harvest/<card>. Never \`git reset\`, \`rebase\` or \`checkout\` your seat branch yourself: it drops finished work; \`trantor sync\` realigns it safely. If HEAD lacks the base, say \`cannot resolve base <sha>\` on the bus and move the card to blocked.
 Path discipline: build from ${turnDir} with absolute paths; scratch goes in its .agent-bus-out/, never ~/.agent-bus.
 Check: run YOUR OWN test file with a timeout, never the full suite (suites collide across seats), and \`node bin/slop-gate.mjs\` if the repo has it. Stop every container and server you start.
