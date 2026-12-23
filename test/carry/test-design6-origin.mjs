@@ -78,3 +78,10 @@ test('review6 F5: unsupported origin forms cannot install a Git helper or creden
     assert.equal(originUrl(value), '', value);
   }
 });
+
+for (const [address, expected] of [
+  ['https://owner:example-pass@[::1]:8443/repo.git', 'https://[::1]:8443/repo.git'],
+  ['ssh://owner:example-pass@bücher.example/team@work/repo.git', 'ssh://bücher.example/team@work/repo.git'],
+]) test('review6 F5: preserve compatible origin ' + expected, () => {
+  assert.equal(originUrl(address), expected);
+});
