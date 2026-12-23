@@ -4,6 +4,11 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.253 (2026-12-23)
+
+- `trantor carry save` now also keeps env files with other names on your machine, like `env.local` and `.flaskenv`, and lists each one it left out. Before this, only names starting with `.env` and a few similar ones were left out. If you saved a project with such a file in 0.18.252, replace the passwords in it.
+- Agents may use their own helpers when that plan has quota to spare. Crew seats still come first.
+
 ## CLI 0.18.252 (2026-12-23)
 
 - Kimi's usage shows again, and stays current when no Kimi agent is running. Trantor now asks Kimi Code itself, so you also see the monthly limit next to the 5 hour one.
