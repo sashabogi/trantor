@@ -2,6 +2,13 @@
 import { spawn } from "node:child_process";
 import { PROJECT } from "./_world.mjs";
 
+/// Which steps of a sweep to interrupt: an even spread with the first and last, or all with CARRY_SWEEP=all.
+export function steps(total, keep = 6) {
+  const all = Array.from({ length: total }, (_, i) => i + 1);
+  if (process.env.CARRY_SWEEP === "all" || total <= keep) return all;
+  return [...new Set(Array.from({ length: keep }, (_, i) => 1 + Math.round(i * (total - 1) / (keep - 1))))];
+}
+
 export function fault(m, { action = "restoreCarry", match = "false", after = true, occurrence = 1, effect = "kill", options = {}, setup = "" } = {}) {
   const source = `
     import fs from 'node:fs';

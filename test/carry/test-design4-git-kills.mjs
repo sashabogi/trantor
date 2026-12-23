@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {rmSync} from 'node:fs';
 import {started, cloned, saved, visible, PROJECT} from './_world.mjs';
-import {fault} from './_fault.mjs';
+import {fault, steps} from './_fault.mjs';
 import {recoverCarry} from '../../lib/carry.mjs';
 const calls = "name === 'spawnSync' && (args[0] === 'git' || args[0].endsWith('/git'))";
 const files = b => Object.fromEntries(Object.entries(visible(b)).filter(([path]) => !path.startsWith('.git')));
@@ -17,7 +17,7 @@ test('review4: kill Git at every restore call; recovery preserves all files and 
   {timeout: 1200000, skip: process.platform !== 'linux' && 'ptrace drill requires Linux'}, async t => {
     const trace = await fault(await fixture(), {match: calls, effect: 'trace'});
     assert.equal(trace.status, 'restored', trace.message);
-    for (let occurrence = 1; occurrence <= trace.trace.length; occurrence++) {
+    for (const occurrence of steps(trace.trace.length)) {
       const b = await fixture();
       const stopped = await fault(b, {match: calls, occurrence, effect: 'gitkill'});
       assert.equal(stopped.gitKilled, true, 'real Git kill at call ' + occurrence);
@@ -43,7 +43,7 @@ test('review4: kill Git at every recovery call; a later recovery still changes n
     };
     const trace = await fault(await interrupted(), {action: 'recoverCarry', match: calls, effect: 'trace'});
     assert.equal(trace.status, 'fresh', trace.message);
-    for (let occurrence = 1; occurrence <= trace.trace.length; occurrence++) {
+    for (const occurrence of steps(trace.trace.length)) {
       const b = await interrupted(), before = files(b);
       const stopped = await fault(b, {action: 'recoverCarry', match: calls, occurrence, effect: 'gitkill'});
       assert.equal(stopped.gitKilled, true, 'real recovery Git kill at call ' + occurrence);
