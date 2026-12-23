@@ -71,7 +71,7 @@ test("a checkout with other work is left alone and the incoming work gets a priv
     assert.match(row.message, /Complete incoming files/);
     assert.equal(readFileSync(join(row.dir, "src/app.js"), "utf8"), "theirs\n");
     const again = ok(await untouched(b, () => b.restore()), "fresh");
-    assert.notEqual(again.dir, row.dir);
+    assert.equal(again.dir, row.dir);
     assert.equal(b.git("--git-dir", row.store, "for-each-ref", "refs/trantor/carry").split("\n").length, 1);
   }
 });
