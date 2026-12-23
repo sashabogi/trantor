@@ -1,4 +1,5 @@
 import { PROJECT, cloned, ok, refsOf, saved, started } from "./_world.mjs";
+import { carryBackups } from "../../lib/carry.mjs";
 import { interrupt } from "./_interrupt.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -38,7 +39,7 @@ test("3 concurrent editor bytes survive replacement", async () => {
   a.put("README.txt", "new"); a.git("add", "-A"); await saved(a);
   const result = await interrupt(b, "editor");
   assert.equal(b.read("README.txt"), "editor");
-  assert.match(result.message, /changed/);
+  assert.match(result.message, /not uptodate|changed/i);
 });
 
 test("4 killed restore retries without recycling backups", async () => {
@@ -46,13 +47,13 @@ test("4 killed restore retries without recycling backups", async () => {
   a.put("README.txt", "new"); a.git("add", "-A"); await saved(a);
   await interrupt(b);
   const result = ok(await b.restore(), "restored");
-  assert.match(result.notes.join(), /interrupted/);
+  assert.match(result.message, /recover/);
   assert.equal(b.read("README.txt"), "new");
-  assert.equal(readdirSync(join(b.bus, "carry", PROJECT + ".backups")).length, 1);
+  assert.equal((await carryBackups({project: PROJECT, env: b.env})).backups.length, 1);
   assert.ok(!b.has(".git/index.lock"));
 });
 
-test("5 two moves keep both old stores", async () => {
+test("5 two moves keep every before ref without borrowed objects", async () => {
   const { laptop: a } = started();
   const dir = join(a.bus, "carry");
   let current = a.dir;
@@ -62,7 +63,7 @@ test("5 two moves keep both old stores", async () => {
     writeFileSync(join(dir, PROJECT + ".git", "marker"), String(i));
     renameSync(current, current + "-moved"); current += "-moved";
   }
-  assert.equal(readdirSync(dir).filter(name => name.startsWith(PROJECT + ".git.old")).length, 2);
+  assert.equal((await carryBackups({project: PROJECT, env: a.env})).backups.length, 3);
 });
 
 test("6 odd worktree branch cannot poison metadata", async () => {

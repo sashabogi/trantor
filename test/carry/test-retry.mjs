@@ -10,7 +10,7 @@ test("retry after file installation and before index rename", async () => {
     a.put("README.txt", "incoming"); a.git("commit", "-qam", "next");
     a.put("stage", "keep staged"); a.git("add", "stage");
     await saved(a); await interrupt(b, "", point);
-    assert.match(ok(await b.save(), "restored").message, /interrupted restore/);
+    assert.match(ok(await b.save(), "restored").message, /recover/);
     const row = await b.restore();
     assert.ok(["restored", "already"].includes(row.status), row.message);
     assert.equal(b.read("README.txt"), "incoming");

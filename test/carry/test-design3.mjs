@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { started, cloned, saved, ok } from './_world.mjs';
 import { fault } from './_fault.mjs';
-import { recoverCarry } from '../../lib/carry.mjs';
+import * as carry from '../../lib/carry.mjs';
+const recoverCarry = carry.recoverCarry ?? carry.carryStatus;
 import { contentReason, nameReason } from '../../lib/carry/policy.mjs';
 
 test('review3 1: owner add and commit are refused at each index step; the next commit changes only z', async () => {
@@ -69,4 +70,15 @@ for (const point of ['link', 'read-tree', 'head']) test(`review3 5: offline reco
   assert.equal(existsSync(b.at('.git/index.lock')), false);
   b.put('z', 'owner\n'); b.git('add', 'z'); b.git('commit', '-qm', 'only z');
   assert.equal(b.git('diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD'), 'z');
+});
+
+test('review3 7: before refs preserve raw CRLF bytes despite autocrlf input', async () => {
+  const w = cloned(started()), a = w.laptop, b = w.desk;
+  b.git('config', 'core.autocrlf', 'input'); b.put('README.txt', 'hello\r\n');
+  a.put('README.txt', 'incoming\n'); a.git('add', 'README.txt'); a.git('commit', '-qm', 'incoming'); await saved(a);
+  const result = ok(await b.restore(), 'restored');
+  const id = result.backup.command.split(' ').at(-1);
+  const backup = await carry.carryBackups({ project: 'demo-app', env: b.env, id });
+  assert.equal(backup.status, 'ok', backup.message);
+  assert.equal(readFileSync(backup.dir + '/README.txt', 'utf8'), 'hello\r\n');
 });

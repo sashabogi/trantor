@@ -29,14 +29,14 @@ export async function interrupt(m, edit = "", at = 1) {
       if (target && !edit && --count === 0) stop();
     };
     cp.spawnSync = (cmd, args, opts) => {
-      const checkout = args.includes("checkout-index") && args.includes("-f");
+      const checkout = args.includes("read-tree") && args.includes("-u");
       if (checkout && edit) fs.writeFileSync(root + "/README.txt", edit);
       const result = run(cmd, args, opts);
       if (checkout && !edit) stop();
       return result;
     };
     syncBuiltinESMExports();
-    console.log(JSON.stringify(await restoreCarry({project: process.env.PROJECT, dir: root})));
+    console.log(JSON.stringify(await restoreCarry({project: process.env.PROJECT, dir: root, quiet: true})));
   `;
   const child = spawn(process.execPath, ["--input-type=module", "-e", source], {
     env: { ...m.env, PROJECT, ROOT: m.dir, EDIT: edit, AT: String(at) }, timeout: 45000,
