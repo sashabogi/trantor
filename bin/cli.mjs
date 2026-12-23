@@ -38,12 +38,12 @@ const WRITERS = {
   unmerged: "trantor unmerged [--project P] [--json]",
   carry: "trantor carry save [<project> | --all] [--card N] | restore [<project>] [--from <machine>] [--quiet] | backups [<project>] [--restore <id> | --remove <id>] | recover [<project>] | status [<project>]  [--json]",
   release: "trantor release",
-  down: "trantor down [<agent>…] [--all] [--yes] [--json]",
+  down: "trantor down [<agent>…] [--all] [--yes] [--fleet] [--json]",
   swap: "trantor swap <old> <new[:provider[/model]]> [--task K] [--difficulty D] [--provider P] [--model M] [--json]",
   prune: "trantor prune [--json]",
   restore: "trantor restore [--dry-run] [--json] | enable|disable <project>",
   hub: "trantor hub [--smoke] | list | set <project> <url> | unset <project> | timeouts [--since 1h]",
-  project: "trantor project [<id>] [--force] | permissions <name> [ask|bypass]",
+  project: "trantor project [<id>] [--force] | remove <name> [--yes] | permissions <name> [ask|bypass]",
   gate: "trantor gate go|nogo <id>",
   backfill: "trantor backfill [--since <date>] [--project P] [--dry-run]",
   sweep: "trantor sweep [--yes] [--older 30m] [--all-projects]",
@@ -182,6 +182,12 @@ switch (cmd) {
     run("hub.mjs"); break;
   }
   case "project": {
+    if (args[0] === "remove") {
+      const { removeProject } = await import(join(ROOT, "lib/project-remove.mjs"));
+      try { await removeProject(args.slice(1)); }
+      catch (error) { console.error(`refused: ${error.message}`); process.exitCode = 1; }
+      break;
+    }
     // #14563: the per-project permission mode — the same harness dial `trantor new` asks about
     // and `trantor open` launches with. Words are the user's (ask|bypass), storage is the
     // autonomy dial (prompt|bypass).
@@ -447,6 +453,7 @@ switch (cmd) {
   trantor advise      ask the Advisor directly (JSON on stdin; --demo to see it); --card <n> (repeatable) or {"cards":[<n>]} asks the hub planner — [--json] [--snapshot <id>] [--policy <v>]
   trantor dispatch    admit planned cards through the hub: --decision <id> [--card <n>] · status <attemptId> · preflight — [--json]
   trantor project     this checkout's identity: project [<id>] — records .trantor/project.json so a directory rename cannot orphan the board, pin and sessions
+                      project remove <name> [--yes] — remove local entries and move the folder to Trash
                       project permissions <name> [ask|bypass] — whether <name>'s agents ask before acting or act without asking; no value prints it
   trantor hub         run the hub in the foreground (setup installs it as a service instead)
                       …or manage per-project hub pins: hub list · hub set <project> <url> · hub unset <project>

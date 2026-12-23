@@ -83,15 +83,15 @@ ok "scoped down removes THIS project's rows" '! has_row "example-project-a"'
 ok "scoped down KEEPS the other project's rows" 'has_row "example-nested	win	kimi	200" && has_row "example-nested	win	deepseek	201"'
 ok "two example-nested rows survive" '[ "$(rows)" = "2" ]'
 
-# 2. down --all WITHOUT --yes changes nothing (prints only)
+# 2. down --all stays within this project without --yes
 seed "$SEED"
 downcmd example-project-a --all >/dev/null 2>&1
-ok "down --all without --yes is a no-op (safety)" '[ "$(rows)" = "4" ]'
+ok "down --all without --yes stays project scoped" '[ "$(rows)" = "2" ] && has_row "example-nested"'
 
-# 3. down --all --yes tears everything down
+# 3. --yes does not widen the project scope
 seed "$SEED"
 downcmd example-project-a --all --yes >/dev/null 2>&1
-ok "down --all --yes clears every row" '[ "$(rows)" = "0" ]'
+ok "down --all --yes keeps the other project" '[ "$(rows)" = "2" ] && has_row "example-nested"'
 
 # 4. per-seat: down <agent> removes only that seat
 seed "$SEED"
@@ -101,14 +101,14 @@ ok "per-seat down keeps the sibling seat" 'has_row "example-project-a	win	glm	10
 ok "per-seat down keeps the other project intact" 'has_row "example-nested	win	kimi	200"'
 
 # 5. legacy (project-less, pre-v3) rows are NOT swept by a project-scoped down — we can't prove they're ours,
-#    and killing another project's crew is the exact bug we're fixing. Only --all reaches them.
+#    and killing another project's crew is the exact bug we're fixing. Only confirmed --fleet reaches them.
 seed "codex\t900\nglm\t901\nexample-nested\twin\tkimi\t200\n"
 downcmd example-project-a >/dev/null 2>&1
 ok "scoped down does NOT sweep legacy project-less rows" 'has_row "codex	900" && has_row "glm	901"'
 ok "scoped down leaves foreign-project rows alone too" 'has_row "example-nested	win	kimi	200"'
 seed "codex\t900\nglm\t901\nexample-nested\twin\tkimi\t200\n"
 downcmd example-project-a --all --yes >/dev/null 2>&1
-ok "down --all --yes DOES reach legacy rows" '! has_row "codex	900"'
+ok "down --all --yes preserves legacy rows" 'has_row "codex	900"'
 
 # 6. tmux rows: whole-project down kills the session; another project's tmux session is untouched
 seed "example-project-a\ttmux\tcodex\t%1\nexample-project-a\ttmux\tglm\t%2\nexample-project-a\tattach\t__win__\t300\nexample-nested\ttmux\tkimi\t%9\n"

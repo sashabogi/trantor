@@ -144,7 +144,9 @@ export async function routeLease({ req, res, q, P, auth, ctx }) {
   if (req.method !== "POST") return ctx.json(res, 405, { error: "method not allowed" });
   if (captureApproval(ctx.state, project, leases) !== "ask") return ctx.json(res, 409, { error: "ask policy required" });
   const result = await leases.acquire(project, auth, input);
-  if (result.status !== 200 && input.generation !== undefined) {
+  // A displaced relay asks again each minute with the holder's generation. That is a retry, not another loss.
+  const retry = result.body.holder?.state === "held" && result.body.holder.generation === input.generation;
+  if (result.status !== 200 && input.generation !== undefined && !retry) {
     ctx.appendEvent?.("orchestrator.lease_lost", project, auth.identity?.name || "", {
       machine: input.machine, generation: input.generation, error: result.body.error,
     });
@@ -191,7 +193,7 @@ function ownerAnswer(ctx, auth, input, project) {
       (input.kind && input.kind !== "delivery") || hasContractText(input.text)) return false;
   const ask = ctx.state.messages.find(m => m.id === Number(input.re));
   return ask?.kind === "ask" && ask.project === project && ask.from === input.to &&
-    (ask.to === "owner" || ask.to.startsWith("person:")) && ctx.scopeAllows(auth.identity, project, "owner");
+    (ask.to === "owner" || ask.to.startsWith("person:")) && ctx.scopeAllows(auth.identity, project, "approver"); // the phone's key
 }
 
 export async function withLease({ ctx, auth, path, input, project, res, attempt }, run) {

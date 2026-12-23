@@ -20,6 +20,7 @@ import { HUB_DOWN_LINE, loopbackUrl, shouldWarnUnpinned, wantsBuildDoctrine } fr
 import { memoryStartLine } from "./lib/memory-start.mjs";
 import { staleResumeLine } from "./lib/cc-signals.mjs";
 import { machineLabel } from "../lib/machine-label.mjs";
+import { ownsHerdrPaneSession } from "../lib/herdr-session-owner.mjs";
 import { reportHerdrSessionResume } from "../lib/herdr-integration.mjs";
 import { orchestratorResumeArgv } from "../bin/crew/open.mjs";
 
@@ -39,6 +40,7 @@ async function reportRestoredHerdrSession({ source, project, sessionId, transcri
     const agents = JSON.parse(listed.stdout || "{}")?.result?.agents;
     const restored = Array.isArray(agents) && agents.find(a => a?.pane_id === pane)?.agent_session?.value;
     if (!restored || restored === sessionId) return;
+    if (!ownsHerdrPaneSession(pane, sessionId)) return;
     const root = dirname(dirname(fileURLToPath(import.meta.url)));
     const resumeArgv = orchestratorResumeArgv({ root, project, env: process.env }, sessionId);
     const reported = await reportHerdrSessionResume({ pane, sessionId, transcriptPath, resumeArgv });

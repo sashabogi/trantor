@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // The detached baton helper replaces the hosted agent and prompts its successor in the same pane.
 // Overrides for the reopen command and deadlines keep drills inside their stubbed herdr world.
-import { readFileSync, existsSync, mkdirSync, appendFileSync } from "node:fs";
+import { readFileSync, existsSync, mkdirSync, appendFileSync, openSync, fstatSync, readSync, closeSync } from "node:fs";
 import { join, basename } from "node:path";
 import { homedir } from "node:os";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createConnection } from "node:net";
 import { readOrchSessionRecord } from "../lib/project.mjs";
+import { asString } from "../lib/decode.mjs";
 import { readOrchestratorChoice } from "../lib/orchestrator-agents.mjs";
 
 const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : ""; };
@@ -125,6 +126,49 @@ export function kickoffVerdict(raw) {
   return "unexpected_response";
 }
 
+// #17367: use the current session, not an older handoff's completed transcript.
+function batonTranscript() {
+  const current = readOrchSessionRecord(projectName);
+  let handoff;
+  try { handoff = JSON.parse(readFileSync(handoffFile, "utf8")); } catch { return ""; }
+  const session = current || { id: handoff.session_id, agent: handoff.agent || "claude", transcriptPath: handoff.transcript_path };
+  if (session.agent !== "claude") return "";
+  if (session.transcriptPath) return session.transcriptPath;
+  return session.id ? join(homedir(), ".claude", "projects", projectDir.replace(/[/.]/g, "-"), `${session.id}.jsonl`) : "";
+}
+
+function transcriptTurn(path) {
+  let fd;
+  try {
+    fd = openSync(path, "r");
+    const size = fstatSync(fd).size;
+    const buffer = Buffer.alloc(Math.min(size, 64 * 1024));
+    const bytes = readSync(fd, buffer, 0, buffer.length, size - buffer.length);
+    const lines = buffer.subarray(0, bytes).toString("utf8").split("\n");
+    // A torn last row could be a new prompt; do not reuse an older boundary in that case.
+    if (lines.at(-1).trim()) return "working";
+    if (size > buffer.length) lines.shift();
+    for (const line of lines.reverse()) {
+      if (!line.trim()) continue;
+      let row;
+      try { row = JSON.parse(line); } catch { return "working"; }
+      if (row?.isSidechain) continue;
+      if (row?.type === "system" && row.subtype === "turn_duration") return "ended";
+      // Stop-hook summaries can precede a blocked Stop and are not final turn boundaries.
+      if (row?.type !== "user" && row?.type !== "assistant") continue;
+      const blocks = Array.isArray(row.message?.content) ? row.message.content : [];
+      const content = asString(row.message?.content) ?? asString(blocks[0]?.text);
+      if (row.type === "user" && (row.isMeta || (content !== null && /<command-name>|<local-command-stdout>/.test(content)))) continue;
+      // Claude Code leaves some finished or interrupted turns without a boundary row. Herdr decides those.
+      if (row.type === "assistant" && ["end_turn", "stop_sequence"].includes(row.message?.stop_reason)) return null;
+      if (row.type === "user" && content?.startsWith("[Request interrupted by user")) return null;
+      return "working";
+    }
+  } catch { return null; }
+  finally { if (fd !== undefined) closeSync(fd); }
+  return null;
+}
+
 async function main() {
   if (!handoffFile || !existsSync(handoffFile)) { log(`no handoff file (${handoffFile}) — abort`); process.exit(1); }
   const pane = arg("--pane") || orchPane((() => { try { return readFileSync(join(busDir, "crew-windows.txt"), "utf8"); } catch { return ""; } })(), projectName);
@@ -135,15 +179,21 @@ async function main() {
   //    would kill in-flight work — the exact failure #5645 exists to prevent. Wait for the turn
   //    boundary, with a deadline so a hung session doesn't pin this process forever.
   const deadline = Date.now() + (Number(process.env.TRANTOR_BATON_IDLE_DEADLINE_S) || 600) * 1000;
-  let st;
-  while ((st = agentStatus(pane)) === "working") {
+  let st, info;
+  while (true) {
+    st = agentStatus(pane);
+    const turn = transcriptTurn(batonTranscript());
+    if (turn === "ended" || (turn === null && st !== "working")) {
+      info = herdrJson(["pane", "process-info", "--pane", pane])?.result?.process_info;
+      // The process-info request can take seconds; check for a new turn before signaling.
+      if (transcriptTurn(batonTranscript()) !== "working") break;
+    }
     if (Date.now() > deadline) { log(`idle deadline passed (still ${st}) — giving up, handoff waits on disk`); process.exit(1); }
     await sleep(3000);
   }
   log(`idle gate passed (status=${st ?? "no agent"})`);
 
   // 2. Graceful end, mirroring end_process_gracefully: TERM, short wait, KILL.
-  const info = herdrJson(["pane", "process-info", "--pane", pane])?.result?.process_info;
   const pid = foregroundPid(info) || 0;
   if (pid > 0 && alive(pid)) {
     try { process.kill(pid, "SIGTERM"); } catch {}

@@ -859,14 +859,14 @@ impl BrowserCore {
 
     // ---- pages -------------------------------------------------------------------------------
 
-    // Observations come from the background WKWebView poller. Brief hides during
-    // menu changes and React remounts should leave the current document intact.
+    // Observations come from the background WKWebView poller. The active document
+    // stays live even while another screen or a menu hides its browser slot.
     fn release_if_hidden(&self, project: &str, page: &str, now: Instant) {
         let Ok(_guard) = self.lifecycle.try_lock() else { return };
         {
             let mut projects = lock(&self.projects);
             let Some(p) = projects.get_mut(project) else { return };
-            let active = p.active == page && (p.state.popped_out || p.page(page).is_some_and(|r| p.wants_shown(r)));
+            let active = p.active == page;
             // A sign-in popup and its opener share live window.opener state.
             let linked = p.pages.iter().any(|r| r.opener.as_deref() == Some(page));
             let Some(r) = p.page_mut(page) else { return };

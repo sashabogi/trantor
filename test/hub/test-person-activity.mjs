@@ -5,7 +5,7 @@ import { createEventRuntime } from "../../hub/events.mjs";
 import { detectCollisions } from "../../lib/overseer.mjs";
 import { personMessageVisible } from "../../lib/person-peer.mjs";
 
-const project = "crebral-health";
+const project = "example-health";
 function setup() {
   const state = { peers: {}, tasks: [], events: [], messages: [], verifyGateSeq: 0 };
   const events = createEventRuntime({ state, markDirty() {}, AUTH_MODE: "enforce", ONLINE_MS: 90000, canon: x => x });
@@ -54,10 +54,10 @@ test("signed phone retains project context after further touches without joining
   assert.deepEqual(notices, []);
 });
 
-test("agents registered by a human owner still participate in overseer work", () => {
+test("an agent whose key was enrolled as a person still participates in overseer work", () => {
   const { state, events, overseer } = setup();
-  const auth = { identity: { name: "owner", kind: "human", scopes: [] } };
   for (const session of ["one", "two"]) {
+    const auth = { identity: { name: session, kind: "human", scopes: [] } };
     events.touch(session, "working", project, undefined, auth);
     state.peers[session].kind = "agent";
     events.touch(session, "working", project);

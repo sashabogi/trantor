@@ -265,12 +265,12 @@ ok "per-seat down closes that seat's pane" 'grep -q "herdr pane close P-1" "$TMP
 ok "per-seat down does NOT close the workspace" '! grep -q "workspace close" "$TMP/herdr.log"'
 ok "per-seat down keeps the sibling + workspace rows" 'has_row "herdrproj	herdr	glm	P-2" && has_row "herdrproj	herdrws	__ws__	WS-A"'
 
-# 10. down --all --yes reaches herdr rows across projects
+# 10. down --all --yes stays within this project
 seed "herdrproj\therdrws\t__ws__\tWS-A\notherproj\therdrws\t__ws__\tWS-B\n"
 rm -f "$TMP/herdr.log"
 HOME="$TMP" PATH="$TMP/fakebin:$PATH" RELAY_PROJECT=herdrproj CREW_NO_PROC_KILL=1 "${CREW[@]}" down --all --yes </dev/null >/dev/null 2>&1
-ok "down --all --yes closes every project's herdr workspace" 'grep -q "herdr workspace close WS-A" "$TMP/herdr.log" && grep -q "herdr workspace close WS-B" "$TMP/herdr.log"'
-ok "down --all --yes clears every herdr row" '[ "$(rows)" = "0" ]'
+ok "down --all --yes closes only this project's herdr workspace" 'grep -q "herdr workspace close WS-A" "$TMP/herdr.log" && ! grep -q "herdr workspace close WS-B" "$TMP/herdr.log"'
+ok "down --all --yes keeps the foreign workspace" '[ "$(rows)" = "1" ]'
 
 # 11. prune under the opt-in validates herdr rows against LIVE workspace state — workspaces by id,
 #     seat rows at WORKSPACE granularity (is a live workspace labeled trantor:<their project> up?),
@@ -420,7 +420,7 @@ ok "the torn-down seats lose their rows" '! has_row "herdrproj	herdr	codex" && !
 seed "herdrproj	herdrws	__ws__	WS-A\nherdrproj	orch	__orch__	P-ORCH\notherproj	herdrws	__ws__	WS-B\notherproj	herdr	kimi	P-9\n"
 rm -f "$TMP/herdr.log"
 HOME="$TMP" PATH="$TMP/fakebin:$PATH" RELAY_PROJECT=herdrproj CREW_NO_PROC_KILL=1 "${CREW[@]}" down --all --yes </dev/null >/dev/null 2>&1
-ok "down --all --yes closes orch-less workspaces" 'grep -q "herdr workspace close WS-B" "$TMP/herdr.log"'
+ok "down --all --yes spares foreign workspaces" '! grep -q "herdr workspace close WS-B" "$TMP/herdr.log"'
 ok "down --all --yes spares the orch-hosting workspace" '! grep -q "workspace close WS-A" "$TMP/herdr.log"'
 ok "down --all --yes leaves orch-less seats to their workspace close (no stray per-pane call)" '! grep -q "pane close P-9" "$TMP/herdr.log"'
 ok "down --all --yes keeps the orch + its workspace rows" 'has_row "herdrproj	orch	__orch__	P-ORCH" && has_row "herdrproj	herdrws	__ws__	WS-A"'
