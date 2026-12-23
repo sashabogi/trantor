@@ -91,6 +91,7 @@ function runHook(payload, extraEnv = {}) {
     const p = spawn("node", [join(ROOT, "hooks/await-operator.mjs")], { cwd: CWD, env, stdio: ["pipe", "pipe", "pipe"] });
     let out = "", err = "";
     p.stdout.on("data", d => (out += d)); p.stderr.on("data", d => (err += d));
+    // The dead hook's last request may not be read yet, and how many to expect is what is under test.
     p.on("close", status => setTimeout(() => resolve({ hits: [...hits], out, err, status }), 150));
     p.stdin.end(JSON.stringify(payload));
   });

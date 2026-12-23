@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
-import { setTimeout as delay } from "node:timers/promises";
+import { ended, eventually } from "../lib/waits.mjs";
 import { once } from "node:events";
 import { startTestHub } from "../lib/test-hub.mjs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -267,9 +267,7 @@ try {
     const url = `http://127.0.0.1:${proxy.address().port}`;
     // Launch the command directly so the PID is the process that owns handoff.lock.
     child = spawn(process.execPath, [join(root, "bin/capture-handoff.mjs"), "demo", crashSource, "--json"], { cwd: root, env: { ...env, RELAY_URL: url }, stdio: ["ignore", "pipe", "pipe"] });
-    const exited = once(child, "exit");
-    const timer = setTimeout(() => child.kill("SIGKILL"), 20000);
-    await exited; clearTimeout(timer);
+    await ended(child);
     proxy.closeAllConnections(); await new Promise(resolveClose => proxy.close(resolveClose)); proxy = null;
     assert.ok(killed, `did not reach ${route}`);
     const pending = read(join(crashSource, "handoff.json"));
@@ -292,19 +290,11 @@ try {
   const keyMessage = { project: "demo", from: "capture-test:demo", to: "orch:demo", key: "capture:message-crash", text: "retry after trimming" };
   const savedDir = hub.dir;
   const statePath = join(savedDir, "bus.json");
-  const deadline = Date.now() + 5000;
-  for (;;) {
-    try {
-      const state = read(statePath);
-      if (findCapture(state, "demo", "message", keyMessage.key, Date.now())?.id === messageCrash.output.message.id &&
-          findCapture(state, "demo", "card", "capture:message-crash/1", Date.now())?.id === messageCrash.output.cards[0].card) break;
-    } catch (error) {
-      // The snapshot may not exist before the first persist.
-      if (error.code !== "ENOENT") throw error;
-    }
-    assert.ok(Date.now() < deadline, "hub did not persist both message-crash keys");
-    await delay(25);
-  }
+  await eventually(() => {
+    const state = read(statePath);
+    return findCapture(state, "demo", "message", keyMessage.key, Date.now())?.id === messageCrash.output.message.id &&
+      findCapture(state, "demo", "card", "capture:message-crash/1", Date.now())?.id === messageCrash.output.cards[0].card;
+  }, "the hub to save both message-crash keys");
   await stopHub(hub);
   const stored = read(statePath); stored.messages = []; stored.tasks = [];
   writeFileSync(statePath, JSON.stringify(stored));

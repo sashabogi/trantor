@@ -89,9 +89,9 @@ function runHook(cwd) {
         stderr: se,
       });
     };
-    kid.on("close", () => setTimeout(done, 150));   // let any in-flight recorder request land
+    // The dead hook's last request may not be read yet, and how many to expect is what is under test.
+    kid.on("close", () => setTimeout(done, 150));
     kid.stdin.end(JSON.stringify({ cwd, session_id: `seat-test-${++n}`, source: "startup" }));
-    setTimeout(() => { try { kid.kill("SIGKILL"); } catch {} }, 20000).unref?.();
   });
 }
 

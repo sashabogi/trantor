@@ -138,7 +138,7 @@ console.log("\nGATE_MAX_MS — a timeout is a RED gate, not a missing one");
   const repo = tempRepo();
   const sleepy = join(FIXTURES, "sleepy.mjs");
   write(sleepy, "setTimeout(() => {}, 60_000);\n");
-  const g = runGate({}, { cwd: repo, env: { TRANTOR_STATE_GATE: `node '${sleepy}'` }, maxMs: 400 });
+  const g = runGate({}, { cwd: repo, env: { TRANTOR_STATE_GATE: `exec node '${sleepy}'` }, maxMs: 400 });
   ok("timeout exits 124", g.exit === TIMED_OUT_EXIT && g.verify.exit === TIMED_OUT_EXIT);
   ok("so tested is false and the tail says what happened", g.verify.tested === false && /TIMED OUT/.test(g.tail));
 }
