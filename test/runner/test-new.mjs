@@ -10,12 +10,12 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { drillEnv } from "../drill-env.mjs";
+import { eventually } from "../lib/waits.mjs";
 import { startTestHub, freePort } from "../lib/test-hub.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
 let pass = 0, fail = 0;
 const ok = (n, c, x = "") => { if (c) { pass++; console.log(`  ✓ ${n}`); } else { fail++; console.log(`  ✗ ${n}${x ? " — " + x : ""}`); } };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 console.log("# trantor new — project genesis drill");
 
@@ -212,9 +212,7 @@ ok("plain: the bypass confirmation swaps the phrase",
       });
     }).listen(${FPORT});
   `], { stdio: "ignore" });
-  let fakeUp = false;
-  for (let i = 0; i < 50; i++) { try { await fetch(`http://127.0.0.1:${FPORT}/ping`, { signal: AbortSignal.timeout(300) }); fakeUp = true; break; } catch { await sleep(50); } }
-  ok("fake enforce hub is up", fakeUp);
+  ok("fake enforce hub is up", await eventually(() => fetch(`http://127.0.0.1:${FPORT}/ping`), "the fake enforce hub"));
 
   const fhub = `http://127.0.0.1:${FPORT}`;
   const fenv = { ...drillEnv(), HOME: FW, AGENT_BUS_DIR: bus, RELAY_URL: fhub,
@@ -222,7 +220,6 @@ ok("plain: the bypass confirmation swaps the phrase",
   mkdirSync(join(FW, "dev"), { recursive: true });
   const e = spawnSync("node", [join(ROOT, "bin", "new.mjs"), "genesis-e", "--permissions", "ask", "--json"], { encoding: "utf8", cwd: FW, env: fenv });
   let eJson = null; try { eJson = JSON.parse(e.stdout); } catch {}
-  await sleep(150);   // let the fake hub's file writes drain before we read them back
   try { for (const l of readFileSync(recFile, "utf8").trim().split("\n").filter(Boolean)) recorded.push(JSON.parse(l)); } catch {}
   ok("#6049: genesis on an enforce hub succeeds via owner invite", eJson?.card === 7001, `status ${e.status} ${(e.stderr || e.stdout).slice(-200)}`);
   const invited = recorded.filter(r => r.method === "POST" && r.path === "/invite");
@@ -275,9 +272,7 @@ ok("plain: the bypass confirmation swaps the phrase",
       });
     }).listen(${IPORT});
   `], { stdio: "ignore" });
-  let inviteFailUp = false;
-  for (let i = 0; i < 50; i++) { try { await fetch(`http://127.0.0.1:${IPORT}/x`); inviteFailUp = true; break; } catch { await sleep(50); } }
-  ok("invite-fail fake hub is up", inviteFailUp);
+  ok("invite-fail fake hub is up", await eventually(() => fetch(`http://127.0.0.1:${IPORT}/x`), "the fake hub that fails invites"));
   const ij = spawnSync("node", [join(ROOT, "bin", "new.mjs"), "genesis-g", "--permissions", "ask", "--json"], {
     encoding: "utf8", cwd: FW,
     env: { ...drillEnv(), HOME: FW, AGENT_BUS_DIR: bus, RELAY_URL: `http://127.0.0.1:${IPORT}`,
@@ -310,9 +305,7 @@ ok("plain: the bypass confirmation swaps the phrase",
       });
     }).listen(${RPORT});
   `], { stdio: "ignore" });
-  let refuseUp = false;
-  for (let i = 0; i < 50; i++) { try { await fetch(`http://127.0.0.1:${RPORT}/x`); refuseUp = true; break; } catch { await sleep(50); } }
-  ok("refusal fake hub is up", refuseUp);
+  ok("refusal fake hub is up", await eventually(() => fetch(`http://127.0.0.1:${RPORT}/x`), "the fake hub that refuses"));
   const rj = spawnSync("node", [join(ROOT, "bin", "new.mjs"), "genesis-f", "--permissions", "ask", "--json"], {
     encoding: "utf8", cwd: FW,
     env: { ...drillEnv(), HOME: FW, AGENT_BUS_DIR: bus, RELAY_URL: `http://127.0.0.1:${RPORT}`,

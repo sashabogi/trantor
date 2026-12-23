@@ -66,8 +66,9 @@ export function BrowserTab({ client, project, maximized = false, onMaximize, pre
   const stopped = dock?.active?.running === false ? dock.active : undefined;
   const serverDown = !!stopped;
   const controls = emptyPreview ? { ...browser, commands: { ...commands, navigate: commands.newPage } } : browser;
-  const failure = state.pages.find(page => page.id === state.active_page)?.error;
-  const loading = state.pages.find(page => page.id === state.active_page)?.loading ?? state.loading;
+  const activePage = state.pages.find(page => page.id === state.active_page);
+  const failure = activePage?.error;
+  const loading = activePage?.loading ?? state.loading;
   useEffect(() => { onLoadingChange?.(loading); }, [onLoadingChange, loading]);
   const [stepsOpen, setStepsOpen] = useState(false);
   const [sitesOpen, setSitesOpen] = useState(false);
@@ -150,7 +151,7 @@ export function BrowserTab({ client, project, maximized = false, onMaximize, pre
     <div data-side-preview={sidePreview || undefined} className="flex min-h-0 flex-1 flex-col">
       {dock && <div className="flex h-8 shrink-0 items-center border-b border-[var(--v2-edge)] px-2"><PreviewHeader dock={dock} /></div>}
       {dock?.error && <div role="alert" className="p-2 text-v2-small text-[var(--v2-bad)]">{dock.error}</div>}
-      {client && !emptyPreview ? <BrowserDesignMode onEnabled={onDesignMode} onDraft={onDesignDraft} onCardCreated={onCardCreated} key={project} renderToolbar={toolbar} client={client} project={project} page={state.active_page} url={state.url} loading={loading} available={slotReady && read && state.project === project && !state.popped_out && !overlayOpen && !sitesOpen && !failure && !serverDown} /> : toolbar()}
+      {client && !emptyPreview ? <BrowserDesignMode onEnabled={onDesignMode} onDraft={onDesignDraft} onCardCreated={onCardCreated} key={project} renderToolbar={toolbar} client={client} project={project} page={state.active_page} url={state.url} loading={loading} available={slotReady && read && !activePage?.restored && state.project === project && !state.popped_out && !overlayOpen && !sitesOpen && !failure && !serverDown} /> : toolbar()}
 
 
       {ask ? (

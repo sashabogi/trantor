@@ -20,6 +20,7 @@ import { HUB_DOWN_LINE, loopbackUrl, shouldWarnUnpinned, wantsBuildDoctrine } fr
 import { memoryStartLine } from "./lib/memory-start.mjs";
 import { staleResumeLine } from "./lib/cc-signals.mjs";
 import { machineLabel } from "../lib/machine-label.mjs";
+import { ownsHerdrPaneSession } from "../lib/herdr-session-owner.mjs";
 import { reportHerdrSessionResume } from "../lib/herdr-integration.mjs";
 import { orchestratorResumeArgv } from "../bin/crew/open.mjs";
 
@@ -39,6 +40,7 @@ async function reportRestoredHerdrSession({ source, project, sessionId, transcri
     const agents = JSON.parse(listed.stdout || "{}")?.result?.agents;
     const restored = Array.isArray(agents) && agents.find(a => a?.pane_id === pane)?.agent_session?.value;
     if (!restored || restored === sessionId) return;
+    if (!ownsHerdrPaneSession(pane, sessionId)) return;
     const root = dirname(dirname(fileURLToPath(import.meta.url)));
     const resumeArgv = orchestratorResumeArgv({ root, project, env: process.env }, sessionId);
     const reported = await reportHerdrSessionResume({ pane, sessionId, transcriptPath, resumeArgv });
@@ -382,22 +384,17 @@ try {
     }
   } catch {}
 
-  // THE ORCHESTRATOR ROLE: a session opened by `trantor open` carries TRANTOR_ORCH=<project> and gets the
-  // doctrine at boot. #6226: it also carries the target-project dispatch rule (confirm badge + cwd first).
+  // THE ORCHESTRATOR ROLE: a session opened by `trantor open` carries TRANTOR_ORCH=<project>. Each rule is
+  // said once: the standing rules close the context, so the brief leaves them out unless they are off.
   try {
     if (project && (process.env.TRANTOR_ORCH || "") === project) {
       additionalContext += `<trantor-orchestrator-role project="${sanitize(project)}">\n` +
-        `🎛️ **You are this project's ORCHESTRATOR — a project manager, not a coder**.\n` +
-        `- Building goes to the CREW: invoke the trantor:crew skill (Advisor → \`trantor up\` seats → contracts over the bus), or relay_scrooge for grunt one-shots.\n` +
-        `- Spend your own tokens on design, contracts, supervision, integration and VERIFICATION — run the seats' tests yourself; bounce hollow dones.\n` +
-        `- Write code yourself ONLY for small one-head seam work that needs this session's full context — and say so when you do.\n` +
-        `- Check relay_inbox and the board before asking the operator anything a peer may already have answered.\n` +
-        `- Dispatch rule: the target project is confirmed from the session's badge and cwd before any relay_send, relay_task_add or \`trantor up\` — an ambiguous instruction is not a project name; and a session asking the operator a question never triggers a wake (its messages batch until the answer).\n` +
+        `Goal: what the operator asked for, running and proven on the real product. For a crew build use the trantor:crew skill. Write code yourself only for a small seam that needs this session's full context, and say so: that context has to last the whole project.\n` +
         `</trantor-orchestrator-role>\n`;
       if (wantsBuildDoctrine(readBusConfig())) additionalContext += buildDoctrineShortForm();
       // #14678: the shared dispatch brief, open regressions first; Codex gets the same text via connect.
       const { sessionBrief } = await import("../lib/dispatcher/preflight.mjs");
-      additionalContext += `<trantor-dispatch-brief project="${sanitize(project)}">\n${sanitize(sessionBrief({ busDir: busDirFor() }))}\n</trantor-dispatch-brief>\n`;
+      additionalContext += `<trantor-dispatch-brief project="${sanitize(project)}">\n${sanitize(sessionBrief({ busDir: busDirFor(), rules: !wantsStandingRules(project) }))}\n</trantor-dispatch-brief>\n`;
       process.stderr.write(`[trantor] injected orchestrator-role doctrine for ${project}\n`);
     }
   } catch {}

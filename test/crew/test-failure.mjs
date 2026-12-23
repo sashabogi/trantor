@@ -7,12 +7,12 @@ import { mkdtempSync, writeFileSync, chmodSync, mkdirSync, readFileSync, readdir
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
+import { whileRunning } from "../lib/drill-waits.mjs";
 import { spawnRunner, killRunner } from "../lib/runner-process.mjs";
 import { owes } from "../lib/seat-file.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, detail = "") => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${!cond && detail ? ` — ${detail}` : ""}`); cond ? pass++ : fail++; };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 console.log("# trantor crew failure-visibility drill");
 
@@ -101,14 +101,11 @@ async function drill(agent, script, opts = {}) {
            ...(opts.env || {}) },
     stdio: "ignore",
   });
-  // Every drill names the terminal state its assertions read. The deadline only bounds a broken
-  // runner; it is never the condition that lets a check proceed on a loaded host (#6084, #6134).
+  // Every drill names the terminal state its assertions read. No time limit ever
+  // lets a check proceed on a loaded host (#6084, #6134).
   if (!opts.until) throw new Error(`drill ${agent} has no observed-state condition`);
-  const waitStart = Date.now();
-  const deadlineMs = opts.deadlineMs ?? 120000;
-  let observed = false;
-  while (!(observed = opts.until(sends, registers, HOME)) && Date.now() - waitStart < deadlineMs) await sleep(100);
-  if (!observed) ok(`${agent} drill reached its observed terminal state`, false, `not observed within ${deadlineMs}ms`);
+  await whileRunning(runner, () => opts.until(sends, registers, HOME), `the terminal state of the ${agent} drill`,
+    () => JSON.stringify(sends.map((m) => m.text)));
   await killRunner(runner);
   stallReleaseFile = "";
   const errText = (() => {

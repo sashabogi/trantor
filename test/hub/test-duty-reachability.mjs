@@ -21,7 +21,6 @@ const ok = (name, condition, detail = "") => {
   if (condition) { pass++; console.log(`  ✓ ${name}`); }
   else { fail++; console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`); }
 };
-const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 const hub = await startTestHub({
   dir: work,
   env: {

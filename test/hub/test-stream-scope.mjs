@@ -8,8 +8,8 @@
 import { mkdtempSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { startTestHub } from "../lib/test-hub.mjs";
+import { eventually } from "../lib/waits.mjs";
 import { generate, signRequest } from "../../lib/identity.mjs";
 
 let pass = 0, fail = 0;
@@ -61,14 +61,15 @@ try {
   // channel only: the FEED's "message" events are project-scoped by design, as /events is.
   const spoofStream = await openStream(base, reader, "victim", { events: false });
   ok("all three streams open", [ownerStream, readerStream, spoofStream].every(s => s.status === 200));
-  await sleep(150);
 
   await sFetch(base, owner, "POST", "/send", { from: "owner", to: "all", project: "projA", text: "MSG-ALPHA for projA" });
   await sFetch(base, owner, "POST", "/send", { from: "owner", to: "all", project: "projB", text: "MSG-BRAVO for projB" });
   await sFetch(base, owner, "POST", "/send", { from: "owner", to: "victim", project: "projA", text: "MSG-DIRECT for victim" });
   await sFetch(base, owner, "POST", "/task", { project: "projA", title: "CARD-ALPHA", status: "todo", by: "owner" });
   await sFetch(base, owner, "POST", "/task", { project: "projB", title: "CARD-BRAVO", status: "todo", by: "owner" });
-  await sleep(400);
+  // Frames arrive in order, so once a stream shows this last message, whatever it lacks was never sent to it.
+  await sFetch(base, owner, "POST", "/send", { from: "owner", to: "all", project: "projA", text: "MSG-LAST" });
+  await eventually(() => [ownerStream, readerStream, spoofStream].every(s => s.buf.includes("MSG-LAST")), "the last message on every stream");
 
   ok("owner stream sees projA and projB messages", ownerStream.buf.includes("MSG-ALPHA") && ownerStream.buf.includes("MSG-BRAVO"));
   ok("owner stream sees projA and projB events", ownerStream.buf.includes("CARD-ALPHA") && ownerStream.buf.includes("CARD-BRAVO"));

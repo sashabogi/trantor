@@ -3,7 +3,9 @@
 // or squash. The receipt is what lets `trantor sync` realign the seat branch later.
 import { resolveProject, hostId } from "../lib/project.mjs";
 import { recordHarvest, receiptsPath, run } from "../lib/harvest.mjs";
+import { commitCards, receiptNote } from "../lib/harvest-share.mjs";
 import { signedPost } from "../hooks/lib/api.mjs";
+import { runUnmerged } from "./unmerged.mjs";
 
 const args = process.argv.slice(2);
 const flag = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : ""; };
@@ -29,14 +31,16 @@ if (!branch) {
 }
 
 let receipt;
-try { receipt = recordHarvest(project, { seat, main, card: flag("card"), branch, by: "harvest" }); }
+try { receipt = recordHarvest(project, { seat, main, card: flag("card") || commitCards(repo, seat)[0], branch, by: "harvest" }); }
 catch (e) { console.error(`harvest: ${e.message}`); process.exit(1); }
-const line = `harvested ${receipt.seat.slice(0, 7)} as ${receipt.main.slice(0, 7)}`;
+const line = receiptNote(receipt);
 console.log(`${line}${branch ? ` (${branch})` : ""}${receipt.card ? ` · card #${receipt.card}` : ""} → ${receiptsPath(project)}`);
 
 if (receipt.card && !args.includes("--no-note")) {
   const me = `${hostId()}:${project}`;
   const r = await signedPost("/task/update", { id: receipt.card, note: line, by: me, project }, { session: me, project });
   if (r.ok) console.log(`card #${receipt.card} noted: ${line}`);
-  else console.error(`warning: card #${receipt.card} not noted (${r.status || r.reason || "hub unreachable"}); the receipt is recorded`);
-}
+  else console.error(`warning: card #${receipt.card} not noted (${r.status || r.reason || "hub unreachable"}); the receipt is recorded on this machine only`);
+} else console.log("No card noted, so only this machine knows the receipt. Add --card N for a seat on another machine.");
+try { await runUnmerged({ cwd: repo, project }); }
+catch (error) { console.error(`warning: unmerged report failed (${error.message}); the harvest receipt is recorded`); }

@@ -1,5 +1,7 @@
 // #17931: a test waits for what it needs, never for a time it hopes is enough. There is no deadline here:
 // the suite's own limit in test/run.mjs ends a wait that never comes true, and the lines below say which one it was.
+import { waitingFor } from "./stop-notice.mjs";
+
 const every = 50, sayAfter = 15_000;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -7,6 +9,12 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 /// `what` finishes the sentence "waiting for ...".
 export async function eventually(check, what) {
   if (!what) throw new Error("say what the test waits for");
+  const done = waitingFor(what);
+  try { return await poll(check, what); }
+  finally { done(); }
+}
+
+async function poll(check, what) {
   const started = Date.now();
   let told = started, last = "";
   for (;;) {
@@ -23,5 +31,6 @@ export async function eventually(check, what) {
 /// Resolves when the child has ended, also when it already had.
 export function ended(child) {
   if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(child.exitCode);
-  return new Promise(resolve => child.once("exit", resolve));
+  const done = waitingFor(`process ${child.pid} to end`);
+  return new Promise(resolve => child.once("exit", code => { done(); resolve(code); }));
 }

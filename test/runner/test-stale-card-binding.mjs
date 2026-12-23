@@ -10,11 +10,11 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execSync } from "node:child_process";
 import { drillEnv } from "../drill-env.mjs";
+import { whileRunning, morePolls, stopRunner } from "../lib/drill-waits.mjs";
 import { owes } from "../lib/seat-file.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const read = (p) => { try { return readFileSync(p, "utf8"); } catch { return ""; } };
 
 console.log("# trantor stale-card-binding drill (#10824)");
@@ -25,6 +25,7 @@ const CARD_B = 10810;
 const sends = [];
 let eventSeq = 0;
 let handed = 0;
+let polls = 0;
 const cards = new Map([
   [CARD_A, { id: CARD_A, status: "todo" }],
   [CARD_B, { id: CARD_B, status: "todo" }],
@@ -65,6 +66,7 @@ const hub = http.createServer((req, res) => {
     if (P === "/lessons") return reply({ lessons: [] });
     if (P === "/policy") return reply({ links: [], autonomy: { "*": 1 } });
     if (P === "/poll") {
+      polls++;
       const to = u.searchParams.get("session");
       if (handed === 0) { handed = 1; return reply({ messages: [{ ...MSG_A, to }], cursor: 1 }); }
       if (handed === 1) { handed = 2; return reply({ messages: [{ ...MSG_B, to }], cursor: 1 }); }
@@ -79,7 +81,7 @@ const HUB = `http://127.0.0.1:${hub.address().port}`;
 // ---- harness: the REAL runner + a fake `codex` that exits 0 and delivers NOTHING ---------------
 // The example-project-e specimen on purpose: exit 0, prose, no commit, cards never move — so contract A stays
 // owed and rides in the queue when B is served, which is the batch the stale binding came from.
-async function drill({ waitMs = 14000 } = {}) {
+async function drill() {
   sends.length = 0; eventSeq = 0; handed = 0;
   cards.set(CARD_A, { id: CARD_A, status: "todo" });
   cards.set(CARD_B, { id: CARD_B, status: "todo" });
@@ -120,8 +122,9 @@ exit 0
       RELAY_URL: HUB, RELAY_AGENT: "codex", RELAY_PROJECT: PROJ,
       TRANTOR_RETRY_MS: "1200", CREW_KICKOFF: "say hi and end your turn" },
   });
-  await sleep(waitMs);
-  runner.kill("SIGKILL"); await sleep(150);
+  await whileRunning(runner, () => sends.some(s => s.to === "owner@laptop" && /PARKED/.test(s.text || "")), "the park notice");
+  await morePolls(runner, () => polls, 6);   // outlasts the 1200 ms retry: a parked seat gets no fourth turn
+  await stopRunner(runner);
   const turns = read(LOGF).split("===TURN===").filter(t => t.trim());
   const rows = read(JSONL).split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } });
   let state = {};
@@ -134,7 +137,7 @@ exit 0
 
 console.log("\n## contract A #X is served, stays owed, then B naming only #Y is served");
 {
-  const r = await drill({ waitMs: 14000 });
+  const r = await drill();
   ok("#10824: A and B get their own turns, then B retries once",
     r.wakeTurns.length === 3, `got ${r.wakeTurns.length} wake turn(s); hub handed ${r.handed}`);
   const rows = r.rows.filter(x => x.trigger === "direct message" || /redelivery/.test(x.trigger || ""));

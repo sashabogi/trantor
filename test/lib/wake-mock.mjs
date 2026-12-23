@@ -5,12 +5,13 @@ import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync } from "
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
+import { whileRunning, stopRunner } from "./drill-waits.mjs";
 
 const read = (p) => { try { return readFileSync(p, "utf8"); } catch { return ""; } };
 
 export async function createWakeHarness() {
   let queued = [], served = 0, links = [], sent = [], batchQueue = [], msgSeq = 1;
-  let cardStore = {}, tasksList = [], policyError = false;
+  let cardStore = {}, tasksList = [], policyError = false, quietPolls = 0;
   const hub = http.createServer((req, res) => {
     let buf = ""; req.on("data", c => (buf += c));
     req.on("end", () => {
@@ -43,6 +44,7 @@ export async function createWakeHarness() {
         if (served++ === 0 && queued.length) {
           return reply({ messages: queued.map((m, i) => ({ id: i + 1, ts: Date.now(), to: u.searchParams.get("session"), from: "operator@mac", ...m })), cursor: 1 });
         }
+        quietPolls++;
         return setTimeout(() => reply({ messages: [], cursor: 1 }), 250);
       }
       return reply({ ok: true });
@@ -53,7 +55,8 @@ export async function createWakeHarness() {
 
   // The fake CLI logs one record per turn: how it was invoked (`exec` = a fresh session, `resume` =
   // continuing one) and the prompt it was handed. That is exactly what both rules are about.
-  async function spawnDrill({ waitMs = 7000, projectLinks = [] } = {}) {
+  async function spawnDrill() {
+    quietPolls = 0;
     const work = mkdtempSync(join(tmpdir(), "tt-wake-"));
     const HOME = join(work, "home");
     mkdirSync(join(HOME, ".agent-bus"), { recursive: true });
@@ -80,8 +83,9 @@ exit 0
     let output = "";
     runner.stdout.on("data", chunk => { output += chunk; });
     runner.stderr.on("data", chunk => { output += chunk; });
-    await sleep(waitMs);
-    runner.kill("SIGKILL"); await sleep(150);
+    // A runner asks the bus again only after it has dealt with everything it was handed, turn included.
+    await whileRunning(runner, () => quietPolls >= 4, "the runner to be done with its messages", () => output.slice(-4000));
+    await stopRunner(runner);
 
     const turns = read(LOGF).split("===TURN===").filter(t => t.trim());
     return {
@@ -95,19 +99,19 @@ exit 0
       sent,
     };
   }
-  async function drill(messages, { waitMs = 7000, projectLinks = [], cards, tasks, policyReadFails = false } = {}) {
+  async function drill(messages, { projectLinks = [], cards, tasks, policyReadFails = false } = {}) {
     policyError = policyReadFails;
     queued = messages; served = 0; links = projectLinks; sent = []; batchQueue = [];
     // #7763: the mock BOARD for this drill — the cards whose ids the wake cites, and what the seat owns.
     cardStore = cards || {}; tasksList = tasks || [];
-    return spawnDrill({ waitMs, projectLinks });
+    return spawnDrill();
   }
   // #7288: several batches handed out one per poll, so a message can REPLY to something the seat
   // said in an earlier batch (re:"@receipt" resolves to the receipt the runner last sent).
-  async function drillSequence(batches, { waitMs = 7000, projectLinks = [] } = {}) {
+  async function drillSequence(batches, { projectLinks = [] } = {}) {
     policyError = false;
     batchQueue = batches; queued = []; served = 0; links = projectLinks; sent = []; msgSeq = 1; cardStore = {}; tasksList = [];
-    return spawnDrill({ waitMs, projectLinks });
+    return spawnDrill();
   }
   // #7060's armed-seat leg spawns its own runner (claude CLI, stdout capture) — it pokes the
   // handout state directly instead of going through drill().
@@ -119,5 +123,3 @@ exit 0
   }
   return { hub, HUB, drill, drillSequence, setMock, close: () => hub.close() };
 }
-
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));

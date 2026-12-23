@@ -19,9 +19,9 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { drillEnv } from "../drill-env.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
+import { hubClock } from "../lib/hub-clock.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 let pass = 0, fail = 0;
 const ok = (c, name) => { c ? pass++ : fail++; console.log(`  ${c ? "✓" : "✗"} ${name}`); };
 
@@ -67,11 +67,13 @@ try {
 finally { hubA.proc.kill(); }
 
 // ── TTL ──────────────────────────────────────────────────────────────────────────────────────────
-const hubB = await startTestHub({ env: { RELAY_AUTH: "off", RELAY_CLAIM_TTL_MS: "300" } });
+const clockDir = mkdtempSync(join(tmpdir(), "trantor-claimclock-"));
+const clock = hubClock(clockDir);
+const hubB = await startTestHub({ env: { RELAY_AUTH: "off", RELAY_CLAIM_TTL_MS: "300000", ...clock.env } });
 try {
   const B = mk(hubB.base);
   await B.post("/claim", { project: "p", file: "a.ts", session: "host:p" });
-  await sleep(400);   // past the 300ms TTL
+  clock.advance(300_001);   // past the TTL
   const late = await B.post("/claim", { project: "p", file: "a.ts", session: "codex:p" });
   ok(late.conflicts.length === 0, "an EXPIRED claim no longer conflicts (TTL)");
   const list = await B.get("/claims?project=p");

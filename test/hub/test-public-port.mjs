@@ -4,8 +4,8 @@ import { EventEmitter } from "node:events";
 import { request as httpRequest } from "node:http";
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { startTestHub } from "../lib/test-hub.mjs";
+import { eventually } from "../lib/waits.mjs";
 import { generate, signRequest } from "../../lib/identity.mjs";
 import { createPublicGate, publicClientIP } from "../../hub/public.mjs";
 
@@ -44,9 +44,7 @@ async function boot(auth = "enforce", publicUrl = "https://phone.example") {
     RELAY_PUBLIC_PORT: "0", RELAY_PUBLIC_URL: publicUrl, RELAY_BOOTSTRAP_TOKEN: "private-bootstrap",
     RELAY_OVERSEER_TICK_MS: "600000",
   } });
-  for (let i = 0; i < 100 && !hub.stderr.includes("public hub on"); i++) await sleep(10);
-  const match = hub.stderr.match(/public hub on (http:\/\/127\.0\.0\.1:\d+)/);
-  if (!match) { await hub.stop(); throw new Error(hub.stderr); }
+  const match = await eventually(() => hub.stderr.match(/public hub on (http:\/\/127\.0\.0\.1:\d+)/), "the public listener");
   return { ...hub, publicBase: match[1], stop: async () => { await hub.stop(); rmSync(dir, { recursive: true, force: true }); } };
 }
 
@@ -230,8 +228,8 @@ try {
   await sixth.response.arrayBuffer();
   equal((await open("198.51.100.15")).response.status, 200, "stream slots isolated by IP");
   streams[0].abort();
-  await sleep(100);
-  equal((await open()).response.status, 200, "closed stream releases slot");
+  const reopened = await eventually(async () => { const { response } = await open(); return response.status === 200 && response; }, "the closed stream's slot");
+  equal(reopened.status, 200, "closed stream releases slot");
   equal(hub.stderr.includes("public refusal"), false, "refusals are aggregated, not logged per request");
 } finally {
   for (const stream of streams) stream.abort();

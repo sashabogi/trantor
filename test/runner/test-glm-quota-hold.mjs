@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { drillEnv } from '../drill-env.mjs';
 import { spawnRunner, killRunner } from '../lib/runner-process.mjs';
+import { whileRunning } from '../lib/drill-waits.mjs';
 import { reasonWithBalances, quotaResetAt, isBoundedPark } from '../../lib/turn-policy.mjs';
 import { owes } from '../lib/seat-file.mjs';
 
@@ -97,13 +98,9 @@ globalThis.fetch = async (url, opts) => {
   });
   runner.stdout.on('data', part => logs += part); runner.stderr.on('data', part => logs += part);
   t.after(() => killRunner(runner));
-  const waitFor = async condition => {
-    const deadline = Date.now() + 45000;
-    while (!condition() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 100));
-    assert.ok(condition(), logs);
-  };
+  const waitFor = (condition, what) => whileRunning(runner, condition, what, () => logs);
   const count = () => existsSync(turns) ? readFileSync(turns, 'utf8').trim().split('\n').length : 0;
-  await waitFor(() => sends.some(row => /PARKED/.test(row.text)));
+  await waitFor(() => sends.some(row => /PARKED/.test(row.text)), 'the park notice');
   const notices = () => sends.filter(row => /PARKED|turn FAILED|probable cause/.test(row.text));
   assert.equal(notices().length, 1, JSON.stringify(sends));
   assert.match(notices()[0].text, /exhausted.*retries when the window ends.*probable cause: quota/);
@@ -112,11 +109,9 @@ globalThis.fetch = async (url, opts) => {
   assert.ok(until > Date.now());
   assert.ok(notices()[0].text.includes(new Date(until).toLocaleString()), 'notice names the provider reset time');
   assert.ok(owes(join(home, '.agent-bus', 'pending-glm-glm-hold.json')), 'contract remains owed');
-  while (Date.now() < until - 200) {
-    assert.equal(count(), 1, 'no retries before quota reset');
-    await new Promise(resolve => setTimeout(resolve, 100));
-  }
-  await waitFor(() => count() === 2);
+  await waitFor(() => count() !== 1 || Date.now() >= until - 200, 'the quota window to end');
+  assert.equal(count(), 1, 'no retries before quota reset');
+  await waitFor(() => count() === 2, 'the turn after the reset');
   assert.ok(Date.now() >= until, 'automatic retry follows reset');
   assert.equal(notices().length, 1, 'one notice during the hold');
 });

@@ -18,6 +18,7 @@ import { orchestratorCommand, orchestratorResumeArgv, openOrchestrator, paneHasA
 import { leaseClient } from "../../lib/orchestration.mjs";
 import { readOrchSessionRecord, writeOrchSession } from "../../lib/project.mjs";
 import { drillEnv } from "../drill-env.mjs";
+import { whileRunning } from "../lib/drill-waits.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 function fixture(t) {
@@ -406,18 +407,11 @@ for (const source of ["project", "env", "other"]) test(`actual relay MCP registr
       try { const reply = JSON.parse(line); replies.set(reply.id, reply); } catch {}
     }
   });
-  const waitFor = async check => {
-    const deadline = Date.now() + 15000;
-    while (!check()) {
-      assert.ok(Date.now() < deadline && child.exitCode === null, errors || "MCP response timed out");
-      await new Promise(resolve => setTimeout(resolve, 25));
-    }
-  };
   child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "test", version: "1" } } }) + "\n");
-  await waitFor(() => replies.has(1));
+  await whileRunning(child, () => replies.has(1), "the answer to initialize", () => errors);
   child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
   child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "relay_send", arguments: { to: "test-host:demo", text: "identity drill" } } }) + "\n");
-  await waitFor(() => replies.has(2));
+  await whileRunning(child, () => replies.has(2), "the answer to relay_send", () => errors);
   assert.equal(replies.get(2).result?.isError, undefined, JSON.stringify(replies.get(2)));
   const registration = requests.find(req => req.path === "/register");
   assert.equal(registration.body.session, session);

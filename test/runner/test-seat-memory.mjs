@@ -11,6 +11,7 @@ import { installSystemdStub } from "../lib/systemd-stub.mjs";
 import { writeStubHerdr } from "../lib/herdr-stub.mjs";
 import { drillEnv } from "../drill-env.mjs";
 import { spawnRunner, killRunner } from "../lib/runner-process.mjs";
+import { whileRunning, morePolls } from "../lib/drill-waits.mjs";
 import { owed, parkOf } from "../lib/seat-file.mjs";
 
 const root = resolve(".");
@@ -82,14 +83,6 @@ test("dry installer prints caps without invoking systemd or writing units", () =
   }
 });
 
-async function waitFor(predicate, description) {
-  const end = Date.now() + 20000;
-  while (!predicate()) {
-    if (Date.now() > end) assert.fail(description);
-    await new Promise(resolve => setTimeout(resolve, 50));
-  }
-}
-
 for (const scenario of ["kickoff-oom", "message-oom", "scope-refused"]) {
   test(`real runner parks once and survives ${scenario}`, { skip: process.platform !== "linux" }, async t => {
     const work = mkdtempSync(join(tmpdir(), "memory-runner-"));
@@ -101,6 +94,7 @@ for (const scenario of ["kickoff-oom", "message-oom", "scope-refused"]) {
     writeFileSync(join(bus, "config.json"), JSON.stringify({ machineLabel: "linuxbox", healthHeartbeat: false, seatMemory: { required: true, providers: { openai: "6G" } } }));
     writeFileSync(join(bin, "codex"), '#!/bin/sh\necho "The fixture deliberately ends its single turn for the memory failure test."\nexit 137\n', { mode: 0o755 });
     const sends = [], registrations = [];
+    let polls = 0;
     const project = "tt-memory", session = `codex-2:${project}`;
     if (scenario === "message-oom") writeFileSync(join(bus, `pending-codex-2-${project}.json`), JSON.stringify({
       wake: [{ id: 901, from: `host:${project}`, to: session, project, text: "Please complete this fixture task." }], bcast: [],
@@ -114,7 +108,7 @@ for (const scenario of ["kickoff-oom", "message-oom", "scope-refused"]) {
         if (path === "/send") sends.push(body);
         if (path === "/register") registrations.push(body);
         const reply = () => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ ok: true, messages: [], peers: [], lessons: [], id: sends.length })); };
-        if (path === "/poll") setTimeout(reply, 100); else reply();
+        if (path === "/poll") { polls++; setTimeout(reply, 100); } else reply();
       });
     });
     await new Promise(resolve => hub.listen(0, "127.0.0.1", resolve));
@@ -127,16 +121,16 @@ for (const scenario of ["kickoff-oom", "message-oom", "scope-refused"]) {
       }),
     });
     t.after(async () => { await killRunner(runner); await new Promise(resolve => hub.close(resolve)); });
-    await waitFor(() => sends.some(m => /PARKED/.test(m.text)), "runner did not report its memory park");
+    await whileRunning(runner, () => sends.some(m => /PARKED/.test(m.text)), "the memory park notice");
     const reason = scenario === "scope-refused" ? "memory-isolation" : "out-of-memory";
     assert.match(sends.find(m => /PARKED/.test(m.text)).text, new RegExp(reason));
     assert.match(sends.find(m => /PARKED/.test(m.text)).text, /trantor up --machine linuxbox --as codex-2 codex/);
-    await waitFor(() => registrations.some(r => r.phase === "parked"), "runner did not publish parked presence");
+    await whileRunning(runner, () => registrations.some(r => r.phase === "parked"), "the parked presence");
+    await morePolls(runner, () => polls, 4);   // each is held 100 ms, and the runner pulses every 100 ms
     const park = parkOf(join(bus, `park-codex-2-${project}.json`));
     assert.equal(park.reason, reason);
     assert.equal(park.bounded, false);
     assert.equal(runner.exitCode, null, "runner must survive its child");
-    await new Promise(resolve => setTimeout(resolve, 300));
     assert.equal(records(log).filter(r => r.kind === "systemd-run").length, 1, "memory failure must not auto-retry");
     assert.equal(sends.filter(m => m.to === "all" && /PARKED/.test(m.text)).length, 1);
     if (scenario === "message-oom") {

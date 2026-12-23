@@ -20,7 +20,7 @@ function fixture() {
     "other:demo": { kind: "orch", project, lastSeen: 59 },
   } };
   const events = [];
-  const ctx = { state, leases: { policies: new Map([[project, []]]), view: async () => holder },
+  const ctx = { state, leases: { policies: new Map([[project, []]]), view: async () => holder, lead: () => null },
     appendEvent: (type, project, by, extra) => events.push({ type, project, by, ...extra }),
     json: (_, status, body) => ({ status, body }), now: () => 60, CONTRACT_ABANDON_MS: 40 };
   return { ctx, task, events };

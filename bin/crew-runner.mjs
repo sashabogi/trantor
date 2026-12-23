@@ -25,18 +25,19 @@ import { loadOrCreate } from "../lib/identity.mjs";
 import { signedHeaders } from "../lib/signed-fetch.mjs";
 import { ensureEnrolled } from "../lib/enroll.mjs";
 import { redactKeys } from "../lib/redact.mjs";
+import { goneText, watchOutput } from "../lib/runner-output.mjs";
 import { readTurnState, writeTurnState } from "../lib/turnstate.mjs";
 import { NON_RUNNABLE_CARD_STATUSES, TURNLESS_AFTER_MS, stampWakeDelivery, turnlessContract } from "../lib/seat-liveness.mjs";
 import { completeTurnRow, isTurnRow, shipTurnRows } from "../lib/telemetry-ship.mjs";
+import { mergedNote, startedFrom } from "../lib/seat-base.mjs";
 import { alignSeatWorktree, applySeatCommitAuthor, applyWorktreeDeclaration, ensureSeatWorktree, installSeatDeps, provisioningLines, readWorktreeDeclaration } from "../lib/seat-worktree.mjs";
 import {
-  AUTH_MARKER_RE, classifyFailure, looksLikeAuthDeath,
-  verdictFor, substantiveOutput, stallVerdict, cutSignalFor,
-  BILLING_RE, looksLikeBillingDeath, usageSaysNoWork, zeroUsageVerdict, noDeliveryVerdict, modelAccessDenied,
-  permissionRejection, permissionTool, looksLikePermissionDeath,
+  classifyFailure, cleanExitFailure, verdictFor, substantiveOutput, stallVerdict, cutSignalFor,
+  usageSaysNoWork, zeroUsageVerdict, noDeliveryVerdict, modelAccessDenied, permissionTool,
   readPromptText, stripPromptEcho, quotaEvidence,
 } from "../lib/classify-failure.mjs";
-import { capWake, capBcast, composePrompt, contractBase, baseLine, contractVariant, seatContract, LEAN_CONTRACT_ENV } from "./crew-payload.mjs";
+import { createRefusals, signedOut } from "../lib/refused-turn.mjs";
+import { capWake, capBcast, composePrompt, contractBase, baseLine, contractVariant, seatContract, seatRules, LEAN_CONTRACT_ENV } from "./crew-payload.mjs";
 import {
   cardRefs, servedContractCard, carriesWork, parseTurnTokens, parseResetAt, reasonWithBalances, quotaResetAt, queuedWording, turnDelivered, budgetPause, PARKING_REASONS,
   senderProjectOf, isLinkedProject, stateSkipReason, isMessageCardTitle, OPEN_CARD_STATUSES,
@@ -74,6 +75,7 @@ import { costLine } from "../lib/state/cost.mjs";
 import { resolveStateFlags, stateFeatureOn, defaultFlagsFile } from "../lib/state/flags.mjs";
 import { seatRetirementPolicy, seatRetirementReason, pruneDeadSeatRows, retireIdleSeat, closeRetiredPane } from "../lib/seat-retirement.mjs";
 import { createWorktreeStatusReporter } from "../lib/worktree-status.mjs";
+import { createUnmergedReporter } from "../lib/unmerged.mjs";
 
 import { awaitSwapRelease } from "./crew/stage.mjs";
 import { installedVersion, newerVersion } from "../lib/release-restart.mjs";
@@ -139,10 +141,12 @@ const TEST_SANDBOX = /(?:^|\/)test-home-[^/]+(?:\/|$)/.test(DIR);
 const TEST_HUB_DEAD_AFTER_MS = Math.max(100, Number(process.env.TRANTOR_TEST_HUB_DEAD_AFTER_MS) || 120000);
 
 // #13921: an explicit contract base wins; without one, fetch the current origin/main instead of
-// trusting a cached local ref from when this seat worktree was created.
-const originMainHead = () => {
+// trusting a cached local ref from when this seat worktree was created. #17811: a branch that keeps
+// its work is told the commit it started from, not a newer main it does not contain.
+const originMainHead = (aligning) => {
   spawnSync("git", ["fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main"], { cwd: TURN_DIR, stdio: "ignore", timeout: 20000 });
-  return gitOut(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}"], TURN_DIR);
+  const head = gitOut(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}"], TURN_DIR);
+  return aligning ? head : startedFrom(TURN_DIR, head);
 };
 const resolvesHere = (sha) =>
   spawnSync("git", ["cat-file", "-e", `${sha}^{commit}`], { cwd: TURN_DIR, stdio: "ignore", timeout: 8000 }).status === 0;
@@ -209,6 +213,7 @@ const enrolment = await ensureEnrolled(HUB, identity, PROJ);
 if (!enrolment.ok && enrolment.reason !== "hub-unreachable") {
   console.log(`\x1b[33m[runner]\x1b[0m not enrolled on ${HUB} (${enrolment.reason}) — cards may not record`);
 }
+const output = watchOutput();
 process.on("uncaughtException", (e) => { console.log(`\x1b[31m[runner] UNCAUGHT: ${e?.stack || e}\x1b[0m`); });
 process.on("unhandledRejection", (e) => { console.log(`\x1b[31m[runner] UNHANDLED REJECTION: ${e?.stack || e}\x1b[0m`); });
 const log = (s) => console.log(`\x1b[38;5;43m[runner]\x1b[0m ${redactKeys(String(s))}`);
@@ -387,9 +392,7 @@ const EFFORT_FLAG = EFFORT ? cliEffortFlag(DRIVER, EFFORT) : { flag: "", text: "
 
 // RUNNER_RULES / RUNNER_KICKOFF env overrides: the runner is also the substrate for non-crew
 // always-on seats (the fleet DUTY agent, bin/duty.mjs) whose doctrine is not "work your card".
-// No card numbers in the rules text: a model read "newest one (#7763)" as its card (#15738).
-// Sources: mine-view #7763, container cleanup #9778, ask-don't-invent #7756, base alignment #13961.
-const RULES = process.env.RUNNER_RULES || `Rules: you are ${SESSION} on the trantor crew. Before starting a card, read YOUR card: relay_board with card:<id> (the card, its deps, its notes, and the last five done cards whose title shares a word); never the whole board. If your wake names no card id (or cites only a message-card), make relay_board with mine:true your FIRST call — it lists the cards assigned to you (doing/testing/todo, newest first, full card shape); work your newest one. After long read-only recon, commit a WIP note with findings so the turn leaves evidence. Work your assigned file(s), report on the bus (relay_send, <280 chars), move your Kanban card as you go with a NOTE saying what you did (doing -> testing, then STOP: you never close your own card to done — the orchestrator runs the card's drill on the built artifact and closes it, and the hub refuses a move to done on a card with no drill line anyway; in 'testing' run YOUR OWN test file — never the full npm test, suites collide across seats — plus \`node bin/slop-gate.mjs\` when the repo has one: it lints ONLY your changed files against the anti-slop rules, and a card must not reach testing with slop-gate failing; use 'failed' + a report if anything breaks). If your work starts containers or a dev server (\`supabase start\`, \`docker run\`, a watch process), stop them before moving your card to testing and name them in the note — the runner also stops containers it saw your turn create when the card closes, but the first responsibility is yours. If a contract omits a fact you cannot proceed without, ASK — never invent the value: relay_ask(<card>, <question>) blocks the card with your question, keeps the turn owed (no park, no failure), and resumes you when the assigner's answer lands; an invented value that reads as reasoned is the worst outcome this crew ships. On unclear or conflicting Capture tickets, ask your orchestrator via relay_ask. Never assume. Only the orchestrator asks the recorder. If you need something from another session, message THAT SESSION (relay_peers to find its id, relay_send to reach it) — never ask the human to pass it along; carrying messages between agents is the job this bus exists to remove. When your work for THIS message is finished, END YOUR TURN — do NOT park, do NOT loop relay_wait; the runner waits for you and will wake you with the next message. Path discipline: build/test from your worktree root ${TURN_DIR} with absolute paths or --manifest-path/--prefix instead of cd-ing into subdirs, and put anything that must land outside the repo under ${TURN_DIR}/.agent-bus-out/ (gitignored) — never ~/.agent-bus. Realigning your seat branch after the orchestrator harvested your commits is \`trantor sync\` run from your worktree: it reads the harvest receipts and refuses when an unharvested commit would be lost, so never reset or rebase onto main by hand. A contract's \`base: <sha>\` line is the integration head, and the runner has already aligned your seat branch to it before your turn starts, saving any unharvested commit to harvest/<card> first. Work only on \`seat/<persona>\`; never create branches. Never \`git reset\`, \`rebase\` or \`checkout\` your seat branch yourself: a hand reset skips that save and silently drops finished work. If HEAD doesn't contain the base (\`git merge-base --is-ancestor <sha> HEAD\` fails), say \`cannot resolve base <sha>\` on the bus and move the card to blocked instead of working from somewhere else. Every testing/done note names the sha you verified against as \`verified at <sha>\`; a note without it is flagged HOLLOW. Cross-project action is a breach: never \`trantor up\` a crew, register a seat, or send a card/contract into a project other than ${PROJ} unless the operator ran \`trantor policy link ${PROJ} <other> --reason "<why>"\` first — the hub, the CLI and this runner all refuse it mechanically, so ask the operator to link the projects instead of routing around the refusal.`;
+const RULES = process.env.RUNNER_RULES || seatRules({ session: SESSION, turnDir: TURN_DIR, proj: PROJ });
 
 // #14847: the seat-contract variant and per-seat turn clocks, for the lean-vs-full A/B in
 // Both default OFF: with neither flag set, SEAT_RULES === RULES,
@@ -616,6 +619,20 @@ async function reportFailure(exit, trigger, undelivered = 0, reasonOverride = ""
   cmuxStatus(down ? "down" : "error", "#ef6a6a", "alert", { alert: true, priority: 90 }); herdrAgent("blocked"); cmuxLog(`turn failed: ${reason} (exit ${exit})`, "error");
   log(`\x1b[31mreported failure to bus: ${reason} (exit ${exit})\x1b[0m`);
   return reason;
+}
+
+const refusals = createRefusals({
+  session: SESSION, log, notify: notifyAssigners, orchestrator: () => orchestratorTarget(),
+  loginGone: () => signedOut(DRIVER, { cwd: TURN_DIR }),
+  note: (id, text) => api("/task/update", { id, note: text, by: SESSION }).catch(() => {}),
+  alert: (to, text) => api("/send", { from: SESSION, to, text: redactKeys(text), project: PROJ, kind: "alert" }).catch(() => {}),
+});
+
+// A kickoff or pulse the provider refused leaves the seat free; any other failure is reported as one.
+async function reportUnaskedFailure(exit, trigger, undelivered = 0, contractMessages = []) {
+  const refusal = runTurn.memoryFailure || lastTurnCut ? null : await refusals.settle({ exit, text: lastErrText, trigger });
+  if (refusal?.reason === "refused") return registerStatus("idle", { phase: "idle", phaseSince: Date.now() });
+  await reportFailure(exit, trigger, undelivered, refusal?.reason || "", contractMessages);
 }
 
 // ---- a dead seat is not retried (#6134) -------------------------------------------------------
@@ -1496,31 +1513,18 @@ exit $turn_exit`;
   // A zero exit is not proof the turn ran (#5405): an exit-0 auth turn is FAILED when the CLI's own
   // output is short enough to be just the error (#5868). Telemetry keeps the real exit.
   let effExit = realExit;
-  let authHit = "";
   // #5868: a NEW commit since turn start is real work, and an exit-0 turn with real output is
   // never re-labelled auth — the qwen specimen exited 0 with a shipped commit (aa3c340) while a
   // short capture of echoed contract text tripped the regex.
   const headAfter = gitOut(["rev-parse", "HEAD"], TURN_DIR);
   const newCommit = !!headBefore && headAfter !== headBefore;
-  if (realExit === 0 && looksLikeAuthDeath(ownOut, newCommit)) {
+  // The other clean-exit traps ride the same table: a billing rejection (#9724), a sandbox rejection
+  // at the tail (#9919/#13945) and a provider's refusal (#17918).
+  const lifted = realExit === 0 ? cleanExitFailure(ownOut, newCommit) : null;
+  if (lifted) {
     effExit = 1;
-    authHit = AUTH_MARKER_RE.exec(ownOut)[0];
-    log(`\x1b[31mexit 0 but the turn output IS an auth failure — treating as FAILED (auth, "${authHit}")\x1b[0m`);
-  }
-  // #9724: the same trap in the quota family — opencode printed the OpenRouter credit error and
-  // exited 0, and exit 0 + output read as success over a turn where nothing ran. A billing
-  // rejection on a clean exit lifts effExit like the auth death does; classifyFailure names it
-  // exhausted and the existing ladder parks the seat (exhausted is in PARKING_REASONS).
-  if (realExit === 0 && effExit === 0 && looksLikeBillingDeath(ownOut, newCommit)) {
-    effExit = 1;
-    log(`\x1b[31mexit 0 but the turn output IS a provider billing rejection — treating as FAILED (exhausted, "${BILLING_RE.exec(ownOut)[0]}")\x1b[0m`);
-  }
-  // #9919/#13945: a trailing denial is an incomplete turn even when an earlier step committed.
-  // Otherwise verdictFor names permission-rejected while the clean exit still produces "done".
-  if (realExit === 0 && effExit === 0 && looksLikePermissionDeath(ownOut)) {
-    effExit = 1;
-    lastPermissionReject = { evidence: permissionRejection(ownOut), tool: permissionTool(ownOut) || "unknown" };
-    log(`\x1b[31mexit 0 but the turn output IS a sandbox permission rejection — treating as FAILED (permission-rejected, "${lastPermissionReject.evidence}")\x1b[0m`);
+    if (lifted.reason === "permission-rejected") lastPermissionReject = { evidence: lifted.matched, tool: permissionTool(ownOut) || "unknown" };
+    log(`\x1b[31mexit 0 but the turn output IS a failure — treating as FAILED (${lifted.reason}, "${lifted.matched}")\x1b[0m`);
   }
   // #5481: exit 0 with an empty ERRF (the TOTAL capture, both streams) is the null-completion trap,
   // judged on echo-stripped text (#5868). #6969: on a state step ERRF is stderr only, so silence is normal.
@@ -1542,7 +1546,7 @@ exit $turn_exit`;
     recordContainers({ path: DOCKERF, card: sessionCard || 0, containers: dockerNew });
     log(`turn started ${dockerNew.length} container(s) — recorded against #${sessionCard || 0}: ${dockerNew.map(c => c.name || c.id).join(", ")}`);
   }
-  lastEmptyTurn = !cut && realExit === 0 && effExit === 0 && !authHit && !opts.state
+  lastEmptyTurn = !cut && realExit === 0 && effExit === 0 && !opts.state
     && !worktreeChanged && !busActive && !substantiveOutput(ownOut);
   if (lastEmptyTurn) log("\x1b[33mexit 0 but the turn was EMPTY — no worktree change, no substantive output, no bus activity\x1b[0m");
   // #6134: what the turn COST, from the CLI's own usage line. Zero means this CLI printed none —
@@ -1625,14 +1629,14 @@ exit $turn_exit`;
     : askVerdict ? askVerdict
     : blockedVerdict ? blockedVerdict
     : noDelivery ? noDeliveryVerdict(sessionCard, cardStatusAtEnd || "unknown")
-    : verdictFor(realExit, effExit, lastEmptyOutput, ownOut, lastEmptyTurn, cut);
+    : verdictFor(realExit, effExit, lastEmptyOutput, ownOut, lastEmptyTurn, cut, newCommit);
   // #6289: every ledger row names in ONE field what happened to the turn — cut, stalled (#7752),
   // api-error, completed — and what it cost (0 means "not reported", never "free"). #7762: `card`
   // binds the row to the card the turn worked (0 = kickoff/pulse) so the seat record attributes
   // empty/stalled turns to the card that produced nothing. `cut` stays too: the drills read it.
   const outcome = runTurn.memoryFailure ? runTurn.memoryFailure.reason : cut ? (stallCut ? "stalled" : "cut") : (effExit !== 0 ? (lastPermissionReject ? "rejected" : "api-error") : noDelivery ? "no-delivery" : lastEmptyTurn ? "empty" : "completed");
-  const finalOutcome = askVerdict ? "asked" : blockedVerdict ? "blocked" : outcome;
-  const failure = runTurn.memoryFailure || (effExit !== 0 ? classifyFailure(effExit, ownOut, lastEmptyOutput, lastEmptyTurn, cut) : null);
+  const failure = runTurn.memoryFailure || (effExit !== 0 ? lifted || classifyFailure(effExit, ownOut, lastEmptyOutput, lastEmptyTurn, cut) : null);
+  const finalOutcome = askVerdict ? "asked" : blockedVerdict ? "blocked" : !cut && failure?.reason === "refused" ? "rejected" : outcome;
   lastFailureTail = failure?.reason === "crashed" ? failure.stderrTail : "";
   const endedAt = Date.now();
   const transcriptModel = DRIVER === "codex" ? codexTurnModel(join(homedir(), ".codex", "sessions"), t0, TURN_DIR)
@@ -1640,7 +1644,7 @@ exit $turn_exit`;
     : DRIVER === "claude" ? claudeTurnModel(TRANSCRIPT_DIR, t0) : null;
   // #14654: structured transcript metadata, else the pinned model; free-text model: lines are never read.
   const actualModel = transcriptModel || MODEL || "unknown";
-  const telemetryRow = { ts: endedAt, persona: PERSONA, agent: AGENT, project: PROJ, turn: TURN, trigger, card: sessionCard || 0, model: actualModel, duration_ms: endedAt - t0, exit: realExit, effExit, authFailed: effExit !== realExit, emptyOutput: lastEmptyOutput, emptyTurn: lastEmptyTurn, verdict, outcome: finalOutcome, tokens };
+  const telemetryRow = { ts: endedAt, persona: PERSONA, agent: AGENT, project: PROJ, turn: TURN, trigger, card: sessionCard || 0, model: actualModel, duration_ms: endedAt - t0, exit: realExit, effExit, authFailed: failure?.reason === "auth", emptyOutput: lastEmptyOutput, emptyTurn: lastEmptyTurn, verdict, outcome: finalOutcome, tokens };
   if (lastFailureTail) telemetryRow.stderrTail = lastFailureTail;
   if (r.memoryScope) telemetryRow.memoryScope = r.memoryScope;
   if (sessionCard > 0) {
@@ -1669,7 +1673,7 @@ exit $turn_exit`;
   // joins the chain — a turn the stall watchdog ended has its own ladder and park reason (#7752).
   if (cut && !stallCut) cutChain.push({ turn: TURN, trigger, exit: realExit, signal: cutSignalFor(realExit) || "", boxMs, extensions });
   else cutChain = [];
-  log(`turn ended (exit ${realExit}${effExit !== realExit ? ` → effective ${effExit} (${lastEmptyOutput ? "empty-output" : "auth"})` : ""}, ${((Date.now() - t0) / 1000).toFixed(0)}s)`);
+  log(`turn ended (exit ${realExit}${effExit !== realExit ? ` → effective ${effExit} (${failure?.reason})` : ""}, ${((Date.now() - t0) / 1000).toFixed(0)}s)`);
   if (realExit === 0 && effExit === 0) { cmuxStatus("idle", "#8a94a6", "robot"); herdrAgent("idle"); }   // finished this turn, waiting for the next
   // #5965 — TURN END. A clean exit means the seat is idle again; say so right away so the app stops
   // pulsing it even before the next /poll heartbeat. Failure keeps reportFailure's down/errored.
@@ -1988,6 +1992,13 @@ async function resolveWakeCard(messages, { session }) {
       signal: AbortSignal.timeout(2500),
     });
   } catch {}
+  if (ROLE === "orchestrator") {
+    const fleetScan = spawn(process.execPath, [join(import.meta.dirname, "unmerged.mjs"), "--project", PROJ, "--json"], {
+      cwd: DIR, detached: true, stdio: "ignore", timeout: 30_000,
+      env: { ...process.env, RELAY_SESSION: SESSION, RELAY_PROJECT: PROJ, RELAY_URL: HUB },
+    });
+    fleetScan.unref();
+  }
   if (releaseState || RUNNER_ARGV.includes("--await-contract")) {
     const since = Date.now();
     const phase = parkState ? "parked" : "idle";
@@ -2025,6 +2036,14 @@ async function resolveWakeCard(messages, { session }) {
     log,
   });
   worktreeStatus.start();
+  const unmerged = createUnmergedReporter({
+    cwd: TURN_DIR, branch: `seat/${PERSONA}`, session: SESSION, seat: PERSONA, project: PROJ,
+    post: async report => {
+      const result = await api("/unmerged", report);
+      if (!result?.ok) throw new Error(result?.error || "hub rejected unmerged report");
+    }, log,
+  });
+  unmerged.start();
   // #7778: the session's own inbox read got there first, so the poll stands down on these.
   const alreadyRead = m => {
     const entry = seenLedger.find(e => e.id === m.id);
@@ -2046,8 +2065,9 @@ async function resolveWakeCard(messages, { session }) {
   if (!releaseState && !RUNNER_ARGV.includes("--await-contract") && !refreshSwapInbox && !pendingWake.length) {
     stateSkip("kickoff");
     const ec0 = await runTurn(composedTurn({ base: KICKOFF, lessons: turnContract(LESSONS_RAW, "").lessons }), !runnerOption("resume"), runnerOption("resume") ? "reboot resume" : "kickoff", { orchestrator: await orchestratorTarget() });
+    await unmerged.turnEnded().catch(error => log(`unmerged report failed: ${error.message}`));
     if (ec0) {
-      await reportFailure(ec0, "kickoff", pendingWake.length, "", pendingWake);
+      await reportUnaskedFailure(ec0, "kickoff", pendingWake.length, pendingWake);
       if (runTurn.memoryFailure) retryAt = await parkSeat(runTurn.memoryFailure.reason, pendingWake.length, 0, { evidence: runTurn.memoryFailure.evidence });
     }   // a failed kickoff = the "fired up, died, nobody knew" case
     // #7778: the kickoff is a turn like any other — a message that landed mid-kickoff and was read
@@ -2191,6 +2211,12 @@ async function resolveWakeCard(messages, { session }) {
     if (positioned) pendingCursor = cursor;
     savePending(pendingWake, pendingBcast);
     saveSeat({ card: sessionCard, sid: sid || "", attempts: { fails: deliveryFails, retryAt, noDelivery: noDeliveryRetry } });
+    if (output.gone) {
+      const text = goneText({ session: SESSION, owed: pendingWake.length, revive: REVIVE_COMMAND });
+      telemetry({ ts: Date.now(), persona: PERSONA, project: PROJ, text });
+      await api("/send", { from: SESSION, to: "all", text, project: PROJ, kind: "status" }).catch(() => {});
+      process.exit(0);
+    }
     restartForRelease();
     sweepDeadRows();
     await seatChecks.tick();
@@ -2206,9 +2232,10 @@ async function resolveWakeCard(messages, { session }) {
     if (!refreshSwapInbox && !parkState && PULSE_MS && Date.now() - lastTurnAt >= PULSE_MS) {
       stateSkip("pulse");
       const ecp = await runTurn(composedTurn({ base: PULSE_PROMPT + "\n\n", ...turnContract(LESSONS_RAW, PULSE_PROMPT) }), false, "pulse", { orchestrator: await orchestratorTarget() });
+      await unmerged.turnEnded().catch(error => log(`unmerged report failed: ${error.message}`));
       // #7778: a pulse turn is also a clean boundary when it succeeds — same reconcile rule.
       if (ecp) {
-        await reportFailure(ecp, "pulse");
+        await reportUnaskedFailure(ecp, "pulse");
         if (runTurn.memoryFailure) retryAt = await parkSeat(runTurn.memoryFailure.reason, pendingWake.length, 0, { evidence: runTurn.memoryFailure.evidence });
       }
       else { await reconcileSessionReads(cursor); await reportHealthy(); }
@@ -2534,13 +2561,13 @@ async function resolveWakeCard(messages, { session }) {
     // card cited in the text, so the unresolvable-base branch blocks the cited card.
     const baseCard = card || servedContractCard(wakeForTurn, { session: SESSION });
     const statedBase = contractBase(wakeForTurn);
-    const base = statedBase || originMainHead();
     const recentCardCommits = card && !statedBase
       ? gitOut(["log", "-5", "--format=%s%n%b"], TURN_DIR)
       : "";
     // #17851: a failed check is about the commits on this branch, so it never moves the branch.
     const repairs = !statedBase && wakeForTurn.some(m => m.kind === CHECKS_KIND && m.card === card);
     const alignForContract = !repairs && shouldAlignForContract(card, statedBase, sessionCard, recentCardCommits);
+    const base = statedBase || originMainHead(!card || alignForContract);
     // #17384: fetch the advertised default branch even when the base object is already local.
     let originDefaultHead = "";
     let originFetchFailed = false;
@@ -2572,7 +2599,7 @@ async function resolveWakeCard(messages, { session }) {
     if (base && IN_SEAT_WORKTREE && card && alignForContract) {
       aligned = originFetchFailed
         ? { ok: false, reason: "could not fetch origin default branch; seat left unchanged" }
-        : alignSeatWorktree({ dir: TURN_DIR, project: PROJ, agent: PERSONA, base, originDefaultHead });
+        : alignSeatWorktree({ dir: TURN_DIR, project: PROJ, agent: PERSONA, base, originDefaultHead, followUp: card === sessionCard });
     }
     // #15901: a stated base must be in HEAD before the CLI can discover it is stale.
     const alignmentRefused = aligned && !aligned.ok;
@@ -2602,7 +2629,7 @@ async function resolveWakeCard(messages, { session }) {
       for (const to of (owed.length ? owed : ["all"]))
         await api("/send", { from: SESSION, to, text: notice, project: PROJ, kind: "alert" }).catch(() => {});
     }
-    const baseText = base ? `\n${baseLine(base)}\n` : "";
+    const baseText = (base ? `\n${baseLine(base)}\n${aligned?.merged ? mergedNote : ""}` : "") + await seatChecks.turnStarts(card);   // #17871: also marks where the work starts
     // #6289: the session SHAPE (fresh vs resume) reads the served contract's raw citation — a wake
     // whose card the board lacks still opens fresh, never a bare resume of the kickoff's CLI.
     // #10824: the LABEL is the binding, 0 included — a wake that binds nothing labels its turn 0
@@ -2686,6 +2713,7 @@ async function resolveWakeCard(messages, { session }) {
         : await runTurn(prompt, fresh, deliveryFails ? `${trigger} (redelivery)` : trigger, { judgeOutcome: askJudge, assigners, orchestrator: turnOrch });
     }
     finally { stopDutyNudgeWatcher(); }
+    await unmerged.turnEnded().catch(error => log(`unmerged report failed: ${error.message}`));
     const secs = Math.round((Date.now() - tStart) / 1000);
     const trial = !!parkState?.trial;
     if (trial && !ec) await unpark("a turn ran", wakeForTurn);
@@ -2760,11 +2788,25 @@ async function resolveWakeCard(messages, { session }) {
       lastTurnAt = Date.now();
       return;
     }
+    const refusal = ec && !lastTurnCut && !runTurn.memoryFailure
+      ? await refusals.settle({ exit: ec, text: lastErrText, trigger, assigners, asked, card: sessionCard }) : null;
+    if (refusal?.reason === "refused") {
+      saveWipLogged("turn refused");
+      pendingWake = pendingWake.filter(m => !wakeForTurn.includes(m));
+      pendingBcast = []; deliveryFails = 0; retryAt = 0; noDeliveryRetry = false;
+      savePending(pendingWake, pendingBcast);
+      await unpark("the provider answered", wakeForTurn);
+      await reportHealthy();
+      writeTurnState(PERSONA, PROJ, { phase: "idle", since: Date.now() });
+      await registerStatus("idle", { phase: "idle", phaseSince: Date.now() });
+      lastTurnAt = Date.now();
+      return;
+    }
     if (ec) {
       deliveryFails++;
       // A watchdog cut starts as stalled: output alone cannot prove quota exhaustion.
       // A spent balance can; otherwise keep the existing stall retry policy.
-      let reason = lastTurnStalled ? "stalled" : classify(ec);
+      let reason = lastTurnStalled ? "stalled" : refusal?.reason || classify(ec);
       let quotaReset = 0;
       let balanceQuota = false;
       if (reason === "empty-output" || reason === "stalled") {

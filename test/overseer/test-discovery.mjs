@@ -10,7 +10,6 @@
 import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { randomBytes } from "node:crypto";
 import { startTestHub } from "../lib/test-hub.mjs";
 
@@ -20,9 +19,9 @@ const ok = (n, c, e = "") => { if (c) { pass++; console.log(`  ✓ ${n}`); } els
 
 const dir = mkdtempSync(join(tmpdir(), `td-${process.pid}-${randomBytes(3).toString("hex")}-`));
 mkdirSync(join(dir, ".agent-bus"), { recursive: true });
-const hub = await startTestHub({ dir, env: {
+const hub = await startTestHub({ dir, ticks: true, env: {
   AGENT_BUS_DIR: join(dir, ".agent-bus"), RELAY_HOST: "127.0.0.1", RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu",
-  RELAY_OVERSEER_TICK_MS: "300", RELAY_ONLINE_MS: "60000",
+  RELAY_ONLINE_MS: "60000",
 } });
 const base = hub.base;
 
@@ -92,7 +91,7 @@ try {
   await sFetch(owner, "POST", "/policy", { autonomy: { projPair: 2 } });
   await sFetch(a, "POST", "/register", { session: "agent:projPair-a", project: "projPair", status: "working" });
   await sFetch(b, "POST", "/register", { session: "agent:projPair-b", project: "projPair", status: "working" });
-  await sleep(1600);
+  await hub.tick("overseerTick");
   const inboxOf = async (id, s) => (await sFetch(id, "GET", `/inbox?session=${encodeURIComponent(s)}&since=0&peek=1`)).json.messages || [];
   const toA = (await inboxOf(a, "agent:projPair-a")).filter(m => m.from === "hub:duty" && /🤝/.test(m.text));
   const toB = (await inboxOf(b, "agent:projPair-b")).filter(m => m.from === "hub:duty" && /🤝/.test(m.text));
@@ -101,7 +100,7 @@ try {
   ok("it tells them to coordinate directly rather than via a human", toA.length > 0 && /relay_send/.test(toA[0].text) && /No human/i.test(toA[0].text));
 
   // 6. A standing condition must not re-introduce every tick — that would wake both seats forever.
-  await sleep(1500);
+  await hub.tick("overseerTick");
   const again = (await inboxOf(a, "agent:projPair-a")).filter(m => m.from === "hub:duty" && /🤝/.test(m.text));
   ok("a standing collision introduces ONCE per episode", toA.length >= 1 && again.length === toA.length, `${toA.length} -> ${again.length}`);
 } finally {

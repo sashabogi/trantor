@@ -13,7 +13,6 @@ import { startTestHub, freePort } from "../lib/test-hub.mjs";
 const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
 let pass = 0, fail = 0;
 const ok = (n, c, x = "") => { if (c) { pass++; console.log(`  ✓ ${n}`); } else { fail++; console.log(`  ✗ ${n}${x ? " — " + x : ""}`); } };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 console.log("# trantor message-ack durability (#7140)");
 
@@ -136,7 +135,7 @@ if (!PG_URL) {
 
   let hub = null;
   const boot = async () => {
-    try { hub = await startTestHub({ dir, env }); } catch (e) { hub = null; return false; }
+    try { hub = await startTestHub({ ticks: true, dir, env }); } catch (e) { hub = null; return false; }
     BASE = hub.base;
     return true;
   };
@@ -160,9 +159,9 @@ if (!PG_URL) {
         JSON.stringify({ ack: r.ack, contracts: r.contracts?.length }));
     }
 
-    // Let the persist tick (1s) write the rows, then prove the FLAG is on disk before trusting the
+    // Write the rows, then prove the FLAG is on disk before trusting the
     // restart: this isolates a write-side loss from a read-side one.
-    await sleep(2500);
+    await hub.tick("persist");
     const probe = new PgStore({ url: PG_URL });
     await probe.init();
     const onDisk = await probe.loadSnapshot(ORG);
@@ -194,6 +193,7 @@ if (!PG_URL) {
     // plain contract — never silently as an ack, which is what a `false` default would have done.
     await stop();
     await probe.pool.query("ALTER TABLE messages DROP COLUMN wake, DROP COLUMN kind");
+    await probe.pool.query("DELETE FROM schema_meta WHERE version > 1");   // that shape was only ever recorded as 1
     await probe.init();
     const cols = await probe.pool.query("SELECT column_name FROM information_schema.columns WHERE table_name='messages' AND column_name IN ('wake','kind')");
     ok("init() re-adds the columns to a database that predates them", cols.rows.length === 2, JSON.stringify(cols.rows));

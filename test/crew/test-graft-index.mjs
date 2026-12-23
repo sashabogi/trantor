@@ -1,17 +1,13 @@
 #!/usr/bin/env node
-// #6888 / npm v12: the per-project Graft index build (bin/crew/open.mjs maybeBuildGraft).
-//
-// The bug this locks down: the build is spawned detached, and it used to run with stdio:"ignore", so
-// a graft that cannot parse — the npm v12 case, where lifecycle scripts and implicit node-gyp builds
-// are off and tree-sitter's native bindings were never built — failed in complete silence while the
-// pane printed "indexing this project…". A green message over a dead tool.
-//
-// Everything here runs against a FAKE graft on PATH in a temp dir. No real graft, no real project.
+// #6888: the per-project Graft index build (bin/crew/open.mjs maybeBuildGraft) runs detached. A graft that
+// cannot parse (npm v12 skips the native builds) once failed in silence behind "indexing this project…".
+// Runs against a fake graft on PATH in a temp dir.
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { eventually } from "../lib/waits.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 let pass = 0, fail = 0;
@@ -41,11 +37,7 @@ function fakeGraft(name, body) {
   return bin;
 }
 
-/**
- * Run maybeBuildGraft(dir) in a child node process with `bin` prepended to PATH, and wait for the
- * detached grandchild to finish. The function unrefs, so the parent exits first by design — the test
- * polls the log the way an operator would look at it afterwards.
- */
+/** Runs maybeBuildGraft(dir) in a child with `bin` first on PATH. The build it starts outlives that child. */
 function runOpen(dir, bin) {
   const script = `
     import { maybeBuildGraft } from ${JSON.stringify(join(ROOT, "bin/crew/open.mjs"))};
@@ -60,15 +52,8 @@ function runOpen(dir, bin) {
 
 const logFor = (dir) => join(tmpdir(), `trantor-graft-build-${basename(dir)}.log`);
 
-/** The grandchild is detached; give it a moment to write and exit. */
-function waitForLog(path, ms = 4000) {
-  const deadline = Date.now() + ms;
-  while (Date.now() < deadline) {
-    if (existsSync(path) && readFileSync(path, "utf8").length) return readFileSync(path, "utf8");
-    spawnSync(process.execPath, ["-e", "setTimeout(()=>{},80)"]);   // ~80ms, dependency-free
-  }
-  return existsSync(path) ? readFileSync(path, "utf8") : "";
-}
+/** The grandchild is detached: its log is there once it has run. */
+const waitForLog = (path) => eventually(() => readFileSync(path, "utf8"), `the build log ${path}`);
 
 console.log("\nno graft on PATH — a clean no-op, not a crash");
 {
@@ -111,7 +96,7 @@ console.log("\nTHE CASE THAT MATTERS: graft is on PATH but cannot parse");
   // What an unbuilt native binding actually looks like from the outside.
   const bin = fakeGraft("broken", 'echo "Error: Cannot find module \'tree-sitter\'" >&2; exit 1');
   runOpen(dir, bin);
-  const body = waitForLog(log);
+  const body = await waitForLog(log);
   ok("the failure is written down instead of vanishing", body.length > 0, `log=${log}`);
   ok("and it carries the real reason", /tree-sitter/.test(body), JSON.stringify(body.slice(0, 120)));
   ok("no index was produced", !existsSync(join(dir, "graft", ".graph")));

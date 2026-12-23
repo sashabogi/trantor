@@ -2,7 +2,7 @@ import { Icon as UIIcon } from "../../ui/Icon";
 import { useMachineNames } from "../../../features/machines/MachineName";
 // Views and quiet work context below the pinned agent tab.
 import { useEffect, useRef, useState } from "react";
-import { GitCompare, TerminalSquare, Code2, Ellipsis, GitBranch, MessageCircle, Shuffle, Square, SquareKanban, X } from "lucide-react";
+import { GitCompare, TerminalSquare, Code2, Ellipsis, GitBranch, MessageCircle, RefreshCw, Shuffle, Square, SquareKanban, X } from "lucide-react";
 import type { Card } from "../../../shared/api/client";
 import { Button } from "../../ui/Button";
 import { IconButton } from "../../ui/IconButton";
@@ -11,6 +11,7 @@ import { seatAgent, seatState } from "../../ui/identity";
 import type { Navigate } from "../../routes";
 import { openCardSheet } from "../../shell/cardIntent";
 import { setOpenIntent } from "../../shell/openIntent";
+import { redrawTerminals } from "../../../features/workspace/terminalRedraw";
 import { ActionMenu, type ActionItem } from "./ActionMenu";
 import { useBranch, worktreeAgent } from "./seatFacts";
 import { takesSeatMessage, type SeatView } from "./seatModel";
@@ -101,6 +102,7 @@ export function SeatBar({ project, seat, card, crew, tab, onTab, changed, onNavi
   const items: ActionItem[] = [
     ...(takesSeatMessage(seat) ? [{ id: "message", label: `Message ${name}`, icon: <UIIcon icon={MessageCircle} size={12} aria-hidden />, onPick: onMessage }] : []),
     ...(!seat.isHelper ? [{ id: "code", label: `Review ${name}'s worktree`, icon: <UIIcon icon={Code2} size={14} aria-hidden />, onPick: openInCode }] : []),
+    ...(tab === "terminal" && !seat.agentInfo ? [{ id: "redraw", label: "Redraw terminal", icon: <UIIcon icon={RefreshCw} size={14} aria-hidden />, onPick: redrawTerminals }] : []),
     ...seatMenuItems(seat, crew, machineName),
   ];
   return (

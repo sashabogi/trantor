@@ -1,11 +1,10 @@
 import "../isolate-bus.mjs";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
-import { parkOf } from "../lib/seat-file.mjs";
+import { spawnRunner } from "../lib/runner-process.mjs";
+import { whileRunning, morePolls } from "../lib/drill-waits.mjs";
 
 mkdirSync(".agent-bus-out", { recursive: true });
 const root = mkdtempSync(resolve(".agent-bus-out/runner-release-"));
@@ -24,6 +23,7 @@ symlinkSync(process.execPath, join(fakebin, "node"));
 const turns = join(root, "turns.jsonl"), release = join(root, "release");
 writeFileSync(join(fakebin, "dsh"), `#!${process.execPath}
 import * as fs from 'node:fs';
+import { parkOf } from "../lib/seat-file.mjs";
 const prompt = process.argv.slice(2).join(' ');
 fs.appendFileSync(${JSON.stringify(turns)}, JSON.stringify({ prompt, parent: process.ppid }) + '\\n');
 if (prompt.includes('INTERRUPTED')) while (!fs.existsSync(${JSON.stringify(join(root, 'resume'))})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30);
@@ -63,8 +63,8 @@ await new Promise(r => server.listen(0, "127.0.0.1", r));
 let output = "";
 let runner;
 const startRunner = (releaseState) => {
-  const child = spawn(process.execPath, [join(install, "bin/crew-runner.mjs"), "dsh", root], {
-    cwd: root, stdio: ["ignore", "pipe", "pipe"], detached: true,
+  const child = spawnRunner([join(install, "bin/crew-runner.mjs"), "dsh", root], {
+    cwd: root, stdio: ["ignore", "pipe", "pipe"],
     env: { HOME: home, PATH: `${fakebin}:/usr/bin:/bin`, RELAY_PROJECT: "release-drill", RELAY_AGENT: "dsh",
       RELAY_URL: `http://127.0.0.1:${server.address().port}`, CREW_KICKOFF: "fixture kickoff",
       TRANTOR_NO_KEYCHAIN: "1", TRANTOR_SECRETS_BACKEND: "file", TRANTOR_NO_DESKTOP_NOTIFY: "1",
@@ -75,13 +75,7 @@ const startRunner = (releaseState) => {
   return child;
 };
 runner = startRunner();
-const waitFor = async (predicate, label) => {
-  const deadline = Date.now() + 20000;
-  while (!predicate()) {
-    if (Date.now() > deadline) throw new Error(`${label}\n${output.slice(-12000)}`);
-    await sleep(40);
-  }
-};
+const waitFor = (predicate, what) => whileRunning(runner, predicate, what, () => output.slice(-12000));
 const rows = () => existsSync(turns) ? readFileSync(turns, "utf8").trim().split("\n").map(JSON.parse) : [];
 const restarts = () => sends.filter(s => s.text?.startsWith("runner restarted onto"));
 const wake = text => { cursor++; queue.push({ id: cursor, from: "orch:release-drill", to: "dsh:release-drill", text, ts: Date.now() }); };
@@ -99,8 +93,7 @@ try {
   wake("MIDTURN implement fixture");
   await waitFor(() => rows().some(r => r.prompt.includes("MIDTURN")), "turn starts");
   bump("1.2.0");
-  await sleep(350);
-  assert.equal(restarts().length, 1, "mid-turn bump cannot exec");
+  const releasedAt = Date.now();   // the turn cannot end before this
   writeFileSync(release, "finish");
   await waitFor(() => restarts().length === 2, "exec after turn ends");
   wake("AFTER_RELEASE implement fixture");
@@ -110,10 +103,11 @@ try {
   assert.match(output, /fixture classifier 1\.2\.0/);
   assert.equal(rows().filter(r => r.prompt.includes("HELD_CONTRACT")).length, 1, "held contract delivered exactly once");
   bump("1.1.0");
-  await sleep(200);
+  await morePolls(runner, () => polls.length, 4);   // the runner looks for a new version between polls
   assert.equal(restarts().length, 2, "downgrade does not restart the runner");
   const boots = readFileSync(join(home, ".agent-bus/logs/dsh-release-drill.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
   assert.equal(boots.filter(r => r.boot).length, 3, "exactly two execs");
+  assert.ok(boots.filter(r => r.boot)[2].ts >= releasedAt, "mid-turn bump cannot exec");
   assert.ok(boots.filter(r => r.boot).every(r => r.pid === runner.pid), "exec preserves PID");
   assert.equal(boots.filter(r => r.text?.startsWith("runner restarted onto")).length, 2, "seat log records both releases");
   process.kill(runner.pid, 0);

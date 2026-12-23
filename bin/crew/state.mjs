@@ -1,3 +1,4 @@
+import { createInterface } from "node:readline/promises";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
@@ -86,13 +87,14 @@ function killTerminal(ctx, handle) {
 }
 
 function usage(project) {
-  console.log(`usage: trantor down [<agent>...] [--machine <local-id>] [--all] [--yes]\n  trantor down              tear down THIS project's crew (${project})\n  trantor down codex glm    tear down only those seats in this project\n  trantor down --all --yes  tear down EVERY project's crew on this machine (--yes required)\n  Worktrees and all local files are kept when seats stop.`);
+  console.log(`usage: trantor down [<agent>...] [--machine <local-id>] [--all] [--yes] [--fleet]\n  trantor down              tear down THIS project's crew (${project})\n  trantor down codex glm    tear down only those seats in this project\n  trantor down --all --yes  tear down all seats in THIS project\n  trantor down --fleet      print the fleet plan, then type STOP ALL PROJECTS to confirm\n  Worktrees and all local files are kept when seats stop.`);
 }
 
 function parseDownArgs(ctx, args) {
-  const parsed = { all: false, yes: false, agents: [] };
+  const parsed = { all: false, fleet: false, yes: false, agents: [] };
   for (const arg of args) {
     if (arg === "--all") parsed.all = true;
+    else if (arg === "--fleet") parsed.fleet = true;
     else if (arg === "--yes" || arg === "-y") parsed.yes = true;
     else if (arg === "--help" || arg === "-h") { usage(ctx.project); return { help: true }; }
     else if (arg.startsWith("--")) {
@@ -153,7 +155,14 @@ function localProcess(ctx, processes, persona) {
   catch { return false; }
 }
 
-export async function down(ctx, args, adapters, { unregister = unregisterSeat, processes = seatProcesses, elsewhere = stopElsewhere } = {}) {
+async function confirmFleetStop() {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) return false;
+  const prompt = createInterface({ input: process.stdin, output: process.stdout });
+  try { return await prompt.question("Type STOP ALL PROJECTS to tear down the listed fleet: ") === "STOP ALL PROJECTS"; }
+  finally { prompt.close(); }
+}
+
+export async function down(ctx, args, adapters, { unregister = unregisterSeat, processes = seatProcesses, elsewhere = stopElsewhere, confirmFleet = confirmFleetStop } = {}) {
   const placement = takeMachine(args);
   if (placement.machine) throw new Error("down --machine requires the local machine ID. Omit --machine to find a seat on the bus.");
   const options = parseDownArgs(ctx, placement.args);
@@ -161,14 +170,14 @@ export async function down(ctx, args, adapters, { unregister = unregisterSeat, p
   if (options.error) return 1;
   const rows = readRows(ctx);
   if (!rows.length && !options.agents.length) { console.log("no tracked crew windows"); return 0; }
-  const scoped = rows.filter(row => (options.all || row.project === ctx.project) && (!options.agents.length || options.agents.includes(row.persona)));
-  const scope = options.all ? "all projects" : `project \"${ctx.project}\"`;
+  const scoped = rows.filter(row => (options.fleet || row.project === ctx.project) && (!options.agents.length || options.agents.includes(row.persona)));
+  const scope = options.fleet ? "all projects" : `project \"${ctx.project}\"`;
   if (!scoped.length && !options.agents.length) { console.log(`nothing to tear down for ${scope}`); return 0; }
   console.log(`— tearing down (${scope}):`);
   for (const row of scoped) if (!["attach", "cmuxws", "herdrws", "orch"].includes(row.kind)) console.log(`  • ${row.project || "<legacy>"} · ${row.persona} (${row.kind})`);
-  if (options.all && !options.yes) {
-    console.log("— this is EVERY project's crew. Re-run with --yes to confirm:  trantor down --all --yes");
-    return 0;
+  if (options.fleet && !ctx.dry && !await confirmFleet()) {
+    console.log("— fleet teardown cancelled; type STOP ALL PROJECTS at the prompt to confirm (--yes cannot bypass it)");
+    return 1;
   }
   const orchProjects = new Set(rows.filter(row => row.kind === "orch").map(row => row.project));
   const tmuxClosed = new Set();
@@ -245,12 +254,12 @@ export function prune(ctx, adapters) {
     if (row.kind === "tmux") return call("tmux", ["has-session", "-t", `trantor:${row.project}`]).ok;
     if (row.kind === "cmuxws") return !cmuxLive.proven || cmuxLive.ids.has(row.handle);
     if (row.kind === "cmux") return !cmuxLive.proven || cmuxLive.names.has(`trantor:${row.project}`);
-    if (row.kind === "herdrws") return !herdrLive.proven || herdrLive.ids.has(row.handle);
+    if (row.kind === "herdrws") return !(herdrLive.proven || herdrLive.answered) || herdrLive.ids.has(row.handle);
     // Workspace first (the cmux 0.17.61 lesson: pane ids there were not a liveness fact), then
     // the one per-pane fact herdr does state plainly: a pane whose terminal is gone answers
     // process-info with pane_not_found. A pane that merely hosts a shell stays.
     if (["herdr", "orch"].includes(row.kind)) {
-      if (!herdrLive.proven) return true;
+      if (!herdrLive.proven) return !herdrLive.answered || !adapters.herdr.paneAlive || adapters.herdr.paneAlive(row.handle);
       return herdrLive.names.has(`trantor:${row.project}`) && (!adapters.herdr.paneAlive || adapters.herdr.paneAlive(row.handle));
     }
     return true;

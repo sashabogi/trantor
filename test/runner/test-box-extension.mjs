@@ -8,10 +8,10 @@ import { mkdtempSync, writeFileSync, readFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
+import { whileRunning, stopRunner } from "../lib/drill-waits.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const read = (p) => { try { return readFileSync(p, "utf8"); } catch { return ""; } };
 
 // The clock the drills reason with. Box 8s, step = box/2 = 4s, ceiling 20s → 3 extensions max.
@@ -55,7 +55,7 @@ const HUB = `http://127.0.0.1:${hub.address().port}`;
 // The fake CLI writes into $PWD (the seat's worktree, the watchdog's worktree channel) and says
 // nothing on stdout while it works — the extension must come from the files, not from bytes.
 // `writeFor` seconds of writing, then `after` (a shell fragment) decides how the turn ends.
-async function drill(name, { writeFor, after, waitMs, waitForSends }) {
+async function drill(name, { writeFor, after, waitForSends }) {
   sends.length = 0; eventSeq = 0; handed = 0;
   const root = mkdtempSync(join(tmpdir(), "tt-ext-"));
   const HOME = join(root, "home");
@@ -87,16 +87,15 @@ ${after}
       TRANTOR_TURN_WATCHDOG_MS: String(WINDOW_MS), TRANTOR_RETRY_MS: "1200",
       CREW_MODEL: "qwen3/deepseek-v4-pro", CREW_KICKOFF: "say hi and end your turn" },
   });
-  const start = Date.now();
-  // Wait for the contract turn's own ledger row (the first direct-message row), bounded.
+  // Wait for the contract turn's own ledger row (the first direct-message row), then for its messages.
   const rowsNow = () => read(JSONL).split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } });
-  while (!rowsNow().some(x => x.trigger === "direct message") && Date.now() - start < waitMs) await sleep(200);
-  while (waitForSends && !waitForSends(sends, rowsNow()) && Date.now() - start < waitMs) await sleep(50);
-  runner.kill("SIGKILL"); await sleep(150);
+  await whileRunning(runner, () => rowsNow().some(x => x.trigger === "direct message"), "the row of the contract turn");
+  await whileRunning(runner, () => waitForSends(sends, rowsNow()), "the messages about the contract turn", () => describeMessages(sends));
+  await stopRunner(runner);
   const rows = rowsNow();
   const row = rows.find(x => x.trigger === "direct message");
   const extended = sends.filter(s => /turn extended/.test(s.text || ""));
-  return { rows, row, sends: [...sends], extended, sendWaitSatisfied: !waitForSends || waitForSends(sends, rows) };
+  return { rows, row, sends: [...sends], extended, sendWaitSatisfied: waitForSends(sends, rows) };
 }
 
 const extensionNotices = (messages, to) => messages.filter(s => s.to === to && /turn extended/.test(s.text || ""));
@@ -108,10 +107,9 @@ console.log("\n## a turn that keeps moving is extended and completes");
   const r = await drill("writer", {
     writeFor: 10,
     after: 'echo "build green: 22 tests passed, committed"; exit 0',
-    waitMs: 30000,
     waitForSends: (messages, rows) => {
       const row = rows.find(x => x.trigger === "direct message");
-      return extensionNotices(messages, "owner@laptop").length >= (row?.extensions || Infinity)
+      return extensionNotices(messages, "owner@laptop").length >= (row?.extensions || 0)
         && messages.some(s => s.to === "owner@laptop" && /✅ done on/.test(s.text || ""));
     },
   });
@@ -148,10 +146,9 @@ console.log("\n## a turn that goes silent still ends at the stall window");
   const r = await drill("quiet", {
     writeFor: 5,
     after: "/bin/sleep 30",
-    waitMs: 30000,
     waitForSends: (messages, rows) => {
       const row = rows.find(x => x.trigger === "direct message");
-      return extensionNotices(messages, "owner@laptop").length >= (row?.extensions ?? Infinity)
+      return extensionNotices(messages, "owner@laptop").length >= (row?.extensions || 0)
         && messages.some(s => s.to === "drillhost:tt-ext-quiet" && /turn STALLED/.test(s.text || ""));
     },
   });
@@ -177,10 +174,9 @@ console.log("\n## the ceiling is respected");
   const r = await drill("forever", {
     writeFor: 120,
     after: "exit 0",
-    waitMs: 45000,
     waitForSends: (messages, rows) => {
       const row = rows.find(x => x.trigger === "direct message");
-      return extensionNotices(messages, "owner@laptop").length >= (row?.extensions ?? EXT_MAX);
+      return extensionNotices(messages, "owner@laptop").length >= (row?.extensions || 0);
     },
   });
   ok("#7761: all expected extension sends arrived before the runner was stopped",

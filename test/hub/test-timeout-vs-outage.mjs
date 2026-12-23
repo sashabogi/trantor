@@ -5,7 +5,6 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { setTimeout as sleep } from "node:timers/promises";
 import { createServer } from "node:http";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -14,20 +13,18 @@ const ok = (n, c, e = "") => { if (c) { pass++; console.log(`  ✓ ${n}`); } els
 
 const { signedGet } = await import(`${ROOT}/hooks/lib/api.mjs`);
 
-// A hub that is UP and answers 200 — just slower than the caller's budget. This is the real
-// /tasks case, not a simulation of a broken server.
-const slow = createServer((req, res) => {
-  setTimeout(() => {
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ tasks: [] }));
-  }, 400);
-});
+// A hub that is UP but does not answer the first read until its caller has given up. This is the
+// real /tasks case, not a simulation of a broken server.
+let held = null;
+const answer = res => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ tasks: [] })); };
+const slow = createServer((req, res) => { if (held) answer(res); else held = res; });
 await new Promise(r => slow.listen(0, "127.0.0.1", r));
 const slowPort = slow.address().port;
 
 console.log("\n# a healthy-but-slow hub reads as a TIMEOUT, never as an outage");
 {
   const r = await signedGet(`http://127.0.0.1:${slowPort}/tasks`, { timeoutMs: 80 });
+  answer(held);
   ok("the read fails", r.ok === false);
   ok("status stays 0, so every existing caller is unaffected", r.status === 0, String(r.status));
   ok("it is flagged as a TIMEOUT", r.timedOut === true, JSON.stringify(r));
@@ -38,7 +35,7 @@ console.log("\n# a healthy-but-slow hub reads as a TIMEOUT, never as an outage")
 console.log("\n# the same read inside its budget still succeeds");
 {
   const r = await signedGet(`http://127.0.0.1:${slowPort}/tasks`, { timeoutMs: 5000 });
-  ok("a generous budget gets the 200", r.ok === true && r.status === 200, `ok=${r.ok} status=${r.status}`);
+  ok("an answer within the budget is a 200", r.ok === true && r.status === 200, `ok=${r.ok} status=${r.status}`);
   ok("and carries no timeout flag", !r.timedOut);
 }
 slow.close();

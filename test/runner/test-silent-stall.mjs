@@ -11,12 +11,12 @@ import { tmpdir } from "node:os";
 import { execSync } from "node:child_process";
 import { drillEnv } from "../drill-env.mjs";
 import { spawnRunner, killRunner } from "../lib/runner-process.mjs";
+import { whileRunning, morePolls } from "../lib/drill-waits.mjs";
 import { cutSignalFor, stallVerdict, classifyFailure } from "../../lib/classify-failure.mjs";
 import { owes } from "../lib/seat-file.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const read = (p) => { try { return readFileSync(p, "utf8"); } catch { return ""; } };
 
 console.log("# trantor silent-stall drill (#7752)");
@@ -47,6 +47,7 @@ console.log("\n## the rules");
 const sends = [];
 let eventSeq = 0;
 let handed = 0;
+let polls = 0;
 const MSG = { id: 7, from: "owner@laptop", to: "", text: "contract: work card #7001 now", ts: Date.now() };
 const hub = http.createServer((req, res) => {
   let buf = ""; req.on("data", c => (buf += c));
@@ -64,6 +65,7 @@ const hub = http.createServer((req, res) => {
     if (P === "/policy") return reply({ links: [], autonomy: { "*": 1 } });
     if (P === "/peers") return reply({ peers: [{ session: "drillhost:tt-stall", project: "tt-stall", kind: "orch", online: true, lastSeen: Date.now() }] });
     if (P === "/poll") {
+      polls++;
       if (handed === 0) { handed = 1; return reply({ messages: [{ ...MSG, to: u.searchParams.get("session") }], cursor: 1 }); }
       return setTimeout(() => reply({ messages: [], cursor: 1 }), 250);
     }
@@ -91,7 +93,7 @@ async function hostLatencyMs() {
 }
 const WD = Math.min(15000, Math.max(2500, (await hostLatencyMs()) * 4));
 const BOX = WD + 12000;
-async function drill(mode, { waitMs = 45000, untilPark = true, untilFollowUp = false } = {}) {
+async function drill(mode, { untilFollowUp = false } = {}) {
   sends.length = 0; eventSeq = 0; handed = 0;
   const root = mkdtempSync(join(tmpdir(), "tt-stall-"));
   const scratch = mkdtempSync(join(tmpdir(), "tt-stall-scratch-"));
@@ -140,21 +142,16 @@ ${body}
       TRANTOR_TURN_CEILING_MS: String(BOX),
       CREW_MODEL: "qwen3/deepseek-v4-pro", CREW_KICKOFF: "say hi and end your turn" },
   });
-  const start = Date.now();
   const rowsNow = () => (existsSync(JSONL)
     ? read(JSONL).split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } })
     : []);
-  if (untilPark) {
-    while (!sends.some(s => /PARKED/.test(s.text || "")) && Date.now() - start < waitMs) await sleep(200);
-  } else if (untilFollowUp) {
-    // #9832: the old fixed sleep(16000) assumed box+setup+ledger flush fit in 16s — under a
-    // loaded host the follow-up row lands after the kill and the drill read 0. Await the row;
-    // the 45s bound also covers a probe-widened box on a slow host.
-    while (!rowsNow().some(x => x.trigger === "time-box follow-up") && Date.now() - start < waitMs) await sleep(200);
+  if (untilFollowUp) {
+    await whileRunning(runner, () => rowsNow().some(x => x.trigger === "time-box follow-up"), "the row of the follow-up turn");
   } else {
-    await sleep(waitMs);
+    await whileRunning(runner, () => sends.some(s => /PARKED/.test(s.text || "")), "the park notice");
+    await morePolls(runner, () => polls, 6);   // outlasts the 1200 ms retry: a parked seat gets no third turn
   }
-  killRunner(runner); await sleep(150);
+  await killRunner(runner);
   const turns = read(LOGF).split("===TURN===").filter(t => t.trim());
   const rows = read(JSONL).split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } });
   return { wakeTurns: turns.filter(t => t.includes("NEW BUS MESSAGE")), rows, handed,
@@ -199,7 +196,7 @@ console.log("\n## a silent turn ends at the stall window");
 // ---- drill 2: a BUSY turn runs to the box and is cut, exactly as before ------------------------
 console.log("\n## a busy turn is still a box cut");
 {
-  const r = await drill("busy", { untilPark: false, untilFollowUp: true });
+  const r = await drill("busy", { untilFollowUp: true });
   const cutRow = r.rows.find(x => x.trigger === "direct message" && x.cut === true);
   ok("#7752: the busy contract turn is cut at the box, outcome 'cut', never 'stalled'",
     cutRow && cutRow.outcome === "cut" && !cutRow.stalled,

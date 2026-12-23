@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { createContext, runInContext } from 'node:vm';
 import { test } from 'node:test';
 import { drillEnv } from '../drill-env.mjs';
+import { eventually } from '../lib/waits.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const source = fs.readFileSync(join(root, 'bin/crew-runner.mjs'), 'utf8');
@@ -19,7 +20,6 @@ const innerSource = section('  const inner = opts.state', '  // #5684:');
 const shellSource = section('  const shell = `set -o pipefail', '  const spawnEnv =');
 const drainSource = section('  if (!cut && !runTurn.memoryFailure) {\n    const drainStart', '  killWatchdog();');
 const quote = value => "'" + value.replaceAll("'", "'\"'\"'") + "'";
-const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 function running(pid) {
   const row = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' });
   return row.status === 0 && !row.stdout.trim().startsWith('Z');
@@ -30,13 +30,12 @@ async function turn(t, { tail = '', leak = false, detached = false, state = fals
   const pidFile = join(work, 'child.pid');
   let result;
   t.after(async () => {
-    if (fs.existsSync(pidFile)) {
-      try { process.kill(Number(fs.readFileSync(pidFile, 'utf8')), 'SIGKILL'); } catch {}
-    }
+    const leaked = fs.existsSync(pidFile) ? Number(fs.readFileSync(pidFile, 'utf8')) : 0;
+    if (leaked) { try { process.kill(leaked, 'SIGKILL'); } catch {} }
     if (result?.pid) {
       try { process.kill(-result.pid, 'SIGKILL'); } catch {}
     }
-    await delay(100);
+    if (leaked) await eventually(() => !running(leaked), 'the leaked child to end');
     fs.rmSync(work, { recursive: true, force: true });
   });
   const child = `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`;
@@ -106,8 +105,6 @@ test('state envelope survives reap and unrelated group remains alive (#14214)', 
   const result = await turn(t, { tail: envelope, leak: true, state: true });
   assert.equal(result.envelope, envelope);
   assert.equal(running(sibling.pid), true);
-  const deadline = Date.now() + 2000;
-  while (running(result.pid) && Date.now() < deadline) await delay(20);
-  assert.equal(running(result.pid), false, 'same-group background child is killed on state steps too');
+  await eventually(() => !running(result.pid), 'the same-group background child to be killed on state steps too');
   assert.ok(result.logs.some(line => line.includes(String(result.pid))), 'ps listing names the reaped child');
 });

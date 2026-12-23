@@ -59,6 +59,7 @@ function runHook(script, payload, extraEnv = {}, { cwd = CWD, killAfterMs = 2000
     let out = "", err = "";
     const killer = setTimeout(() => p.kill("SIGKILL"), killAfterMs);
     p.stdout.on("data", d => (out += d)); p.stderr.on("data", d => (err += d));
+    // The dead hook's last request may not be read yet, and how many to expect is what is under test.
     p.on("close", status => { clearTimeout(killer); setTimeout(() => resolve({ hits: [...hits], out, err, status, ms: Date.now() - t0 }), 120); });
     if (payload !== null) p.stdin.end(JSON.stringify(payload));
   });

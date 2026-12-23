@@ -7,12 +7,12 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
 import { spawnRunner, killRunner } from "../lib/runner-process.mjs";
+import { whileRunning, morePolls } from "../lib/drill-waits.mjs";
 import { cancelledOwedIds, owedDropReason, pruneOwedWake } from "../../lib/owed-queue.mjs";
 import { owed, owes } from "../lib/seat-file.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const read = (p) => { try { return readFileSync(p, "utf8"); } catch { return ""; } };
 
 console.log("# owed-queue pruning (#15362)");
@@ -86,10 +86,10 @@ const HUB = `http://127.0.0.1:${hub.address().port}`;
 // The fake CLI fails every wake turn so an owed entry stays owed; a passing kickoff is harmless.
 // #15748: a drill ends on what it EXPECTS to see, never on a clock — under load the runner's boot,
 // turn and backoff all stretch, so a card closed on a timer was already closed at a slow boot's
-// first prune. A settled drill then outlives one more retry rung and two of the runner's own polls.
-const RETRY_MS = 1500, SETTLE_MS = 60_000, LINGER_MS = RETRY_MS + 500, LINGER_POLLS = 2, LINGER_MAX_MS = 15_000;
+// first prune. A settled drill then outlives one more retry rung: ten polls, each held 250 ms.
+const RETRY_MS = 1500, LINGER_POLLS = 10;
 const wakeTurnsIn = (log) => log.split("===TURN===").filter(t => t.includes("NEW BUS MESSAGE"));
-const seen = (r) => `${r.wakeTurns.length} wake turn(s), ${r.sends.length} send(s), runner ${r.runner}, ${(r.ms / 1000).toFixed(1)}s`;
+const seen = (r) => `${r.wakeTurns.length} wake turn(s), ${r.sends.length} send(s)`;
 
 async function drill({ seedPending, poll = [], settled, onSend: react = null, failWake = true }) {
   sends.length = 0; pollQueue = poll.slice(); polls = 0; onSend = react;
@@ -116,23 +116,16 @@ exit 0
     env: { ...drillEnv(), HOME, PATH: `${fakebin}:${process.env.PATH}`, RELAY_URL: HUB, RELAY_AGENT: "codex",
       RELAY_PROJECT: PROJ, TRANTOR_RETRY_MS: String(RETRY_MS), CREW_KICKOFF: "say hi and end your turn" },
   });
-  const alive = () => runner.exitCode === null && runner.signalCode === null;
-  const ended = () => (alive() ? "alive" : `exit ${runner.exitCode ?? runner.signalCode}`);
   const view = { sends, wakeTurns: () => wakeTurnsIn(read(LOGF)) };
-  const started = Date.now();
-  let reached = false;
-  while (!(reached = settled(view)) && alive() && Date.now() - started < SETTLE_MS) await sleep(25);
+  const reached = await whileRunning(runner, () => settled(view), "the drill to settle", () => JSON.stringify(sends));
   // A redelivery that must NOT happen has now had the time and the loop iterations to happen.
-  const settledAt = Date.now(), pollsAtSettle = polls;
-  while (reached && alive() && Date.now() - settledAt < LINGER_MAX_MS
-    && (Date.now() - settledAt < LINGER_MS || polls - pollsAtSettle < LINGER_POLLS)) await sleep(25);
-  const runnerState = ended();
-  killRunner(runner); await sleep(150);
+  await morePolls(runner, () => polls, LINGER_POLLS);
+  await killRunner(runner);
   const turns = read(LOGF).split("===TURN===").filter(t => t.trim());
   let pending = null;
   try { pending = owed(PENDF); } catch {}
   return { turns, wakeTurns: turns.filter(t => t.includes("NEW BUS MESSAGE")), sends: [...sends], pending, pendingLeft: owes(PENDF),
-    reached, ms: Date.now() - started, runner: runnerState };
+    reached };
 }
 const seed = (wake) => ({ persona: "codex", agent: "codex", project: "tt-owed", ts: Date.now(), cursor: 0, wake, bcast: [], seen: [] });
 const notes = (r) => r.sends.filter(s => /dropped \d+ owed contract/.test(s.text || ""));

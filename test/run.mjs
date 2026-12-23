@@ -1,13 +1,16 @@
 #!/usr/bin/env node
 // Discover isolated suites, run them with bounded concurrency, and report quarantine separately.
-import { spawn, spawnSync } from "node:child_process";
-import { readdirSync, statSync, existsSync, readFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { readdirSync, statSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";import { fileURLToPath } from "node:url";
 import { testIdentityFiles } from "./lib/identity-files.mjs";
 import { userInfo } from "node:os";
 import { DRILL_IDENTITY_VARS } from "./drill-env.mjs";
 import { realHerdrSocket } from "./lib/herdr-stub.mjs";
 import { caseGate } from "../lib/case-gate.mjs";
+import { longestFirst, readTimes, saveTimes, timesPath } from "./lib/suite-times.mjs";
+import { runSuite, stopSuitesOnSignal } from "./lib/suite-process.mjs";
+import { stress, stressOptions, stressSuite } from "./lib/suite-stress.mjs";
 
 const REAL_HOME = userInfo().homedir;
 const realKeys = join(REAL_HOME, ".agent-bus", "keys");
@@ -30,6 +33,7 @@ const flag = (name) => {
 };
 const LIST = argv.includes("--list");
 const ONLY = flag("--only");
+const STRESS = flag("--stress");
 // 240s: the slowest suite measured (test-wake-policy, 107 checks with real-hub + drill legs) runs
 // 150.65s ALONE — the old 150s default killed it at the bound before its own finish line, load or
 // no load (#9832 red 1: exit=null TIMEOUT 150.0s, green 107/107 standalone 3 minutes later).
@@ -81,9 +85,9 @@ function discover() {
     { rel: "desktop-build-gate", lane: "gate", cmd: ["node", ["bin/desktop-build-gate.mjs"]], timeoutMs: 900_000,
       env: { CARGO_HOME: join(REAL_HOME, ".cargo"), RUSTUP_HOME: join(REAL_HOME, ".rustup") } },
     // v0.18.145 release: 2200+ desktop tests outgrew the 240s default on the slower CI runner.
-    { rel: "desktop-vitest", lane: "gate", cmd: ["npm", ["--prefix", "desktop", "run", "test", "--silent"]], timeoutMs: 600_000 },
+    { rel: "desktop-vitest", lane: "gate", cmd: ["npm", ["--prefix", "desktop", "run", "test", "--silent"]], timeoutMs: 600_000, needs: "vitest" },
     // #14748: vitest does not typecheck and the build gate is cargo only, so a TS error reached wave7 green.
-    { rel: "desktop-tsc", lane: "gate", cmd: ["npx", ["--prefix", "desktop", "tsc", "--noEmit", "-p", "desktop"]], timeoutMs: 300_000 },
+    { rel: "desktop-tsc", lane: "gate", cmd: ["npx", ["--prefix", "desktop", "tsc", "--noEmit", "-p", "desktop"]], timeoutMs: 300_000, needs: "typescript" },
     { rel: "routing-py", lane: "gate", cmd: ["python3", ["engine/test-routing.py"]] },
     // #15155: the whole tracked tree stays free of private details; named release/ so the release lane runs it.
     { rel: "release/leak-guard", lane: "gate", cmd: ["node", ["bin/leak-guard.mjs", "--all"]] },
@@ -118,71 +122,70 @@ if (LIST) {
   process.exit(0);
 }
 
-const selected = ONLY ? suites.filter(s => s.rel.includes(ONLY)) : suites;
+let selected = ONLY ? suites.filter(s => s.rel.includes(ONLY)) : suites;
 if (!selected.length) { console.error(`no suite matches --only ${ONLY}`); process.exit(1); }
+let stressed = null;
+if (argv.includes("--stress")) {
+  try { stressed = { suite: stressSuite(suites, STRESS || ""), options: stressOptions(flag) }; }
+  catch (error) { console.error(error.message); process.exit(1); }
+  selected = [stressed.suite];
+}
 
-const heavy = !ONLY || selected.some(s => s.rel === "desktop-vitest");
+const heavy = !!stressed || !ONLY || selected.some(s => s.rel === "desktop-vitest");
 if (heavy && process.env.TRANTOR_HEAVY_GATE_HELD !== "1") {
   const gated = spawnSync(process.execPath, [join(ROOT, "bin", "heavy-gate.mjs"), "--", process.execPath, fileURLToPath(import.meta.url), ...argv], { stdio: "inherit" });
   process.exit(gated.status ?? 1);
 }
 
-// ---- 3. run in parallel, per-suite timeout, process-group kill ----
+// ---- 3. run in parallel, longest first, per-suite timeout, process-group kill ----
+stopSuitesOnSignal();
 // Preserve failed assertion lines so retries do not hide the first failure.
 const failLines = (out) => out.split("\n").filter((l) => /✗|\bFAIL\b/.test(l));
 const printFlagged = (lines, indent = "    | ") => {
   if (!lines.length) return;
   console.log(lines.slice(0, 20).map((l) => `${indent}${l}`).join("\n") + (lines.length > 20 ? `\n${indent}… ${lines.length - 20} more` : ""));
 };
-function runSuite(s) {
-  const [cmd, args] = s.cmd || (s.rel.endsWith(".sh") ? ["bash", [s.rel]] : [process.execPath, [s.rel]]);
-  return new Promise((resolveRun) => {
-    const started = Date.now();
-    const outDir = join(ROOT, ".agent-bus-out");
-    mkdirSync(outDir, { recursive: true });
-    const home = mkdtempSync(join(outDir, "suite-home-"));
-    mkdirSync(join(home, "tmp"));
-    const env = { ...process.env, GIT_CEILING_DIRECTORIES: outDir, HOME: home, TMPDIR: join(home, "tmp"), AGENT_BUS_DIR: join(home, ".agent-bus"), TRANTOR_NO_KEYCHAIN: "1", TRANTOR_SECRETS_BACKEND: "file", ...s.env };
-    const kid = spawn(cmd, args, { cwd: ROOT, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
-    let out = "", timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      try { process.kill(-kid.pid, "SIGKILL"); } catch { try { kid.kill("SIGKILL"); } catch {} }
-    }, s.timeoutMs || TIMEOUT_MS);
-    kid.stdout.on("data", d => (out += d));
-    kid.stderr.on("data", d => (out += d));
-    kid.on("close", (code, signal) => {
-      clearTimeout(timer);
-      // Reap the WHOLE process group on every exit, not only on timeout (#6447 CI bounce): a
-      // suite that throws leaves its spawned hubs alive, holding their fixed ports, and the
-      // NEXT run's suite on that port talks to a poisoned orphan. Suites that cleaned up lose
-      // nothing (their group is already gone; ESRCH is swallowed).
-      try { process.kill(-kid.pid, "SIGKILL"); } catch {}
-      rmSync(home, { recursive: true, force: true });
-      resolveRun({ ...s, code, signal, timedOut, out, ms: Date.now() - started });
-    });
-  });
+function printRed(r) {
+  if (r.missing) return console.log(`  ${r.missing}`);
+  const flagged = failLines(r.out);
+  if (flagged.length) {
+    console.log(`  this run flagged ${flagged.length} line(s):`);
+    printFlagged(flagged, "    | ");
+  }
+  console.log(r.out.split("\n").slice(-40).join("\n"));
+}
+const run = (s) => runSuite(s, { root: ROOT, timeoutMs: TIMEOUT_MS });
+run.timeoutMs = TIMEOUT_MS;
+
+function exitWith(ok, lastLine) {
+  const keysAfter = testIdentityFiles(realKeys);
+  const keysUnchanged = JSON.stringify(keysBefore) === JSON.stringify(keysAfter);
+  console.log(`real test-identity files: ${keysBefore.length} before, ${keysAfter.length} after — ${keysUnchanged ? "unchanged" : "CHANGED"}`);
+  if (lastLine) console.log(lastLine);
+  process.exit(ok && keysUnchanged ? 0 : 1);
 }
 
-const queue = [...selected];
+if (stressed) exitWith(await stress(stressed.suite, stressed.options, run, printRed));
+
+const queue = longestFirst(selected, readTimes(timesPath(ROOT)));
 const results = [];
 async function worker() {
   while (queue.length) {
     const s = queue.shift();
     process.stdout.write(`  … ${s.rel}\n`);
-    let r = await runSuite(s);
+    let r = await run(s);
     // One retry for a red GATE suite (#6447): several suites race hub boots / child-process
     // output against machine load, and under 6-way parallelism a single transport hiccup would
     // gate-red a suite that is green serially and green on the retry. A PERSISTENT red fails
     // twice in a row and still gates; quarantine suites don't retry (their red is reported only).
-    if (s.lane === "gate" && r.code !== 0) {
+    if (s.lane === "gate" && r.code !== 0 && !r.missing) {
       console.log(`  ↻ retry ${s.rel} (first run exit=${r.code}${r.timedOut ? " TIMEOUT" : ""})`);
       const firstFailLines = failLines(r.out);
       if (firstFailLines.length) {
         console.log(`  first run flagged ${firstFailLines.length} line(s):`);
         printFlagged(firstFailLines);
       }
-      r = await runSuite(s);
+      r = await run(s);
       r.retried = true;
       r.firstFailLines = firstFailLines;
     }
@@ -191,6 +194,7 @@ async function worker() {
 }
 console.log(`\n# trantor suite: ${selected.length} suites, concurrency ${CONCURRENCY}, timeout ${TIMEOUT_MS / 1000}s\n`);
 await Promise.all(Array.from({ length: Math.min(CONCURRENCY, selected.length) }, worker));
+saveTimes(timesPath(ROOT), results);
 
 // ---- 4. report ----
 const lane = (r) => {
@@ -208,19 +212,12 @@ for (const r of failed) {
     console.log(`  first run flagged ${r.firstFailLines.length} line(s):`);
     printFlagged(r.firstFailLines, "    | ");
   }
-  const flagged = failLines(r.out);
-  if (flagged.length) {
-    console.log(`  this run flagged ${flagged.length} line(s):`);
-    printFlagged(flagged, "    | ");
-  }
-  console.log(r.out.split("\n").slice(-40).join("\n"));
+  printRed(r);
 }
 for (const r of expiredGreen) console.log(`\n⚠ ${r.rel}: quarantine entry EXPIRED (card #${entryFor(r.rel).card}, was ${entryFor(r.rel).expires}) and the suite is GREEN — fix the drill back into the gate or drop the entry.`);
 if (quarRed.length) console.log(`\nquarantine lane (reported, not gating): ${quarRed.map(r => r.rel).join(", ")}`);
 
 const slowest = [...results].sort((a, b) => b.ms - a.ms).slice(0, 5);
 console.log(`\n${results.length} suites: ${results.length - failed.length} green, ${gateRed.length} red (gate), ${quarRed.length} red (quarantine) — slowest: ${slowest.map(r => `${r.rel.split("/").pop()} ${(r.ms / 1000).toFixed(1)}s`).join(", ")}`);
-const keysAfter = testIdentityFiles(realKeys);
-const keysUnchanged = JSON.stringify(keysBefore) === JSON.stringify(keysAfter);
-console.log(`real test-identity files: ${keysBefore.length} before, ${keysAfter.length} after — ${keysUnchanged ? "unchanged" : "CHANGED"}`);
-process.exit(gateRed.length || !keysUnchanged ? 1 : 0);
+const second = results.filter(r => r.retried && r.code === 0).map(r => r.rel).sort();
+exitWith(!gateRed.length, second.length ? `passed on the second try (${second.length}): ${second.join(", ")}` : "");

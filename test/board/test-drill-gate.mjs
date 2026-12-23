@@ -13,20 +13,15 @@ const ok = (name, cond, detail = "") => {
   if (cond) { pass++; console.log(`  PASS  ${name}`); }
   else { fail++; console.log(`  FAIL  ${name}${detail ? `\n        ${detail}` : ""}`); }
 };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const PROJ = "drillproj";
 
-async function stopHub(hub) {
-  hub.proc.kill();
-  await Promise.race([new Promise(r => hub.proc.once("close", r)), sleep(1500).then(() => hub.proc.kill("SIGKILL"))]);
-}
 const post = async (p, b) => { const r = await fetch(BASE + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }); return { status: r.status, json: await r.json() }; };
 const card = async (id, q = "") => (await (await fetch(`${BASE}/tasks?project=${PROJ}${q}`)).json()).tasks.find(t => t.id === id);
 const create = async (b) => (await post("/task", { project: PROJ, by: "seat:drillproj", ...b })).json.task;
 
 console.log("# trantor done gate: no drill line, no done");
 const W = mkdtempSync(join(tmpdir(), "trantor-drill-gate-"));
-let hub = await startTestHub({ dir: W, env: { RELAY_ONLINE_MS: "999999" } });
+let hub = await startTestHub({ ticks: true, dir: W, env: { RELAY_ONLINE_MS: "999999" } });
 let BASE = hub.base;
 try {
   // ---- 1. the plain path: no drill anywhere -> 409, and the refused move touches nothing -------
@@ -102,9 +97,9 @@ try {
   ok("npm test in the note counts the same way", npmClose.status === 200 && npmClose.json.task.status === "done", `status=${npmClose.status}`);
 
   // ---- 8. restart: the drill survives the store ------------------------------------------------
-  await sleep(1400);   // the JSON store persists on a 1s tick; give the last writes a chance to land
-  await stopHub(hub);
-  hub = await startTestHub({ dir: W, env: { RELAY_ONLINE_MS: "999999" } });
+  await hub.tick("persist");
+  await hub.stop();
+  hub = await startTestHub({ ticks: true, dir: W, env: { RELAY_ONLINE_MS: "999999" } });
   BASE = hub.base;
   const backDrill = await card(withDrill.id);
   const backBare = await card(bare.id);
@@ -116,7 +111,7 @@ try {
 } catch (e) {
   fail++; console.log(`  FAIL  drill gate threw: ${e.stack || e}`);
 } finally {
-  if (hub) await stopHub(hub);
+  if (hub) await hub.stop();
   rmSync(W, { recursive: true, force: true });
 }
 console.log(`\n${pass} passed, ${fail} failed`);

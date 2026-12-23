@@ -3,6 +3,7 @@ import { hasContractText, cardRefs } from "../lib/turn-policy.mjs";
 import { activeCapture, captureWork, standbyWrite } from "./orchestrator-work.mjs";
 import { captureKey } from "./capture-keys.mjs";
 import { captureApproval } from "./capture-approval.mjs";
+import { rememberRows } from "./lease-memory.mjs";
 
 const lifetime = 300_000;
 const paths = new Set(["/task/update", "/task/checklist-toggle", "/send", "/dispatch", "/verify"]);
@@ -80,8 +81,19 @@ function owns(row, auth, now) {
   return active(row, now) && matches(row, auth) && row.instance === auth.instancePubkey;
 }
 
-export function createLeases({ policies, store, now = Date.now }) {
+export function createLeases({ policies, store: records, now = Date.now }) {
+  const store = rememberRows(records);
   const view = async project => leaseView(await store.read(project), now());
+  const load = () => Promise.all([...policies.keys()].map(view));
+  /// The holder, or the primary host while nobody holds the lease. Null for a project without one.
+  function lead(project) {
+    const hosts = policies.get(project);
+    if (!hosts?.length) return null;
+    const row = store.known(project);
+    const held = !!active(row, now()) && hosts.some(host => host.session === row.session && host.pubkey === row.pubkey);
+    const { session, machine, pubkey } = held ? row : hosts[0];
+    return { session, machine, pubkey, held, renewedAt: held ? row.renewedAt : 0 };
+  }
   async function acquire(project, auth, input) {
     const hosts = policies.get(project);
     const rank = hosts.findIndex(host => matches(host, auth) && host.machine === input.machine);
@@ -111,7 +123,7 @@ export function createLeases({ policies, store, now = Date.now }) {
       return { status: 200, changed: !same, rank, body: leaseView(holder, at) };
     });
   }
-  return { policies, store, now, view, acquire };
+  return { policies, store, now, view, load, lead, acquire };
 }
 
 export async function routeLease({ req, res, q, P, auth, ctx }) {
@@ -124,7 +136,9 @@ export async function routeLease({ req, res, q, P, auth, ctx }) {
   if (req.method !== "POST") return ctx.json(res, 405, { error: "method not allowed" });
   if (captureApproval(ctx.state, project, leases) !== "ask") return ctx.json(res, 409, { error: "ask policy required" });
   const result = await leases.acquire(project, auth, input);
-  if (result.status !== 200 && input.generation !== undefined) {
+  // A displaced relay asks again each minute with the holder's generation. That is a retry, not another loss.
+  const retry = result.body.holder?.state === "held" && result.body.holder.generation === input.generation;
+  if (result.status !== 200 && input.generation !== undefined && !retry) {
     ctx.appendEvent?.("orchestrator.lease_lost", project, auth.identity?.name || "", {
       machine: input.machine, generation: input.generation, error: result.body.error,
     });

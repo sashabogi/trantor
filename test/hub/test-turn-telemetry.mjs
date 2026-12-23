@@ -161,6 +161,7 @@ try {
       return { rows: [], rowCount: 0 };
     },
   };
+  pool.connect = async () => ({ query: pool.query, release() {} });
   const store = new PgStore({ pool });
   await store.init();
   ok(calls.some(call => call.sql.includes("CREATE TABLE IF NOT EXISTS turns")), "Postgres init creates the separate turns table");

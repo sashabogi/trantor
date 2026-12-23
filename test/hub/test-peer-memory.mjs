@@ -4,7 +4,6 @@
 import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { randomBytes } from "node:crypto";
 import { startTestHub } from "../lib/test-hub.mjs";
 
@@ -18,16 +17,16 @@ const env = {
   RELAY_HOST: "127.0.0.1", RELAY_AUTH: "off",
   RELAY_DUTY_SESSION: "claude:trantor-duty",
   RELAY_DUTY_UNDELIVERED_MS: "500",
-  RELAY_OVERSEER_TICK_MS: "200",
   RELAY_ONLINE_MS: "200",
   RELAY_PEER_TTL_MS: "600",
-  RELAY_PEER_FORGET_MS: "30000",   // far above every sleep below, so the kept window cannot race the forget bound
+  RELAY_PEER_FORGET_MS: "30000",   // far above every quiet spell below
 };
-const hub = await startTestHub({ dir, env });
+const hub = await startTestHub({ ticks: true, dir, env });
 const B = hub.base;
 const j = (r) => r.json();
 const post = (p, b) => fetch(B + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then(j);
 const get = (p) => fetch(B + p).then(j);
+const ticks = async () => { await hub.tick("overseerTick"); await hub.tick("dutyTick", { later: 1000 }); };
 
 try {
   console.log("\n# test-peer-memory — the peer row outlives its own presence (#8723)");
@@ -40,7 +39,7 @@ try {
   const deliveredId = (box.messages || []).filter(m => m.to === "glm:mem").pop()?.id ?? 0;
   ok("the message reached the seat before the idle window", deliveredId > 0, JSON.stringify(box).slice(0, 120));
 
-  await sleep(1200);                        // past RELAY_PEER_TTL_MS
+  await hub.later(1200);                        // past RELAY_PEER_TTL_MS
   await get("/peers");                      // GET /peers runs prunePeers()
 
   // The row survives, and with it the delivery watermark duty reads. It is INTERNAL state now:
@@ -60,7 +59,7 @@ try {
     `got ${JSON.stringify((roster2.peers || []).find(p => p.session === "glm:mem")?.kind)}`);
 
   // The crew-only pair re-live on the project: the overseer must stay silent about its own crew…
-  await sleep(1000);                        // > overseer tick + undelivered window
+  await ticks();                            // past the undelivered window
   const duty = await get(`/inbox?session=${encodeURIComponent("claude:trantor-duty")}&since=0&peek=1`);
   const undelivered = (duty.messages || []).filter(m => /UNDELIVERED/.test(m.text) && /glm:mem/.test(m.text));
   ok("consumed mail is not escalated UNDELIVERED after idle", undelivered.length === 0, JSON.stringify(undelivered).slice(0, 200));
@@ -70,7 +69,7 @@ try {
 
   // …positive control: a genuinely kindless stranger on the same project still warns.
   await post("/register", { session: "stranger:mem", project: "mem", status: "watching" });
-  await sleep(1000);
+  await ticks();
   const warns2 = await get(`/events?project=mem&type=overseer.warn`);
   const strangerWarns = (warns2.events || []).filter(e => e.kind === "same-project-sessions" && (e.sessions || []).includes("stranger:mem"));
   ok("an unknown session on the project still warns (positive control)", strangerWarns.length >= 1, JSON.stringify(warns2.events || []).slice(0, 200));
@@ -86,7 +85,7 @@ try {
   const frgetId = (box2.messages || []).filter(m => m.to === "glm:frget").pop()?.id ?? 0;
   ok("the forget-case message reached the seat", frgetId > 0, JSON.stringify(box2).slice(0, 120));
 
-  await sleep(1000);                        // quiet > RELAY_PEER_TTL_MS(600): a memory row
+  await hub.later(1000);                        // quiet > RELAY_PEER_TTL_MS(600): a memory row
   await get("/peers");                      // runs prunePeers()
   const kept = await get(`/peer?session=${encodeURIComponent("glm:frget")}`).catch(() => null);
   ok("a peer quiet past the TTL but inside the forget window still exists", !!kept && !kept.error, JSON.stringify(kept || {}));
@@ -109,11 +108,11 @@ try {
   // ~3s of quiet is itself the proof that the env override is read.
   const dir2 = mkdtempSync(join(tmpdir(), `tpm2-${process.pid}-${randomBytes(3).toString("hex")}-`));
   mkdirSync(join(dir2, ".agent-bus"), { recursive: true });
-  const hub2 = await startTestHub({ dir: dir2, env: { ...env, HOME: dir2, AGENT_BUS_DIR: join(dir2, ".agent-bus"), RELAY_DATA_DIR: dir2, RELAY_PEER_FORGET_MS: "2500" } });
+  const hub2 = await startTestHub({ ticks: true, dir: dir2, env: { ...env, HOME: dir2, AGENT_BUS_DIR: join(dir2, ".agent-bus"), RELAY_DATA_DIR: dir2, RELAY_PEER_FORGET_MS: "2500" } });
   const post2 = (p, b) => fetch(hub2.base + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then(r => r.json());
   const get2 = (p) => fetch(hub2.base + p).then(r => r.json());
   await post2("/register", { session: "glm:frget2", project: "mem", status: "active", kind: "agent" });
-  await sleep(3200);                        // quiet > RELAY_PEER_FORGET_MS(2500)
+  await hub2.later(3200);                        // quiet > RELAY_PEER_FORGET_MS(2500)
   await get2("/peers");                     // runs prunePeers()
   const gone = await get2(`/peer?session=${encodeURIComponent("glm:frget2")}`).catch(() => null);
   ok("a peer quiet past the forget window is deleted (short override; default is 30 days)", !gone || !!gone.error, JSON.stringify(gone || {}));

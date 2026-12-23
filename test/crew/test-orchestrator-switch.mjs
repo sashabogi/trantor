@@ -18,6 +18,7 @@ import { routeAdmin } from "../../hub/routes/admin.mjs";
 import { createLeases, fileLeases, withLease } from "../../hub/orchestrator-leases.mjs";
 import { generate, loadOrCreate, loadOrCreateInstance, signRequest, instanceHeaders } from "../../lib/identity.mjs";
 import { drillEnv } from "../drill-env.mjs";
+import { eventually } from "../lib/waits.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -487,9 +488,7 @@ setInterval(()=>{},1000);
       const state = JSON.parse(readFileSync(stateFile, "utf8"));
       const failed = state.agent === target;
       if (isOpenCodeAgent(state.agent)) {
-        const until = Date.now() + 3000;
-        while (!existsSync(state.transcript) && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 20));
-        assert.ok(existsSync(state.transcript), "recorder created the normalized transcript");
+        await eventually(() => existsSync(state.transcript), "the recorder to create the normalized transcript");
       }
       if (!(failed && scenario === "no-claim")) {
         loadPendingHandoff("demo", { dir: join(bus, "handoffs"), freshSession: {
@@ -510,8 +509,7 @@ setInterval(()=>{},1000);
             const insert = ocdb.prepare("INSERT INTO part VALUES (?,?,?,?,?)");
             insert.run("part_read", "msg_recap", state.id, Date.now(), JSON.stringify({ type: "tool", tool: "read", callID: "call_read", state: { status: "completed", input: { filePath: memory }, output: "Current task" } }));
             insert.run("part_reply", "msg_recap", state.id, Date.now(), JSON.stringify({ type: "text", text: "I have taken over. Next is the open card." }));
-            const until = Date.now() + 3000;
-            while (!readFileSync(state.transcript, "utf8").includes("part_reply") && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 20));
+            await eventually(() => readFileSync(state.transcript, "utf8").includes("part_reply"), "the recap reply in the transcript");
           } else {
           const read = state.agent === "codex"
             ? { type: "response_item", payload: { type: "function_call", name: "exec_command", arguments: JSON.stringify({ cmd: `cat ${memory}` }) } }

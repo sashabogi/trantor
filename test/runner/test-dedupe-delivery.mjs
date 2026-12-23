@@ -7,18 +7,18 @@ import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync, existsS
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
+import { whileRunning, morePolls, stopRunner } from "../lib/drill-waits.mjs";
 import { consumed, owes } from "../lib/seat-file.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const read = (p) => { try { return readFileSync(p, "utf8"); } catch { return ""; } };
 
 console.log("# trantor duplicate-delivery drill (#7778)");
 
 // ---- mock hub: the REAL delivery seam. /poll and /inbox each filter by the CALLER's since and
 // never by deliveredUpTo — so a row is handed to whichever reader asks with a stale cursor. ----
-const state = { seq: 0, messages: [], dUT: 0, events: [], inboxDown: false };
+const state = { seq: 0, messages: [], dUT: 0, events: [], inboxDown: false, polls: 0 };
 const deliverable = (m, s) => (m.to === s || m.to === "all") && m.from !== s;
 const markDelivered = (upTo) => { const n = Number(upTo || 0); if (n > state.dUT) state.dUT = n; };
 const hub = http.createServer((req, res) => {
@@ -44,6 +44,7 @@ const hub = http.createServer((req, res) => {
       return reply({ messages: msgs, cursor });
     }
     if (P === "/poll") {
+      state.polls++;
       // the runner's path: same filter as the real hub — caller cursor only, deliveredUpTo ignored.
       const session = q.get("session"), since = Number(q.get("since") || 0);
       const msgs = state.messages.filter(m => m.id > since && deliverable(m, session));
@@ -70,7 +71,7 @@ const PROJ = "tt-dedupe";
 const PROBE1 = "DEDUPE-PROBE #4242: answer this clarification in place, then end your turn";
 const PROBE2 = "SECOND-PROBE #4243: one more ask, needing its own turn";
 
-async function drill({ sessionRead = false, failWakeTurns = 0, lateProbe = false, restart = false, waitMs = 8000, probe = PROBE1, kind, wake, outcome = "" }) {
+async function drill({ sessionRead = false, failWakeTurns = 0, lateProbe = false, restart = false, probe = PROBE1, kind, wake, outcome = "" }) {
   state.seq = 0; state.messages = []; state.dUT = 0; state.events = []; state.inboxDown = false;
   const work = mkdtempSync(join(tmpdir(), "tt-dedupe-"));
   const HOME = join(work, "home");
@@ -112,9 +113,7 @@ exit 0
   let runner = spawnRunner();
   const session = `codex:${PROJ}`;
   let probe1Id = 0;
-  const bootT0 = Date.now();
-  while (!existsSync(KICKMARK) && Date.now() - bootT0 < 30000) await sleep(50);
-  if (!existsSync(KICKMARK)) console.log("  FAIL  kickoff never signalled live within 30s — drill window missed");
+  await whileRunning(runner, () => existsSync(KICKMARK), "the kickoff turn");
   const sent = await post("/send", { from: "operator@mac", to: session, text: probe, kind, wake });
   probe1Id = sent.id;
   if (sessionRead) {
@@ -128,10 +127,8 @@ exit 0
   if (restart) {
     // wait for the boundary reconcile to persist the consumed id, then kill the runner and boot a
     // NEW one whose boot cursor sync fails — the restored seen-set is then the only duplicate guard.
-    const t0 = Date.now();
-    while (Date.now() - t0 < 15000 && !seenHas(probe1Id)) await sleep(120);
-    fileHadSeen = seenHas(probe1Id);
-    runner.kill("SIGKILL"); await sleep(200);
+    fileHadSeen = await whileRunning(runner, () => seenHas(probe1Id), "the consumed id on disk");
+    await stopRunner(runner);
     state.inboxDown = true;
     runner = spawnRunner();
   }
@@ -140,13 +137,13 @@ exit 0
     // arrives AFTER the kickoff's boundary reconcile consumed probe 1 — its id is beyond the
     // ledger that boundary wrote, so only the poll path will ever carry it, and its first wake
     // fails, so redelivery must survive the dedupe.
-    const t0 = Date.now();
-    while (Date.now() - t0 < 15000 && !seenHas(probe1Id)) await sleep(120);
+    await whileRunning(runner, () => seenHas(probe1Id), "the consumed id on disk");
     const sent = await post("/send", { from: "operator@mac", to: session, text: PROBE2 });
     probe2Id = sent.id;
   }
-  await sleep(waitMs);
-  runner.kill("SIGKILL"); await sleep(150);
+  // An empty poll is held 150 ms and a turn runs between two polls, so these outlast the 1.2 s retry and its turn.
+  await morePolls(runner, () => state.polls, 16);
+  await stopRunner(runner);
   const turns = read(LOGF).split("===TURN").filter(t => t.trim());
   return {
     probe1Turns: turns.filter(t => t.includes(probe)),
@@ -188,7 +185,7 @@ exit 0
 // ---- drill 3: the seen-set survives the turn boundary AND the process boundary. A runner that
 // boots BLIND (cursor sync failed) still stands down on the consumed id from disk. ----------
 {
-  const r = await drill({ sessionRead: true, restart: true, waitMs: 7000 });
+  const r = await drill({ sessionRead: true, restart: true });
   ok("the consumed id was on disk before the restart", r.fileHadSeen);
   ok("a restarted runner — even one whose boot cursor sync failed — does not re-wake the consumed id",
     r.probe1Turns.length === 0, `got ${r.probe1Turns.length} wake(s) after the restart`);
@@ -198,7 +195,7 @@ exit 0
 // arrives late and its first wake CRASHES: the redelivery must still happen, while probe 1 stays
 // suppressed. One mechanism, two jobs, no cannibalism. ---------------------------------------
 {
-  const r = await drill({ sessionRead: true, lateProbe: true, failWakeTurns: 1, waitMs: 9000 });
+  const r = await drill({ sessionRead: true, lateProbe: true, failWakeTurns: 1 });
   ok("probe 1 (consumed mid-turn) is still never re-woken",
     r.probe1Turns.length === 0, `got ${r.probe1Turns.length}`);
   ok("probe 2 (owed, first wake crashed) is redelivered — the crash + redelivery pair",
@@ -218,7 +215,7 @@ for (const spec of [
   { name: "future completion stays owed", probe: "Contract #4242: DEDUPE-PROBE", outcome: "I will mark #4242 done next", expected: 1 },
   { name: "deferred card stays owed", probe: "Contract #4242: DEDUPE-PROBE", outcome: "#4242 remains context for a later turn", expected: 1 },
 ]) {
-  const r = await drill({ ...spec, sessionRead: true, waitMs: 2200 });
+  const r = await drill({ ...spec, sessionRead: true });
   ok(`#14520: ${spec.name}`, r.probe1Turns.length === spec.expected,
     `got ${r.probe1Turns.length} wake(s), expected ${spec.expected}`);
 }

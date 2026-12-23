@@ -18,11 +18,11 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { drillEnv } from "../drill-env.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
+import { ended, eventually } from "../lib/waits.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
 let pass = 0, fail = 0;
 const ok = (n, c, x = "") => { if (c) { pass++; console.log(`  ✓ ${n}`); } else { fail++; console.log(`  ✗ ${n}${x ? " — " + x : ""}`); } };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 console.log("# trantor outstanding-contract drills");
 
@@ -96,7 +96,6 @@ console.log("\nA session does not park while a dispatched contract is stalled:")
     let so = ""; kid.stdout.on("data", d => (so += d));
     kid.on("close", () => resolve(so));
     kid.stdin.end(JSON.stringify({ session_id: "ctr-stop-1", cwd: repo, stop_hook_active: false }));
-    setTimeout(() => { try { kid.kill("SIGKILL"); } catch {} }, 15000).unref?.();
   });
   let o = {}; try { o = JSON.parse(out || "{}"); } catch {}
   ok("the stop is blocked while a contract is outstanding", o.decision === "block", out.slice(0, 200));
@@ -114,7 +113,6 @@ console.log("\nA session does not park while a dispatched contract is stalled:")
     let so = ""; kid.stdout.on("data", d => (so += d));
     kid.on("close", () => resolve(so));
     kid.stdin.end(JSON.stringify({ session_id: "ctr-stop-1", cwd: repo, stop_hook_active: true }));
-    setTimeout(() => { try { kid.kill("SIGKILL"); } catch {} }, 15000).unref?.();
   });
   let o2 = {}; try { o2 = JSON.parse(out2 || "{}"); } catch {}
   ok("it never blocks twice in one stop-cycle (no trapped session)", o2.decision !== "block", out2.slice(0, 160));
@@ -146,9 +144,8 @@ const life = {
   TRANTOR_NO_UPDATE_CHECK: "1",
   RELAY_ONLINE_MS: "600",                  // offline after 0.6s quiet
   RELAY_CONTRACT_ABANDON_MS: "2500",       // abandoned after 2.5s quiet
-  RELAY_REAP_INTERVAL_MS: "300",           // sweep fast
 };
-let hub2 = await startTestHub({ dir: dir2, env: life });
+let hub2 = await startTestHub({ dir: dir2, ticks: true, env: life });
 let BASE2 = hub2.base;
 const post2 = (p, b) => fetch(BASE2 + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then(r => r.json()).catch(e => ({ error: String(e) }));
 const get2 = (p) => fetch(BASE2 + p).then(r => r.json()).catch(e => ({ error: String(e) }));
@@ -171,11 +168,9 @@ const kept = await post2("/send", { from: O, to: LIVE, project: PROJ2, text: "po
   ok("…and waiting contracts count as open work", r.open === 2 && r.waiting === 2, JSON.stringify({ open: r.open, waiting: r.waiting }));
 }
 
-// DEAD stops heartbeating; LIVE keeps checking in. Only the dead one should decay. LIVE's heartbeat
-// runs on a timer rather than hand-paced awaits: a drill that lets its own control seat lapse is
-// measuring the test's timing, not the hub's behaviour.
-const beat = setInterval(() => { post2("/register", { session: LIVE, project: PROJ2, status: "working" }); }, 200);
-await sleep(1600);
+// DEAD stops heartbeating; LIVE keeps checking in. Only the dead one should decay.
+const quietFor = async ms => { await hub2.later(ms); await post2("/register", { session: LIVE, project: PROJ2, status: "working" }); };
+await quietFor(1600);
 {
   const r = await ctr2(O);
   const m = Object.fromEntries((r.contracts || []).map(c => [c.id, c]));
@@ -183,8 +178,9 @@ await sleep(1600);
   ok("…while the live seat's contract is untouched", m[kept.id]?.disposition === "waiting", m[kept.id]?.disposition);
 }
 
-// Past the abandon window the ghost stops being work. LIVE's heartbeat is still running.
-await sleep(2300);
+// Past the abandon window the ghost stops being work. LIVE still checks in.
+await quietFor(2300);
+await hub2.tick("reapAbandonedContracts");
 {
   const r = await ctr2(O);
   const m = Object.fromEntries([...(r.contracts || []), ...(r.abandonedContracts || [])].map(c => [c.id, c]));
@@ -214,8 +210,6 @@ await sleep(2300);
     JSON.stringify((Array.isArray(list) ? list : []).map(e => e.type).slice(-8)));
 }
 
-clearInterval(beat);
-
 // The reap is EVIDENCE, not a tombstone: a seat that comes back still closes its own contract.
 await post2("/send", { from: DEAD, to: O, project: PROJ2, text: "✅ ortho done (exit 0)", re: gone.id });
 {
@@ -229,7 +223,6 @@ await post2("/send", { from: DEAD, to: O, project: PROJ2, text: "✅ ortho done 
 // Contracts that could never be answered must never have been contracts.
 {
   const self = await post2("/send", { from: O, to: O, project: PROJ2, text: "note to self" });
-  await sleep(400);
   const r = await ctr2(O);
   const ids = new Set((r.contracts || []).map(c => Number(c.id)));
   ok("a message to YOURSELF is never a contract (it could never be answered)", !ids.has(Number(self.id)));
@@ -242,9 +235,10 @@ await post2("/send", { from: DEAD, to: O, project: PROJ2, text: "✅ ortho done 
   const before = await ctr2(O);
   const reapedIn = (r) => [...(r.contracts || []), ...(r.abandonedContracts || [])].filter(c => c.reaped).length;
   const abandonedBefore = reapedIn(before);
+  await hub2.tick("persist");
   hub2.proc.kill("SIGKILL");
-  await sleep(400);
-  hub2 = await startTestHub({ dir: dir2, env: life });
+  await ended(hub2.proc);
+  hub2 = await startTestHub({ dir: dir2, ticks: true, ahead: hub2.ahead, env: life });
   BASE2 = hub2.base;                       // restart lands on a NEW free port
   const after = await ctr2(O);
   const abandonedAfter = reapedIn(after);
@@ -266,7 +260,7 @@ await post2("/send", { from: DEAD, to: O, project: PROJ2, text: "✅ ortho done 
   const GHOST = "host:ghost";
   await post2("/register", { session: GHOST, project: PROJ2, status: "orchestrating" });
   await post2("/send", { from: GHOST, to: DEAD, project: PROJ2, text: "a job for a seat that is gone" });
-  await sleep(3200);   // past the abandon window; the reaper sweeps every 300ms
+  await hub2.tick("reapAbandonedContracts", { later: 3200 });   // past the abandon window
   // Drain GHOST's mail first. The unread-DM guard runs BEFORE the contracts guard, so an overseer
   // warning sitting in its inbox would block the stop for a reason this drill is not about — and the
   // drill would then "pass" the wrong assertion. A consuming read (no peek) empties it.
@@ -282,7 +276,6 @@ await post2("/send", { from: DEAD, to: O, project: PROJ2, text: "✅ ortho done 
     let so = ""; kid.stdout.on("data", d => (so += d));
     kid.on("close", () => resolve(so));
     kid.stdin.end(JSON.stringify({ session_id: "life-stop-1", cwd: repo, stop_hook_active: active }));
-    setTimeout(() => { try { kid.kill("SIGKILL"); } catch {} }, 30000).unref?.();
   });
   const out = await runStop(false);
   let o = {}; try { o = JSON.parse(out || "{}"); } catch {}
@@ -304,7 +297,7 @@ console.log("\nA row an alive seat has moved on from is settled, not nagged fore
 
   // Age the row past the abandon window while the seat stays demonstrably ALIVE — that pairing is
   // the whole bug. Re-registering inside the loop is the heartbeat.
-  for (let i = 0; i < 6; i++) { await sleep(550); await post2("/register", { session: SUP, project: PROJ2, status: "working" }); }
+  for (let i = 0; i < 6; i++) { await hub2.later(550); await post2("/register", { session: SUP, project: PROJ2, status: "working" }); }
 
   const realJob = await post2("/send", { from: O, to: SUP, project: PROJ2, text: "the actual job: port the cardio ruleset" });
   await post2("/send", { from: SUP, to: O, project: PROJ2, text: "✅ done (exit 0)", re: realJob.id });
@@ -341,7 +334,6 @@ console.log("\nA row an alive seat has moved on from is settled, not nagged fore
     let b = ""; kid.stdout.on("data", d => (b += d));
     kid.on("close", () => resolve(b));
     kid.stdin.end(JSON.stringify({ session_id: "sup-stop-1", cwd: repo3, stop_hook_active: false }));
-    setTimeout(() => { try { kid.kill("SIGKILL"); } catch {} }, 30000).unref?.();
   });
   let o = {}; try { o = JSON.parse(so || "{}"); } catch {}
   const blockedOnIt = o.decision === "block" && new RegExp(String(stranded.id)).test(o.reason || "");
@@ -365,7 +357,7 @@ console.log("\nA re-dispatch's direct reply settles the OLDER row it stranded (m
   // Age both rows past the abandon window while M stays demonstrably ALIVE (same heartbeat pattern
   // as the stranded drill above). The age gate matters: a FRESH out-of-order reply must never
   // settle a sibling row (drilled above), only a row past the in-flight window.
-  for (let i = 0; i < 6; i++) { await sleep(550); await post2("/register", { session: M, project: PROJ2, status: "working" }); }
+  for (let i = 0; i < 6; i++) { await hub2.later(550); await post2("/register", { session: M, project: PROJ2, status: "working" }); }
   const redispatch = await post2("/send", { from: O, to: M, project: PROJ2, text: "re-dispatch of the same work" });
   // The assignee's reply is an "ack by reference": a DIRECT reply that names the re-dispatch but
   // threads NO `re`, so the loose-reply fallback consumes it for the OLDEST open row (`older`) and
@@ -444,7 +436,6 @@ console.log("\nA session whose only sends are acks owes nothing, and a real cont
     // ONE session_id across both runs: the hook derives its instance key from it, and a second run
     // under a fresh id reads as a baton twin that lost the claim and is waved through as superseded.
     kid.stdin.end(JSON.stringify({ session_id: "ack-stop-1", cwd: repo4, stop_hook_active: false }));
-    setTimeout(() => { try { kid.kill("SIGKILL"); } catch {} }, 30000).unref?.();
   });
   await get2(`/inbox?session=${encodeURIComponent(AO)}`);   // consuming read: unread mail would block for another reason
   {
@@ -457,15 +448,12 @@ console.log("\nA session whose only sends are acks owes nothing, and a real cont
   // an open row is stalled at once; the acks sitting beside it must not change that.
   const real = await post2("/send", { from: AO, to: AS, project: PROJ2, text: "the actual job: port the neuro ruleset" });
   {
-    // #9832: the instant read raced the row's visibility under a loaded host — the read came back
-    // [] and the stop hook below fail-opened "{}" on the same missing row. Await the row the send
-    // must create (10s bound), then assert the whole trio on that one read.
-    let r = null, row = null;
-    for (let i = 0; i < 50 && !row; i++) {
+    // #9832: under load the read can miss the row or fail; read until the send's row is there, then assert the trio on it.
+    let r = null;
+    const row = await eventually(async () => {
       r = await get2(`/contracts?session=${encodeURIComponent(AO)}&overdueMs=0`);
-      row = (r.contracts || []).find(c => Number(c.id) === Number(real.id));
-      if (!row) await sleep(200);
-    }
+      return r.contracts.find(c => Number(c.id) === Number(real.id));
+    }, "the contract just sent");
     ok("a real wake:true contract to the same seat still appears in `contracts`", !!row, JSON.stringify((r && r.contracts) || []).slice(0, 200));
     ok("…and still STALLS when overdue — the acks silenced nothing real", row?.disposition === "stalled" && r.stalled === 1,
       JSON.stringify({ disposition: row?.disposition, stalled: r.stalled }));
@@ -473,9 +461,11 @@ console.log("\nA session whose only sends are acks owes nothing, and a real cont
   }
   await get2(`/inbox?session=${encodeURIComponent(AO)}`);
   {
-    // #14235: the hook fail-opens ({} and silent stderr) on any transient hub read error, and a slow CI runner hit it; re-run until it answers (a block is persisted, so a retry after a silent allow is safe), 60s bound.
-    let { so, se } = await runStop4();
-    for (let i = 0; i < 12 && so.trim() === "{}" && !se.trim(); i++) { await sleep(500); ({ so, se } = await runStop4()); }
+    // #14235: the hook fail-opens ({} and silent stderr) on any transient hub read error, and a slow CI runner hit it; re-run until it answers (a block is persisted, so a retry after a silent allow is safe).
+    const { so, se } = await eventually(async () => {
+      const run = await runStop4();
+      return (run.so.trim() !== "{}" || run.se.trim()) && run;
+    }, "the stop hook to say something");
     let o = {}; try { o = JSON.parse(so || "{}"); } catch {}
     ok("the stop guard BLOCKS on the real stalled contract", o.decision === "block", `stdout=${so.slice(0, 120)} stderr=${se.slice(0, 300)}`);
     ok("…and its reason names the seat that owes it, not an ack", /qwen:life/.test(o.reason || "") && !/nothing here needs you/.test(o.reason || ""),

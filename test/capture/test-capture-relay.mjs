@@ -16,13 +16,13 @@ import { createSessionRuntime } from "../../hub/routes/session.mjs";
 import { routeIntake } from "../../hub/routes/intake.mjs";
 import { validateConfigValue } from "../../lib/config-schema.mjs";
 import { sendMessage, sendCaptureMessage, captureMessageInput } from "../../hub/send-message.mjs";
+import { eventually } from "../lib/waits.mjs";
 
 const root = new URL("../../", import.meta.url).pathname;
 const out = join(root, ".agent-bus-out");
 mkdirSync(out, { recursive: true });
 const key = "relay-test-key-never-log-32-characters";
 const baseTime = Date.parse("2026-12-19T00:00:00Z");
-const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const input = (id, project = null) => ({ session: { id, title: id, project, recorded_by: { name: "Sam" } },
   bundle_url: `https://capture.example.com/bundles/${id}.zip`, tickets: [{ id: `${id}/1`, title: `Fix ${id}`, text: "Reproduce this bug", revision: "revision-1" }] });
 const sessionTemplate = JSON.parse(execFileSync("tar", ["-xOf", join(root, "test/fixtures/capture/1eee291.tar.gz"), "fixtures/one-hour/session.json"], { encoding: "utf8" }));
@@ -191,11 +191,9 @@ test("failed persistence prevents acknowledgement; the next pass retries the sam
       assert.equal(rows.get("persist").receipt, undefined);
       assert.equal(ctx.state.captureIntake.tickets.length, 1);
       rmSync(join(dir, "bus.json"), { recursive: true });
-      await delay(1100);
-      advance(30_000);
-      await relay.tick();
+      // The store holds off after a failed save, so passes run until one is let through.
+      await eventually(async () => { advance(30_000); await relay.tick(); return rows.get("persist").receipt; }, "the retried intake");
       relay.stop();
-      assert.ok(rows.get("persist").receipt);
       assert.equal(ctx.state.captureIntake.tickets.length, 1);
       assert.equal(logs.some(line => line.includes(key)), false);
     });
@@ -323,8 +321,7 @@ test("real hub starts its relay with config and environment only; no Mac process
     proc.stderr.on("data", data => { stderr += data; });
     const closed = once(proc, "close");
     try {
-      const deadline = Date.now() + 10_000;
-      while (!rows.get("startup").status && proc.exitCode === null && Date.now() < deadline) await delay(20);
+      await eventually(() => rows.get("startup").status || proc.exitCode !== null, "the hub's relay to report the startup session");
       assert.equal(proc.exitCode, null, stderr);
       assert.equal(rows.get("startup").status?.tickets[0].status, "intake", stderr);
       assert.equal(stderr.includes(key), false);
