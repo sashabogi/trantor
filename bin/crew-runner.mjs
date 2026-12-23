@@ -24,6 +24,7 @@ import { loadOrCreate } from "../lib/identity.mjs";
 import { signedHeaders } from "../lib/signed-fetch.mjs";
 import { ensureEnrolled } from "../lib/enroll.mjs";
 import { redactKeys } from "../lib/redact.mjs";
+import { goneText, watchOutput } from "../lib/runner-output.mjs";
 import { readTurnState, writeTurnState } from "../lib/turnstate.mjs";
 import { NON_RUNNABLE_CARD_STATUSES, TURNLESS_AFTER_MS, stampWakeDelivery, turnlessContract } from "../lib/seat-liveness.mjs";
 import { completeTurnRow, isTurnRow, shipTurnRows } from "../lib/telemetry-ship.mjs";
@@ -202,6 +203,7 @@ const enrolment = await ensureEnrolled(HUB, identity, PROJ);
 if (!enrolment.ok && enrolment.reason !== "hub-unreachable") {
   console.log(`\x1b[33m[runner]\x1b[0m not enrolled on ${HUB} (${enrolment.reason}) — cards may not record`);
 }
+const output = watchOutput();
 process.on("uncaughtException", (e) => { console.log(`\x1b[31m[runner] UNCAUGHT: ${e?.stack || e}\x1b[0m`); });
 process.on("unhandledRejection", (e) => { console.log(`\x1b[31m[runner] UNHANDLED REJECTION: ${e?.stack || e}\x1b[0m`); });
 const log = (s) => console.log(`\x1b[38;5;43m[runner]\x1b[0m ${redactKeys(String(s))}`);
@@ -2181,6 +2183,13 @@ async function resolveWakeCard(messages, { session }) {
 
   let hubUnreachableSince = 0;
   while (true) {
+    if (output.gone) {
+      savePending(pendingWake, pendingBcast);
+      const text = goneText({ session: SESSION, owed: pendingWake.length, revive: REVIVE_COMMAND });
+      telemetry({ ts: Date.now(), persona: PERSONA, project: PROJ, text });
+      await api("/send", { from: SESSION, to: "all", text, project: PROJ, kind: "status" }).catch(() => {});
+      process.exit(0);
+    }
     restartForRelease();
     sweepDeadRows();
     await seatChecks.tick();
