@@ -84,6 +84,44 @@ test("G4: signing as itself while claiming another name, or calling itself an or
   await post(seat, "/register", { session: SEAT, project, kind: "agent" });
 });
 
+test("G4: a seat that unregisters and comes back as an orchestrator is still a seat, also after a hub restart", async () => {
+  const t = await make();
+  const change = who => post(who, "/task/update", { id: t.id, gate: "true", by: SEAT });
+  assert.equal((await post(seat, "/unregister", { session: SEAT, project })).json.removed, true);
+  await post(seat, "/register", { session: SEAT, project, kind: "orch" });
+  assert.equal((await change(seat)).status, 403);
+  assert.equal((await post(seat, "/task", { project, title: "mine", gate: "true", by: ORCH })).status, 403);
+  await new Promise(done => setTimeout(done, 1200));
+  await hub.stop(); hub = await boot();
+  await post(seat, "/unregister", { session: SEAT, project });
+  await post(seat, "/register", { session: SEAT, project, kind: "orch" });
+  assert.equal((await change(seat)).status, 403);
+  assert.equal((await card(t.id)).gate, "node test/x.mjs");
+  await post(seat, "/register", { session: SEAT, project, kind: "agent", persona: "codex", agent: "codex", adapterVersion: "1" });
+});
+
+test("G4: whoever works a card they did not file cannot choose its check, whatever they call themselves", async () => {
+  const other = await enroll("laptop:gp", "orch");
+  const t = await make({ status: "todo" });
+  assert.equal((await post(other, "/task/update", { id: t.id, gate: "npm test", by: "laptop:gp" })).status, 200, "not working on it");
+  await post(other, "/task/update", { id: t.id, status: "doing", by: "laptop:gp" });
+  await post(orch, "/task/update", { id: t.id, status: "testing", by: ORCH });
+  assert.equal((await post(other, "/task/update", { id: t.id, gate: "true", by: "laptop:gp" })).status, 403, "it worked the card before");
+  assert.equal((await post(orch, "/task/update", { id: t.id, gate: "npm run a", by: ORCH })).status, 200, "the one who filed it may");
+});
+
+test("a key in a check is refused and shows up nowhere", async () => {
+  const secret = "sk-" + "a1".repeat(12);
+  const t = await make();
+  for (const r of [await post(orch, "/task/update", { id: t.id, gate: "curl " + secret, by: ORCH }),
+    await post(orch, "/task", { project, title: "x", gate: "curl " + secret, by: ORCH })]) {
+    assert.equal(r.status, 400);
+    assert.match(r.json.error, /looks like a key/);
+    assert.doesNotMatch(JSON.stringify(r.json), /a1a1/);
+  }
+  assert.doesNotMatch(JSON.stringify(await card(t.id)), /a1a1/);
+});
+
 test("a bad check is refused whole", async () => {
   const t = await make();
   assert.equal((await post(orch, "/task/update", { id: t.id, gate: "a\nb", by: ORCH })).status, 400);

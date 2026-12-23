@@ -21,7 +21,7 @@ function world(outcomes = []) {
   git("init", "-q", "-b", "main"); git("commit", "-q", "--allow-empty", "-m", "base");
   git("checkout", "-q", "-b", "seat/codex"); git("commit", "-q", "--allow-empty", "-m", "work");
   const w = { root, dir, busDir, git, on: true, down: false, sent: [], runs: [], counts: [], inbox: [], pending: [], logs: [],
-    clock: 1000 };
+    clock: 1000, keys: new Set() };
   w.task = { id: CARD, status: "testing", gate: "npm test", log: [], history: [] };
   w.move = (status, by = ME) => { w.task.history.push({ from: w.task.status, to: status, by, ts: ++w.clock }); w.task.status = status; };
   const api = async (path, body) => {
@@ -29,6 +29,7 @@ function world(outcomes = []) {
     if (path.startsWith("/projects/") && body) { w.counts.push(body.result); return { ok: true }; }
     if (path.startsWith("/projects/")) return { on: w.on };
     if (path === "/task/update") {
+      if (w.refuse) return { error: w.refuse };
       if (body.status && body.status !== w.task.status) w.move(body.status, body.by);
       if (body.note) w.task.log.push({ ts: ++w.clock, by: body.by, text: body.note });
       w.task.updated = w.clock;
@@ -40,9 +41,12 @@ function world(outcomes = []) {
   w.start = () => createSeatChecks({ session: ME, project: "p", seat: "codex", dir, source: dir, ownBranch: true, busDir, api, lookMs: 0,
     log: text => w.logs.push(text), status: async () => {}, orchestrator: async () => ORCH, wakes: m => m.wake !== false,
     inbox: async () => w.inbox, now: () => ++w.clock,
-    notify: async ([pair], text) => {
+    // Like the hub: a key it has seen is answered and not sent again. loseAnswer is a dropped connection.
+    notify: async ([pair], text, _max, key) => {
       if (w.down) return [{ from: pair.from }];
-      w.sent.push({ to: pair.from, re: pair.id, text });
+      if (!w.keys.has(key)) w.sent.push({ to: pair.from, re: pair.id, text });
+      if (key) w.keys.add(key);
+      if (w.loseAnswer) { w.loseAnswer = false; return [{ from: pair.from }]; }
       return [];
     },
     queue: { get: () => w.pending, set: next => { w.pending = next; } },
@@ -157,6 +161,7 @@ test("G3: a silent hub delays the result, it does not lose, repeat or count it",
   g.dieAfterUpdate = true;
   await g.turn(); await g.checks.tick();
   assert.equal(g.sent.length, 1);
+  assert.equal(g.task.log.length, 1, "the note whose answer got lost is found on the card, not written twice");
 });
 
 test("killed right after the card moved: the seat still gets its result", async () => {
@@ -168,6 +173,97 @@ test("killed right after the card moved: the seat still gets its result", async 
   await w.checks.tick();
   assert.equal(w.pending.length, 1);
   assert.deepEqual(w.sent, []);
+});
+
+test("a remark that stopped a check gets the answer, not the contract before it", async () => {
+  const w = world([{ during: waits }, { outcome: "green", exit: 0 }]);
+  w.inbox = [{ id: 6, from: ORCH, to: ME, text: "use the other fixture" }];
+  await w.turn();
+  await w.turn(w.inbox.splice(0));
+  assert.deepEqual(w.sent.map(s => s.re), [6]);
+});
+
+test("a lost answer after a send does not repeat the message, also after a restart", async () => {
+  for (const outcomes of [[{ outcome: "green", exit: 0 }], [{ outcome: "unclear", reason: "x" }]]) {
+    const w = world(outcomes);
+    w.loseAnswer = true;
+    await w.turn();
+    assert.equal(w.checks.owes(), true);
+    w.checks = w.start();
+    await w.checks.tick();
+    assert.equal(w.sent.length, 1);
+    assert.equal(w.checks.owes(), false);
+    await w.turn([order(9)]);
+    assert.equal(w.sent.length, 2, "the next result is a new message");
+  }
+});
+
+test("G2: a green that waited on disk is not published for an older commit", async () => {
+  const w = world([{ outcome: "green", exit: 0, during: () => { w.down = true; } }, red]);
+  await w.turn();
+  w.git("commit", "-q", "--allow-empty", "-m", "newer");
+  w.down = false;
+  w.checks = w.start();
+  await w.checks.tick();
+  assert.equal(w.runs.length, 2);
+  assert.deepEqual(w.sent, []);
+  assert.match(w.pending[0].text, /round 1 of 3/);
+});
+
+test("G10: switching off stops a running check, a saved result and a queued repair", async () => {
+  const saved = world([{ ...red, during: () => { saved.down = true; } }]);
+  await saved.turn();
+  Object.assign(saved, { down: false, on: false });
+  saved.checks = saved.start();
+  await saved.checks.tick();
+  assert.deepEqual([saved.pending, saved.task.status, saved.task.log], [[], "testing", []]);
+  assert.match(saved.sent[0].text, /switched off, so the result is not used, the card is in testing/);
+
+  const queued = world([red]);
+  await queued.turn();
+  queued.on = false;
+  await queued.checks.tick();
+  assert.deepEqual(queued.pending, []);
+  assert.equal(queued.sent.length, 1, "the assigner has not heard of this turn yet");
+  assert.match(queued.sent[0].text, /the card is in doing/);
+
+  const running = world([{ during: async o => { running.on = false; return waits(o); } }]);
+  await running.turn();
+  assert.equal(running.runs.length, 1);
+  assert.match(running.sent[0].text, /^✅ done on codex:p \(exit 0, 3s\) · asked/);
+});
+
+test("a refused move is told to the assigner, and the seat is not sent to repair", async () => {
+  const w = world([red]);
+  w.refuse = "card is locked";
+  await w.turn();
+  assert.deepEqual(w.pending, []);
+  assert.equal(w.task.status, "testing");
+  assert.equal(w.sent.length, 1);
+  assert.match(w.sent[0].text, /refused to move the card: card is locked/);
+  const g = world([{ outcome: "green", exit: 0 }]);
+  g.refuse = "card is locked";
+  await g.turn();
+  assert.match(g.sent[0].text, /checks passed.*The hub refused the note on the card: card is locked/);
+});
+
+test("killed between saving the check and letting go of the messages: the turn is not repeated", async () => {
+  const w = world();
+  w.down = true; w.checks.state.on = true;
+  await w.turn();
+  w.pending = [order(), { id: 8, from: ORCH, to: ME, text: "something newer", wake: false }];
+  w.down = false;
+  w.checks = w.start();
+  await w.checks.tick();
+  assert.deepEqual(w.pending.map(m => m.id), [8]);
+  assert.equal(w.sent.length, 1);
+});
+
+test("a key in the command is not written to the runner's log", async () => {
+  const w = world();
+  w.task.gate = "curl -H 'x: sk-" + "a1".repeat(12) + "'";
+  await w.turn();
+  assert.doesNotMatch(w.logs.join() + w.sent[0].text + w.task.log[0].text, /a1a1a1/);
 });
 
 test("G12: every ending is counted once", async () => {

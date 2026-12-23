@@ -861,7 +861,7 @@ async function registerStatus(status, extra = {}) {
 // ---- telling the ASSIGNER, mechanically ------------------------------------
 // Whoever sent the wake is told directly what became of it: a direct message wakes, a broadcast
 // does not, and a seat that finished silently left the orchestrator blind.
-async function notifyAssigners(pairs, text, max = 280) {
+async function notifyAssigners(pairs, text, max = 280, key = "") {
   const unsent = [];
   text = redactKeys(text);   // #5869: the "asked" excerpt quotes the wake message — keys stay off the bus
   const seen = new Set();
@@ -876,6 +876,7 @@ async function notifyAssigners(pairs, text, max = 280) {
     // right one instead of guessing from timing.
     const payload = { from: SESSION, to: f, text: text.slice(0, max), project: PROJ, kind: "receipt" };
     if (id) payload.re = id;
+    if (key) payload.key = `${key}:${f}`;   // #17851: sent twice with one key is one message
     const ack = await api("/send", payload).catch(() => ({}));
     if (!ack?.ok) unsent.push({ from: f, error: ack?.error });
     // #7288: remember the id, so a reply threaded onto THIS outcome can later be told apart from a
@@ -2876,6 +2877,8 @@ async function resolveWakeCard(messages, { session }) {
       await notifyAssigners(assigners,
         `🫥 EMPTY turn on ${SESSION} (exit 0, ${secs}s — no worktree change, no substantive output, no bus activity) · wake stays owed · retrying in ${Math.round(wait / 1000)}s · asked: "${asked}"`);
     } else {
+      // #17851: on disk before the messages it answers are let go, so a kill in between loses neither.
+      const checked = await seatChecks.turnEnded({ card: sessionCard, messages: wakeForTurn, assigners, asked, secs, base: statedBase });
       pendingWake = []; pendingBcast = []; deliveryFails = 0; retryAt = 0;
       await unpark("a turn landed", wakeForTurn);   // #7914: the seat is working again — the park record must not outlive it
       // #7778: reconcile BEFORE the write below so the persisted snapshot carries the seen-set.
@@ -2898,7 +2901,6 @@ async function resolveWakeCard(messages, { session }) {
           }
         } catch {}
       }
-      const checked = await seatChecks.turnEnded({ card: sessionCard, messages: wakeForTurn, assigners, asked, secs, base: statedBase });
       if (!checked) await notifyAssigners(assigners, doneText({ session: SESSION, secs, asked }));
     }
     // #11559: the pause is judged AFTER the classification so it never masks it — a failed turn

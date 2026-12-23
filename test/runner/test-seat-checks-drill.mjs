@@ -7,6 +7,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createServer } from "node:http";
 import { after, before, test } from "node:test";
 import { loadOrCreate, signRequest } from "../../lib/identity.mjs";
 import { killRunner, spawnRunner } from "../lib/runner-process.mjs";
@@ -58,7 +59,30 @@ echo "tokens used: 10"
 exit 0
 `;
 
-async function scenario(project, { gate = "grep -q good value && echo 1 passed", on = true, limitMs = 60_000, turns = [] }) {
+// Stands between the runner and the hub. meddle sees each request first and may hold it back or drop
+// its answer after the hub has acted on it.
+async function between(meddle) {
+  const server = createServer((req, res) => {
+    const chunks = [];
+    req.on("data", c => chunks.push(c)).on("end", async () => {
+      const body = Buffer.concat(chunks);
+      const what = meddle(req, body.toString());
+      if (what === "hold") return;
+      try {
+        const { host: _host, connection: _connection, "content-length": _length, ...headers } = req.headers;
+        const answer = await fetch(hub.base + req.url, { method: req.method, headers, body: body.length ? body : undefined });
+        const text = await answer.text();
+        if (what === "drop") return req.socket.destroy();
+        res.writeHead(answer.status, { "content-type": "application/json" }).end(text);
+      } catch { req.socket.destroy(); }
+    });
+  });
+  await new Promise(done => server.listen(0, "127.0.0.1", done));
+  return { base: `http://127.0.0.1:${server.address().port}`, stop: () => { server.closeAllConnections(); server.close(); } };
+}
+
+const GOOD = "grep -q good value && echo 1 passed";
+async function scenario(project, { through = hub.base, gate = GOOD, on = true, limitMs = 60_000, turns = [] }) {
   const s = { project, seat: `codex:${project}`, orch: `mac:${project}`, dir: join(HOME, project), handled: 0 };
   const repo = join(s.dir, "repo"), bin = join(s.dir, "bin");
   for (const d of [repo, bin]) mkdirSync(d, { recursive: true });
@@ -82,7 +106,7 @@ seat '{"id":CARD,"status":"testing","note":"finished"}'
   turns.forEach((t, i) => writeFileSync(join(s.dir, `turn-${i + 1}.sh`), work(...t).replaceAll("CARD", s.card)));
   writeFileSync(join(bin, "codex"), cli(s.dir, project));
   chmodSync(join(bin, "codex"), 0o755);
-  const env = drillEnv({ HOME, AGENT_BUS_DIR: BUS, PATH: `${bin}:${process.env.PATH}`, RELAY_URL: hub.base, RELAY_AGENT: "codex",
+  const env = drillEnv({ HOME, AGENT_BUS_DIR: BUS, PATH: `${bin}:${process.env.PATH}`, RELAY_URL: through, RELAY_AGENT: "codex",
     RELAY_PROJECT: project, RELAY_HOST_ID: "fixture-host", TRANTOR_NO_DESKTOP_NOTIFY: "1", TRANTOR_RETRY_MS: "1200",
     TRANTOR_CHECK_LIMIT_MS: String(limitMs), TRANTOR_CHECKS_ROOT: HOME, CREW_KICKOFF: "say hi and end your turn" });
   s.start = () => {
@@ -206,6 +230,34 @@ test("a message from the assigner stops the check, goes first and uses no round"
     assert.match(s.prompt(2), /write good, not bad/);
     assert.equal((await s.task()).log.some(e => /round/.test(e.text)), false);
   } finally { await s.stop(); }
+});
+
+test("killed right after the turn, before its messages are let go: nothing is lost and nothing is repeated", async () => {
+  let armed = false, held = false;
+  // The runner asks for its own row at the end of a clean turn, before it writes the empty queue.
+  const link = await between(req => armed && !held && req.url.startsWith("/peer?") && (held = true) ? "hold" : "");
+  const s = await scenario("window", { through: link.base, turns: [["good"], ["again"]] });
+  try {
+    armed = true;
+    await s.contract();
+    await s.until("end of turn", () => held);
+    s.runner.kill("SIGKILL");
+    s.start();
+    const m = await s.only();
+    assert.match(m.text, /checks passed/);
+    assert.equal(s.turns(), 1);
+  } finally { await s.stop(); link.stop(); }
+});
+
+test("the hub took the result but its answer got lost: the assigner has it once", async () => {
+  let drops = 0;
+  const link = await between((req, body) => (req.url === "/send" && /checks passed/.test(body) && drops++ < 1 ? "drop" : ""));
+  const s = await scenario("lost", { through: link.base, turns: [["good"]] });
+  try {
+    await s.contract();
+    await s.until("second try", () => drops > 1);
+    assert.match((await s.only()).text, /checks passed/);
+  } finally { await s.stop(); link.stop(); }
 });
 
 test("switched off, the message is the one of today and nothing is checked (G10)", async () => {

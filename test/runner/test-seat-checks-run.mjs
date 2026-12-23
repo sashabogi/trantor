@@ -3,13 +3,14 @@
 import { drillEnv } from "../drill-env.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { baseOf, seatCommit, workRoot } from "../../lib/seat-checks/checkout.mjs";
+import { baseOf, RECORD, seatCommit, workRoot } from "../../lib/seat-checks/checkout.mjs";
 import { checkCommit } from "../../lib/seat-checks/run.mjs";
 import { takeLock } from "../../lib/seat-checks/lock.mjs";
+import { procTable, runCommand, stopRecorded, strays } from "../../lib/seat-checks/process.mjs";
 
 Object.assign(process.env, { TRANTOR_CHECKS_ROOT: tmpdir() });
 const sleep = ms => new Promise(done => setTimeout(done, ms));
@@ -121,24 +122,84 @@ test("G8: what a finished check leaves running is stopped too, and a stop reques
 
 test("G8: a killed runner leaves no check without a time limit, and the next check sweeps its folder", async () => {
   const f = fixture();
-  const sha = f.commit("value", "good\n");
+  f.commit("value", "good\n");
   const tag = `orphan-${process.pid}`;
   // The configuration travels by environment, so ps shows the tag for the check alone.
   const script = `import { checkCommit } from ${JSON.stringify(new URL("../../lib/seat-checks/run.mjs", import.meta.url).href)};
     await checkCommit(JSON.parse(process.env.JOB))`;
-  const gate = `node -e 'setInterval(()=>{},1000)//${tag}'`;
+  const own = `own-${process.pid}`;
+  f.commit("o.js", `require("child_process").spawn(process.execPath,["-e","setInterval(()=>{},1000)//${own}"],`
+    + `{detached:true,stdio:"ignore"}).unref();setInterval(()=>{},1000)`);
+  const gate = `node o.js ${tag}`;
+  const sha = f.git(f.seat, "rev-parse", "HEAD");
   const JOB = JSON.stringify({ busDir: f.busDir, source: f.repo, seatDir: f.seat, sha, base: f.base, gate, limitMs: 60_000, tickMs: 100 });
   const runner = spawn(process.execPath, ["--input-type=module", "-e", script],
     { env: drillEnv({ TRANTOR_CHECKS_ROOT: tmpdir(), JOB }), stdio: "ignore" });
   for (let i = 0; i < 200 && !running(tag).length; i++) await sleep(100);
   assert.ok(running(tag).length, "the check runs");
+  for (let i = 0; i < 100 && !running(own).length; i++) await sleep(100);
+  await sleep(1000);
   runner.kill("SIGKILL");
   for (let i = 0; i < 100 && running(tag).length; i++) await sleep(100);
   assert.deepEqual(running(tag), [], "the guard stopped it without any runner");
   assert.equal(readdirSync(workRoot(f.busDir)).length, 1, "its folder is still there");
+  assert.equal(running(own).length, 1, "a child in its own group is out of the guard's reach");
   assert.equal((await f.check("grep -q good value")).outcome, "green");
+  assert.deepEqual(running(own), [], "the record of the killed runner is enough to stop it");
   assert.ok(f.empty());
 });
+
+test("stops nothing it cannot prove: a viewer is not even named, a likely stray is named and left alone", async () => {
+  const f = fixture();
+  const marker = "tchk-" + process.pid, idle = "setInterval(()=>{},1000)";
+  const env = { ...drillEnv(), TRANTOR_CHECK_ID: marker };
+  const viewer = spawn(process.execPath, ["-e", idle, "log=/tmp/" + marker + "/TRANTOR_CHECK_ID=" + marker],
+    { env: drillEnv(), stdio: "ignore" });
+  const stray = spawn(process.execPath, ["-e", idle], { env, stdio: "ignore" });
+  const alive = kid => kid.exitCode === null && kid.signalCode === null;
+  try {
+    await sleep(300);
+    const r = await runCommand({ command: "exit 0", cwd: f.root, env: { PATH: process.env.PATH }, marker, outFile: join(f.root, "out"),
+      limitMs: 10_000, tickMs: 100 });
+    assert.deepEqual(r.left.map(p => p.pid), [stray.pid]);
+    assert.ok(alive(viewer) && alive(stray));
+    assert.deepEqual((await strays(marker)).map(p => p.pid), [stray.pid]);
+    // A record with the right number and another start time is somebody else's process by now.
+    writeFileSync(join(f.root, RECORD), JSON.stringify({ known: [[stray.pid, "another time"]] }));
+    await stopRecorded(join(f.root, RECORD));
+    assert.ok(alive(stray));
+  } finally { viewer.kill("SIGKILL"); stray.kill("SIGKILL"); }
+});
+
+test("Linux: reads the process table from /proc, with names that hold brackets", () => {
+  const root = mkdtempSync(join(tmpdir(), "proc-"));
+  const put = (pid, text) => { mkdirSync(join(root, String(pid))); writeFileSync(join(root, String(pid), "stat"), text); };
+  const rest = n => Array.from({ length: 15 }, () => 0).join(" ") + " " + n + " 0 0";
+  put(12, "12 (a) b (c)) S 1 12 12 " + rest(777));
+  put(13, "13 (gone) Z 12 12 12 " + rest(778));
+  mkdirSync(join(root, "self"));
+  assert.deepEqual(procTable(root), [{ pid: 12, ppid: 1, pgid: 12, start: "777" }]);
+});
+
+for (const guardShell of ["/bin/sh", "/bin/dash"].filter(p => existsSync(p))) {
+  test("G8: the guard stops the check of a killed runner, with " + guardShell, async () => {
+    const f = fixture();
+    const tag = "guard-" + process.pid;
+    const script = `import { runCommand } from ${JSON.stringify(new URL("../../lib/seat-checks/process.mjs", import.meta.url).href)};
+      await runCommand(JSON.parse(process.env.JOB))`;
+    const JOB = JSON.stringify({ command: `node -e 'setInterval(()=>{},1000)//${tag}'`, cwd: f.root, env: { PATH: process.env.PATH },
+      marker: tag, outFile: join(f.root, "out"), limitMs: 60_000, tickMs: 100, guardShell });
+    const runner = spawn(process.execPath, ["--input-type=module", "-e", script], { env: drillEnv({ JOB }), stdio: "ignore" });
+    for (let i = 0; i < 200 && !running(tag).length; i++) await sleep(100);
+    assert.ok(running(tag).length);
+    await sleep(500);
+    runner.kill("SIGKILL");
+    for (let i = 0; i < 80 && running(tag).length; i++) await sleep(100);
+    const left = running(tag);
+    spawnSync("pkill", ["-9", "-f", tag]);
+    assert.deepEqual(left, []);
+  });
+}
 
 test("G8: one at a time, and a waiting check can be called off", async () => {
   const f = fixture();
@@ -166,6 +227,18 @@ test("packages are linked when the lockfile matches, and a new lockfile is not t
   mkdirSync(join(f.repo, "node_modules", "dep"), { recursive: true });
   symlinkSync(join(f.repo, "node_modules"), join(f.seat, "node_modules"));
   assert.equal((await f.check("test -d node_modules/dep && test -z \"$(git status --porcelain)\"")).outcome, "green");
+  writeFileSync(join(f.repo, "node_modules", "dep", "index.js"), "ORIGINAL");
+  symlinkSync(join(f.repo, "node_modules", "dep"), join(f.repo, "node_modules", "absolute"));
+  symlinkSync("dep", join(f.repo, "node_modules", "near"));
+  const write = await f.check("for d in dep absolute near; do echo CHANGED > node_modules/$d/index.js; echo x > node_modules/$d/new; done; "
+    + "cat node_modules/dep/index.js; exit 1", { askBase: false });
+  assert.match(write.output, /CHANGED/);
+  const shared = readFileSync(join(f.repo, "node_modules", "dep", "index.js"), "utf8");
+  assert.equal(shared, "ORIGINAL", "a check cannot write into shared packages");
+  assert.deepEqual(readdirSync(join(f.repo, "node_modules", "dep")), ["index.js"]);
+  symlinkSync(f.busDir, join(f.repo, "node_modules", "outside"));
+  assert.match((await f.check("true")).reason, /lead outside the project/);
+  rmSync(join(f.repo, "node_modules", "outside"));
   await f.check("rm -rf node_modules/* && rm -rf node_modules");
   assert.ok(existsSync(join(f.repo, "node_modules", "dep")), "cleaning up in the copy leaves the shared packages alone");
   writeFileSync(join(f.repo, "package-lock.json"), "old");

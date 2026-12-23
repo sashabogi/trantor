@@ -18,6 +18,12 @@ test("a check is one whole command line, never a cut one", () => {
   assert.match(readGate("a\nb").error, /one command line/);
   assert.match(readGate("x".repeat(501)).error, /501 characters/);
   assert.match(readGate(["x"]).error, /one command line/);
+  for (const secret of ["sk-" + "a1".repeat(12), "AKIA" + "ABCD1234".repeat(2), "API_TOKEN=" + "x9".repeat(20)]) {
+    const { error, gate } = readGate("run " + secret);
+    assert.match(error, /looks like a key/);
+    assert.equal(gate, undefined);
+    assert.ok(!error.includes(secret));
+  }
 });
 
 test("G3: only a real red counts, the rest says nothing about the work", () => {
