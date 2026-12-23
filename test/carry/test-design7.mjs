@@ -20,7 +20,7 @@ test('review7 R1: ambiguous or credential-bearing origins are refused', () => {
   for (const value of rejected) assert.equal(originUrl(value), '', value);
 });
 
-for (const address of ['host:path@password', 'alice:password@host:o/r.git']) {
+for (const address of ['host:path@password', 'alice:password@host:o/r.git', 'https://host/o/r.git ']) {
   test('review7 R1: rejected origin is absent from manifest, JSON and restored origin: ' + address.split(':')[0], async () => {
     const {laptop, desk} = started();
     laptop.git('remote', 'set-url', 'origin', address);
