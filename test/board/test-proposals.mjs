@@ -15,6 +15,7 @@ import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startTestHub } from "../lib/test-hub.mjs";
+import { ended } from "../lib/waits.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, detail = "") => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${detail}`); } };
@@ -29,7 +30,7 @@ const BOUND = (n) => ({ scope: `push to main in repo ${n}`, condition: "only aft
 console.log("# trantor agent-proposed permissions tests");
 
 // ── Hub A (warn mode): bound rule, cap, withdraw, denial memory, events, restart survival ────────
-let hubA = await startTestHub();
+let hubA = await startTestHub({ ticks: true });
 const dirA = hubA.dir;
 try {
   let A = mk(hubA.base);
@@ -101,11 +102,9 @@ try {
   ok("session filter", (mine.proposals || []).every(p => p.session === S) && (mine.proposals || []).length === 4, `got ${mine.proposals?.length}`);
 
   console.log("\n[8] the denial memory survives a hub restart (JSON store):");
-  // #6447: the fixed 1.5s "let the 1s persist tick flush" raced the tick under runner load — the
-  // kill landed before the flush and the restart came back with 1 proposal. Wait for the CONDITION
-  // (bus.json holds all four), never for the clock.
   await hubA.tick("persist");
-  await hubA.stop();
+  hubA.proc.kill();
+  await ended(hubA.proc);   // stop() would remove the folder the next hub needs
   hubA = await startTestHub({ ticks: true, dir: dirA });
   A = mk(hubA.base);                       // restart lands on a NEW free port
   const re2 = await A.post("/propose", { session: S, project: "govtest", ...BOUND(1) });

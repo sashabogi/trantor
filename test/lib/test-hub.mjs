@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { drillEnv } from "../drill-env.mjs";
+import { ended } from "./waits.mjs";
 import { hubTicks, TICKS_PRELOAD } from "./hub-ticks.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
@@ -51,7 +52,7 @@ export async function startTestHub({ port, env = {}, dir = null, ticks = false, 
   }
   const stop = async () => {
     try { proc.kill(); } catch {}
-    for (let i = 0; proc.exitCode === null && i < 100; i++) await new Promise((r) => setTimeout(r, 50));
+    await ended(proc);
     if (ownsDir) { try { rmSync(d, { recursive: true, force: true }); } catch {} }
   };
   const hub = { base, proc, stop, dir: d, get stderr() { return stderrBuf; } };
