@@ -7,6 +7,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv, scrubIdentityEnv } from "../drill-env.mjs";
+import { whileRunning, stopRunner } from "../lib/drill-waits.mjs";
 import { preflightFirstSeat } from "../../bin/crew/preflight.mjs";
 import { readWorktreeDeclaration, seatWorktreeDir } from "../../lib/seat-worktree.mjs";
 
@@ -16,7 +17,6 @@ const ok = (name, cond, extra = "") => {
   if (cond) { pass++; console.log(`  PASS  ${name}`); }
   else { fail++; console.log(`  FAIL  ${name}${extra ? `\n        ${extra}` : ""}`); }
 };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const read = (p) => { try { return readFileSync(p, "utf8"); } catch { return ""; } };
 const isLink = (p) => { try { return lstatSync(p).isSymbolicLink(); } catch { return false; } };
 const real = (p) => { try { return realpathSync(p); } catch { return ""; } };
@@ -196,9 +196,8 @@ console.log("\nThe runner provisions a fresh seat worktree the same way:");
   const env = drillEnv({ HOME: home, PATH: `${fakebin}:${process.env.PATH}`, RELAY_URL: HUB, RELAY_PROJECT: "pf-runner", CREW_KICKOFF: "record cwd and stop" });
   delete env.AGENT_BUS_DIR;
   const runner = spawn(process.execPath, ["bin/crew-runner.mjs", "codex", repo], { cwd: process.cwd(), stdio: "ignore", env });
-  for (let i = 0; i < 100 && !read(log).trim(); i++) await sleep(100);
-  runner.kill("SIGKILL");
-  await sleep(100);
+  await whileRunning(runner, () => read(log).endsWith("\n"), "the kickoff turn");
+  await stopRunner(runner);
   const seatDir = seatWorktreeDir("pf-runner", "codex", home);
   ok("the turn ran in the seat worktree", real(read(log).trim().split("\n")[0] || "") === real(seatDir), read(log));
   ok("the runner linked the sibling beside the worktree", isLink(resolve(seatDir, "../app-sib")) && existsSync(resolve(seatDir, "../app-sib/pkg.txt")));

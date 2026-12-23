@@ -12,14 +12,15 @@ import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync } from "
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
+import { whileRunning, morePolls, stopRunner } from "../lib/drill-waits.mjs";
 
 let pass = 0, fail = 0;
 const ok = (n, c, x = "") => { console.log(`  ${c ? "PASS" : "FAIL"}  ${n}${c || !x ? "" : `\n          ${x}`}`); c ? pass++ : fail++;};
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 console.log("# trantor dsh crew-seat drill");
 
 const registers = [], sends = [];
+let polls = 0;
 const hub = http.createServer((req, res) => {
   let b = ""; req.on("data", c => (b += c));
   req.on("end", () => {
@@ -29,7 +30,7 @@ const hub = http.createServer((req, res) => {
     if (req.method === "POST" && u.pathname === "/send") { try { sends.push(JSON.parse(b)); } catch {} return reply({ ok: true }); }
     if (u.pathname === "/inbox") return reply({ messages: [], cursor: 0 });
     if (u.pathname === "/lessons") return reply({ lessons: [] });
-    if (u.pathname === "/poll") return setTimeout(() => reply({ messages: [], cursor: 0 }), 200);
+    if (u.pathname === "/poll") { polls++; return setTimeout(() => reply({ messages: [], cursor: 0 }), 200); }
     return reply({ ok: true });
   });
 });
@@ -51,10 +52,9 @@ async function drill(script, settled) {
       RELAY_URL: HUB, RELAY_AGENT: "dsh", RELAY_PROJECT: "tt-dsh",
       CREW_KICKOFF: "kickoff: introduce yourself and end your turn" },
   });
-  const deadline = Date.now() + 30_000;
-  while (Date.now() < deadline && !settled({ work, registers, sends })) await sleep(100);
-  await sleep(500);   // grace so a late failure broadcast still lands before the asserts
-  runner.kill("SIGKILL"); await sleep(150);
+  await whileRunning(runner, () => settled({ work, registers, sends }), "the outcome of the kickoff");
+  await morePolls(runner, () => polls, 2);   // back at the bus: a late failure broadcast has been sent by now
+  await stopRunner(runner);
   return { work, argvLog: readLog(work, "argv.log"), envLog: readLog(work, "env.log"),
     registers: [...registers], sends: [...sends] };
 }

@@ -12,6 +12,7 @@ import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { eventually } from "../lib/waits.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 let pass = 0, fail = 0;
@@ -60,15 +61,8 @@ function runOpen(dir, bin) {
 
 const logFor = (dir) => join(tmpdir(), `trantor-graft-build-${basename(dir)}.log`);
 
-/** The grandchild is detached; give it a moment to write and exit. */
-function waitForLog(path, ms = 4000) {
-  const deadline = Date.now() + ms;
-  while (Date.now() < deadline) {
-    if (existsSync(path) && readFileSync(path, "utf8").length) return readFileSync(path, "utf8");
-    spawnSync(process.execPath, ["-e", "setTimeout(()=>{},80)"]);   // ~80ms, dependency-free
-  }
-  return existsSync(path) ? readFileSync(path, "utf8") : "";
-}
+/** The grandchild is detached: its log is there once it has run. */
+const waitForLog = (path) => eventually(() => readFileSync(path, "utf8"), `the build log ${path}`);
 
 console.log("\nno graft on PATH — a clean no-op, not a crash");
 {
@@ -111,7 +105,7 @@ console.log("\nTHE CASE THAT MATTERS: graft is on PATH but cannot parse");
   // What an unbuilt native binding actually looks like from the outside.
   const bin = fakeGraft("broken", 'echo "Error: Cannot find module \'tree-sitter\'" >&2; exit 1');
   runOpen(dir, bin);
-  const body = waitForLog(log);
+  const body = await waitForLog(log);
   ok("the failure is written down instead of vanishing", body.length > 0, `log=${log}`);
   ok("and it carries the real reason", /tree-sitter/.test(body), JSON.stringify(body.slice(0, 120)));
   ok("no index was produced", !existsSync(join(dir, "graft", ".graph")));

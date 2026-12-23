@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { startTestHub } from '../lib/test-hub.mjs';
 import { drillEnv, reapOnExit } from '../drill-env.mjs';
+import { whileRunning, stopRunner } from '../lib/drill-waits.mjs';
 
 const output = resolve('.agent-bus-out');
 mkdirSync(output, { recursive: true });
@@ -26,34 +27,24 @@ const runner = reapOnExit(spawn(process.execPath, ['bin/crew-runner.mjs', 'codex
     TRANTOR_NO_DESKTOP_NOTIFY: '1', RUNNER_RULES: 'Complete the supplied contract.' }), stdio: ['ignore', 'pipe', 'pipe'],
 }));
 runner.stdout.on('data', x => { logs += x; }); runner.stderr.on('data', x => { logs += x; });
-const exited = new Promise(resolveExit => runner.once('exit', resolveExit));
-const delay = ms => new Promise(done => setTimeout(done, ms));
 try {
-  let ready = false;
-  for (let i = 0; i < 150; i++) {
-    ready = (await get('/peers?project=drill')).peers.some(p => p.session === 'codex-2:drill' && p.phase === 'idle');
-    if (ready) break;
-    await delay(50);
-  }
-  assert.ok(ready, logs);
+  await whileRunning(runner, async () => (await get('/peers?project=drill')).peers.some(p => p.session === 'codex-2:drill' && p.phase === 'idle'), 'the idle seat', () => logs);
   assert.equal(existsSync(invoked), false, 'await-contract registers idle without a paid kickoff');
   await post('/register', { session: 'kimi-1:drill', project: 'drill', kind: 'agent', status: 'parked (exhausted)' });
   const sent = await post('/send', { from: 'orch:drill', to: 'kimi-1:drill', project: 'drill', text: 'contract: print quota-transfer-drill complete' });
   // The target advances beyond the old contract before it is transferred.
   const before = await get('/inbox?session=codex-2:drill&since=0');
-  await post('/send', { from: 'orch:drill', to: 'all', project: 'drill', kind: 'status', text: 'context only' });
-  await delay(100);
+  const context = await post('/send', { from: 'orch:drill', to: 'all', project: 'drill', kind: 'status', text: 'context only' });
+  await whileRunning(runner, async () => (await get('/peer?session=codex-2:drill')).deliveredUpTo >= context.id, 'the target to read the later message', () => logs);
   const moved = await post('/contracts/transfer', { from: 'kimi-1:drill', to: 'codex-2:drill', project: 'drill', readySession: 'codex-2:drill', redeliver: true });
   assert.deepEqual(moved.moved, [sent.id]);
   assert.equal(moved.messages[0].id, sent.id);
   assert.ok(moved.messages[0].transferSeq > before.cursor);
-  for (let i = 0; i < 150 && !existsSync(invoked); i++) await delay(50);
-  assert.ok(existsSync(invoked), logs);
+  await whileRunning(runner, () => existsSync(invoked) && readFileSync(invoked, 'utf8').endsWith('\n'), 'the turn with the moved contract', () => logs);
   assert.match(readFileSync(invoked, 'utf8'), /quota-transfer-drill/);
   console.log('quota live transfer: 6 checks passed (idle startup, no kickoff, original id, watermark, delivery, contract prompt)');
 } finally {
-  if (runner.exitCode === null && runner.signalCode === null) runner.kill('SIGKILL');
-  await exited;
+  await stopRunner(runner);
   await hub.stop();
   rmSync(root, { recursive: true, force: true });
 }

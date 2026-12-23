@@ -10,13 +10,13 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
+import { whileRunning, stopRunner } from "../lib/drill-waits.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = "") => {
   if (cond) { pass++; console.log(`  PASS  ${name}`); }
   else { fail++; console.log(`  FAIL  ${name}${extra ? `\n        ${extra}` : ""}`); }
 };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const read = (p) => { try { return readFileSync(p, "utf8"); } catch { return ""; } };
 const real = (p) => realpathSync(p);
 
@@ -70,9 +70,8 @@ async function runRunner({ sourceDir, project, home, noWorktree = false }) {
     cwd: process.cwd(), stdio: "ignore",
     env,
   });
-  for (let i = 0; i < 80 && !read(log).trim(); i++) await sleep(100);
-  runner.kill("SIGKILL");
-  await sleep(100);
+  await whileRunning(runner, () => read(log).endsWith("\n"), "the kickoff turn");
+  await stopRunner(runner);
   return read(log).trim().split("\n").filter(Boolean);
 }
 
