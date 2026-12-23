@@ -64,6 +64,20 @@ test("a clean exit is a failure only when the error is all that was said", () =>
   assert.match(verdictFor(0, 0, false, "HTTP 402 payment required", false, false, true), /^classified success/, "the ledger agrees with the runner about a commit");
 });
 
+// kimi-16, 2026-12-23, kickoff, exit 0, 445 output tokens (row 6f9635bd5fd6a3f5b2fdc0af1d0269f5). The only 403 is in the session id.
+const KIMI_KICKOFF = `I’ll check the bus for an assigned contract, then read the relevant card before starting any work.
+No new bus messages or assigned cards in \`todo\`, \`doing\`, or \`testing\`. Nothing to work on this turn.
+
+To resume this session: kimi -r session_a472c738-deeb-46d5-89e8-673403443fb3`;
+
+test("a real answer on a clean exit is never a failed login, whatever number it carries", () => {
+  for (const text of [KIMI_KICKOFF, "Card #403 is done.", "The hub answers 403 to strangers and 401 without a signature, as it should."]) {
+    assert.equal(cleanExitFailure(text), null, text);
+    assert.equal(verdictFor(0, 0, false, text), "classified success because exit 0 with CLI output");
+  }
+  assert.equal(reason(KIMI_KICKOFF), "crashed", "nor when such a turn exits badly");
+});
+
 test("every verdict has a scope and a next step, and only seat or account failures park", () => {
   for (const [name, { scope, next }] of Object.entries(VERDICTS)) {
     assert.ok(["request", "seat", "account"].includes(scope) && ["later", "at-time", "when-acted", "never"].includes(next), name);
