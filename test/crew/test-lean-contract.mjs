@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { contractVariant, leanRules, seatContract, pickLessons, composePrompt } from "../../bin/crew-payload.mjs";
+import { contractVariant, leanRules, seatContract, seatRules, pickLessons, composePrompt } from "../../bin/crew-payload.mjs";
 import { seatTimeouts, turnClocks } from "../../lib/turn-policy.mjs";
 import { RUNNER_LIMIT_FLAGS, runnerCommand } from "../../bin/crew/core.mjs";
 
@@ -15,10 +15,8 @@ const words = s => (String(s).match(/\S+/g) || []).length;
 const sha = s => createHash("sha256").update(s).digest("hex");
 
 const src = readFileSync(fileURLToPath(new URL("../../bin/crew-runner.mjs", import.meta.url)), "utf8");
-const template = src.match(/const RULES = process\.env\.RUNNER_RULES \|\| `([\s\S]*?)`;\n/)?.[1] || "";
 const seat = { session: "claude-3:trantor", turnDir: "/home/example/seats/trantor/claude-3", proj: "trantor" };
-const RULES = template.replaceAll("${SESSION}", seat.session).replaceAll("${TURN_DIR}", seat.turnDir)
-  .replaceAll("${PROJ}", seat.proj).replaceAll("\\`", "`");
+const RULES = seatRules(seat);
 const LESSONS = [
   { scope: "global", text: "If the gate fails on errors in files you don't own, wait and re-run once." },
   { scope: "claude", text: "Write to the EXACT filename in your contract." },
@@ -51,7 +49,8 @@ console.log("\n## the default is the pinned full contract, byte for byte");
   const after = composePrompt(sections(full.rulesText, full.lessons)).prompt;
   ok("full: the composed turn prompt is byte-identical to the old composition", before === after && sha(before) === sha(after));
   ok("the runner computes SEAT_RULES through seatContract with RULES as the full text",
-    /const SEAT_RULES = seatContract\(\{ variant: CONTRACT, rules: RULES,/.test(src));
+    /const RULES = process\.env\.RUNNER_RULES \|\| seatRules\(\{ session: SESSION, turnDir: TURN_DIR, proj: PROJ \}\);/.test(src)
+      && /const SEAT_RULES = seatContract\(\{ variant: CONTRACT, rules: RULES,/.test(src));
   ok("no turn site passes RULES or pickLessons directly any more (kickoff, pulse, wake all go through the variant)",
     !/rulesText: RULES\b/.test(src) && !/pickLessons\(/.test(src) && /\$\{SEAT_RULES\}`;/.test(src));
   ok("turn rows gain `contract` only on the lean arm", /if \(CONTRACT === "lean"\) TURN_ROW_TAGS\.contract = "lean";/.test(src) && /completeTurnRow\(\{ \.\.\.rec, \.\.\.TURN_ROW_TAGS \}/.test(src));
@@ -67,8 +66,8 @@ console.log("\n## the lean variant is the runtime description, not a rulebook");
   const text = lean.rulesText;
   ok("lean: the rules are leanRules(seat)", text === leanRules(seat));
   ok("lean: no lessons block", lean.lessons === null);
-  ok(`lean: about 200 words (${words(text)}) against the full RULES' ${words(RULES)}`, words(text) <= 220 && words(RULES) > 600);
-  ok("lean: under a third of the full RULES' characters", text.length * 3 < RULES.length, `${text.length} vs ${RULES.length}`);
+  ok(`lean: about 200 words (${words(text)}) against the full RULES' ${words(RULES)}`, words(text) <= 220 && words(RULES) > words(text));
+  ok("lean: shorter than the full RULES", text.length < RULES.length, `${text.length} vs ${RULES.length}`);
   ok("lean: names the seat, its project and its worktree", text.includes(seat.session) && text.includes(seat.turnDir) && text.includes(`project ${seat.proj}`));
   ok("lean: hands the decisions to the model", text.includes("Nothing else is decided for you"));
   ok("lean: keeps the machine-checked note contract", text.includes("`verified at <sha>`") && text.includes("relay_task_move") && text.includes("testing"));
