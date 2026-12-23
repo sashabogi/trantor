@@ -101,7 +101,7 @@ test("a Capture hand-off goes to the holder, not to a newer session", async () =
   const sent = [];
   const relay = createCaptureRelayHub({ ...f.ctx, flush: async () => {}, crossProjectGuard: () => ({ ok: true }), touch() {},
     stripNulText: text => text || "", assertNoSecrets: () => ({ ok: true }), pushToStreams: m => sent.push(m), appendEvent() {},
-    machineReports: () => [], hubSend() {}, state: Object.assign(f.state, { messages: [], seq: 0 }) });
+    machineReports: () => [], hubSend() {}, state: Object.assign(f.state, { messages: [], proposals: [], seq: 0 }) });
   const { message } = await relay.intake({ session: { id: "s", title: "s", project, recorded_by: { name: "Sam" } }, bundle_url: "https://example.org/s", tickets: [] },
     new AbortController().signal);
   assert.equal(message.state, "done");
