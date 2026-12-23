@@ -18,7 +18,8 @@ const HUB = fileURLToPath(new URL("../../hub.mjs", import.meta.url));
 const subagent = (id, over = {}) => ({ id, project: "p", title: "Recall: last session", status: "done", source: "cc-subagent",
   ts: 100 + id, updated: 100 + id, costUsd: 900, tokens: { input: 1, output: 2, cacheWrite: 3, cacheRead: 4 }, ...over });
 const oldState = () => ({
-  messages: [], peers: {}, seq: 0, taskSeq: 5, projectMeta: { p: { goal: "ship" } }, lessons: [],
+  messages: [{ id: 7, ts: Date.now(), from: "seat:p", to: "owner", kind: "ask", project: "p", text: "Which colour?" }],
+  peers: {}, seq: 7, taskSeq: 5, projectMeta: { p: { goal: "ship" } }, lessons: [],
   tasks: [
     { id: 1, project: "p", title: "card", status: "done", updated: 60, log: [{ ts: 5, by: "a", text: "no\u0000te" }, "junk"],
       history: [{ to: "todo", by: "a", ts: 50 }, { from: "todo", to: "done", by: "b", ts: 60 }] },
@@ -38,7 +39,8 @@ function folder(t, state) {
 const smoke = dir => spawnSync(process.execPath, [HUB, "--smoke"], { encoding: "utf8", timeout: 60_000,
   env: { ...drillEnv(), HOME: dir, RELAY_DATA_DIR: dir, RELAY_STORE: "json", RELAY_AUTH: "off", TRANTOR_NO_UPDATE_CHECK: "1" } });
 
-function assertMoved({ tasks, events, projectMeta }) {
+function assertMoved({ tasks, events, projectMeta, requests }) {
+  assert.deepEqual(requests.map(r => [r.id, r.type, r.ref, r.state]), [[1, "question", 7, "open"]]);
   assert.deepEqual(tasks.map(t => Number(t.id)), [1, 2, 4]);
   assert.equal(bySubject(tasks, 1).ts, 50);
   assert.deepEqual(bySubject(tasks, 1).log, [{ ts: 5, by: "a", text: "note" }]);
