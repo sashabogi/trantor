@@ -21,8 +21,9 @@ let hub, owner, lead, seat, phone, instance, lease;
 async function post(who, path, payload) {
   const body = JSON.stringify(payload);
   const signer = who === lead && instance ? instance : who;
-  const res = await fetch(hub.base + path, { method: "POST", body, headers: { "content-type": "application/json",
-    ...signRequest(signer, { method: "POST", path, body }), ...(signer === who ? {} : instanceHeaders(instance)) } });
+  const headers = { "content-type": "application/json", ...signRequest(signer, { method: "POST", path, body }) };
+  if (signer !== who) Object.assign(headers, instanceHeaders(instance));
+  const res = await fetch(hub.base + path, { method: "POST", body, headers });
   return { ok: res.ok, status: res.status, json: await res.json() };
 }
 async function ok(who, path, payload) {
