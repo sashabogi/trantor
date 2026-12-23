@@ -121,6 +121,18 @@ async function terminalWidths({ app, pane, readPane, marker }) {
   }
 }
 
+const GLYPHS = '[data-layout="orchestrator"] [data-agent-slot="__orchestrator__"] [data-interactive="true"] ' +
+  '[data-terminal-glyphs="ok"]:not([data-terminal-repaired])';
+
+/** The app reads letters back from the drawn canvas and marks the terminal. A repair along the way fails too. */
+export async function visibleGlyphs(app) {
+  await until("letters visible after Chat", () => app("app_read", { selector: GLYPHS }));
+  await app("app_click", { selector: '[data-seat-view-bar] [aria-label^="More actions for"]' });
+  await app("app_click", { name: "Redraw terminal" });
+  await until("letters visible after Redraw terminal", () => app("app_read", { selector: GLYPHS }));
+  return true;
+}
+
 export async function terminal(ctx) {
   const { app, pane, scroll, readPane, marker } = ctx;
   pane("run", `seq 1 600; printf 'NEWEST-%s\\n' ${marker}`);
@@ -144,7 +156,8 @@ export async function terminal(ctx) {
   await sleep(500);
   const latest = await current();
   if (!latest || !readPane().includes(`NEWEST-${marker}`)) throw new Error("Terminal lost its newest line after opening");
-  return { old, latest, widths: await terminalWidths(ctx) };
+  const widths = await terminalWidths(ctx);
+  return { old, latest, widths, glyphs: await visibleGlyphs(app) };
 }
 
 export async function workspace(app) {

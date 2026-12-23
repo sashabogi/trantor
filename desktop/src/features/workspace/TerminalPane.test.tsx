@@ -15,7 +15,8 @@ import { plainDragEnabled } from "./terminalSettings";
 import { TerminalSelectionRow } from "../../v2/screens/Settings/GeneralPages";
 import { watchSelectionDraft } from "../../v2/screens/Workspace/selectionDraft";
 import { takeOpenIntent } from "../../v2/shell/openIntent";
-import { recoverFromContextLoss, revealTerminalPrompt, TerminalPane } from "./TerminalPane";
+import { revealTerminalPrompt, TerminalPane } from "./TerminalPane";
+import { recoverFromContextLoss } from "./terminalGlyphs";
 import { quotePaths } from "./quotePaths";
 import { installResizeObserver, makeTerminalDouble, type TerminalDouble } from "./terminalDouble";
 
