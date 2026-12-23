@@ -6,6 +6,17 @@ import { setTimeout, setInterval, clearInterval } from "node:timers";
 // #14765: a parked long poll is a live seat; refresh lastSeen while it waits, under the 90 s seat TTL.
 const POLL_TOUCH_MS = Math.max(1000, Number(process.env.RELAY_POLL_TOUCH_MS) || 30_000);
 
+// Everything else keeps its fast answer and is saved with the next tick.
+async function onceStored(ctx, result) {
+  if (result.code !== 200 || !result.lasting) return result;
+  try { await ctx.stored(); return result; }
+  catch (error) {
+    process.stderr.write(`[trantor] message ${result.payload.id} is not saved yet: ${error.message}\n`);
+    return { code: 503, payload: { id: result.payload.id, saved: false,
+      error: "The hub has this message but could not save it yet, and keeps trying. Send it again only with the same requestId, otherwise it arrives twice." } };
+  }
+}
+
 export async function routeMessages({ req, res, q, P, auth, ctx }) {
   if (await routeContractTransfer({ req, res, q, P, auth, ctx })) return true;
   const { state, body, json, touch, markDelivered, contractsFor, CONTRACT_WINDOW_MS } = ctx;
@@ -20,7 +31,8 @@ export async function routeMessages({ req, res, q, P, auth, ctx }) {
         auth.captureHolder = (await ctx.leases.view(project)).session || ctx.leases.policies.get(project)[0].session;
       }
       const result = P === "/send" ? sendMessage(ctx, auth, b) : sendCaptureMessage(ctx, auth, b, P === "/capture/ask", P === "/requests/answer");
-      return json(res, result.code, result.payload);
+      const answer = await onceStored(ctx, result);
+      return json(res, answer.code, answer.payload);
     }
     // ---- /contracts: what this session dispatched and has not been answered on ----------------
     // Open contracts carry the assignee's presence — the actionable half of "still waiting" is

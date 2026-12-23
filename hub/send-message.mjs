@@ -6,6 +6,7 @@ import { askCard, captureThread, openQuestion } from "./capture-thread.mjs";
 import { captureKey, findCapture, rememberCapture } from "./capture-keys.mjs";
 import { stampContractDelivery } from "../lib/contract-delivery.mjs";
 import { hasContractText } from "../lib/turn-policy.mjs";
+import { findRequest, isLasting, readRequestId, rememberRequest } from "./request-ids.mjs";
 
 const askOptions = z.array(z.string().trim().min(1).max(500)).min(2).max(4).optional();
 
@@ -55,25 +56,32 @@ ${by} asks: ${text}` }, recorder);
     text: `${request ? "Request answer" : "Capture reply"} on #${task.id} from ${by}: ${text}` }, recorder);
 }
 
+/// `lasting` on the result: the route answers 200 only once the message is stored.
 export function sendMessage(ctx, auth, b, recorder) {
   const { state, stripNulText, crossProjectGuard, touch, pushToStreams,
     appendEvent, now, markDirty, assertNoSecrets } = ctx;
-  const reply = (code, payload) => ({ code, payload });
   const text = stripNulText(b.text);
+  const kind = String(b.kind || "").slice(0, 40);
+  const lastingKind = isLasting(kind) || (!kind && hasContractText(text));
+  const request = readRequestId(b, lastingKind);
+  const lasting = lastingKind || !!request.id;
+  const reply = (code, payload) => ({ code, payload, lasting });
   if (!b.from || !text.trim()) return reply(400, { error: "from and non-empty text required" });
   const choices = askOptions.safeParse(b.options);
   if (!choices.success || (b.options !== undefined && b.kind !== "ask")) {
     return reply(400, { error: "Ask options must contain two to four non-empty choices" });
   }
+  if (request.error) return reply(400, { error: request.error });
   const secretCheck = assertNoSecrets([text, ...(choices.data ?? [])].join("\n"));
   if (!secretCheck.ok) return reply(400, { error: "secret detected", kinds: secretCheck.kinds || [] });
   if (auth?.identity && String(b.from) !== String(auth.identity.name || "")) return reply(403, { error: "from must match signer" });
   const cpg = crossProjectGuard(auth, "/send", b);
   if (!cpg.ok) return reply(cpg.code, { error: cpg.error });
   touch(b.from, undefined, undefined, undefined, auth);
+  const sent = findRequest(state, b.from, request.id, now());
+  if (sent) return reply(200, { ok: true, id: sent.id, deduped: true });
   const fromProj = state.peers[b.from]?.project || (b.from && b.from.includes(":") ? b.from.split(":").pop() : "");
   const re = Number.isFinite(Number(b.re)) && Number(b.re) > 0 ? Number(b.re) : 0;
-  const kind = String(b.kind || "").slice(0, 40);
   const key = captureKey(b.key || text.split(/\r?\n/, 1)[0]);
   const rawProject = String(b.project || fromProj || "").slice(0, 80);
   const project = key ? ctx.canon(rawProject) : rawProject;
@@ -111,6 +119,7 @@ export function sendMessage(ctx, auth, b, recorder) {
     peer.phaseSince = msg.ts;
   }
   rememberCapture(state, project, "message", key, msg.id, now());
+  rememberRequest(state, msg.from, request.id, msg.id, now());
   state.messages.push(msg); if (state.messages.length > 5000) state.messages.splice(0, 1000);
   markDirty(); pushToStreams(msg);
   const refs = [...new Set((msg.text.match(/#(\d{1,7})(?![0-9])/g) || []).map(s => Number(s.slice(1))))].slice(0, 8);

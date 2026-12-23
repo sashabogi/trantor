@@ -76,6 +76,7 @@ import { createWorktreeStatusReporter } from "../lib/worktree-status.mjs";
 
 import { awaitSwapRelease } from "./crew/stage.mjs";
 import { installedVersion, newerVersion } from "../lib/release-restart.mjs";
+import { createOutbox } from "../lib/outbox.mjs";
 import { OWED_TTL_MS, cancelledOwedIds, owedDropNote, pruneOwedWake } from "../lib/owed-queue.mjs";
 import { resolveOrchestratorTarget } from "../lib/orchestrator-target.mjs";
 import { codexRelayFlags, codexSeatProfileFlags } from "./crew/codex-relay.mjs";
@@ -631,7 +632,7 @@ async function reportFailure(exit, trigger, undelivered = 0, reasonOverride = ""
     // #5684/#15351: direct state-change alert goes to the current contract's sender or the
     // project's registered orchestrator from /peers, never a name built from this host.
     const orch = await orchestratorTarget(contractMessages);
-    if (orch && orch !== SESSION) await api("/send", { from: SESSION, to: orch, text, project: PROJ, kind: "alert" }).catch(() => {});
+    if (orch && orch !== SESSION) await outbox.post({ from: SESSION, to: orch, text, project: PROJ, kind: "alert" });
   } else {
     log(`still ${state} (${consecFails} fails) — already announced, staying quiet`);
   }
@@ -700,11 +701,11 @@ async function parkSeat(reason, undelivered, resetHint = 0, { evidence = "", ann
     // which turns died and how is a reader who does not look, which is how 46 minutes passed.
     const why = evidence ? ` · ${evidence}` : "";
     const text = redactKeys(`⛔ ${SESSION} PARKED (${reason}${named}) — holding ${undelivered} message(s), redelivery stopped ${when ? `until ${when}` : `until \`${REVIVE_COMMAND}\``}${bounded ? " · a waking direct message ends the park now" : ""}${why}`);
-    await api("/send", { from: SESSION, to: "all", text, project: PROJ, kind: "status" }).catch(() => {});
+    await outbox.post({ from: SESSION, to: "all", text, project: PROJ, kind: "status" });
     const orch = await orchestratorTarget();
     if (orch && orch !== SESSION && !assigners.some(a => a.from === orch)) {
       parkAlertTarget = orch;
-      await api("/send", { from: SESSION, to: orch, text, project: PROJ, kind: "alert" }).catch(() => {});
+      await outbox.post({ from: SESSION, to: orch, text, project: PROJ, kind: "alert" });
     }
   }
   log(`\x1b[31mparked (${reason})${when ? ` — retrying after ${when}` : " — no reset time in the output; waiting for a restart"}${evidence ? `\n  evidence: ${evidence}` : ""}\x1b[0m`);
@@ -763,7 +764,7 @@ async function continueExhaustedCard(messages) {
   persist();
   await api("/task/update", { id: card, by: SESSION, note: record.summary }).catch(() => {});
   const to = await orchestratorTarget(messages);
-  if (to && to !== SESSION) await api("/send", { from: SESSION, to, project: PROJ, kind: "alert", text: record.summary }).catch(() => {});
+  if (to && to !== SESSION) await outbox.post({ from: SESSION, to, project: PROJ, kind: "alert", text: record.summary });
   await registerStatus(`parked (exhausted) · ${record.summary}`, { phase: "parked", phaseSince: parkState.ts, card: record.status === "moved" ? 0 : card });
   return result;
 }
@@ -784,9 +785,9 @@ async function unpark(why, contractMessages = []) {
   const durMs = Date.now() - (Number(ts) || Date.now());
   const dur = durMs >= 120_000 ? `${Math.round(durMs / 60_000)}m` : `${Math.max(1, Math.round(durMs / 1000))}s`;
   const text = `✅ ${SESSION} recovered — ${reason} park over after ${dur} (${why})`;
-  await api("/send", { from: SESSION, to: "all", text, project: PROJ, kind: "status" }).catch(() => {});
+  await outbox.post({ from: SESSION, to: "all", text, project: PROJ, kind: "status" });
   const orch = parkedOrch || await orchestratorTarget(contractMessages);
-  if (orch && orch !== SESSION) await api("/send", { from: SESSION, to: orch, text, project: PROJ, kind: "alert" }).catch(() => {});
+  if (orch && orch !== SESSION) await outbox.post({ from: SESSION, to: orch, text, project: PROJ, kind: "alert" });
   parkRecovered = true;
 }
 
@@ -866,6 +867,10 @@ async function registerStatus(status, extra = {}) {
 // ---- telling the ASSIGNER, mechanically ------------------------------------
 // Whoever sent the wake is told directly what became of it: a direct message wakes, a broadcast
 // does not, and a seat that finished silently left the orchestrator blind.
+const outbox = createOutbox({
+  file: join(homedir(), ".agent-bus", `outbox-${PERSONA}-${PROJ}.json`), send: payload => api("/send", payload, true), log,
+  delivered: (payload, ack) => { if (payload.kind === "receipt" && Number(ack?.id) > 0) sentOutcomes.add(Number(ack.id)); },
+});
 async function notifyAssigners(pairs, text, max = 280, key = "") {
   const unsent = [];
   text = quoteOrder(redactKeys(text));   // #5869: the "asked" excerpt quotes the wake message — keys stay off the bus
@@ -882,7 +887,8 @@ async function notifyAssigners(pairs, text, max = 280, key = "") {
     const payload = { from: SESSION, to: f, text: text.slice(0, max), project: PROJ, kind: "receipt" };
     if (id) payload.re = id;
     if (key) payload.key = `${key}:${f}`;   // #17851: sent twice with one key is one message
-    const { status, json: ack } = await api("/send", payload, true).catch(() => ({ status: 0, json: null }));
+    // A keyed message is kept and repeated by its own caller (lib/seat-checks/loop.mjs).
+    const { status, json: ack } = key ? await api("/send", payload, true).catch(() => ({ status: 0, json: null })) : await outbox.post(payload);
     if (!(status >= 200 && status < 300)) unsent.push({ from: f, status, error: ack?.error });
     // #7288: remember the id, so a reply threaded onto THIS outcome can later be told apart from a
     // work order that merely rides `re`.
@@ -2184,6 +2190,7 @@ async function resolveWakeCard(messages, { session }) {
     restartForRelease();
     sweepDeadRows();
     await seatChecks.tick();
+    await outbox.retry();
     if (parkState?.reason === "exhausted" && Date.now() >= parkState.until && !pendingWake.length) {
       await unpark("quota reset; transferred contract stays with its replacement");
       retryAt = 0; deliveryFails = 0; lastTurnAt = Date.now();
@@ -2219,6 +2226,7 @@ async function resolveWakeCard(messages, { session }) {
     const due = [];
     if (parkState?.reason === "exhausted" && !pendingWake.length) due.push(parkState.until - Date.now());
     if (seatChecks.owes()) due.push(seatChecks.dueIn());
+    if (outbox.owes()) due.push(outbox.dueIn());
     if (PULSE_MS) due.push(PULSE_MS - (Date.now() - lastTurnAt));
     if (pendingWake.length && !awaitingAsk) due.push(Math.min(retryAt, budgetRetryAt || retryAt) - Date.now());
     if (budgetStop && budgetProbeAt && pendingWake.length && !awaitingAsk) due.push(budgetProbeAt - Date.now());
@@ -2548,7 +2556,7 @@ async function resolveWakeCard(messages, { session }) {
       await api("/task/update", { id: baseCard, status: "blocked", note: text, by: SESSION }).catch(() => {});
       const owed = assigners.map(a => a.from).filter(f => f && f !== SESSION);
       for (const to of (owed.length ? owed : ["all"]))
-        await api("/send", { from: SESSION, to, text, project: PROJ, kind: "alert" }).catch(() => {});
+        await outbox.post({ from: SESSION, to, text, project: PROJ, kind: "alert" });
       pendingWake = [];
       savePending([], pendingBcast);
       return;
@@ -2575,7 +2583,7 @@ async function resolveWakeCard(messages, { session }) {
       if (baseCard) await api("/task/update", { id: baseCard, status: "blocked", note: text, by: SESSION }).catch(() => {});
       const owed = assigners.map(a => a.from).filter(f => f && f !== SESSION);
       for (const to of (owed.length ? owed : ["all"]))
-        await api("/send", { from: SESSION, to, text, project: PROJ, kind: "alert" }).catch(() => {});
+        await outbox.post({ from: SESSION, to, text, project: PROJ, kind: "alert" });
       pendingWake = [];
       savePending([], pendingBcast);
       return;
@@ -2585,7 +2593,7 @@ async function resolveWakeCard(messages, { session }) {
       log(notice);
       const owed = assigners.map(a => a.from).filter(f => f && f !== SESSION);
       for (const to of (owed.length ? owed : ["all"]))
-        await api("/send", { from: SESSION, to, text: notice, project: PROJ, kind: "alert" }).catch(() => {});
+        await outbox.post({ from: SESSION, to, text: notice, project: PROJ, kind: "alert" });
     }
     const baseText = base ? `\n${baseLine(base)}\n` : "";
     // #6289: the session SHAPE (fresh vs resume) reads the served contract's raw citation — a wake
@@ -2625,7 +2633,7 @@ async function resolveWakeCard(messages, { session }) {
         const notice = budgetHeldNotice({ session: SESSION, card: budgetStop.card, tokens: budgetStop.tokens, ceiling: CARD_TOKEN_BUDGET });
         await notifyAssigners(assigners, notice);
         const orch = await orchestratorTarget();
-        if (orch && orch !== SESSION && !assigners.some(a => a.from === orch)) await api("/send", { from: SESSION, to: orch, text: notice, project: PROJ, kind: "alert" }).catch(() => {});
+        if (orch && orch !== SESSION && !assigners.some(a => a.from === orch)) await outbox.post({ from: SESSION, to: orch, text: notice, project: PROJ, kind: "alert" });
       }
       budgetProbeAt = Date.now() + BUDGET_PROBE_MS;
       // Pace only the SELF-redelivery path (a non-empty queue with retryAt=0 would otherwise
@@ -2684,7 +2692,7 @@ async function resolveWakeCard(messages, { session }) {
       await registerStatus(budgetHeldStatus(sessionCard), { phase: "held", phaseSince: Date.now() });
       await notifyAssigners(assigners, burn.text);
       const orch = await orchestratorTarget();
-      if (orch && orch !== SESSION && !assigners.some(a => a.from === orch)) await api("/send", { from: SESSION, to: orch, text: burn.text, project: PROJ, kind: "alert" }).catch(() => {});
+      if (orch && orch !== SESSION && !assigners.some(a => a.from === orch)) await outbox.post({ from: SESSION, to: orch, text: burn.text, project: PROJ, kind: "alert" });
       if (ec) {   // the failure ladder would park and message a second time
         budgetRetryAt = Date.now() + BUDGET_RETRY_MS;
         savePending(pendingWake, pendingBcast);

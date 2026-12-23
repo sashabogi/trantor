@@ -21,7 +21,7 @@ export function snapshotInstances(instances, previous = {}) {
 
 export async function createStoreRuntime({ STORE_KIND, PG_URL, ORG_ID, DATA, diagnostics = null }) {
 function emptyState() {
-  return { messages: [], peers: {}, seq: 0, tasks: [], taskSeq: 0, projectMeta: {}, lessons: [], events: [], cardEventsBackfilled: false, aliases: {}, phaseMeta: {}, verifyGates: [], verifyGateSeq: 0, proposals: [], proposalSeq: 0, balances: { ts: 0, by: "", entries: [] }, balancesByMachine: {}, subagentCostReset: false, handoffLog: [], identities: {}, devices: [], notificationRefs: [], liveActivities: [], inviteTokens: {}, focus: {}, orgPolicy: {}, overseerState: {}, instances: {}, dutySession: "", contractReap: {}, eventSeq: 0, sessionPrompts: [], sessionPromptSeq: 0, capturePeople: [], captureIntake: emptyIntake() };
+  return { messages: [], peers: {}, seq: 0, tasks: [], taskSeq: 0, projectMeta: {}, lessons: [], events: [], cardEventsBackfilled: false, aliases: {}, phaseMeta: {}, verifyGates: [], verifyGateSeq: 0, proposals: [], proposalSeq: 0, balances: { ts: 0, by: "", entries: [] }, balancesByMachine: {}, subagentCostReset: false, handoffLog: [], identities: {}, devices: [], notificationRefs: [], liveActivities: [], inviteTokens: {}, focus: {}, orgPolicy: {}, overseerState: {}, instances: {}, dutySession: "", contractReap: {}, eventSeq: 0, sessionPrompts: [], sessionPromptSeq: 0, capturePeople: [], captureIntake: emptyIntake(), sendIds: [] };
 }
 
 const CARD_LOG_MAX = 40;
@@ -161,6 +161,7 @@ function normalizeState(loaded = {}) {
   s.contractReap = loaded.contractReap && typeof loaded.contractReap === "object" ? loaded.contractReap : {};
   s.capturePeople = Array.isArray(loaded.capturePeople) ? loaded.capturePeople : [];
   s.captureIntake = normalizeIntake(loaded.captureIntake);
+  s.sendIds = Array.isArray(loaded.sendIds) ? loaded.sendIds : [];
   // #12129: the phone's prompt queue survives a hub restart (JSON store); the id high-water mark
   // is rebuilt from the rows so a reloaded queue never mints a colliding id.
   s.chatHosts = loaded.chatHosts || {};
@@ -351,6 +352,9 @@ let dirty = false;
 let persisting = false;
 let persistPending = null;
 let persistError = null;
+let snapshots = 0;   // how many were taken, and the newest one that is saved
+let saved = 0;
+let joining = null;
 const persistHealth = createPersistHealth({
   baseMs: process.env.RELAY_PERSIST_RETRY_BASE_MS,
   maxMs: process.env.RELAY_PERSIST_RETRY_MAX_MS,
@@ -400,9 +404,11 @@ const persist = () => {
   if (!dirty || !persistHealth.canAttempt()) return;
   if (durableStore) {
     const snapshot = snapshotState();
+    const number = ++snapshots;
     dirty = false; persisting = true;
     persistPending = durableStore.saveDelta(ORG_ID, lastPersisted, snapshot, { src: HUB_SRC }).then(() => {
       lastPersisted = snapshot;
+      saved = number;
       persistError = null;
       persistHealth.succeeded();
     }).catch(e => {
@@ -420,6 +426,7 @@ const persist = () => {
     const temporary = `${DATA}.${process.pid}.tmp`;
     writeFileSync(temporary, serialized);
     renameSync(temporary, DATA);
+    saved = ++snapshots;
     dirty = false;
     persistError = null;
     persistHealth.succeeded();
@@ -434,6 +441,16 @@ const flush = async ({ signal } = {}) => {
     signal?.throwIfAborted();
     if (persistError) throw persistError;
   } while (dirty || persisting);
+};
+// Resolves once every change made before this call is saved. Unlike flush it does not wait for later
+// changes, so a busy hub still answers, and calls that come together share one save.
+const stored = async () => {
+  const wanted = dirty ? snapshots + 1 : snapshots;
+  while (saved < wanted) {
+    joining ||= new Promise(resolve => setImmediate(resolve)).then(() => { joining = null; return persist(); });
+    await joining;
+    if (saved < wanted && persistError) throw persistError;
+  }
 };
 const persistTickMs = Math.min(1000, Math.max(10, Number(process.env.RELAY_PERSIST_RETRY_BASE_MS) || 1000));
 setInterval(persist, persistTickMs).unref?.();
@@ -535,7 +552,7 @@ setInterval(persist, persistTickMs).unref?.();
       if (previous !== -1) lastPersisted.tasks[previous] = task;
       return task;
     },
-    state, durableStore, persist, flush, persistHealth, markDirty, copyTask, copyMessage, reload, startChangeSubscription,
+    state, durableStore, persist, flush, stored, persistHealth, markDirty, copyTask, copyMessage, reload, startChangeSubscription,
     turnTelemetry, HUB_SRC, appendTaskLog, appendTaskNote, cleanChecklist, cleanChecklistNote, cleanDrill, hasDrillLine, stripNulText,
   };
 }
