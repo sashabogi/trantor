@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
+import { whileRunning, morePolls } from "../lib/drill-waits.mjs";
 
 mkdirSync(".agent-bus-out", { recursive: true });
 const root = mkdtempSync(resolve(".agent-bus-out/runner-release-"));
@@ -22,7 +23,6 @@ symlinkSync(process.execPath, join(fakebin, "node"));
 const turns = join(root, "turns.jsonl"), release = join(root, "release");
 writeFileSync(join(fakebin, "dsh"), `#!${process.execPath}
 import * as fs from 'node:fs';
-import { whileRunning, morePolls } from "../lib/drill-waits.mjs";
 const prompt = process.argv.slice(2).join(' ');
 fs.appendFileSync(${JSON.stringify(turns)}, JSON.stringify({ prompt, parent: process.ppid }) + '\\n');
 if (prompt.includes('INTERRUPTED')) while (!fs.existsSync(${JSON.stringify(join(root, 'resume'))})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30);

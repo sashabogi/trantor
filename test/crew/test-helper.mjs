@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import { assertHerdrIsolated } from "../lib/herdr-stub.mjs";
 import { runHelper } from "../../bin/helper-runner.mjs";
 import { helperCommand } from "../../bin/helper.mjs";
+import { whileRunning } from "../lib/drill-waits.mjs";
+import { ended } from "../lib/waits.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const output = join(root, ".agent-bus-out");
@@ -23,8 +25,6 @@ assertHerdrIsolated(env, "helper");
 const stub = join(fakebin, "herdr");
 writeFileSync(stub, `#!${process.execPath}
 import { appendFileSync } from 'node:fs';
-import { whileRunning } from "../lib/drill-waits.mjs";
-import { ended } from "../lib/waits.mjs";
 const args = process.argv.slice(2);
 appendFileSync(process.env.LOG, JSON.stringify(args) + '\\n');
 if (args[2] === 'dead' || (process.env.FAIL_CLOSE && args[1] === 'close') || (process.env.FAIL_RUN && args[1] === 'run')) process.exit(1);
