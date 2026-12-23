@@ -104,7 +104,7 @@ if (policies.size) {
   if (PG_URL && !store.durableStore) throw new Error("Orchestrator lease database unavailable");
   const records = SMOKE ? null : store.durableStore ? await postgresLeases(store.durableStore.pool, ORG_ID) : fileLeases(DATA + ".leases");
   leases = createLeases({ policies, store: records });
-  await leases.load();
+  if (records) await leases.load();
 }
 const seenNonces = new Map();
 const authRuntime = createAuthRuntime({

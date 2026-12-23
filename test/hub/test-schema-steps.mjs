@@ -6,6 +6,7 @@ import pg from "pg";
 import { pgTest, postgresConnection } from "../dispatcher/pg-fixture.mjs";
 import { PgStore } from "../../lib/store-pg.mjs";
 import { IDENTITY_KINDS } from "../../lib/store-contract.mjs";
+import { SCHEMA_STEPS } from "../../lib/store-schema.mjs";
 
 // pg_dump of the schema the last release before the numbered steps created.
 const V1_SCHEMA = readFileSync(new URL("../fixtures/hub-schema-v1.sql", import.meta.url), "utf8");
@@ -122,7 +123,7 @@ pgTest("a database newer than the code is refused and left alone", async t => {
 });
 
 pgTest("a failing step takes the steps before it back", async t => {
-  const { migrateSchema, SCHEMA_STEPS } = await import("../../lib/store-schema.mjs");
+  const { migrateSchema } = await import("../../lib/store-schema.mjs");
   const pool = await database(t, "steps_failing", V1_SCHEMA, V1_ROWS, UNDO_ADDITIONS);
   const before = { catalog: await catalog(pool), rows: await rows(pool) };
   const steps = [...SCHEMA_STEPS, { version: 9, readableFrom: 8, name: "broken", sql: "ALTER TABLE nowhere ADD COLUMN x INT" }];
@@ -147,7 +148,6 @@ pgTest("the identity check accepts every kind the code writes", async t => {
 });
 
 test("the released core step stays unchanged and step 8 alone adds unmerged", async () => {
-  const { SCHEMA_STEPS } = await import("../../lib/store-schema.mjs");
   assert.doesNotMatch(SCHEMA_STEPS[0].sql, /\bunmerged\b/);
   assert.equal(SCHEMA_STEPS[7].version, 8);
   assert.match(SCHEMA_STEPS[7].sql, /ALTER TABLE peers ADD COLUMN IF NOT EXISTS unmerged JSONB/);
@@ -164,7 +164,7 @@ test("steps must be numbered in order without gaps", async () => {
 });
 
 pgTest("the previous code opens a database after a pure addition, and not after a breaking step", async t => {
-  const { migrateSchema, SCHEMA_STEPS } = await import("../../lib/store-schema.mjs");
+  const { migrateSchema } = await import("../../lib/store-schema.mjs");
   for (const [readableFrom, opens] of [[8, true], [9, false]]) {
     const pool = await database(t, `steps_back_${readableFrom}`, V1_SCHEMA, V1_ROWS);
     const store = new PgStore({ pool });
