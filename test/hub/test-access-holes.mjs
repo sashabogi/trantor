@@ -185,7 +185,8 @@ test("approving takes a person's key, whatever an agent key owns", async t => {
   const id = await file();
   for (const key of ["orch", "fleet"]) {
     for (const [path, body] of [["/proposal/decide", { id, status: "approved" }], ["/hold/decide", { id: 1, project: "home", status: "go" }],
-      ["/capture/approve", { id: 1 }], ["/task/try-answer", { id: 1, ok: true }], ["/requests/answer", { card: 1, project: "home" }], ["/requests/redirect", { card: 1, project: "home" }]]) {
+      ["/capture/reply", { card: 1, project: "home", by: "sam", text: "yes" }], ["/capture/ask", { card: 1, project: "home", by: "sam", text: "well" }],
+      ["/policy", { capture: { home: "auto" }, autonomy: { home: 1 } }], ["/people", []], ["/capture/approve", { id: 1 }], ["/task/try-answer", { id: 1, ok: true }], ["/requests/answer", { card: 1, project: "home" }], ["/requests/redirect", { card: 1, project: "home" }]]) {
       const answer = await hub.send(hub[key], "POST", path, body);
       assert.equal(answer.status, 403, key + " " + path);
       assert.match(answer.body.error, /person|forbidden/, path);
@@ -211,6 +212,17 @@ test("an agent's key makes no person's key and takes no name", async t => {
   assert.equal(await attempt("fleet", {}, "kimi:home", "agent"), 200, "an agent that may invite still lets a seat in");
   assert.equal(await attempt("fleet", { name: "ops:home", replace: true }, "ops:home", "agent"), 200, "and passes its own name on");
   assert.equal(await attempt("owner", {}, "phone", "human"), 200);
+});
+
+test("an agent does not say who recorded a ticket", async t => {
+  const hub = await hubWith(t, { seat: ["glm:home", "agent", "write home"], phone: ["kim", "human", "write home"] });
+  assert.equal((await hub.send(hub.owner, "POST", "/people", [{ id: "p1", name: "Sam", roles: [], about: "", projects: [] }])).status, 200);
+  assert.equal((await hub.send(hub.owner, "POST", "/policy", { capture: { home: "roster" } })).status, 200);
+  const file = async (key, ticket) => (await hub.send(hub[key], "POST", "/task", { project: "home", title: "ticket", source: "capture",
+    recorded_by: { name: "Sam" }, note: "capture:" + ticket + "\ntext" })).body.task;
+  const agents = await file("seat", "s/1"), persons = await file("phone", "s/2");
+  assert.deepEqual([agents.recorded_by.name, agents.needsApproval], ["glm:home", true]);
+  assert.deepEqual([persons.recorded_by.name, persons.needsApproval], ["Sam", undefined]);
 });
 
 test("a session that enrolls itself gets write at most", async t => {

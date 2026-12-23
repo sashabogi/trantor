@@ -133,6 +133,8 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       const cpg = crossProjectGuard(auth, P, b);
       if (!cpg.ok) return json(res, cpg.code, { error: cpg.error });
       touch(b.by, undefined, b.project, undefined, auth);
+      // Who recorded a ticket can settle whether it needs a yes, so an agent only says that it was itself.
+      if (auth?.identity && auth.identity.kind !== "human") delete b.recorded_by;
       if (b.title !== undefined) b.title = stripNulText(b.title);
       if (b.note !== undefined) b.note = stripNulText(b.note);
       const st0 = ["todo","doing","testing","failed","done","blocked"].includes(b.status) ? b.status : "todo";

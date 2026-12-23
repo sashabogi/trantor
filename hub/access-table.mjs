@@ -23,6 +23,9 @@ const person = { person: "write to a session as the operator" };
 // Approving is for people: the operator, or the phone's approver key. Many orchestrator keys own their project
 // from old invites, and that must not let them say yes to themselves (#17969).
 const approves = { person: "approve or decide this" };
+const rules = { person: "set the rules" };
+// An answer on a ticket counts as the operator's.
+const recorder = { person: "speak for who recorded a ticket" };
 
 export const ACCESS = Object.freeze([
   get("/", "public", "declared"),
@@ -91,7 +94,7 @@ export const ACCESS = Object.freeze([
 
   // rules, claims and what an agent asks to be allowed
   get("/policy", "signed", "none"), // the route shows a signer only its own links
-  post("/policy", "owner", "none"),
+  post("/policy", "owner", "none", rules), // when a hold or a ticket needs a yes
   get("/proposals", "read", "declared", byRoute),
   post("/propose", "write", "declared"),
   post("/proposal/decide", "write", "proposal", approves), // the route asks for an approver
@@ -154,14 +157,14 @@ export const ACCESS = Object.freeze([
   post("/intake/announce", "owner", "none"),
   post("/intake/file", "owner", "none"),
   get("/people", "owner", "none"),
-  post("/people", "owner", "none"),
+  post("/people", "owner", "none", rules), // whose tickets need no yes
   get("/requests", "read", "declared", byRoute),
   post("/requests/answer", "owner", "none", { ...approves, ...speaker }),
   post("/requests/redirect", "owner", "none", { ...approves, ...speaker }),
   get("/capture/status", "read", "declared"),
   post("/capture/approve", "approver", "card", approves),
-  post("/capture/ask", "write", "declared", speaker),
-  post("/capture/reply", "write", "declared", speaker),
+  post("/capture/ask", "write", "declared", { ...recorder, ...speaker }),
+  post("/capture/reply", "write", "declared", { ...recorder, ...speaker }),
 
   // phones
   get("/devices", "signed", "declared"),
