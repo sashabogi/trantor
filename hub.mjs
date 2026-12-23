@@ -102,7 +102,7 @@ let leases;
 if (policies.size) {
   if (AUTH_MODE !== "enforce") throw new Error("Orchestrator leases require enforced authentication");
   if (PG_URL && !store.durableStore) throw new Error("Orchestrator lease database unavailable");
-  const records = SMOKE ? null : store.durableStore ? await postgresLeases(store.durableStore.pool, ORG_ID) : fileLeases(DATA + ".leases");
+  const records = SMOKE ? null : store.durableStore ? await postgresLeases(store.durableStore.pool, ORG_ID, store.durableStore.lockPool()) : fileLeases(DATA + ".leases");
   leases = createLeases({ policies, store: records });
   if (records) await leases.load();
 }
@@ -238,6 +238,7 @@ function requestHandler(runtime, ctx, gate = null) {
       const q = Object.fromEntries(u.searchParams);
       const P = u.pathname;
       if (gate && !gate.admit(req, res, P)) return;
+      if (P !== "/health") await ctx.ready();
       if (dispatcherUnavailable({ req, res, P, q, ctx })) return;
       const cap = gate ? runtime.bodyCap(P) : runtime.ownerBodyCap(req, P);
       let ownerAuth;

@@ -4,48 +4,56 @@ import { activeCapture, captureWork, standbyWrite } from "./orchestrator-work.mj
 import { captureKey } from "./capture-keys.mjs";
 import { captureApproval } from "./capture-approval.mjs";
 import { rememberRows } from "./lease-memory.mjs";
+import { patient } from "../lib/pg-connection.mjs";
 
 const lifetime = 300_000;
 const paths = new Set(["/task/update", "/task/checklist-toggle", "/send", "/dispatch", "/verify"]);
 const stale = { code: "stale_orchestrator", error: "current orchestrator lease required" };
 
+// Runs one at a time per project, in the order they came.
+function inTurn() {
+  const pending = new Map();
+  return async (project, run) => {
+    const before = pending.get(project);
+    let release;
+    const next = new Promise(resolve => { release = resolve; });
+    pending.set(project, next);
+    await before;
+    try { return await run(); }
+    finally {
+      release();
+      if (pending.get(project) === next) pending.delete(project);
+    }
+  };
+}
+
 // JSON hubs have one writer. Publish the new generation before acknowledging it, independently
 // of the periodic board snapshot. An unreadable store must never reset the generation.
 export function fileLeases(path) {
   const rows = new Map(existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : []);
-  const pending = new Map();
+  const queue = inTurn();
   return {
     read: project => rows.get(project),
-    async locked(project, run) {
-      const before = pending.get(project);
-      let release;
-      const next = new Promise(resolve => { release = resolve; });
-      pending.set(project, next);
-      await before;
-      try {
-        return await run(rows.get(project), row => {
-          const updated = new Map(rows).set(project, row);
-          writeFileSync(path + ".tmp", JSON.stringify([...updated]), { mode: 0o600, flush: true });
-          renameSync(path + ".tmp", path);
-          rows.set(project, row);
-        });
-      } finally {
-        release();
-        if (pending.get(project) === next) pending.delete(project);
-      }
-    },
+    locked: (project, run) => queue(project, () => run(rows.get(project), row => {
+      const updated = new Map(rows).set(project, row);
+      writeFileSync(path + ".tmp", JSON.stringify([...updated]), { mode: 0o600, flush: true });
+      renameSync(path + ".tmp", path);
+      rows.set(project, row);
+    })),
   };
 }
 
-// A separate row lock also serializes a second hub sharing this organization.
-export async function postgresLeases(pool, org) {
+// A separate row lock also serializes a second hub sharing this organization. What runs under a lease
+// needs the store's connections, so leases take theirs from `locks`: holders can never use up the other pool.
+export async function postgresLeases(pool, org, locks = pool) {
   await pool.query(`CREATE TABLE IF NOT EXISTS orchestrator_leases (
     org_id text NOT NULL, project text NOT NULL, holder jsonb, PRIMARY KEY(org_id,project))`);
   const select = "SELECT holder FROM orchestrator_leases WHERE org_id=$1 AND project=$2";
+  const queue = inTurn();
   return {
     async read(project) { return (await pool.query(select, [org, project])).rows[0]?.holder; },
-    async locked(project, run) {
-      const client = await pool.connect();
+    locked: (project, run) => queue(project, async () => {
+      const client = patient(await locks.connect());
       try {
         await client.query("BEGIN");
         await client.query("INSERT INTO orchestrator_leases(org_id,project) VALUES($1,$2) ON CONFLICT DO NOTHING", [org, project]);
@@ -55,10 +63,10 @@ export async function postgresLeases(pool, org) {
         await client.query("COMMIT");
         return result;
       } catch (error) {
-        await client.query("ROLLBACK");
+        await client.rollback();
         throw error;
       } finally { client.release(); }
-    },
+    }),
   };
 }
 
@@ -207,7 +215,7 @@ export async function withLease({ ctx, auth, path, input, project, res, attempt 
   }
   const generation = input.orchestratorGeneration;
   delete input.orchestratorGeneration;
-  return leases.store.locked(project, row => {
+  return answerAfter(auth, () => leases.store.locked(project, row => {
     const valid = () => hosts.some(host => matches(host, auth)) && owns(row, auth, leases.now())
       && row.generation === generation && captureApproval(ctx.state, project, leases) === "ask";
     if (!valid()) return ctx.json(res, 409, stale);
@@ -220,5 +228,17 @@ export async function withLease({ ctx, auth, path, input, project, res, attempt 
       if (!valid() || !permitted()) throw Object.assign(new Error(stale.error), { status: 409, code: stale.code });
     };
     return run();
-  });
+  }));
+}
+
+// Work under a lease leaves in auth.afterLease what has to wait for a save. Waiting with the lease in
+// hand would hold up every other writer of the project, and the save itself where connections are shared.
+async function answerAfter(auth, locked) {
+  const waiting = auth.afterLease = [];
+  let result;
+  try { result = await locked(); }
+  catch (error) { if (!waiting.length) throw error; }
+  finally { delete auth.afterLease; }
+  for (const answer of waiting) result = await answer();
+  return result;
 }

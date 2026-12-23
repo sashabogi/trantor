@@ -885,7 +885,8 @@ async function registerStatus(status, extra = {}) {
 // Whoever sent the wake is told directly what became of it: a direct message wakes, a broadcast
 // does not, and a seat that finished silently left the orchestrator blind.
 const outbox = createOutbox({
-  file: join(homedir(), ".agent-bus", `outbox-${PERSONA}-${PROJ}.json`), send: payload => api("/send", payload, true), log,
+  dir: join(homedir(), ".agent-bus", `outbox-${PERSONA}-${PROJ}`), send: payload => api("/send", payload, true), log,
+  knowsIds: async () => (await api("/health")).sendIds === true,
   delivered: (payload, ack) => { if (payload.kind === "receipt" && Number(ack?.id) > 0) sentOutcomes.add(Number(ack.id)); },
 });
 async function notifyAssigners(pairs, text, max = 280, key = "") {
@@ -2047,6 +2048,7 @@ async function resolveWakeCard(messages, { session }) {
     const entry = seenLedger.find(e => e.id === m.id);
     return entry && !owesReadContract(m, SESSION, entry.completedCards);
   };
+  outbox.start();   // between turns; during one the watchdog does it (bin/turn-watchdog.mjs)
   // #17851: a finished card's check, run between turns; a failure comes back through this queue.
   const seatChecks = createSeatChecks({
     session: SESSION, project: PROJ, seat: PERSONA, dir: TURN_DIR, source: DIR, ownBranch: IN_SEAT_WORKTREE,
@@ -2217,7 +2219,6 @@ async function resolveWakeCard(messages, { session }) {
     restartForRelease();
     sweepDeadRows();
     await seatChecks.tick();
-    await outbox.retry();
     if (parkState?.reason === "exhausted" && Date.now() >= parkState.until && !pendingWake.length) {
       await unpark("quota reset; transferred contract stays with its replacement");
       retryAt = 0; deliveryFails = 0; lastTurnAt = Date.now();
@@ -2254,7 +2255,6 @@ async function resolveWakeCard(messages, { session }) {
     const due = [];
     if (parkState?.reason === "exhausted" && !pendingWake.length) due.push(parkState.until - Date.now());
     if (seatChecks.owes()) due.push(seatChecks.dueIn());
-    if (outbox.owes()) due.push(outbox.dueIn());
     if (PULSE_MS) due.push(PULSE_MS - (Date.now() - lastTurnAt));
     if (pendingWake.length && !awaitingAsk) due.push(Math.min(retryAt, budgetRetryAt || retryAt) - Date.now());
     if (budgetStop && budgetProbeAt && pendingWake.length && !awaitingAsk) due.push(budgetProbeAt - Date.now());

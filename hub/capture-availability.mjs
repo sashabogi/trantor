@@ -1,3 +1,4 @@
+import { nextMessageId } from "./message-ids.mjs";
 import { readConfig } from "../lib/project.mjs";
 import { machinesSeen, startMachine } from "./capture-machine.mjs";
 import { openQuestion } from "./capture-thread.mjs";
@@ -29,7 +30,7 @@ function closeRequest(ctx, id) {
   const task = ctx.copyTask(request);
   const question = openQuestion(task.captureThread);
   task.status = "done"; task.doneAt = ctx.now(); task.updated = ctx.now(); task.open_question = null;
-  if (question) task.captureThread.push({ id: ++ctx.state.seq, from: "operator", by: BY, kind: "answer",
+  if (question) task.captureThread.push({ id: nextMessageId(ctx.state), from: "operator", by: BY, kind: "answer",
     text: "The project no longer needs a session for these tickets.", re: question.id,
     at: new Date(ctx.now()).toISOString() });
   ctx.appendCardEvent("moved", task, BY, request.status, "done");
@@ -72,7 +73,7 @@ function fileRequest(ctx, project, episode, owner, text) {
   }
   const same = current && episode.asked?.length === episode.cards.length && episode.asked.every(id => episode.cards.includes(id));
   const from = current?.status;
-  const msg = { id: ++state.seq, ts: ctx.now(), from: BY, to: `person:${owner.id}`,
+  const msg = { id: nextMessageId(state), ts: ctx.now(), from: BY, to: `person:${owner.id}`,
     project, kind: "ask", text: `❓ ask on #${same ? current.id : episode.cards[0]}: ${text}` };
   state.messages.push(msg);
   episode.request = recordPersonQuestion(ctx, msg, owner);

@@ -1,3 +1,4 @@
+import { nextMessageId } from "./message-ids.mjs";
 import { isContractDelivery } from "../lib/contract-delivery.mjs";
 
 export function createDuty({ state, now, appendEvent, appendTaskLog, copyTask, canon, markDirty, pushToStreams, OVERSEER_TICK_MS,
@@ -136,7 +137,7 @@ function dutyFailures() {
   }).sort((a, b) => (b.ts || 0) - (a.ts || 0));
 }
 function hubSend(to, text, project) {
-  const msg = { id: ++state.seq, ts: now(), from: "hub:duty", to, text: String(text).slice(0, 2000), project: String(project || "").slice(0, 80) };
+  const msg = { id: nextMessageId(state), ts: now(), from: "hub:duty", to, text: String(text).slice(0, 2000), project: String(project || "").slice(0, 80) };
   state.messages.push(msg); if (state.messages.length > 5000) state.messages.splice(0, 1000);
   markDirty(); pushToStreams(msg);
   appendEvent("message", msg.project, msg.from, { msgId: msg.id, toSession: msg.to, text: msg.text.slice(0, 2000), refs: [] });

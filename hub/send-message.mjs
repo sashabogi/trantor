@@ -6,7 +6,9 @@ import { askCard, captureThread, openQuestion } from "./capture-thread.mjs";
 import { captureKey, findCapture, rememberCapture } from "./capture-keys.mjs";
 import { stampContractDelivery } from "../lib/contract-delivery.mjs";
 import { hasContractText } from "../lib/turn-policy.mjs";
-import { findRequest, isLasting, readRequestId, rememberRequest } from "./request-ids.mjs";
+import { isLasting, readRequestId, rememberRequest, repeatedRequest } from "./request-ids.mjs";
+import { nextMessageId } from "./message-ids.mjs";
+import { lateNote } from "../lib/outbox.mjs";
 
 const askOptions = z.array(z.string().trim().min(1).max(500)).min(2).max(4).optional();
 
@@ -78,8 +80,8 @@ export function sendMessage(ctx, auth, b, recorder) {
   const cpg = crossProjectGuard(auth, "/send", b);
   if (!cpg.ok) return reply(cpg.code, { error: cpg.error });
   touch(b.from, undefined, undefined, undefined, auth);
-  const sent = findRequest(state, b.from, request.id, now());
-  if (sent) return reply(200, { ok: true, id: sent.id, deduped: true });
+  const repeated = repeatedRequest(state, b.from, request, now());
+  if (repeated) return reply(repeated.code, repeated.payload);
   const fromProj = state.peers[b.from]?.project || (b.from && b.from.includes(":") ? b.from.split(":").pop() : "");
   const re = Number.isFinite(Number(b.re)) && Number(b.re) > 0 ? Number(b.re) : 0;
   const key = captureKey(b.key || text.split(/\r?\n/, 1)[0]);
@@ -106,7 +108,8 @@ export function sendMessage(ctx, auth, b, recorder) {
   const priorCapture = findCapture(state, project, "message", key, now());
   if (priorCapture) return reply(200, { ok: true, id: priorCapture.id, deduped: true });
   auth?.checkOrchestrator?.();
-  const msg = { id: ++state.seq, ts: now(), from: b.from || "anon", to: person ? `person:${person.id}` : b.to || "all", text, project };
+  const msg = { id: nextMessageId(state), ts: now(), from: b.from || "anon", to: person ? `person:${person.id}` : b.to || "all",
+    text: text + lateNote(b.writtenAt, now()), project };
   if (re) msg.re = re;
   if (kind) msg.kind = kind;
   if (choices.data) msg.options = choices.data;
@@ -119,7 +122,7 @@ export function sendMessage(ctx, auth, b, recorder) {
     peer.phaseSince = msg.ts;
   }
   rememberCapture(state, project, "message", key, msg.id, now());
-  rememberRequest(state, msg.from, request.id, msg.id, now());
+  rememberRequest(state, msg.from, request, msg.id, now());
   state.messages.push(msg); if (state.messages.length > 5000) state.messages.splice(0, 1000);
   markDirty(); pushToStreams(msg);
   const refs = [...new Set((msg.text.match(/#(\d{1,7})(?![0-9])/g) || []).map(s => Number(s.slice(1))))].slice(0, 8);

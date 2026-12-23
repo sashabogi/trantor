@@ -41,12 +41,21 @@ test("the same requestId answers with the first message and sends nothing", () =
   const other = await post(hub, { from: A, to: B, text: "mine", requestId: "r-1" });
   assert.notEqual(other.json.id, first.json.id, "an id belongs to its sender");
   assert.equal((await recent(hub)).length, 2);
+  for (const changed of [{ text: "result two" }, { to: "other:demo" }]) {
+    const refused = await post(hub, { from: B, to: A, text: "result one", kind: "receipt", requestId: "r-1", ...changed });
+    assert.equal(refused.status, 409);
+    assert.match(refused.json.error, new RegExp(`belongs to message #${first.json.id},.*Nothing was sent`));
+  }
   for (const requestId of ["", "two words", 7, "x".repeat(201)]) {
     assert.equal((await post(hub, { from: B, to: A, text: "bad id", requestId })).status, 400);
   }
   await post(hub, { from: B, to: A, text: "no id" });
   await post(hub, { from: B, to: A, text: "no id" });
   assert.equal((await recent(hub)).length, 4, "a client without an id sends as before");
+  await post(hub, { from: B, to: A, text: "old news", requestId: "r-late", writtenAt: Date.now() - 3_600_000 });
+  assert.match((await recent(hub)).at(-1).text, /^old news\n\(written \S+, delivered late\)$/);
+  assert.equal((await post(hub, { from: B, to: A, text: "old news", requestId: "r-late", writtenAt: 1 })).json.deduped, true);
+  assert.equal((await (await fetch(hub.base + "/health")).json()).sendIds, true);
 }));
 
 async function survivesCrash(boot, bodies) {
@@ -125,8 +134,8 @@ pgTest("Postgres: ok waits for the row, a status message does not, and a crash l
 
 test("ids are forgotten after their time and beyond the number per sender", () => {
   const state = {};
-  rememberRequest(state, B, "other", 1, 0);
-  for (let i = 0; i <= REQUEST_IDS_PER_SENDER; i++) rememberRequest(state, A, `k${i}`, i + 2, 1);
+  rememberRequest(state, B, { id: "other" }, 1, 0);
+  for (let i = 0; i <= REQUEST_IDS_PER_SENDER; i++) rememberRequest(state, A, { id: `k${i}` }, i + 2, 1);
   assert.equal(findRequest(state, A, "k0", 1), null);
   assert.equal(findRequest(state, A, "k1", 1).id, 3);
   assert.equal(findRequest(state, B, "other", 1).id, 1, "one sender does not push out another");

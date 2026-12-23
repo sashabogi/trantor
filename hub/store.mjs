@@ -11,6 +11,7 @@ import { seatsView } from "../lib/capacity.mjs";
 import { discoverModels, CACHE_TTL_MS } from "../lib/discovery/index.mjs";
 import { readConfig } from "../lib/project.mjs";
 import { loadWorld } from "../bin/advise.mjs";
+import { boundSaved, idBound, keepCounting, trackMessageIds } from "./message-ids.mjs";
 import { emptyIntake, normalizeIntake } from "../lib/capture/intake-state.mjs";
 import { migrateState, pendingStateSteps, stateMark } from "./migrations.mjs";
 
@@ -369,6 +370,7 @@ const snapshotState = () => {
   snapshot.messages = messages;
   snapshot.tasks = tasks;
   snapshot.instances = instances;
+  snapshot.seq = idBound(state);
   return snapshot;
 };
 // This hub's writer id: saveDelta stamps it into every NOTIFY so we can tell our own change
@@ -378,6 +380,7 @@ const HUB_SRC = `hub-${process.pid}-${randomBytes(4).toString("hex")}`;
 // writes ONLY the difference — it never deletes rows it has not seen, so a second writer's rows
 // survive our persist ticks (the old saveSnapshot wholesale delete+rewrite destroyed them).
 let lastPersisted = durableStore ? snapshotState() : null;
+if (!readOnly) trackMessageIds(state, `${DATA}.ids`);
 if (pendingStateSteps(state).length) {
   // Snapshots share rows, so without copies a step's edits would look already saved.
   if (lastPersisted) for (const rows of ["tasks", "messages", "events"]) lastPersisted[rows] = structuredClone(lastPersisted[rows]);
@@ -402,8 +405,10 @@ const persist = () => {
     const snapshot = snapshotState();
     const number = ++snapshots;
     dirty = false; persisting = true;
+    persistHealth.started();
     persistPending = durableStore.saveDelta(ORG_ID, lastPersisted, snapshot, { src: HUB_SRC }).then(() => {
       lastPersisted = snapshot;
+      boundSaved(state, snapshot.seq);
       saved = number;
       persistError = null;
       persistHealth.succeeded();
@@ -416,12 +421,14 @@ const persist = () => {
     return persistPending;
   }
   try {
-    const serialized = JSON.stringify(snapshotState());
+    const snapshot = snapshotState();
+    const serialized = JSON.stringify(snapshot);
     diagnostics?.recordStep("json.persist.serialize", Buffer.byteLength(serialized));
     // Readers and a stopped hub must retain the last complete snapshot.
     const temporary = `${DATA}.${process.pid}.tmp`;
     writeFileSync(temporary, serialized);
     renameSync(temporary, DATA);
+    boundSaved(state, snapshot.seq);
     saved = ++snapshots;
     dirty = false;
     persistError = null;
@@ -439,22 +446,41 @@ const flush = async ({ signal } = {}) => {
   } while (dirty || persisting);
 };
 // Resolves once every change made before this call is saved. Unlike flush it does not wait for later
-// changes, so a busy hub still answers, and calls that come together share one save.
-const stored = async () => {
+// changes, so a busy hub still answers, and calls that come together share one save. It gives up before
+// clients do (8 s), so they hear "not saved yet" instead of nothing.
+const stored = async ({ limitMs = 5000 } = {}) => {
   const wanted = dirty ? snapshots + 1 : snapshots;
-  while (saved < wanted) {
-    joining ||= new Promise(resolve => setImmediate(resolve)).then(() => { joining = null; return persist(); });
-    await joining;
-    if (saved < wanted && persistError) throw persistError;
-  }
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("the save is still running")), limitMs);
+  });
+  try {
+    while (saved < wanted) {
+      joining ||= new Promise(resolve => setImmediate(resolve)).then(() => { joining = null; return persist(); });
+      await Promise.race([joining, late]);
+      if (saved < wanted && persistError) throw persistError;
+    }
+  } finally { clearTimeout(timer); }
 };
 const persistTickMs = Math.min(1000, Math.max(10, Number(process.env.RELAY_PERSIST_RETRY_BASE_MS) || 1000));
 setInterval(persist, persistTickMs).unref?.();
 
-  const markDirty = () => { dirty = true; };
+  let changes = 0;
+  const markDirty = () => { dirty = true; changes++; };
   const replaceState = loaded => {
+    const own = state.seq;
     for (const key of Object.keys(state)) delete state[key];
     Object.assign(state, normalizeState(loaded));
+    keepCounting(state, own, Number(loaded.seq) || 0);
+  };
+  // A hub that is never quiet would never get to reload, so after a few tries new requests wait for it.
+  let gate = null;
+  let missed = 0;
+  const holdRequests = () => {
+    let open;
+    const held = gate = new Promise(resolve => { open = resolve; });
+    const timer = setTimeout(open, 5000);
+    return () => { clearTimeout(timer); open(); if (gate === held) gate = null; };
   };
   let reloadTimer = null;
   let reloading = false;
@@ -468,23 +494,33 @@ setInterval(persist, persistTickMs).unref?.();
     if (!durableStore || reloading) { reloadAgain = reloading; return false; }
     reloading = true;
     let loaded = false;
+    const release = missed >= 3 ? holdRequests() : null;
     try {
     for (let i = 0; i < 100 && (dirty || persisting); i++) {
       persist();
       await new Promise(resolve => setTimeout(resolve, 50));
     }
       if (dirty || persisting) {
+        missed++;
         reloadAgain = true;
       } else {
-        replaceState(await durableStore.loadSnapshot(ORG_ID));
-        lastPersisted = snapshotState();
-        loaded = true;
-        onReload();
+        const before = changes;
+        const fresh = await durableStore.loadSnapshot(ORG_ID);
+        // Anything accepted while it loaded is not in it.
+        if (changes !== before || dirty || persisting) { missed++; reloadAgain = true; }
+        else {
+          replaceState(fresh);
+          lastPersisted = snapshotState();
+          loaded = true;
+          missed = 0;
+          onReload();
+        }
       }
     } catch (error) {
       process.stderr.write(`[trantor] store reload failed: ${error.message || error}\n`);
     } finally {
       reloading = false;
+      release?.();
       if (reloadAgain) { reloadAgain = false; scheduleReload(); }
     }
     return loaded;
@@ -542,13 +578,14 @@ setInterval(persist, persistTickMs).unref?.();
       if (!managed) return null;
       if (!auth?.pubkey || !auth.identity || auth.warning) throw Object.assign(new Error('permission_denied'), { status: 403, code: 'permission_denied' });
       const task = await dispatcher.mutateCard(ORG_ID, input, { pubkey: auth.pubkey, checkOrchestrator: auth.checkOrchestrator });
+      changes++;
       const at = state.tasks.findIndex(t => t.id === task.id);
       if (at !== -1) state.tasks[at] = task;
       const previous = lastPersisted.tasks.findIndex(t => t.id === task.id);
       if (previous !== -1) lastPersisted.tasks[previous] = task;
       return task;
     },
-    state, durableStore, persist, flush, stored, persistHealth, markDirty, copyTask, copyMessage, reload, startChangeSubscription,
+    state, durableStore, persist, flush, stored, ready: () => gate, persistHealth, markDirty, copyTask, copyMessage, reload, startChangeSubscription,
     turnTelemetry, HUB_SRC, appendTaskLog, appendTaskNote, cleanChecklist, cleanChecklistNote, cleanDrill, hasDrillLine, stripNulText,
   };
 }

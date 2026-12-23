@@ -8,6 +8,13 @@ import { setTimeout, setInterval, clearInterval } from "node:timers";
 const POLL_TOUCH_MS = Math.max(1000, Number(process.env.RELAY_POLL_TOUCH_MS) || 30_000);
 
 // Everything else keeps its fast answer and is saved with the next tick.
+function answerOnceStored({ res, ctx, auth }, result) {
+  const answer = async () => { const { code, payload } = await onceStored(ctx, result); return ctx.json(res, code, payload); };
+  if (!auth?.afterLease || result.code !== 200 || !result.lasting) return answer();
+  auth.afterLease.push(answer);
+  return true;
+}
+
 async function onceStored(ctx, result) {
   if (result.code !== 200 || !result.lasting) return result;
   try { await ctx.stored(); return result; }
@@ -32,8 +39,7 @@ export async function routeMessages({ req, res, q, P, auth, ctx }) {
         auth.captureHolder = projectOrchestrator(ctx, project).session;
       }
       const result = P === "/send" ? sendMessage(ctx, auth, b) : sendCaptureMessage(ctx, auth, b, P === "/capture/ask", P === "/requests/answer");
-      const answer = await onceStored(ctx, result);
-      return json(res, answer.code, answer.payload);
+      return answerOnceStored({ res, ctx, auth }, result);
     }
     // ---- /contracts: what this session dispatched and has not been answered on ----------------
     // Open contracts carry the assignee's presence — the actionable half of "still waiting" is
@@ -161,6 +167,7 @@ function routeMessageViews({ req, res, q, P, auth, ctx }) {
     // #8723: the count is a listing in aggregate — memory rows (past PEER_TTL_MS) never count.
     if (P === "/health") return json(res, 200, { ok: true, authMode: AUTH_MODE, peers: Object.values(state.peers).filter(v => (v.lastSeen || 0) >= now() - PEER_TTL_MS).length, messages: state.messages.length, streams: streams.length,
       persist: persistHealth.view(),
+      sendIds: true,   // a runner repeats a message only to a hub that says this
       telemetry: turnTelemetry.health(),
       // v1.4: the public front door, empty when RELAY_PUBLIC_URL is unset — pairing hands it out.
       publicUrl: PUBLIC_URL,

@@ -1,3 +1,4 @@
+import { nextMessageId } from "../message-ids.mjs";
 import { isOrchestrator } from "../project-lead.mjs";
 
 function heldMessages(ctx, source, project, pendingIds) {
@@ -47,7 +48,7 @@ export async function routeContractTransfer({ req, res, q, P, auth, ctx }) {
     const message = ctx.copyMessage(messages[i]);
     messages[i] = message;
     message.to = to;
-    if (b.redeliver) message.transferSeq = ++ctx.state.seq;
+    if (b.redeliver) message.transferSeq = nextMessageId(ctx.state);
   }
   const ids = new Set(messages.map(m => m.id));
   for (const [index, original] of ctx.state.messages.entries()) {
