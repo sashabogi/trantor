@@ -31,7 +31,7 @@ test("every row belongs to a route, once, and is in the frozen answers", () => {
 });
 
 test("a row says only what decide knows", () => {
-  const known = { needs: ["public", "signed", "read", "write", "approver", "owner"], unnamed: [undefined, "route", "shared", "home"], by: [undefined, "speaker", "route"] };
+  const known = { needs: ["public", "signed", "read", "write", "approver", "owner"], unnamed: [undefined, "route", "shared", "home"], by: [undefined, "speaker", "route", "stored"] };
   for (const entry of ACCESS) for (const [column, values] of Object.entries(known)) {
     assert.ok(values.includes(entry[column]), entry.method + " " + entry.path + ": " + column + " " + entry[column]);
   }

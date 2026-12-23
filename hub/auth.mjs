@@ -270,7 +270,11 @@ function authorize(auth, method, P, project) {
 }
 // Who did it is stored from `by` all over the hub, so a signed request says it with its key and not with its body.
 function signBody(auth, P, b) {
-  if (auth?.identity && b?.by !== undefined && !accessTo("POST", P)?.by) b.by = auth.identity.name;
+  const by = accessTo("POST", P)?.by;
+  if (!auth?.identity || !b || by === "speaker" || by === "route") return;
+  // A write that names nobody is no sign of life: the app's owner is not a session in the project it writes to.
+  auth.nameless = b.by === undefined;
+  if (!auth.nameless || by === "stored") b.by = auth.identity.name;
 }
 function filterReadable(auth, rows, projectOf) {
   if (AUTH_MODE !== "enforce" && !auth?.identity) return rows;

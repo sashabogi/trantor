@@ -132,7 +132,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       const b = await body(req);
       const cpg = crossProjectGuard(auth, P, b);
       if (!cpg.ok) return json(res, cpg.code, { error: cpg.error });
-      touch(b.by, undefined, b.project, undefined, auth);
+      if (!auth?.nameless) touch(b.by, undefined, b.project, undefined, auth);
       // Who recorded a ticket can settle whether it needs a yes, so an agent only says that it was itself.
       if (auth?.identity && auth.identity.kind !== "human") delete b.recorded_by;
       if (b.title !== undefined) b.title = stripNulText(b.title);
@@ -885,7 +885,8 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
     // handoffs and surface PROMINENTLY to whoever takes over (so a safety-critical check can't be
     // skimmed past in narrative prose — the "verify Gail coefficients" intent that got lost). ---
     if (req.method === "POST" && P === "/verify-gate") {
-      const b = await body(req); touch(b.by, undefined, b.project, undefined, auth);
+      const b = await body(req);
+      if (!auth?.nameless) touch(b.by, undefined, b.project, undefined, auth);
       const project = canon(String(b.project || "").slice(0, 80));
       if (b.resolve) {
         const g = state.verifyGates.find(x => x.id === Number(b.id) && x.project === project);

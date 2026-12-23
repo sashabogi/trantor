@@ -258,6 +258,12 @@ test("who did it comes from the key, not from the body", async t => {
   assert.ok(events.some(event => event.type === "handoff.written") && events.some(event => event.type === "verify.gate.resolved"));
   assert.deepEqual([card.task, ...card.task.log, ...card.task.history, ...events].filter(entry => entry.by !== "glm:home")
     .map(entry => [entry.type, entry.by]).filter(([, by]) => by === "sam" || by === "mac:home"), []);
+  // a write that names nobody is signed all the same, and puts nobody among the sessions
+  const nameless = (await hub.send(hub.owner, "POST", "/task", { project: "home", title: "no name" })).body.task;
+  assert.deepEqual([nameless.by, nameless.history[0].by], ["sam", "sam"]);
+  assert.equal((await hub.send(hub.owner, "POST", "/verify-gate", { project: "home", claim: "no name" })).body.gate.by, "sam");
+  assert.equal((await hub.send(hub.owner, "POST", "/task/update", { id: nameless.id, status: "doing" })).body.task.history.at(-1).by, "sam");
+  assert.equal((await hub.send(hub.owner, "GET", "/peers")).body.peers.some(peer => peer.session === "sam"), false);
   assert.equal((await hub.send(hub.seat, "POST", "/read", { project: "home", file: "a.mjs", session: "desktop-app" })).status, 403);
   assert.equal((await hub.send(hub.owner, "POST", "/read", { project: "home", file: "a.mjs", session: "desktop-app" })).status, 200);
 });
