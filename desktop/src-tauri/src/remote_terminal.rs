@@ -1,3 +1,4 @@
+use crate::bounded::Bounded as _;
 use serde_json::Value;
 #[cfg(test)]
 use serde_json::json;
@@ -73,7 +74,7 @@ pub(crate) fn resolve_remote_surface(
             "cat",
             "~/.agent-bus/crew-windows.txt",
         ])
-        .output()
+        .output_within(crate::bounded::READ)
         .map_err(|error| format!("SSH to {machine} failed: {error}"))?;
     if !output.status.success() {
         let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();

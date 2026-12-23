@@ -1,3 +1,4 @@
+use crate::bounded::Bounded as _;
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use std::{
     collections::HashMap,
@@ -460,7 +461,7 @@ pub(crate) fn wake_kickoff_prompt(project: &str, dir: &Path, fallback: &str) -> 
     match crate::trantor_cli::command()
         .args(["genesis-kickoff", project])
         .current_dir(dir)
-        .output()
+        .output_within(crate::bounded::READ)
     {
         Ok(output) => kickoff_from_cli(
             output.status.success(),
@@ -485,7 +486,7 @@ pub fn orchestrator_open(project: String) -> Result<String, String> {
         .arg("open")
         .arg(&project)
         .current_dir(&dir)
-        .output()
+        .output_within(crate::bounded::WORK)
         .map_err(|e| format!("trantor open: {e}"))?;
     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
     if !out.status.success() {

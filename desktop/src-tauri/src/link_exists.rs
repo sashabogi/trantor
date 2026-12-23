@@ -90,7 +90,7 @@ pub(crate) fn commits_exist_in(root: &Path, shas: &[String]) -> Vec<bool> {
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(input.as_bytes());
     }
-    let Ok(out) = child.wait_with_output() else { return answers };
+    let Ok(out) = crate::bounded::collect(child, crate::bounded::READ) else { return answers };
     for (&i, line) in asked.iter().zip(String::from_utf8_lossy(&out.stdout).lines()) {
         answers[i] = line.contains(" commit ");
     }

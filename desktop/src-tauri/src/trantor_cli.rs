@@ -1,3 +1,4 @@
+use crate::bounded::Bounded as _;
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
@@ -106,7 +107,7 @@ pub(crate) async fn version() -> Option<String> {
 }
 
 pub(crate) fn version_blocking() -> Option<String> {
-    installed_version(command().arg("--version").output().ok()?)
+    installed_version(command().arg("--version").output_within(crate::bounded::READ).ok()?)
 }
 
 pub(crate) fn incompatibility_reason(installed: Option<&str>) -> Option<String> {

@@ -1,3 +1,4 @@
+use crate::bounded::Bounded as _;
 #[allow(unused_imports)]
 use super::*;
 
@@ -39,7 +40,7 @@ pub(crate) fn git_numstat_vs_head(dir: &Path) -> std::collections::HashMap<Strin
     let out = match std::process::Command::new("git")
         .args(["diff", "--numstat", "HEAD"])
         .current_dir(dir)
-        .output()
+        .output_within(crate::bounded::READ)
     {
         Ok(o) if o.status.success() => o,
         // A repo with no commits yet has no HEAD to diff against; the tree still renders.
@@ -70,7 +71,7 @@ pub(crate) fn git_status_map(dir: &Path) -> std::collections::HashMap<String, St
     let out = match std::process::Command::new("git")
         .args(["status", "--porcelain=v1", "--untracked-files=normal"])
         .current_dir(dir)
-        .output()
+        .output_within(crate::bounded::READ)
     {
         Ok(o) => o,
         Err(_) => return map,
@@ -227,7 +228,7 @@ pub(crate) fn read_file_at_head(
     let out = std::process::Command::new("git")
         .args(["show", &format!("HEAD:{path}")])
         .current_dir(&root)
-        .output()
+        .output_within(crate::bounded::READ)
         .map_err(|e| format!("git show failed: {e}"))?;
     // A file git has never seen has no HEAD version, and that is not an error: it means the whole
     // file is new, so the base side of the diff is simply empty.
@@ -267,7 +268,7 @@ pub(crate) fn file_diff_at(root: &Path, path: &str, side: Option<FileDiffSide>) 
         Some(FileDiffSide::Unstaged) => {}
         None => { command.arg("HEAD"); }
     }
-    let out = command.args(["--", path]).current_dir(root).output()
+    let out = command.args(["--", path]).current_dir(root).output_within(crate::bounded::READ)
         .map_err(|e| format!("git diff failed: {e}"))?;
     if side.is_some() && !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).to_string());
@@ -280,7 +281,7 @@ pub(crate) fn file_diff_at(root: &Path, path: &str, side: Option<FileDiffSide>) 
     let untracked = std::process::Command::new("git")
         .args(["ls-files", "--others", "--exclude-standard", "--", path])
         .current_dir(root)
-        .output()
+        .output_within(crate::bounded::READ)
         .map_err(|e| format!("git ls-files failed: {e}"))?;
     if !untracked.status.success() {
         return Err(String::from_utf8_lossy(&untracked.stderr).to_string());
@@ -291,7 +292,7 @@ pub(crate) fn file_diff_at(root: &Path, path: &str, side: Option<FileDiffSide>) 
     let no_index = std::process::Command::new("git")
         .args(["diff", "--no-ext-diff", "--no-color", "--no-index", "--", "/dev/null", path])
         .current_dir(root)
-        .output()
+        .output_within(crate::bounded::READ)
         .map_err(|e| format!("git diff failed: {e}"))?;
     if !no_index.status.success() && no_index.status.code() != Some(1) {
         return Err(String::from_utf8_lossy(&no_index.stderr).to_string());

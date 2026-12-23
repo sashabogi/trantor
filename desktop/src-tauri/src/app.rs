@@ -93,21 +93,22 @@ fn invoke_arg(invoke: &Invoke, name: &str) -> Option<String> {
 
 /// Keeps blocking commands off the main thread (command_lanes.rs).
 fn dispatch(handler: Handler, invoke: Invoke) -> bool {
-    use crate::command_lanes::{lane, run, Lane};
+    use crate::command_lanes::{lane, run, timed, Lane};
     let lane = lane(invoke.message.command(), |name| invoke_arg(&invoke, name));
     if lane == Lane::Main {
         return guarded(handler, invoke);
     }
     let resolver = invoke.resolver.clone();
-    run(
-        lane,
-        |job| drop(tauri::async_runtime::spawn_blocking(job)),
-        Box::new(move || {
-            if !guarded(handler, invoke) {
-                resolver.reject("The command failed. The crash log has the reason.");
-            }
-        }),
-    );
+    let name = match &lane {
+        Lane::Ordered(key) => format!("{} in {key}", invoke.message.command()),
+        _ => invoke.message.command().to_string(),
+    };
+    let job = Box::new(move || {
+        if !guarded(handler, invoke) {
+            resolver.reject("The command failed. The crash log has the reason.");
+        }
+    });
+    run(lane, |job| drop(tauri::async_runtime::spawn_blocking(job)), timed(name, job));
     true
 }
 

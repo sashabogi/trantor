@@ -1,3 +1,4 @@
+use crate::bounded::Bounded as _;
 #[allow(unused_imports)]
 use super::*;
 
@@ -195,7 +196,7 @@ fn resolve_terminal_path() -> String {
     if let Ok(out) = std::process::Command::new(&shell)
         .arg("-lic")
         .arg("printf '%s' \"$PATH\"")
-        .output()
+        .output_within(crate::bounded::READ)
     {
         if out.status.success() {
             let text = String::from_utf8_lossy(&out.stdout);

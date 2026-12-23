@@ -78,7 +78,8 @@ fn every_plain_command_has_a_lane_or_is_named_as_a_main_thread_one() {
         .filter(|c| plain(c) == Lane::Main && !MAIN.contains(&c.as_str()))
         .collect();
     assert!(on_main.is_empty(), "these block the window: {on_main:?}");
-    for name in [ANY, CONFIG, FILES, WATCH, OPEN, MAIN].concat() {
+    let by_project = BY_PROJECT.iter().flat_map(|(_, commands)| commands.iter());
+    for name in ANY.iter().chain(CONFIG).chain(MAIN).chain(by_project) {
         assert!(commands.iter().any(|c| c == name), "{name} is not a plain command any more");
     }
 }
@@ -111,4 +112,46 @@ fn an_emptied_lane_starts_again() {
         run(Lane::Ordered("again".into()), threaded, Box::new(move || tell.send(n).unwrap()));
         assert_eq!(heard.recv_timeout(SOON), Ok(n));
     }
+}
+
+/// The lane of `command` when it is called for `project`.
+fn of(command: &str, project: &str) -> Lane {
+    lane(command, |name| (name == "project").then(|| project.to_string()))
+}
+
+#[test]
+fn a_project_never_waits_for_another() {
+    for command in BY_PROJECT.iter().flat_map(|(_, commands)| commands.iter()) {
+        assert_ne!(of(command, "a"), of(command, "b"), "{command}");
+        assert_ne!(of(command, "a"), Lane::Main, "{command}");
+    }
+    assert_eq!(of("file_write_plain", "a"), of("rename_file", "a"));
+    assert_eq!(of("orchestrator_open", "a"), of("orchestrator_switch_start", "a"));
+}
+
+#[test]
+fn a_slow_cli_never_holds_config_json() {
+    for command in ["autonomy_set", "orchestrator_open", "operator_checkout_set"] {
+        assert_ne!(of(command, "a"), of("composer_draft_set", "a"), "{command}");
+    }
+    assert_eq!(of("autonomy_set", "a"), of("autonomy_set", "b"), "one file, written without a lock");
+}
+
+#[test]
+fn a_job_that_runs_too_long_is_named_once() {
+    let (release, held) = mpsc::channel::<()>();
+    let (tell, started) = mpsc::channel();
+    let job = Box::new(move || {
+        tell.send(()).unwrap();
+        held.recv().unwrap();
+        tell.send(()).unwrap();
+    });
+    threaded(timed("a slow one".into(), job));
+    started.recv_timeout(SOON).unwrap();
+    let ours = |limit| overdue(limit).into_iter().filter(|n| n == "a slow one").count();
+    assert_eq!(ours(Duration::from_secs(3600)), 0);
+    assert_eq!(ours(Duration::ZERO), 1);
+    assert_eq!(ours(Duration::ZERO), 0);
+    release.send(()).unwrap();
+    started.recv_timeout(SOON).unwrap();
 }

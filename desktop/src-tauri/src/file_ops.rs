@@ -1,3 +1,4 @@
+use crate::bounded::Bounded as _;
 #[allow(unused_imports)]
 use super::*;
 
@@ -80,7 +81,7 @@ fn stage_and_commit(root: &Path, msg: &str, paths: &[&str]) -> Result<String, St
         let add = std::process::Command::new("git")
             .args(["add", "--", path])
             .current_dir(root)
-            .output()
+            .output_within(crate::bounded::WORK)
             .map_err(|e| format!("git add failed: {e}"))?;
         if !add.status.success() {
             return Err(String::from_utf8_lossy(&add.stderr).trim().to_string());
@@ -90,7 +91,7 @@ fn stage_and_commit(root: &Path, msg: &str, paths: &[&str]) -> Result<String, St
     commit.args(["commit", "-q", "-m", msg]).arg("--").args(paths);
     let out = commit
         .current_dir(root)
-        .output()
+        .output_within(crate::bounded::WORK)
         .map_err(|e| format!("git commit failed: {e}"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stdout).to_string()
@@ -103,7 +104,7 @@ fn stage_and_commit(root: &Path, msg: &str, paths: &[&str]) -> Result<String, St
     let sha = std::process::Command::new("git")
         .args(["rev-parse", "--short", "HEAD"])
         .current_dir(root)
-        .output()
+        .output_within(crate::bounded::WORK)
         .map_err(|e| format!("git rev-parse failed: {e}"))?;
     Ok(String::from_utf8_lossy(&sha.stdout).trim().to_string())
 }
@@ -358,9 +359,9 @@ pub(crate) fn reveal_path(project: String, path: String, seat: Option<String>) -
         return Err("that path does not exist".into());
     }
     #[cfg(target_os = "macos")]
-    let status = std::process::Command::new("open").arg("-R").arg(&full).status();
+    let status = std::process::Command::new("open").arg("-R").arg(&full).status_within(crate::bounded::READ);
     #[cfg(not(target_os = "macos"))]
-    let status = std::process::Command::new("xdg-open").arg(full.parent().unwrap_or(&full)).status();
+    let status = std::process::Command::new("xdg-open").arg(full.parent().unwrap_or(&full)).status_within(crate::bounded::READ);
     match status {
         Ok(s) if s.success() => Ok(()),
         Ok(_) => Err("the file manager could not show that path".into()),

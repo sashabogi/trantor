@@ -1,3 +1,4 @@
+use crate::bounded::Bounded as _;
 #[allow(unused_imports)]
 use super::*;
 
@@ -121,7 +122,7 @@ pub(crate) fn read_autonomy(project: Option<String>) -> Result<String, String> {
         }
     }
     let out = cmd
-        .output()
+        .output_within(crate::bounded::READ)
         .map_err(|e| format!("trantor autonomy: {e}"))?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
@@ -144,7 +145,7 @@ pub(crate) fn autonomy_set(project: Option<String>, dial: String, value: String)
         }
     }
     let out = cmd
-        .output()
+        .output_within(crate::bounded::READ)
         .map_err(|e| format!("trantor autonomy set: {e}"))?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());

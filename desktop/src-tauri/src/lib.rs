@@ -38,6 +38,7 @@ mod trantor_cli;
 mod trantor_cli_update;
 mod extensions;
 mod window_state_save;
+mod bounded;
 mod command_lanes;
 mod config_file;
 mod hang_decision;

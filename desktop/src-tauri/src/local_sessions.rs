@@ -1,3 +1,4 @@
+use crate::bounded::Bounded as _;
 #[allow(unused_imports)]
 use super::*;
 
@@ -224,7 +225,7 @@ pub(crate) fn pane_in_flight(
         &|sid, since| {
             trantor_cli::command()
                 .args(["agents", sid, "--json", "--since", &since.to_string()])
-                .output()
+                .output_within(crate::bounded::READ)
                 .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
                 .unwrap_or_default()
         },
@@ -287,7 +288,7 @@ pub(crate) fn local_sessions() -> Vec<LocalSessionRow> {
     let sh = |bin: &str, args: &[&str]| -> String {
         std::process::Command::new(bin)
             .args(args)
-            .output()
+            .output_within(crate::bounded::READ)
             .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
             .unwrap_or_default()
     };
@@ -603,7 +604,7 @@ pub(crate) fn shell_stdout(bin: &str, args: &[&str]) -> String {
     identity_env::command(bin)
         .args(args)
         .env("PATH", terminal_path())
-        .output()
+        .output_within(crate::bounded::READ)
         .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
         .unwrap_or_default()
 }
@@ -615,7 +616,7 @@ pub(crate) fn herdr_pane_alive(pane: &str) -> bool {
     identity_env::command("herdr")
         .args(["pane", "read", pane, "--source", "recent-unwrapped"])
         .env("PATH", terminal_path())
-        .output()
+        .output_within(crate::bounded::HERDR)
         .map(|out| out.status.success())
         .unwrap_or(false)
 }
@@ -850,7 +851,7 @@ pub(crate) fn orch_restorables() -> Result<Vec<RestorableSession>, String> {
     let out = identity_env::command("herdr")
         .args(["agent", "list"])
         .env("PATH", terminal_path())
-        .output()
+        .output_within(crate::bounded::HERDR)
         .map_err(|e| format!("herdr: {e}"))?;
     let v: serde_json::Value = serde_json::from_str(String::from_utf8_lossy(&out.stdout).trim())
         .unwrap_or(serde_json::Value::Null);

@@ -15,6 +15,7 @@ const DEFAULT_SECONDS: u64 = 20;
 const STACK_WAIT: Duration = Duration::from_secs(20);
 /// A replacement counts as fresh this long.
 const FRESH: Duration = Duration::from_secs(300);
+const BUSY_LANE: Duration = Duration::from_secs(30);
 const SETTING: &str = "desktop-hang-timeout";
 const RECOVERY: &str = "TRANTOR_HANG_RECOVERY_PID";
 const DRILL: &str = "TRANTOR_HANG_DRILL_SECONDS";
@@ -229,6 +230,9 @@ fn monitor(app: AppHandle, guard: Arc<Watchdog>, recovering: bool) {
                 }
             }
             Action::Wait | Action::Recover { .. } => {}
+        }
+        for name in crate::command_lanes::overdue(BUSY_LANE) {
+            log(&format!("still running after {}s: {name}", BUSY_LANE.as_secs()), "");
         }
         std::thread::sleep(TICK);
     }

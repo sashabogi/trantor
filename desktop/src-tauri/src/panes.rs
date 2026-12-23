@@ -1,3 +1,4 @@
+use crate::bounded::Bounded as _;
 #[allow(unused_imports)]
 use super::*;
 
@@ -82,7 +83,7 @@ pub(crate) fn read_orchestrator_states() -> Result<std::collections::HashMap<Str
     let out = identity_env::command("herdr")
         .args(["agent", "list"])
         .env("PATH", terminal_path())
-        .output()
+        .output_within(crate::bounded::HERDR)
         .map_err(|e| format!("herdr is not answering: {e}"))?;
     if !out.status.success() {
         return Err("herdr agent list failed".to_string());
@@ -92,7 +93,7 @@ pub(crate) fn read_orchestrator_states() -> Result<std::collections::HashMap<Str
         let output = identity_env::command("herdr")
             .args(["pane", "process-info", "--pane", pane])
             .env("PATH", terminal_path())
-            .output().ok()?;
+            .output_within(crate::bounded::HERDR).ok()?;
         if !output.status.success() {
             return None;
         }
@@ -248,7 +249,7 @@ pub(crate) fn orchestrator_status(project: String, generation: Option<u64>) -> R
     let out = identity_env::command("herdr")
         .args(["agent", "list"])
         .env("PATH", terminal_path())
-        .output()
+        .output_within(crate::bounded::HERDR)
         .map_err(|_| "herdr is not answering".to_string())?;
     let v: serde_json::Value = serde_json::from_str(String::from_utf8_lossy(&out.stdout).trim())
         .unwrap_or(serde_json::Value::Null);
@@ -289,7 +290,7 @@ pub(crate) fn pane_keys(target: String, keys: String) -> Result<(), String> {
     let out = identity_env::command("herdr")
         .args(["pane", "send-keys", &target, &keys])
         .env("PATH", terminal_path())
-        .output()
+        .output_within(crate::bounded::HERDR)
         .map_err(|e| format!("herdr: {e}"))?;
     if out.status.success() {
         Ok(())
@@ -317,7 +318,7 @@ pub(crate) fn press_keys(target: &str, keys: &[&str]) -> Result<(), String> {
         let out = identity_env::command("herdr")
             .args(["pane", "send-keys", target, key])
             .env("PATH", terminal_path())
-            .output()
+            .output_within(crate::bounded::HERDR)
             .map_err(|e| format!("herdr: {e}"))?;
         if !out.status.success() {
             return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
@@ -489,7 +490,7 @@ pub(crate) fn visible_screen_checked(pane: &str) -> Result<String, String> {
         .args(["pane", "read", pane, "--source", "visible", "--format", "text"])
         .env("PATH", terminal_path())
         .stdin(std::process::Stdio::null())
-        .output()
+        .output_within(crate::bounded::HERDR)
         .map_err(|error| format!("Could not read orchestrator pane {pane}: herdr could not start ({error})."))?;
     if !out.status.success() {
         return Err(format!("Could not read orchestrator pane {pane}: herdr exited with {}: {}",
@@ -509,7 +510,7 @@ pub(crate) fn seat_state(agent: String) -> Result<String, String> {
     let out = identity_env::command("herdr")
         .args(["agent", "list"])
         .env("PATH", terminal_path())
-        .output()
+        .output_within(crate::bounded::HERDR)
         .map_err(|_| "herdr is not answering".to_string())?;
     let raw = String::from_utf8_lossy(&out.stdout);
     let v: serde_json::Value = match serde_json::from_str(raw.trim()) {

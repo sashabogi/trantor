@@ -1,3 +1,4 @@
+use crate::bounded::Bounded as _;
 #[allow(unused_imports)]
 use super::*;
 
@@ -69,7 +70,7 @@ pub(crate) fn run_git_text(dir: &Path, args: &[&str]) -> Result<String, String> 
         .arg("-C")
         .arg(dir)
         .args(args)
-        .output()
+        .output_within(crate::bounded::READ)
         .map_err(|e| format!("git could not start: {e}"))?;
     if out.status.success() {
         return Ok(String::from_utf8_lossy(&out.stdout).to_string());
@@ -156,7 +157,7 @@ pub(crate) fn seat_diff_from_bus_dir(bus: &Path, project: &str, agent: &str) -> 
         .arg("-C")
         .arg(&worktree)
         .args(["diff", &base])
-        .output()
+        .output_within(crate::bounded::READ)
         .map_err(|e| format!("git diff could not start: {e}"))?;
     if !patch_out.status.success() {
         let err = String::from_utf8_lossy(&patch_out.stderr)
