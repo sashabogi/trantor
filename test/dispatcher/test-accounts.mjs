@@ -508,7 +508,7 @@ test('hook presence cannot clear runner-owned identity, but a runner lost login 
   const subject = providerSubject({ provider: 'claude', loginId: 'fixture-user' });
   const register = async body => routeAdmin({ req: { method: 'POST' }, P: '/register', auth: {},
     ctx: { state, overseer: {}, body: async () => ({ session: 'claude-3:fixture', ...body }),
-      crossProjectGuard: () => ({ ok: true }), touch: () => {}, markDirty: () => {},
+      crossProjectGuard: () => ({ ok: true }), canUseInboxSession: () => true, touch: () => {}, markDirty: () => {},
       json: () => {}, now: () => 1, PEER_TTL_MS: 1000 } });
   const runner = { persona: 'claude-3', agent: 'claude', llm: 'claude', machine: 'workstation-a' };
   await register({ ...runner, accountIdentity: { provider: 'claude', subject, loginId: 'private-user', token: 'private-token' } });

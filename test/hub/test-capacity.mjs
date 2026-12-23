@@ -30,6 +30,7 @@ const now = Date.now();
 const owner = loadOrCreate("capacity-owner", "human");
 const seatA = loadOrCreate(`glm-5:${project}`, "agent");
 const seatB = loadOrCreate(`kimi-9:${other}`, "agent");
+const macSession = loadOrCreate(`Workstation-A:${project}`, "agent");
 const reader = loadOrCreate("watcher-cap", "human");
 
 async function request(base, identity, path, payload, method = "POST") {
@@ -54,7 +55,7 @@ try {
   hub = await startTestHub({ ticks: true, dir, env: { RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu", RELAY_HEALTH_STALE_MS: "400" } });
   const base = hub.base;
   ok((await request(base, owner, "/enroll", { name: owner.name, kind: "human", scopes: [{ project: "*", role: "owner" }] })).status === 200, "owner enrolls");
-  for (const seat of [seatA, seatB]) {
+  for (const seat of [seatA, seatB, macSession]) {
     ok((await request(base, seat, "/enroll", { name: seat.name, kind: "agent" })).status === 200, `${seat.name} enrolls tofu with its default write scope`);
   }
   ok((await request(base, reader, "/enroll", { name: reader.name, kind: "human", scopes: [{ project, role: "read" }] })).status === 200, "projA read-only reader enrolls");
@@ -143,7 +144,7 @@ try {
   // ---- #14702: the operator's Mac, whose clients carry no machine label ---------------------
   // The grammar rejects "Workstation-A", so its sessions register with no machine; the hub still
   // knows the host from its balances snapshot and the "host:project" session id.
-  ok((await request(base, seatA, "/register", { session: "Workstation-A:projA", status: "orchestrating", project, kind: "orch" })).status === 200,
+  ok((await request(base, macSession, "/register", { session: macSession.name, status: "orchestrating", project, kind: "orch" })).status === 200,
     "the Mac's orchestrator session registers with no machine label");
   ok((await request(base, owner, "/balances", { machine: "Workstation-A", ts: now, by: seatA.name, balances: [] })).status === 200,
     "the Mac's balances snapshot posts under its host name");
