@@ -7,7 +7,7 @@
 //             route   the role on any project; the route itself checks every row it shows or changes
 //             shared  the role on any project; the whole fleet gets the same answer
 //             home    those with the role on their own project
-// person    only a person's key, whatever the role: these reach a session as the operator's own words (#17873)
+// person    what only a person's key may do, whatever the role
 // duty      the duty seat may do this in every project; it may read everywhere anyway
 // crosses   the project acted on, which may be another than the signer's when the owner linked the two (#6228)
 const row = (method, path, needs, project, more) => Object.freeze({ method, path, needs, project, ...more });
@@ -15,7 +15,9 @@ const get = (path, needs, project, more) => row("GET", path, needs, project, mor
 const put = (path, needs, project, more) => row("PUT", path, needs, project, more);
 const post = (path, needs, project, more) => row("POST", path, needs, project, more);
 
-const byRoute = { unnamed: "route" }, shared = { unnamed: "shared" }, person = { person: true };
+const byRoute = { unnamed: "route" }, shared = { unnamed: "shared" };
+// These reach a session as the operator's own words (#17873).
+const person = { person: "write to a session as the operator" };
 
 export const ACCESS = Object.freeze([
   get("/", "public", "declared"),
@@ -71,7 +73,7 @@ export const ACCESS = Object.freeze([
   post("/project", "write", "declared"),
   post("/project/start", "write", "declared", byRoute),
   post("/project/delete", "owner", "declared"),
-  post("/project/merge", "write", "merge target"),
+  post("/project/merge", "owner", "merge target", { person: "merge projects" }), // the route asks the same for the project that goes away
   get("/projects/:project/git-policy", "read", "path"),
   put("/projects/:project/git-policy", "read", "path"), // the route asks for the owner
   get("/projects/:project/checks", "read", "path"),
@@ -232,7 +234,7 @@ export function decide({ mode, method, entry, signer, project }) {
   if (mode === "off" || entry.needs === "public") return { ok: true };
   if (signer.warning && mode === "warn") return { ok: true };
   if (!signer.identity) return refuse(401, "signature required");
-  if (entry.person && signer.identity.kind !== "human") return refuse(403, "only a person can write to a session as the operator");
+  if (entry.person && signer.identity.kind !== "human") return refuse(403, `only a person can ${entry.person}`);
   if (entry.needs === "signed") return { ok: true };
   if (signer.duty && (entry.needs === "read" || entry.duty)) return { ok: true };
   const asked = entry.project === "none" ? "" : project || (entry.unnamed === "home" ? signer.home : "");
