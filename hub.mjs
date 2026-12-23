@@ -195,6 +195,7 @@ const sessionChat = createSessionRuntime({
 context.findNotificationAsk = (project, toolId) => sessionChat.findNotificationAsk(project, toolId);
 context.queueProjectStart = sessionChat.queueProjectStart;
 context.cancelPrompt = sessionChat.cancelPrompt;
+context.forgetChat = sessionChat.forgetChat;
 context.machineReports = sessionChat.machineReports;
 setInterval(() => {
   try { reconcileCaptureAvailability(context); }

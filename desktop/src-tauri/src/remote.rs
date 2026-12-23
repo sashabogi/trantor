@@ -8,7 +8,7 @@ use std::{
         atomic::{AtomicBool, AtomicU8, Ordering},
         Arc, Mutex, OnceLock,
     },
-    time::Duration,
+    time::{Duration, Instant, SystemTime},
 };
 use tokio::sync::mpsc;
 use tauri::Emitter;
@@ -323,6 +323,7 @@ struct Mirror {
     working: Option<bool>,
     controls: Value,
     controls_sampled: u64,
+    last_mode: Option<(std::time::Instant, &'static str)>,
     /// herdr's blocked bit for the seat's pane, sampled every tick (#15166).
     blocked: bool,
     /// The pending prompt the phone is shown while blocked; None while the session takes input.
@@ -358,9 +359,13 @@ impl Mirror {
     fn reconnected(&mut self, connection: u64) {
         if self.connection != connection {
             self.connection = connection;
-            self.verify_have = self.have > 0;
-            self.dirty = true;
+            self.refresh();
         }
+    }
+
+    fn refresh(&mut self) {
+        self.verify_have = self.have > 0;
+        self.dirty = true;
     }
 
     fn read(&mut self, session: &str, path: &Path) -> Result<bool, String> {
@@ -580,6 +585,7 @@ enum RelayEvent {
     Pickup {
         base: String,
         project: Option<String>,
+        include_starts: bool,
     },
     Prompt {
         base: String,
@@ -604,6 +610,7 @@ pub(crate) fn stream_connected(base: &str) {
     queue(RelayEvent::Pickup {
         base: base.into(),
         project: None,
+        include_starts: true,
     });
 }
 
@@ -1065,9 +1072,9 @@ async fn prompt_worker(mut events: mpsc::UnboundedReceiver<RelayEvent>, app: tau
             _ => continue,
         };
         match event {
-            RelayEvent::Pickup { base, project } => {
+            RelayEvent::Pickup { base, project, include_starts } => {
                 let machine = crate::agent_cli::local_machine_label();
-                if !machine.is_empty() {
+                if include_starts && !machine.is_empty() {
                     let hub = LiveHub { base: base.clone() };
                     if let Ok((200, body)) = hub.request("GET", "/session/prompts?status=queued", None).await {
                         for prompt in body["prompts"].as_array().into_iter().flatten() {
@@ -1187,6 +1194,50 @@ fn pane_blocked(pane: &str) -> bool {
     herdr::agent_statuses().is_some_and(|map| map.get(pane).is_some_and(|status| status == "blocked"))
 }
 
+// On macOS Instant measures awake uptime. Slow samples advance both clocks together.
+#[derive(Default)]
+struct SampleClock {
+    previous: Option<(SystemTime, Instant)>,
+}
+
+impl SampleClock {
+    fn woke(&mut self, wall: SystemTime, uptime: Instant) -> bool {
+        let Some((last_wall, last_uptime)) = self.previous.replace((wall, uptime)) else {
+            return false;
+        };
+        let elapsed = wall.duration_since(last_wall).unwrap_or_default();
+        elapsed.saturating_sub(uptime.saturating_duration_since(last_uptime)) >= TICK * 4
+    }
+}
+
+fn sample_hosted_mirror(
+    mirrors: &mut HashMap<(String, String), Mirror>,
+    key: (String, String),
+    connection: u64,
+    woke: bool,
+    send: impl FnOnce(RelayEvent),
+) -> &mut Mirror {
+    use std::collections::hash_map::Entry;
+    let entry = mirrors.entry(key);
+    // A new stream already queued pickup for the whole hub. A surviving one needs only this seat.
+    let resume = woke && matches!(&entry, Entry::Occupied(e) if e.get().connection == connection);
+    let new = matches!(&entry, Entry::Vacant(_));
+    if new || resume {
+        let (base, project) = entry.key();
+        send(RelayEvent::Pickup {
+            base: base.clone(),
+            project: Some(project.clone()),
+            include_starts: new,
+        });
+    }
+    let mirror = entry.or_default();
+    if resume {
+        mirror.refresh();
+    }
+    mirror.reconnected(connection);
+    mirror
+}
+
 pub(crate) fn start(app: tauri::AppHandle) {
     let (sender, receiver) = mpsc::unbounded_channel();
     if EVENTS.set(sender).is_err() {
@@ -1196,12 +1247,15 @@ pub(crate) fn start(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(crew::roster_worker());
     tauri::async_runtime::spawn(async move {
         let mut mirrors: HashMap<(String, String), Mirror> = HashMap::new();
+        let mut clock = SampleClock::default();
         loop {
             if !enabled().load(Ordering::SeqCst) {
                 mirrors.clear();
+                clock = SampleClock::default();
                 tokio::time::sleep(TICK).await;
                 continue;
             }
+            let woke = clock.woke(SystemTime::now(), Instant::now());
             let sampled = tokio::task::spawn_blocking(move || {
                 let seats = hosted()?;
                 let connections = crate::lock_or_recover(&CONNECTIONS)
@@ -1214,15 +1268,8 @@ pub(crate) fn start(app: tauri::AppHandle) {
                     let base = hub_base(&seat.project);
                     let key = (base.clone(), seat.project.clone());
                     hosts.push(key.clone());
-                    if !mirrors.contains_key(&key) {
-                        queue(RelayEvent::Pickup {
-                            base: base.clone(),
-                            project: Some(seat.project.clone()),
-                        });
-                    }
-                    let mirror = mirrors.entry(key).or_default();
                     let connection = connections.get(&base).copied().unwrap_or(0);
-                    mirror.reconnected(connection);
+                    let mirror = sample_hosted_mirror(&mut mirrors, key, connection, woke, queue);
                     if let Some(binding) = chat::ChatBinding::resolve(&seat.project, &seat.agent, None) {
                         let session = binding.session_id.clone();
                         {
@@ -1234,9 +1281,7 @@ pub(crate) fn start(app: tauri::AppHandle) {
                         }
                         mirror.observe_agent(&session, &binding.agent);
                         if epoch_millis().saturating_sub(mirror.controls_sampled) >= 15_000 {
-                            let controls = controls::read(&seat);
-                            if controls != mirror.controls { mirror.dirty = true; }
-                            mirror.controls = controls;
+                            mirror.read_controls(&binding);
                             mirror.controls_sampled = epoch_millis();
                         }
                         let map = statuses.get_or_insert_with(herdr::agent_statuses);
@@ -1299,3 +1344,85 @@ mod delta_tests;
 #[cfg(test)]
 #[path = "remote_provider_tests.rs"]
 mod provider_tests;
+
+#[cfg(test)]
+mod wake_tests {
+    use super::*;
+
+    fn samples(times: &[(u64, u64)]) -> Vec<bool> {
+        let mut clock = SampleClock::default();
+        let start = Instant::now();
+        times.iter().map(|&(wall, uptime)| {
+            clock.woke(SystemTime::UNIX_EPOCH + Duration::from_secs(wall), start + Duration::from_secs(uptime))
+        }).collect()
+    }
+
+    #[test]
+    fn busy_machine_advances_both_clocks() {
+        assert_eq!(samples(&[(0, 0), (90, 90), (94, 92)]), [false; 3]);
+    }
+
+    #[test]
+    fn clock_set_back_rebases_the_next_sample() {
+        assert_eq!(samples(&[(90, 0), (10, 2), (12, 4), (32, 6)]), [false, false, false, true]);
+    }
+
+    #[test]
+    fn consecutive_sleeps_each_trigger_once() {
+        assert_eq!(samples(&[(0, 0), (60, 2), (90, 4), (92, 6)]), [false, true, true, false]);
+    }
+
+    #[derive(Default)]
+    struct IdleHub(Mutex<Vec<String>>);
+
+    impl Hub for IdleHub {
+        async fn request(&self, method: &str, path: &str, body: Option<Value>) -> Result<(u16, Value), String> {
+            if method == "GET" {
+                assert!(path.contains("cursor=1"));
+                return Ok((200, json!({"session": "idle", "have": 1})));
+            }
+            assert_eq!((method, path), ("POST", "/session/chat"));
+            let body = body.unwrap();
+            assert_eq!(body["turns"], json!([]));
+            self.0.lock().unwrap().push(body["project"].as_str().unwrap().to_owned());
+            Ok((200, json!({"have": 1})))
+        }
+    }
+
+    #[tokio::test]
+    async fn surviving_stream_refreshes_each_hosted_mirror_once() {
+        let hub = IdleHub::default();
+        let on = AtomicBool::new(true);
+        let key = |project: &str| ("hub".to_string(), project.to_string());
+        let mut mirrors = HashMap::new();
+        for project in ["a", "b", "gone"] {
+            mirrors.insert(key(project), Mirror { session: "idle".into(), total: 1, connection: 7, have: 1, ..Mirror::default() });
+        }
+        let mut pickups = Vec::new();
+        for woke in samples(&[(0, 0), (60, 2), (62, 4)]) {
+            for project in ["a", "b"] {
+                let mirror = sample_hosted_mirror(&mut mirrors, key(project), 7, woke, |event| {
+                    let RelayEvent::Pickup { base, project: Some(name), include_starts: false } = event else {
+                        panic!("wake pickup must be limited to a hosted project");
+                    };
+                    pickups.push((base, name));
+                });
+                assert_eq!(mirror.dirty, woke);
+                assert_eq!(mirror.verify_have, woke);
+                mirror.publish(project, &hub, &on).await.unwrap();
+            }
+        }
+        assert_eq!(pickups, [key("a"), key("b")]);
+        assert_eq!(hub.0.lock().unwrap().as_slice(), ["a", "b"]);
+        assert!(!mirrors[&key("gone")].dirty);
+    }
+
+    #[test]
+    fn simultaneous_reconnect_already_has_a_pickup() {
+        let key = ("hub".to_string(), "demo".to_string());
+        let mut mirrors = HashMap::from([(key.clone(), Mirror::default())]);
+        let mirror = sample_hosted_mirror(&mut mirrors, key, 1, true, |_| panic!("duplicate pickup"));
+        assert!(mirror.dirty);
+        assert_eq!(mirror.connection, 1);
+    }
+}

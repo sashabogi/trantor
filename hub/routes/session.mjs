@@ -42,6 +42,7 @@ function normalizeControls(raw) {
 
 export function createSessionRuntime({ state, markDirty, appendEvent, pushEventToStreams, notifier, attachmentsDir }) {
   const now = () => Date.now();
+  state.chatHosts ??= {};
   const mirrors = new Map();     // project -> { session, total, turns: Map(idx->turn), have, meta, updatedAt, host }
   const { findPrompt, phonePromptView, isLivePrompt, attachmentPath, unlinkAttachments,
     parseAttachments, storeAttachments, expireQueued, trimPrompts, queueFull, queueProjectStart,
@@ -64,6 +65,18 @@ export function createSessionRuntime({ state, markDirty, appendEvent, pushEventT
       answerable: !!raw.answerable,
       since: Number.isFinite(since) ? since : 0,
     } };
+  }
+
+  // Only phone reads and ordinary sends use the last destination. A live mirror is
+  // still required for cursor progress, controls and releasing held messages.
+  function savedHost(project) {
+    return Object.hasOwn(state.chatHosts, project) ? state.chatHosts[project] : undefined;
+  }
+
+  function forgetChat(project) {
+    mirrors.delete(project);
+    asked.delete(project);
+    delete state.chatHosts[project];
   }
 
   function mergeChat(b, auth) {
@@ -114,6 +127,12 @@ export function createSessionRuntime({ state, markDirty, appendEvent, pushEventT
     m.prompt = normalized.prompt;
     m.updatedAt = now();
     m.host = String(b.host || auth?.identity?.name || "").slice(0, 120);
+    const previous = savedHost(project);
+    const agent = m.meta.agent || "";
+    if (m.host && (previous?.host !== m.host || previous.session !== session || previous.agent !== agent)) {
+      state.chatHosts = { ...state.chatHosts, [project]: { host: m.host, session, agent } };
+      markDirty();
+    }
     pushEventToStreams({ ts: m.updatedAt, type: "chat.updated", project, total: m.total, working: m.meta.working });
     scanAsks(m, project, previousPrompt);
     if (!m.meta.blocked) releaseHeld(project);
@@ -446,7 +465,11 @@ function pruneMachinesHealth() {
       const project = canon(String(q.project || "").slice(0, 80));
       const m = mirrors.get(project);
       if (q.cursor === "1") return json(res, 200, { session: m?.session || "", have: m?.have || 0 });
-      if (!m) return json(res, 200, { session: "", total: 0, turns: [], meta: {}, prompt: null, updatedAt: 0, host: "" });
+      if (!m) {
+        const saved = savedHost(project);
+        return json(res, 200, { session: saved?.session || "", total: 0, turns: [],
+          meta: saved?.agent ? { agent: saved.agent } : {}, prompt: null, updatedAt: 0, host: saved?.host || "" });
+      }
       const afterRaw = Number(q.after);
       const after = Number.isFinite(afterRaw) ? afterRaw : -1;
       const turns = [...m.turns.values()].filter(t => t.idx > after).sort((a, b) => a.idx - b.idx).slice(0, CHAT_PAGE);
@@ -458,7 +481,10 @@ function pruneMachinesHealth() {
       const project = canon(String(b.project || "").slice(0, 80));
       let text = String(b.text || "");
       if (!project || !text.trim()) return json(res, 400, { error: "project and non-empty text required" });
-      const targetSession = mirrors.get(project)?.session || "";
+      const live = mirrors.get(project);
+      // A sessionless sender with no live mirror still targets the first returning relay.
+      const saved = !live && b.session !== undefined ? savedHost(project) : undefined;
+      const targetSession = live?.session || saved?.session || "";
       if (b.session !== undefined && (!targetSession || b.session !== targetSession)) {
         return json(res, 409, { error: "The session changed; refresh before sending." });
       }
@@ -486,7 +512,7 @@ function pruneMachinesHealth() {
       }
       state.sessionPromptSeq += 1;
       const p = { id: state.sessionPromptSeq, project, session: targetSession, text, by: String(auth?.identity?.name || "").slice(0, 120), ts: now(), status: "queued",
-        agent: mirrors.get(project)?.meta?.agent || "" };
+        agent: live?.meta.agent || saved?.agent || "" };
       if (diffComment) p.diffComment = diffComment;
       try {
         p.attachments = storeAttachments(p.id, parsed.attachments);
@@ -732,5 +758,5 @@ function pruneMachinesHealth() {
       ...[...machinesHealth.values()].map(row => ({ machine: row.machine, seen: row.ts }))];
   }
 
-  return { route, expireQueued, queueProjectStart, cancelPrompt, machineReports, findNotificationAsk, listNotificationAsks };
+  return { route, forgetChat, expireQueued, queueProjectStart, cancelPrompt, machineReports, findNotificationAsk, listNotificationAsks };
 }
