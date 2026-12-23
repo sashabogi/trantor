@@ -1,6 +1,7 @@
 //! Phone controls use the desktop command implementations, after the existing relay claim.
 use super::*;
 use crate::{pane_mode, settings};
+use std::time::Instant;
 
 const MODELS: &[(&str, &str)] = &[("default", "Default"), ("opus", "Opus"), ("fable", "Fable"), ("sonnet", "Sonnet")];
 const MODES: &[(&str, &str)] = &[("default", "Agent"), ("acceptEdits", "Agent, accept edits"), ("plan", "Plan"), ("auto", "Auto"), ("bypassPermissions", "Bypass permissions")];
@@ -14,24 +15,55 @@ fn permission(raw: &str, mode: Option<&str>, claude: bool) -> Option<&'static st
     let raw: Value = serde_json::from_str(raw).ok()?;
     match (raw["resolved"]["harness"].as_str(), raw["resolved"]["baton"].as_str()) {
         (Some("bypass"), Some("auto")) if !claude || matches!(mode, Some("auto" | "bypassPermissions")) => Some("auto"),
-        (Some("bypass"), Some("auto")) => None,
+        (Some("bypass"), Some("auto")) if mode.is_some() => None,
         (Some("bypass"), _) => Some("bypass"),
         (Some("prompt"), _) => Some("prompt"),
         _ => None,
     }
 }
 
-pub(super) fn read(seat: &local_sessions::HerdrSeat) -> Value {
-    let binding = chat::ChatBinding::resolve(&seat.project, &seat.agent, None);
-    let claude = binding.as_ref().is_some_and(|b| b.agent == "claude");
-    let mode = if claude { pane_mode::read_mode(&seat.surface).ok().map(|r| r.mode).filter(|m| *m != "unknown") } else { None };
-    let raw = settings::read_autonomy(Some(seat.project.clone())).ok();
-    let modes: Vec<_> = MODES.iter().copied().filter(|(value, _)| matches!(*value, "default" | "acceptEdits" | "plan") || mode == Some(*value)).collect();
-    let models = binding.as_ref().and_then(|b| chat::controls::models(b).ok()).unwrap_or_default();
-    json!({"models": models,
-        "modes": choices(if claude { &modes } else { &[] }), "mode": mode,
-        "permissions": choices(if raw.is_some() { PERMISSIONS } else { &[] }),
-        "permission": raw.as_deref().and_then(|raw| permission(raw, mode, claude))})
+impl Mirror {
+    pub(super) fn read_controls(&mut self, binding: &chat::ChatBinding) {
+        // ChatBinding already verified the Claude pane. Display needs no extra agent.get.
+        let screen = (binding.agent == "claude").then(|| panes::visible_screen(&binding.pane));
+        let now = Instant::now();
+        let raw = settings::read_autonomy(Some(binding.project.clone())).ok();
+        let models = chat::controls::models(binding).unwrap_or_default();
+        self.record_controls(screen.as_deref(), raw.as_deref(), models, now);
+    }
+
+    fn record_controls(
+        &mut self,
+        screen: Option<&str>,
+        raw: Option<&str>,
+        models: Vec<chat::controls::ModelChoice>,
+        now: Instant,
+    ) {
+        let claude = self.agent == "claude";
+        let live = screen
+            .filter(|_| claude)
+            .map(|text| pane_mode::parse_screen(text).mode)
+            .filter(|m| *m != pane_mode::Mode::Unknown)
+            .map(pane_mode::Mode::as_str);
+        // Mirror resets on session change. Bridge one missed 15s poll for display only.
+        self.last_mode = live.map(|mode| (now, mode)).or_else(|| {
+            self.last_mode.filter(|(at, _)| claude && now.duration_since(*at) < Duration::from_secs(30))
+        });
+        let mode = self.last_mode.map(|(_, mode)| mode);
+        let modes: Vec<_> = MODES.iter().copied().filter(|(value, _)| {
+            matches!(*value, "default" | "acceptEdits" | "plan") || mode == Some(*value)
+        }).collect();
+        let controls = json!({
+            "models": models,
+            "modes": choices(if claude { &modes } else { &[] }), "mode": mode,
+            "permissions": choices(if raw.is_some() { PERMISSIONS } else { &[] }),
+            "permission": raw.and_then(|raw| permission(raw, live, claude))
+        });
+        if self.controls != controls {
+            self.controls = controls;
+            self.dirty = true;
+        }
+    }
 }
 
 fn validate(prompt: &Value, session: Option<&str>, claude: bool) -> Result<(String, String), String> {
@@ -121,6 +153,59 @@ mod tests {
         assert!(validate(&p, Some("s"), true).is_ok());
         assert!(validate(&json!({"session":"s", "dial":"model", "value":"opus\nquit"}), Some("s"), true).is_err());
     }
+
+    const AUTONOMY: &str = r#"{"project":"sandbox","resolved":{"harness":"bypass","commit":true,"push":true,"deploy":false,"autoSwap":true,"swapDeadSeat":true,"retryFailedTurn":true,"baton":"auto"}}"#;
+
+    #[test]
+    fn code_mode_survives_one_missed_poll_without_extending_confirmation() {
+        let mut mirror = Mirror { agent: "claude".into(), ..Mirror::default() };
+        let screen = include_str!("fixtures/pane-mode/code-mode-working.txt");
+        let start = Instant::now();
+        mirror.record_controls(Some(screen), Some(AUTONOMY), vec![], start);
+        let first = mirror.payload("sandbox", true);
+        assert_eq!(first["meta"]["controls"]["mode"], "bypassPermissions");
+        assert_eq!(first["meta"]["controls"]["permission"], "auto");
+
+        mirror.dirty = false;
+        let picker = include_str!("fixtures/pane-mode/permission-prompt.txt");
+        mirror.record_controls(Some(picker), Some(AUTONOMY), vec![], start + Duration::from_secs(16));
+        let missed = mirror.payload("sandbox", true);
+        assert!(mirror.dirty);
+        assert_eq!(missed["meta"]["controls"]["mode"], "bypassPermissions");
+        assert_eq!(missed["meta"]["controls"]["permission"], "bypass");
+
+        mirror.record_controls(None, Some(AUTONOMY), vec![], start + Duration::from_secs(32));
+        let expired = mirror.payload("sandbox", true);
+        assert_eq!(expired["meta"]["controls"]["mode"], Value::Null);
+        assert_eq!(expired["meta"]["controls"]["permission"], "bypass");
+    }
+
+    #[test]
+    fn idle_code_mode_replaces_the_previous_mode_immediately() {
+        let mut mirror = Mirror { agent: "claude".into(), ..Mirror::default() };
+        let now = Instant::now();
+        let plan = include_str!("fixtures/pane-mode/plan.txt");
+        mirror.record_controls(Some(plan), Some(AUTONOMY), vec![], now);
+        let idle = include_str!("fixtures/pane-mode/code-mode-idle.txt");
+        mirror.record_controls(Some(idle), Some(AUTONOMY), vec![], now + Duration::from_secs(16));
+        assert_eq!(mirror.controls["mode"], "bypassPermissions");
+        assert_eq!(mirror.controls["permission"], "auto");
+    }
+
+    #[test]
+    fn new_session_does_not_inherit_a_mode_even_before_its_first_turn() {
+        let mut mirror = Mirror { agent: "claude".into(), session: "old".into(), ..Mirror::default() };
+        let now = Instant::now();
+        let plan = include_str!("fixtures/pane-mode/plan.txt");
+        mirror.record_controls(Some(plan), Some(AUTONOMY), vec![], now);
+        assert_eq!(mirror.controls["mode"], "plan");
+        assert!(mirror.read("new", Path::new("")).is_err());
+        mirror.observe_agent("new", "claude");
+        mirror.record_controls(None, Some(AUTONOMY), vec![], now);
+        assert_eq!(mirror.controls["mode"], Value::Null);
+        assert_eq!(mirror.controls["permission"], "bypass");
+    }
+
     #[test]
     fn full_auto_requires_live_mode_confirmation() {
         let raw = r#"{"resolved":{"harness":"bypass","baton":"auto"}}"#;

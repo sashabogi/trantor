@@ -36,7 +36,10 @@ jobs:
 
       # tsc + vite build: typecheck gate AND the dist/ that tauri's generate_context!
       # embeds at compile time — cargo test cannot build without it.
+      # vite needs just over node 22's default 2 GB heap on this runner.
       - name: Desktop typecheck + build
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: pnpm -C desktop run build
 
       - name: Desktop release build gate

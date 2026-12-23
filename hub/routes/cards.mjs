@@ -689,6 +689,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       state.tasks = state.tasks.filter(t => t.project !== k);
       for (const [s, v] of Object.entries(state.peers)) if (v.project === k) delete state.peers[s];
       delete state.projectMeta[k];
+      ctx.forgetChat?.(k);
       state.messages = state.messages.filter(m2 => (m2.project || "") !== k);
       // Forget its log too, or the FEED would keep replaying a project the board no longer shows.
       const ne = state.events.length;
@@ -716,6 +717,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
         else if (!state.projectMeta[to].brief && state.projectMeta[from].brief) state.projectMeta[to].brief = state.projectMeta[from].brief;
         delete state.projectMeta[from];
       }
+      ctx.forgetChat?.(from);
       state.aliases[from] = to;                       // future writes fold automatically
       for (const [k, v] of Object.entries(state.aliases)) if (v === from) state.aliases[k] = to; // re-point chains
       markDirty();

@@ -4,6 +4,13 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.147 (2026-12-22)
+
+- You can dismiss a question card with X. It goes away in Chat, in your Inbox and on your phone, and the agent is told it was neither a yes nor a no.
+- If you answer in the chat instead, older question cards fold to one line without buttons. Suggested replies step aside while a question is open.
+- A message you send from your phone while your Mac is asleep now waits up to 24 hours and arrives when the Mac wakes up, even after a short nap.
+- Your phone shows the real mode and permission level for a project more reliably, instead of "Unknown".
+
 ## Trantor 2.1.146 (2026-12-22)
 
 - Trantor finds the local sites your project is running, whichever tools you use and however they were started. If the Browser is empty it opens the site. If you're on a page, it offers a button and leaves your page alone.

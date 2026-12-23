@@ -163,6 +163,7 @@ function normalizeState(loaded = {}) {
   s.captureIntake = normalizeIntake(loaded.captureIntake);
   // #12129: the phone's prompt queue survives a hub restart (JSON store); the id high-water mark
   // is rebuilt from the rows so a reloaded queue never mints a colliding id.
+  s.chatHosts = loaded.chatHosts || {};
   s.sessionPrompts = Array.isArray(loaded.sessionPrompts) ? loaded.sessionPrompts : [];
   s.sessionPromptSeq = Number(loaded.sessionPromptSeq || Math.max(0, ...s.sessionPrompts.map(p => Number(p.id) || 0))) || 0;
   // The event id high-water mark. Seeded from the store's own MAX(id) where it supplied one, and
