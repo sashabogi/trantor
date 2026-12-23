@@ -8,7 +8,7 @@ import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync, rmSync 
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
-import { leanRules } from "../../bin/crew-payload.mjs";
+import { leanRules, seatRules } from "../../bin/crew-payload.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
@@ -97,7 +97,8 @@ console.log("\n## no flag: the full contract");
 {
   const r = await drill(OFF);
   ok("the contract buys a wake turn", !!r.wake, `${r.turns.length} turn(s)`);
-  ok("the wake carries the full RULES", r.wake.includes("Rules: you are codex:tt-lean on the trantor crew.") && r.wake.includes("Path discipline"), r.wake.slice(0, 300));
+  const dir = r.wake.match(/build from (\S+) with absolute paths/)?.[1] || "";
+  ok("the wake carries exactly the full seatRules(seat)", !!dir && r.wake.includes(seatRules({ session: "codex:tt-lean", turnDir: dir, proj: PROJ })), r.wake.slice(0, 300));
   ok("the wake carries the lessons block", r.wake.includes("LESSONS from previous crews") && r.wake.includes(LESSON));
   ok("no lean text", !r.wake.includes("Nothing else is decided for you"));
   ok("the turn rows carry no contract or clocks key", r.rows.length > 0 && r.rows.every(row => !("contract" in row) && !("clocks" in row)), JSON.stringify(r.rows.map(x => Object.keys(x))));

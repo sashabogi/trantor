@@ -179,7 +179,8 @@ function readFileSafe(p) { try { return readFileSync(p, "utf8"); } catch { retur
     hasCrew("**The seat that wrote the code never closes its own card to done.**", "`testing` is the seat's\nlast move; `done` is yours, after you ran the card's drill"));
   ok("crew: every contract tells the seat to stop at testing",
     hasCrew("move to testing with the evidence, then stop; the orchestrator runs the drill and closes"));
-  const runner = readFileSync(join(ROOT, "bin", "crew-runner.mjs"), "utf8");
+  const { seatRules } = await import("../../bin/crew-payload.mjs");
+  const runner = seatRules({ session: "codex:demo", turnDir: "/srv/seats/demo/codex", proj: "demo" });
   ok("runner RULES: the seat is told doing -> testing then STOP, never done",
     runner.includes("doing -> testing, then STOP: you never close your own card to done") && !runner.includes("doing -> testing -> done"));
 }

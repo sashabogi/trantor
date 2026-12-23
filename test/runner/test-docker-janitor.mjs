@@ -10,6 +10,7 @@ import {
   listContainers, newContainers, loadContainers, recordContainers,
   stopContainers, sweep,
 } from "../../lib/docker-janitor.mjs";
+import { seatRules } from "../../bin/crew-payload.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => {
@@ -159,7 +160,7 @@ console.log("\n## the runner and the down path are wired");
   ok("turn snapshots record only this seat's labelled containers", runner.includes("newContainers(dockerBefore, listContainers(), `${PERSONA}:${PROJ}`)"));
   ok("a card reaching testing/done sweeps its containers", /task\.status === "testing" \|\| task\.status === "done"/.test(runner));
   ok("a park sweeps the seat's containers with its ownership label", /janitorStop\(`seat parked/.test(runner) && /dockerSweep\(\{ path: DOCKERF, card, owner: DOCKER_SEAT \}\)/.test(runner));
-  ok("the crew RULES carry the stop-before-testing line", /stop them before moving your card to testing and name them in the note/.test(runner));
+  ok("the crew RULES carry the stop-before-testing line", /stop them before moving your card to testing and name them in the note/.test(seatRules({ session: "codex:demo", turnDir: "/srv/demo", proj: "demo" })));
   const down = readFileSync(join(root, "bin", "crew", "state.mjs"), "utf8");
   ok("trantor down <seat> sweeps only the seat's labelled containers", down.includes("dockerSweep({ path: dockerStatePathFor(agent, project), owner: `${agent}:${project}` })"));
   ok("the down sweep respects CREW_NO_PROC_KILL and dry runs", /ctx\.dry \|\| ctx\.env\?\.CREW_NO_PROC_KILL === "1"/.test(down));
