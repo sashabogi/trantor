@@ -9,6 +9,7 @@ import {
   auditDutyNudges, claimDutyNudges, claudeTranscriptDir, dutyNudgeDirective,
   observedDutyNudgeIds, planDutyNudges, recordDutyNudges, WAKE_TAKEOVER_MS,
 } from "../../lib/duty-nudges.mjs";
+import { whileRunning } from "../lib/drill-waits.mjs";
 
 const work = mkdtempSync(join(tmpdir(), "trantor-duty-nudges-"));
 const statePath = join(work, "duty-nudged.json");
@@ -45,7 +46,6 @@ try {
   const watcher = spawn(process.execPath, [
     watcherPath, transcriptDir, statePath, String(stamp), JSON.stringify(first), stopPath,
   ], { stdio: "inherit" });
-  await new Promise(resolve => setTimeout(resolve, 100));
   writeFileSync(join(transcriptDir, "turn.jsonl"), `${JSON.stringify({
     timestamp: new Date().toISOString(),
     message: { content: [
@@ -61,10 +61,7 @@ try {
       },
     ] },
   })}\n`);
-  for (let attempt = 0; attempt < 30; attempt++) {
-    try { if (JSON.parse(readFileSync(statePath, "utf8")).nudged.A) break; } catch {}
-    await new Promise(resolve => setTimeout(resolve, 50));
-  }
+  await whileRunning(watcher, () => JSON.parse(readFileSync(statePath, "utf8")).nudged.A, "the watcher to record nudge A");
   ok("watcher persists A before the duty turn ends",
     JSON.parse(readFileSync(statePath, "utf8")).nudged.A?.recipient === "laptop:proj");
   ok("watcher finalizes A by removing its planned mark", !JSON.parse(readFileSync(statePath, "utf8")).planned.A);

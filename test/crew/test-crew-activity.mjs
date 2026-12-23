@@ -2,17 +2,17 @@
 // trantor crew ACTIVITY drill (#5965): the runner is the source of truth for a seat's activity,
 // registering `working · <trigger>` when a turn starts and `idle` when it lands clean, which is
 // what the app's seat rows fall back to when herdr skips screen detection. Hermetic (#7771): a
-// mock recording hub + a fake CLI driving the real runner, deadline-polled not wall-clock-sliced.
+// mock recording hub + a fake CLI driving the real runner; it waits for the statuses it checks.
 import http from "node:http";
 import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync, chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
+import { whileRunning, stopRunner } from "../lib/drill-waits.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = "") => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond ? "" : ` — ${extra}`}`); cond ? pass++ : fail++; };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 console.log("# trantor crew activity drill");
 
@@ -74,14 +74,9 @@ async function drill(agent, script, opts = {}) {
            CREW_KICKOFF: "say hi and end your turn" },
     stdio: "ignore",
   });
-  // DEADLINE, not a fixed sleep (#7771): poll until the expected end-state is RECORDED, then
-  // assert. A loaded machine gets the same window as an idle one and a healthy run ends the
-  // moment the last transition lands, instead of guessing a wall-clock slice that races the
-  // real scheduler.
-  const deadline = Date.now() + (opts.deadlineMs ?? 30000);
-  while (Date.now() < deadline && !opts.waitUntil(statuses())) await sleep(100);
-  runner.kill("SIGKILL");
-  await sleep(150);
+  // #7771: ends the moment the last transition is recorded.
+  await whileRunning(runner, () => opts.waitUntil(statuses()), "the end state of the turn", () => statuses().join(" | "));
+  await stopRunner(runner);
   return statuses();
 }
 // Plain output long enough to clear SUBSTANTIVE_MIN (120 chars of signal, #7759): a shorter

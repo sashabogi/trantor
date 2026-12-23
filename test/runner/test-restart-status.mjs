@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { drillEnv } from "../drill-env.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
+import { whileRunning, stopRunner } from "../lib/drill-waits.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const home = mkdtempSync(join(tmpdir(), "trantor-restart-status-"));
@@ -15,17 +16,7 @@ const session = `codex:${project}`;
 const hub = await startTestHub({ dir: join(home, "hub") });
 let runner;
 let stderr = "";
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const get = async path => (await fetch(hub.base + path)).json();
-const waitFor = async (check, timeoutMs = 5000) => {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const value = await check();
-    if (value) return value;
-    await sleep(50);
-  }
-  return null;
-};
 
 try {
   runner = spawn(process.execPath, [join(ROOT, "bin/crew-runner.mjs"), "codex", home], {
@@ -42,27 +33,21 @@ try {
   });
   runner.stderr.on("data", chunk => { stderr += chunk; });
 
-  const ready = await waitFor(async () => {
+  await whileRunning(runner, async () => {
     const { messages } = await get("/recent?limit=100");
     return messages.some(message => message.from === session && message.text.includes("ready for a contract"));
-  });
-  assert.ok(ready, `runner never broadcast ready: ${stderr}`);
+  }, "the ready broadcast", () => stderr);
 
-  const peer = await waitFor(async () => {
+  const current = await whileRunning(runner, async () => {
     const { peers } = await get(`/peers?project=${project}`);
-    const current = peers.find(candidate => candidate.session === session);
-    return current?.status === "idle" && current?.phase === "idle" ? current : null;
-  });
-  const { peers } = await get(`/peers?project=${project}`);
-  const current = peers.find(candidate => candidate.session === session);
-  assert.ok(peer, `restarted runner remained ${JSON.stringify(current)}: ${stderr}`);
+    const row = peers.find(candidate => candidate.session === session);
+    if (row?.status !== "idle" || row.phase !== "idle") throw new Error(`the peer row is ${JSON.stringify(row)}`);
+    return row;
+  }, "an idle peer row", () => stderr);
   assert.equal(current.phaseSince > 0, true);
   console.log("PASS restarted idle runner reports idle status and phase on /peers");
 } finally {
-  if (runner && runner.exitCode === null && runner.signalCode === null) {
-    runner.kill("SIGKILL");
-    await new Promise(resolve => runner.once("exit", resolve));
-  }
+  if (runner) await stopRunner(runner);
   await hub.stop();
   rmSync(home, { recursive: true, force: true });
 }

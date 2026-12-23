@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { spawnRunner } from "../lib/runner-process.mjs";
+import { whileRunning, morePolls } from "../lib/drill-waits.mjs";
 
 mkdirSync(".agent-bus-out", { recursive: true });
 const root = mkdtempSync(resolve(".agent-bus-out/runner-release-"));
@@ -74,13 +74,7 @@ const startRunner = (releaseState) => {
   return child;
 };
 runner = startRunner();
-const waitFor = async (predicate, label) => {
-  const deadline = Date.now() + 20000;
-  while (!predicate()) {
-    if (Date.now() > deadline) throw new Error(`${label}\n${output.slice(-12000)}`);
-    await sleep(40);
-  }
-};
+const waitFor = (predicate, what) => whileRunning(runner, predicate, what, () => output.slice(-12000));
 const rows = () => existsSync(turns) ? readFileSync(turns, "utf8").trim().split("\n").map(JSON.parse) : [];
 const restarts = () => sends.filter(s => s.text?.startsWith("runner restarted onto"));
 const wake = text => { cursor++; queue.push({ id: cursor, from: "orch:release-drill", to: "dsh:release-drill", text, ts: Date.now() }); };
@@ -98,8 +92,7 @@ try {
   wake("MIDTURN implement fixture");
   await waitFor(() => rows().some(r => r.prompt.includes("MIDTURN")), "turn starts");
   bump("1.2.0");
-  await sleep(350);
-  assert.equal(restarts().length, 1, "mid-turn bump cannot exec");
+  const releasedAt = Date.now();   // the turn cannot end before this
   writeFileSync(release, "finish");
   await waitFor(() => restarts().length === 2, "exec after turn ends");
   wake("AFTER_RELEASE implement fixture");
@@ -109,10 +102,11 @@ try {
   assert.match(output, /fixture classifier 1\.2\.0/);
   assert.equal(rows().filter(r => r.prompt.includes("HELD_CONTRACT")).length, 1, "held contract delivered exactly once");
   bump("1.1.0");
-  await sleep(200);
+  await morePolls(runner, () => polls.length, 4);   // the runner looks for a new version between polls
   assert.equal(restarts().length, 2, "downgrade does not restart the runner");
   const boots = readFileSync(join(home, ".agent-bus/logs/dsh-release-drill.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
   assert.equal(boots.filter(r => r.boot).length, 3, "exactly two execs");
+  assert.ok(boots.filter(r => r.boot)[2].ts >= releasedAt, "mid-turn bump cannot exec");
   assert.ok(boots.filter(r => r.boot).every(r => r.pid === runner.pid), "exec preserves PID");
   assert.equal(boots.filter(r => r.text?.startsWith("runner restarted onto")).length, 2, "seat log records both releases");
   process.kill(runner.pid, 0);

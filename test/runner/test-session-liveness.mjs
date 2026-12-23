@@ -9,6 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { sessionActivityReader } from "../../lib/session-liveness.mjs";
 import { snapshotBeforeCut } from "../../bin/cut-snapshot.mjs";
+import { eventually } from "../lib/waits.mjs";
 
 mkdirSync(".agent-bus-out", { recursive: true });
 const root = mkdtempSync(resolve(".agent-bus-out/session-drill-"));
@@ -23,7 +24,6 @@ const sql = q => { // #9832: the watchdog reads this DB concurrently
   const conn = new DatabaseSync(db, { timeout: 5000 });
   try { conn.exec(q); } finally { conn.close(); }
 };
-const sleep = ms => new Promise(r => setTimeout(r, ms));
 let checks = 0;
 const check = (name, fn) => { fn(); checks++; console.log(`PASS ${name}`); };
 let wd;
@@ -86,14 +86,12 @@ try {
     activity: { ...opts, sid: "ses_own", startedAt: arm } }));
   wd = spawn(process.execPath, ["bin/turn-watchdog.mjs", stamp, err, "600", "drill:test", "test",
     "http://127.0.0.1:1", "", workDir, marker], { cwd: process.cwd(), stdio: "inherit" });
-  for (let i = 0; i < 15; i++) {
+  await eventually(() => {   // six stall windows, with the row moving all the time
     sql(`UPDATE part SET time_updated=${Date.now()} WHERE id='p';`);
-    await sleep(250);
-    assert.equal(existsSync(marker), false, "advancing DB must prevent a cut");
-  }
+    return existsSync(marker) || Date.now() - arm > 3600;
+  }, "six stall windows to pass");
   check("real watchdog survives DB-only activity beyond its stall window", () => assert.equal(existsSync(marker), false));
-  const deadline = Date.now() + 6000;
-  while (!existsSync(marker) && Date.now() < deadline) await sleep(100);
+  await eventually(() => existsSync(marker), "the cut of a frozen turn");
   check("frozen DB, streams and tree still trigger a cut", () => assert.equal(existsSync(marker), true));
 
   run("git", ["init", "-q", "-b", "seat/drill"], workDir);

@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { runInContext } from "node:vm";
 import { createRunnerContext, evalRunTurn } from "./runner-globals.mjs";
+import { eventually } from "../lib/waits.mjs";
 
 const ROOT = new URL("../../", import.meta.url).pathname.replace(/\/$/, "");
 const outputDir = join(ROOT, ".agent-bus-out");
@@ -64,10 +65,8 @@ exit 0
   assert.match(errf, /turn work complete/);                     // the scrubber flushed the CLI's own output
   assert.match(errf, /To resume this session/);                 // ...and the sid line it captured
   // The group kill is immediate, but the reparented grandchild exits as an init-owned zombie
-  // that signal 0 still reaches until init reaps it — poll for the ESRCH, bounded.
+  // that signal 0 still reaches until init reaps it — wait for the ESRCH.
   const gone = () => { try { process.kill(pid, 0); return false; } catch { return true; } };
-  const deadline = Date.now() + 3000;
-  while (!gone() && Date.now() < deadline) await new Promise(r => setTimeout(r, 50));
-  assert.ok(gone(), "the leaked grandchild is gone — reaped from the turn's process group");
+  await eventually(gone, "the leaked grandchild to be reaped from the turn's process group");
   assert.ok(logs.some(l => /reaping \d+ leftover/.test(l)), "the leftover is named in the turn's report");
 });

@@ -8,11 +8,11 @@ import { mkdtempSync, writeFileSync, chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
+import { whileRunning, stopRunner } from "../lib/drill-waits.mjs";
 import { createWakeHarness } from "../lib/wake-mock.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 console.log("# trantor wake-policy drill — session and card binding");
 
@@ -31,7 +31,7 @@ console.log("\n## one session per card");
   // #7763: the mock board serves the card the contract cites — on a real hub it exists, and the
   // runner now checks the board before binding.
   const r = await drill([{ text: "contract: card #7010, build the thing" }],
-    { waitMs: 5000, cards: { 7010: { id: 7010, project: "tt-wake", title: "build the thing", assignee: "codex:tt-wake", status: "todo" } } });
+    { cards: { 7010: { id: 7010, project: "tt-wake", title: "build the thing", assignee: "codex:tt-wake", status: "todo" } } });
   ok("the first card starts a FRESH session (it is not the kickoff's session)",
     r.fresh.length === 1 && r.resumed.length === 0, `fresh=${r.fresh.length} resumed=${r.resumed.length}`);
   ok("the fresh session is told it has no memory and where its card is",
@@ -41,7 +41,7 @@ console.log("\n## one session per card");
 {
   // Both messages arrive in ONE batch, so they are one turn on the first card; the SECOND card is
   // what a later wake would carry. Two separate batches is the honest shape of that.
-  const first = await drill([{ text: "contract: card #7020, build the thing" }], { waitMs: 5000 });
+  const first = await drill([{ text: "contract: card #7020, build the thing" }]);
   ok("card A runs fresh", first.fresh.length === 1, `fresh=${first.fresh.length}`);
   // #6289 regression (the #7763 rebinding must never touch the session SHAPE): the mock board
   // has NO #7020, so the binding resolves to nothing — the wake still opens its OWN fresh
@@ -53,7 +53,7 @@ console.log("\n## one session per card");
   const second = await drill([
     { text: "contract: card #7030, build the other thing" },
     { text: "contract: card #7030 again, same card" },
-  ], { waitMs: 5000 });
+  ]);
   ok("two wakes citing the SAME card are one session, not two",
     second.wakeTurns.length === 1 && second.fresh.length === 1,
     `wakes=${second.wakeTurns.length} fresh=${second.fresh.length}`);
@@ -66,7 +66,7 @@ console.log("\n## the bound card is the assigned one");
   // that writes the FRESH SESSION line, so the line is proof of what the machine believed.
   const r = await drill([
     { text: "#7037 is merged as a01f629 and pushed. YOUR CARD: #6983, fixes 2 and 3." },
-  ], { waitMs: 5000, cards: {
+  ], { cards: {
     7037: { id: 7037, project: "tt-wake", title: "the merged card", assignee: "", status: "done" },
     6983: { id: 6983, project: "tt-wake", title: "fixes 2 and 3", assignee: "codex:tt-wake", status: "todo" },
   } });
@@ -81,7 +81,7 @@ console.log("\n## the bound card is the assigned one");
   const r = await drill([
     { text: "contract: card #7040, build the thing" },
     { text: "note: #7041 is merged, unrelated to yours — carry on with #7040" },
-  ], { waitMs: 5000, cards: {
+  ], { cards: {
     7040: { id: 7040, project: "tt-wake", title: "build the thing", assignee: "codex:tt-wake", status: "todo" },
     7041: { id: 7041, project: "tt-wake", title: "the merged one", assignee: "", status: "done" },
   } });
@@ -101,7 +101,7 @@ console.log("\n## a message-card citation binds the seat's own card");
   // #13923: the wake cites the real card too — a transcript carries the contract it transcribed,
   // and under the instance fence only a card the instance was contracted for may be adopted.
   const r = await drill([{ text: "#7700 is the transcript of the contract for #7701 — answer the question inside it" }],
-    { waitMs: 5000, cards: MSGCARD_BOARD, tasks: Object.values(MSGCARD_BOARD) });
+    { cards: MSGCARD_BOARD, tasks: Object.values(MSGCARD_BOARD) });
   ok("#7765: the wake still buys its turn — the question gets reached, not dropped", r.wakeTurns.length === 1, `${r.wakeTurns.length} wake turn(s)`);
   ok("#7763: the turn is bound to the seat's REAL card, not the message-card",
     r.wakeTurns[0]?.includes("FRESH SESSION for card #7701"), r.wakeTurns[0]?.slice(0, 400));
@@ -114,7 +114,7 @@ console.log("\n## a message-card citation binds the seat's own card");
   // The phantom shape — the exact id kimi died on: the board does not have the card AT ALL. No
   // confirmed title means no reroute and no binding either: the turn still happens, the question
   // still rides, and the rules send the seat to its mine view instead of chasing the id.
-  const r = await drill([{ text: "close message-card #7731, then: is the gate green?" }], { waitMs: 5000 });
+  const r = await drill([{ text: "close message-card #7731, then: is the gate green?" }]);
   ok("#7765: a wake naming a NON-EXISTENT message-card still gets the question answered",
     r.wakeTurns.length === 1 && r.wakeTurns[0]?.includes("is the gate green?"), r.wakeTurns[0]?.slice(0, 400));
   ok("#7765: the phantom id binds NO card — the seat is never sent to chase it",
@@ -127,7 +127,7 @@ console.log("\n## a message-card citation binds the seat's own card");
   // Regression guard: a wake citing a REAL card must bind exactly as before — the board check may
   // only reroute message-cards and phantoms, never ordinary contracts.
   const r = await drill([{ text: "contract: card #7702, build the thing" }],
-    { waitMs: 5000, cards: { 7702: { id: 7702, project: "tt-wake", title: "build the thing", assignee: "codex:tt-wake", status: "todo" } } });
+    { cards: { 7702: { id: 7702, project: "tt-wake", title: "build the thing", assignee: "codex:tt-wake", status: "todo" } } });
   ok("#7763: an ordinary contract still binds its own card, unchanged",
     r.wakeTurns.length === 1 && r.wakeTurns[0]?.includes("FRESH SESSION for card #7702"), r.wakeTurns[0]?.slice(0, 400));
 }
@@ -166,8 +166,8 @@ exit 0
   });
   let out = "";
   runner.stdout.on("data", c => (out += c));
-  await sleep(6000);
-  runner.kill("SIGKILL"); await sleep(150);
+  await whileRunning(runner, () => /NOT assembled — this wake assigns no card.*\n/.test(out), "the wake turn to say which path it took", () => out);
+  await stopRunner(runner);
 
   ok("#7060: the seat really is armed, so the rest of this drill means something",
     /Trantor State: ASSEMBLE armed/.test(out), out.slice(0, 600));

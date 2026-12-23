@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { setTimeout } from "node:timers/promises";
+import { whileRunning, stopRunner } from "../lib/drill-waits.mjs";
+import { ended } from "../lib/waits.mjs";
 import { performSwap, pendingPath, swapOptions, validateReplacement } from "../../bin/crew/swap.mjs";
 import { providerStatus } from "../../lib/providers.mjs";
 import { runnerRecord, seatProcesses, signalProcesses } from "../../bin/crew/processes.mjs";
@@ -141,12 +142,11 @@ try {
     env: { ...env, RELAY_URL: hub.base, CREW_SWAP_STAGE: stage, CREW_SWAP_LABEL: "staging", CREW_SWAP_AGENT: "codex" }, stdio: ["ignore", "pipe", "pipe"],
   });
   children.push(stageChild);
-  const deadline = Date.now() + 10000;
-  while (!existsSync(`${stage}.ready`) && stageChild.exitCode === null && Date.now() < deadline) await setTimeout(50);
+  await whileRunning(stageChild, () => existsSync(`${stage}.ready`), "the staged runner to register");
   check("staged runner registers without running a CLI", existsSync(`${stage}.ready`) && stageChild.exitCode === null);
   check("staging identity is visible on test bus", (await get("/peers")).peers.some(p => p.session === "staging:swap-drill"));
   writeFileSync(`${stage}.release`, JSON.stringify({ agent: "codex", persona: "codex-2" }));
-  const code = await new Promise(resolveExit => stageChild.once("exit", resolveExit));
+  const code = await ended(stageChild);
   check("staged runner proceeds only after handoff release", code === 0);
   check("released runner removes temporary stage from roster", !(await get("/peers")).peers.some(p => p.session === "staging:swap-drill"));
 
@@ -173,14 +173,12 @@ try {
   });
   children.push(realRunner);
   try {
-    const readyDeadline = Date.now() + 10000;
-    while (!existsSync(`${runnerStage}.ready`) && realRunner.exitCode === null && Date.now() < readyDeadline) await setTimeout(50);
+    await whileRunning(realRunner, () => existsSync(`${runnerStage}.ready`), "the staged replacement to register");
     check("real runner waits before opening the provider CLI", existsSync(`${runnerStage}.ready`) && !existsSync(invocationLog));
     const work = await post("/send", { from: `orch:${runnerProject}`, to: `${runnerPersona}:${runnerProject}`, project: runnerProject, text: "contract: uniquely-carried-swap-work" });
     writeFileSync(pendingPath({ ...ctx, project: runnerProject }, runnerPersona), JSON.stringify({ wake: [{ id: work.id, from: `orch:${runnerProject}`, to: `${runnerPersona}:${runnerProject}`, text: "contract: uniquely-carried-swap-work", project: runnerProject }], bcast: [], seen: [] }));
     writeFileSync(`${runnerStage}.release`, JSON.stringify({ agent: "codex", persona: runnerPersona, cursor: work.id }));
-    const wakeDeadline = Date.now() + 20000;
-    while ((!existsSync(invocationLog) || !readFileSync(invocationLog, "utf8").includes("uniquely-carried-swap-work")) && realRunner.exitCode === null && Date.now() < wakeDeadline) await setTimeout(100);
+    await whileRunning(realRunner, () => existsSync(invocationLog) && readFileSync(invocationLog, "utf8").includes("uniquely-carried-swap-work"), "the turn with the handed-off contract");
     const invocations = existsSync(invocationLog) ? readFileSync(invocationLog, "utf8") : "";
     check("same-agent provider runner executes the handed-off contract through opencode", invocations.includes("uniquely-carried-swap-work") && invocations.includes("openrouter/test-model"));
     const roster = (await get(`/peers?project=${runnerProject}`)).peers;
@@ -189,7 +187,7 @@ try {
   } finally { try { process.kill(-realRunner.pid, "SIGKILL"); } catch {} }
   console.log(`${checks} passed, 0 failed`);
 } finally {
-  for (const child of children) if (child.exitCode === null) child.kill("SIGKILL");
+  await Promise.all(children.map(stopRunner));
   await hub.stop();
   rmSync(home, { recursive: true, force: true });
 }

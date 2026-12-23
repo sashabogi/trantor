@@ -8,6 +8,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { codexSessionId, geminiSessionId, herdrReportArgs, runnerResumeArgv } from "../../lib/herdr-integration.mjs";
 import { drillEnv } from "../drill-env.mjs";
+import { whileRunning } from "../lib/drill-waits.mjs";
+import { ended } from "../lib/waits.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const source = readFileSync(join(ROOT, "bin/crew-runner.mjs"), "utf8");
@@ -97,20 +99,13 @@ chmodSync(join(bin, "claude"), 0o755);
 chmodSync(join(bin, "herdr"), 0o755);
 writeFileSync(join(home, ".agent-bus", "crew-windows.txt"), "trantor\therdr\tclaude\tw1:p1\tclaude\t\n");
 const env = { ...drillEnv(), HOME: home, PATH: `${bin}:${process.env.PATH}`, RELAY_PROJECT: "trantor", RELAY_AGENT: "claude", RELAY_URL: hubUrl, CREW_KICKOFF: "finish the drill", TRANTOR_RETRY_MS: "1000" };
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const read = path => { try { return readFileSync(path, "utf8"); } catch { return ""; } };
-async function waitFor(predicate) {
-  for (let i = 0; i < 100; i++) {
-    if (predicate()) return;
-    await sleep(100);
-  }
-  throw new Error("runner drill timed out");
-}
 async function run(args, options = {}) {
   const child = spawn(process.execPath, args, { cwd: ROOT, env: { ...env, ...options }, stdio: "ignore" });
-  await waitFor(() => read(cliLog).split("\n").some(line => line.includes("-p ") || line.includes("--resume restored-session")));
+  await whileRunning(child, () => read(cliLog).split("\n").some(line => line.includes("-p ") || line.includes("--resume restored-session")), "the CLI to be called");
+  await whileRunning(child, () => read(herdrLog).includes("--agent-session-id"), "the session report to herdr");
   child.kill("SIGTERM");
-  await new Promise(resolve => { child.once("exit", resolve); setTimeout(resolve, 2000); });
+  await ended(child);
 }
 
 try {

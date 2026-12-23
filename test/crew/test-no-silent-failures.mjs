@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { classifyFailure, failureStderrTail, verdictFor } from "../../lib/classify-failure.mjs";
 import { seatWorkFlags, seatsView, UNCONSUMED_WORK_MS } from "../../lib/capacity.mjs";
 import { drillEnv } from "../drill-env.mjs";
+import { whileRunning, stopRunner } from "../lib/drill-waits.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
 const outDir = join(ROOT, ".agent-bus-out");
@@ -116,10 +117,7 @@ const runner = spawn(process.execPath, [join(ROOT, "bin", "crew-runner.mjs"), "k
   stdio: "ignore",
 });
 try {
-  const deadline = Date.now() + 30000;
-  while (!taskUpdates.some(update => /unrecognized error/.test(update.note || "")) && Date.now() < deadline) {
-    await new Promise(resolve => setTimeout(resolve, 100));
-  }
+  await whileRunning(runner, () => taskUpdates.some(update => /unrecognized error/.test(update.note || "")), "the card note about the unknown error");
   const noted = taskUpdates.find(update => /unrecognized error/.test(update.note || ""));
   ok(noted?.id === 14662 && noted.note.includes("mystery: frobnicate failed"), "the real runner posts the unknown error to its card", JSON.stringify(taskUpdates));
   ok(noted && !noted.note.includes("aaaaaaaa") && noted.note.includes("<redacted:KIMI_TOKEN>"), "the card note is redacted");
@@ -130,7 +128,7 @@ try {
   ok(failed && !failed.stderrTail.includes("aaaaaaaa") && failed.verdict.includes("redacted stderr tail"),
     "telemetry and its verdict preserve only redacted evidence");
 } finally {
-  runner.kill("SIGKILL");
+  await stopRunner(runner);
 }
 
 const cli = await new Promise(resolve => {

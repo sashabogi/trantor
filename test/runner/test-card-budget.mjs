@@ -9,11 +9,11 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execSync } from "node:child_process";
 import { drillEnv } from "../drill-env.mjs";
+import { whileRunning, morePolls, stopRunner } from "../lib/drill-waits.mjs";
 import { ocCompactionContent, ocCompactionLogLine, reservedForContext } from "../../lib/seat-compaction.mjs";
 import { contextWindow } from "../../lib/model-catalog.mjs";
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const read = (p) => { try { return readFileSync(p, "utf8"); } catch { return ""; } };
 // Scratch under the repo's gitignored .agent-bus-out, not the shared tmpdir: a FAIL leaves the
 // runner log and fixture world inspectable instead of auto-cleaned.
@@ -64,7 +64,7 @@ console.log("# trantor card-budget + compaction drills (#11559)");
 // ---- E2E: the budget pause, scoped to the card --------------------------------------------------
 const CARDA = 9001, CARDB = 9002;
 const sends = [];
-let eventSeq = 0, handed = 0;
+let eventSeq = 0, handed = 0, polls = 0;
 const cards = new Map([
   [CARDA, { id: CARDA, status: "doing", title: "long card" }],
   [CARDB, { id: CARDB, status: "todo", title: "other card" }],
@@ -90,6 +90,7 @@ const hub = http.createServer((req, res) => {
     if (P === "/peers") return reply({ peers: [{ session: "orch-host:tt-budget", project: "tt-budget", kind: "orch", online: true, lastSeen: Date.now() }] });
     if (P === "/peer") return reply({ deliveredUpTo: 0 });
     if (P === "/poll") {
+      polls++;
       const budgetAlerted = sends.some(s => /hit its token budget/.test(s.text || ""));
       if (handed === 0) { handed = 1; return reply({ messages: [{ id: 11, from: "owner@laptop", to: u.searchParams.get("session"), text: `contract: work card #${CARDA} for a long stretch`, ts: Date.now() }], cursor: 1 }); }
       if (handed === 1 && budgetAlerted) {
@@ -133,6 +134,7 @@ exit 0
 `);
   writeFileSync(join(fakebin, "opencode"), `#!/bin/sh
 env | grep '^OPENCODE_CONFIG_CONTENT=' > "${ENVF}" 2>/dev/null || true
+: > "${ENVF}.done"
 echo "tokens used: 1"
 exit 0
 `);
@@ -146,15 +148,20 @@ exit 0
       PATH: `${fakebin}:${process.env.PATH}`, RELAY_URL: HUBADDR, RELAY_AGENT: "codex", RELAY_PROJECT: PROJ,
       TRANTOR_CARD_TOKEN_BUDGET: "4000", TRANTOR_RETRY_MS: "1200", CREW_KICKOFF: "say hi and end your turn" },
   });
-  await sleep(26000);
-  runner.kill("SIGKILL"); await sleep(150);
-  const rlog = read(join(root, "runner.log"));
-  const turns = read(LOGF).split("===TURN===").filter(t => t.includes("NEW BUS MESSAGE"));
+  const wakeTurns = () => read(LOGF).split("===TURN===").filter(t => t.includes("NEW BUS MESSAGE"));
+  const alertsFor = (card) => sends.filter(s => String(s.text || "").includes(`#${card}`) && /hit its token budget/.test(s.text || ""));
+  const runnerLog = () => read(join(root, "runner.log"));
+  await whileRunning(runner, () => handed === 3 && wakeTurns().length >= 2 && alertsFor(CARDB).length >= 2,
+    "both turns and card B's budget alerts", runnerLog);
+  await morePolls(runner, () => polls, 6, runnerLog);
+  await stopRunner(runner);
+  const rlog = runnerLog();
+  const turns = wakeTurns();
   // The fake burns 5,000 tokens on EVERY turn, so card B crossing its own budget on its first
   // (and only) turn is CORRECT — each card carries its own counter. Scope the assertions to
   // card A: one alert pair (assigner + the orchestrator row, parkSeat's dual-send pattern),
   // and the paused card's redelivery never minting a second pair.
-  const budgetSendsA = sends.filter(s => String(s.text || "").includes(`#${CARDA}`) && /hit its token budget/.test(s.text || ""));
+  const budgetSendsA = alertsFor(CARDA);
   ok("#11559: exactly ONE budget alert reached the assigner for card A",
     budgetSendsA.filter(s => s.to === "owner@laptop").length === 1,
     JSON.stringify(budgetSendsA.map(s => ({ to: s.to, text: String(s.text).slice(0, 70) }))));
@@ -194,6 +201,7 @@ console.log("\n## #11559: an opencode-family seat spawns with the compaction con
   const PROJ = "tt-occompact";
   writeFileSync(join(fakebin, "opencode"), `#!/bin/sh
 env | grep '^OPENCODE_CONFIG_CONTENT=' > "${ENVF}" 2>/dev/null || true
+: > "${ENVF}.done"
 echo "tokens used: 1"
 exit 0
 `);
@@ -207,8 +215,8 @@ exit 0
       // no-model case explicitly, the floor default is what this block drills.
       CREW_MODEL: "" },
   });
-  await sleep(9000);
-  runner.kill("SIGKILL"); await sleep(150);
+  await whileRunning(runner, () => existsSync(`${ENVF}.done`), "the fake CLI to dump its environment");
+  await stopRunner(runner);
   const dumped = read(ENVF);
   ok("#11559: the pinned seat's spawn carries OPENCODE_CONFIG_CONTENT with the compaction block",
     dumped.includes("OPENCODE_CONFIG_CONTENT=") && dumped.includes('"compaction"') && dumped.includes('"reserved":64000'),
@@ -232,6 +240,7 @@ console.log("\n## #11559 follow-up: the seat model's catalog window sizes the in
   const PROJ = "tt-ocwindow";
   writeFileSync(join(fakebin, "opencode"), `#!/bin/sh
 env | grep '^OPENCODE_CONFIG_CONTENT=' > "${ENVF}" 2>/dev/null || true
+: > "${ENVF}.done"
 echo "tokens used: 1"
 exit 0
 `);
@@ -243,8 +252,8 @@ exit 0
       RELAY_AGENT: "opencode", RELAY_PROJECT: PROJ, CREW_KICKOFF: "say hi and end your turn",
       CREW_MODEL: "deepseek/deepseek-v4-pro" },
   });
-  await sleep(9000);
-  runner.kill("SIGKILL"); await sleep(150);
+  await whileRunning(runner, () => existsSync(`${ENVF}.done`), "the fake CLI to dump its environment");
+  await stopRunner(runner);
   const dumped = read(ENVF);
   ok("#11559: CREW_MODEL 1M → the spawn's block carries reserved 900000 (compacts near 100K)",
     dumped.includes("OPENCODE_CONFIG_CONTENT=") && dumped.includes('"reserved":900000'),

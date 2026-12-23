@@ -7,10 +7,11 @@ import http from "node:http";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { drillEnv } from "../drill-env.mjs";
+import { whileRunning, morePolls } from "../lib/drill-waits.mjs";
+import { ended } from "../lib/waits.mjs";
 import { seatSignalPrefix } from "../../lib/seat-signal-guard.mjs";
 
 const self = fileURLToPath(import.meta.url);
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 let passed = 0;
 function check(value, message) { assert.ok(value, message); passed++; }
 
@@ -83,7 +84,7 @@ if (process.argv.includes("--fixture")) {
   const status = spawnSync("git", ["-C", repository, "status", "--porcelain", "--untracked-files=all"], { encoding: "utf8" });
   check(status.status === 0 && status.stdout === "", "runtime shims never count as uncommitted seat work");
   const decoy = await namedChild("claude");
-  const decoyExit = once(decoy, "exit");
+  let polls = 0;
   const hub = http.createServer((req, res) => {
     req.resume();
     req.on("end", () => {
@@ -91,7 +92,7 @@ if (process.argv.includes("--fixture")) {
       const body = path === "/poll" || path === "/inbox" ? { messages: [], cursor: 0 }
         : path === "/lessons" ? { lessons: [] } : { ok: true };
       const reply = () => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
-      if (path === "/poll") setTimeout(reply, 100); else reply();
+      if (path === "/poll") { polls++; setTimeout(reply, 100); } else reply();
     });
   });
   await new Promise(resolve => hub.listen(0, "127.0.0.1", resolve));
@@ -112,24 +113,22 @@ if (process.argv.includes("--fixture")) {
       });
       runner.stdout.on("data", bytes => { log += bytes; });
       runner.stderr.on("data", bytes => { log += bytes; });
-      const runnerExit = once(runner, "exit");
       try {
-        const deadline = Date.now() + 120000;
-        while (!existsSync(result) && runner.exitCode === null && Date.now() < deadline) await pause(50);
-        check(existsSync(result), `${agent}: real runner completed regression\n${log}`);
+        await whileRunning(runner, () => existsSync(result), `the signal checks inside ${agent}`, () => log);
+        check(existsSync(result), `${agent}: real runner completed regression`);
         passed += JSON.parse(readFileSync(result, "utf8")).passed;
         process.kill(decoy.pid, 0);
         check(runner.exitCode === null, `${agent}: runner survives`);
         console.log(`PASS ${agent}: inherited guard through real runner`);
-        // Allow the runner's turn to finish so its watchdog exits normally.
-        await pause(1200);
+        // The runner polls once its turn is over, so its watchdog has exited normally.
+        await morePolls(runner, () => polls, 2, () => log);
       } finally {
-        runner.kill("SIGTERM"); await runnerExit;
+        runner.kill("SIGTERM"); await ended(runner);
       }
     }
     console.log(`seat signal guard: ${passed} checks passed`);
   } finally {
-    decoy.kill("SIGTERM"); await decoyExit;
+    decoy.kill("SIGTERM"); await ended(decoy);
     await new Promise(resolve => hub.close(resolve));
     rmSync(work, { recursive: true, force: true });
   }

@@ -8,12 +8,12 @@ import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync, existsS
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
+import { whileRunning, morePolls, stopRunner } from "../lib/drill-waits.mjs";
 import { seatWhy } from "../../lib/seat-why.mjs";
 import { CUT_CHAIN_PARK_MIN, cutChainEvidence, isBoundedPark } from "../../lib/turn-policy.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const read = (p) => { try { return readFileSync(p, "utf8"); } catch { return ""; } };
 
 console.log("# trantor cut-chain park drill (#7914)");
@@ -80,7 +80,7 @@ console.log("\n## trantor seat-why names the park");
 
 // ---- mock hub: one direct contract, then context and a waking follow-up on demand -------------
 const sends = [];
-let handed = 0, contextAt = 0, knockAt = 0;
+let handed = 0, polls = 0, contextAt = 0, knockAt = 0;
 const CONTRACT = { id: 7, from: "owner@laptop", text: "contract: work card #7914 now", ts: Date.now() };
 const FYI = { id: 8, from: "laptop:ttcut", text: "wake:false context only — stay parked", wake: false, ts: Date.now() };
 const KNOCK = { id: 9, from: "laptop:ttcut", text: "contract: the park is noted, take a turn on #7914 now", ts: Date.now() };
@@ -99,6 +99,7 @@ const hub = http.createServer((req, res) => {
     if (P === "/policy") return reply({ links: [], autonomy: { "*": 1 } });
     if (P === "/peers") return reply({ peers: [{ session: "orch-host:ttcut", project: "ttcut", kind: "orch", online: true, lastSeen: Date.now() }] });
     if (P === "/poll") {
+      polls++;
       const session = u.searchParams.get("session");
       if (handed === 0) { handed = 1; return reply({ messages: [{ ...CONTRACT, to: session }], cursor: 1 }); }
       // Both follow-ups are handed out only once the park exists, so neither can race it.
@@ -162,9 +163,11 @@ const runner = spawn("node", ["bin/crew-runner.mjs", "codex", REPO], {
 
 // kickoff, then TWO cut chains — each a wake turn and its time-box follow-up, both bounded by the
 // 3s box, with the 1.2s ladder between them. The second failed chain is #6289's park threshold.
-await sleep(26000);
+const parkNotices = (to) => sends.filter(s => /PARKED/.test(s.text || "") && to(s.to));
+await whileRunning(runner, () => parkNotices(to => to === "owner@laptop").length && parkNotices(to => to === "all").length, "the park notices");
+await morePolls(runner, () => polls, 8);   // each is held 200 ms, so they outlast the 1.2 s ladder
 const parkRec = (() => { try { return JSON.parse(read(PARKF)); } catch { return null; } })();
-const parkMsgs = sends.filter(s => /PARKED/.test(s.text || ""));
+const parkMsgs = parkNotices(() => true);
 const toAssigner = parkMsgs.filter(s => s.to === "owner@laptop");
 const toRoom = parkMsgs.filter(s => s.to === "all");
 const toOrch = parkMsgs.filter(s => s.to && s.to !== "all" && s.to !== "owner@laptop");
@@ -225,7 +228,8 @@ ok("#7914: it carries the same evidence as the notice",
 console.log("\n## wake:false context leaves the park untouched");
 const turnsBefore = read(LOGF).split("===TURN===").filter(t => t.trim()).length;
 contextAt = Date.now();
-await sleep(5000);
+await whileRunning(runner, () => handed === 2, "the hub to hand out the FYI");
+await morePolls(runner, () => polls, 8);
 const turnsAfterContext = read(LOGF).split("===TURN===").filter(t => t.trim()).length;
 ok("#14758: a batched FYI buys no turn", turnsAfterContext === turnsBefore,
   `${turnsBefore} turn(s) before the FYI, ${turnsAfterContext} after`);
@@ -235,8 +239,8 @@ ok("#14758: a batched FYI neither clears the park record nor announces recovery"
 
 console.log("\n## a fresh waking direct message ends the park");
 knockAt = Date.now();
-await sleep(9000);
-runner.kill("SIGKILL"); await sleep(200);
+await whileRunning(runner, () => read(LOGF).split("===TURN===").filter(t => t.trim()).slice(turnsBefore).some(t => /#7914/.test(t)), "the turn the knock buys");
+await stopRunner(runner);
 const turns = read(LOGF).split("===TURN===").filter(t => t.trim());
 ok("#7914: the knock bought a turn — it did not queue behind the 10-minute window",
   turns.length > turnsBefore, `${turnsBefore} turn(s) before the knock, ${turns.length} after`);
