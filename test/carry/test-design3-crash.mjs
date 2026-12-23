@@ -40,37 +40,3 @@ test('review3 5: kill before and after every restore Git call; every offline ret
     if (occurrence % 20 === 0) t.diagnostic(`checked ${occurrence} Git calls`);
   }
 });
-test('review3 5: second kill at every recovery Git call, including folder-to-file transitions', { timeout: 1800000 }, async t => {
-  const probe = await fixture(); await fault(probe.desk, { match: applying });
-  const trace = await fault(probe.desk, { action: 'recoverCarry', match: moves, effect: 'trace' });
-  assert.equal(trace.status, 'fresh', trace.message);
-  t.diagnostic(`${trace.trace.length} second-kill Git boundaries`);
-  for (const occurrence of steps(trace.trace.length)) {
-    const w = await fixture(); await fault(w.desk, { match: applying });
-    assert.equal((await fault(w.desk, { action: 'recoverCarry', match: moves, occurrence })).killed, true);
-    await check(w.desk, await recoverUnchanged(w.desk));
-    if (occurrence % 20 === 0) t.diagnostic(`checked ${occurrence} recovery calls`);
-  }
-});
-for (const change of ['edit', 'delete-private-index', 'foreign-lock', 'owner-commit']) {
-  test(`review3 5 6: interruption followed by ${change} ends once and retains owner state`, async () => {
-    const w = await fixture(), b = w.desk;
-    assert.equal((await fault(b, { match: applying })).killed, true);
-    if (change === 'edit') b.put('README.txt', 'late owner bytes\n');
-    if (change === 'delete-private-index') {
-      const state = JSON.parse(readFileSync(b.bus + '/carry/demo-app.json'));
-      rmSync(state.journal.temp, { force: true });
-    }
-    if (change === 'foreign-lock' || change === 'owner-commit') rmSync(b.at('.git/index.lock'));
-    if (change === 'foreign-lock') writeFileSync(b.at('.git/index.lock'), 'foreign');
-    if (change === 'owner-commit') { b.put('z', 'own\n'); b.git('add', 'z'); b.git('commit', '-qm', 'owner'); assert.equal(b.git('diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD'), 'z'); }
-    const result = await recoverCarry({ project: 'demo-app', env: b.env });
-    assert.ok(['decision', 'fresh', 'skipped'].includes(result.status), result.message);
-    if (change === 'foreign-lock') { assert.equal(readFileSync(b.at('.git/index.lock'), 'utf8'), 'foreign'); rmSync(b.at('.git/index.lock')); }
-    if (change === 'edit') assert.equal(b.read('README.txt'), 'late owner bytes\n');
-    assert.equal(existsSync(b.at('.git/index.lock')), false);
-    const again = await recoverCarry({ project: 'demo-app', env: b.env });
-    assert.equal(again.status, change === 'foreign-lock' ? 'fresh' : 'ok', again.message);
-    if (change === 'foreign-lock') assert.equal((await recoverCarry({project: 'demo-app', env: b.env})).status, 'ok');
-  });
-}

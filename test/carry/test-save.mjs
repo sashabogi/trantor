@@ -7,6 +7,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, ut
 import { join } from "node:path";
 import { carryMachine, carryBackups } from "../../lib/carry.mjs";
 import { lockProject, readState, installationId } from "../../lib/carry/store.mjs";
+import { gitProcess } from "../../lib/carry/process.mjs";
 
 const saved = async (m, options) => { const row = await m.save(options); assert.equal(row.status, "saved", row.message); return row; };
 const inVault = (w, ref) => w.laptop.git("--git-dir", w.vault, "ls-tree", "-r", "-z", "--name-only", ref).split("\0").filter(Boolean);
@@ -240,11 +241,14 @@ test("status says when, where and whether it can be restored", async () => {
   assert.equal((await m.status()).restorable, false);
 });
 
-test("ten unchanged projects take a few seconds at most", async () => {
+test("saving a project that did not change stays cheap", async () => {
   const w = started();
   await saved(w.laptop);
-  const start = Date.now();
-  for (let i = 0; i < 10; i++) assert.equal((await w.laptop.save()).status, "unchanged");
-  assert.ok(Date.now() - start < 15000, `${Date.now() - start} ms`);
+  // Git calls, not seconds: a busy machine is slower, but it never makes carry do more.
+  const run = gitProcess.spawnSync;
+  let calls = 0;
+  gitProcess.spawnSync = (...args) => { calls++; return run(...args); };
+  try { for (let i = 0; i < 10; i++) assert.equal((await w.laptop.save()).status, "unchanged"); } finally { gitProcess.spawnSync = run; }
+  assert.ok(calls > 0 && calls <= 650, `${calls} Git calls for ten unchanged saves`);
   assert.ok(readFileSync(join(w.laptop.bus, "carry", `${PROJECT}.json`), "utf8").length < 100000);
 });
