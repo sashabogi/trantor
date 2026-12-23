@@ -34,7 +34,7 @@ const POST = ["/enroll", "/invite", "/advise", "/balances", "/capture/approve", 
   "/projects/:project/checks", "/proposal/decide", "/proposal/withdraw", "/propose", "/read", "/register", "/requests/answer",
   "/requests/redirect", "/review/decision", "/review/snapshot", "/send", "/session/answer", "/session/chat", "/session/control",
   "/session/prompt", "/session/prompt/ack", "/session/prompt/cancel", "/session/prompt/claim", "/status", "/subagent-recost",
-  "/sweep", "/task", "/task/checklist-toggle", "/task/try-answer", "/task/update", "/telemetry/turns", "/todos", "/unregister",
+  "/sweep", "/task", "/task/checklist-toggle", "/task/try-answer", "/task/update", "/telemetry/turns", "/todos", "/unmerged", "/unregister",
   "/usage/claude", "/verify-gate", "/worktree-status"];
 export const ROUTES = [["GET", GET], ["PUT", PUT], ["POST", POST]].flatMap(([method, paths]) => paths.map(path => ({ method, path })));
 
