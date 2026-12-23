@@ -44,7 +44,6 @@ function runHook(cwd, startProject, sessionId = "drift-1") {
     let so = ""; kid.stdout.on("data", d => (so += d));
     kid.on("close", () => { let o = {}; try { o = JSON.parse(so || "{}"); } catch {} resolve(o?.hookSpecificOutput?.additionalContext || ""); });
     kid.stdin.end(JSON.stringify({ session_id: sessionId, cwd }));
-    setTimeout(() => { try { kid.kill("SIGKILL"); } catch {} }, 12000).unref?.();
   });
 }
 

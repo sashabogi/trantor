@@ -6,21 +6,25 @@ import { ledgerPaths } from "../../hooks/lib/inbox-ledger.mjs";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { drillEnv } from "../drill-env.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
+import { hubClock } from "../lib/hub-clock.mjs";
+import { eventually } from "../lib/waits.mjs";
 
 const HERE = fileURLToPath(new URL("../..", import.meta.url));
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = "") => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name}${extra ? " — " + extra : ""}`); } };
 
 const dir = mkdtempSync(join(tmpdir(), "trantor-wake-"));
+const clock = hubClock(dir);
+// Timestamps must be strictly ordered, so wait out the current millisecond.
+const nextMs = () => { const now = Date.now(); return eventually(() => Date.now() > now, "the next millisecond"); };
 let hub;
 
 let URL_BASE = "";
 async function startHub() {
-  hub = await startTestHub({ dir, env: { RELAY_HOST: "127.0.0.1", RELAY_STATE: join(dir, "bus.json"), AGENT_BUS_DIR: dir } });
+  hub = await startTestHub({ dir, env: { RELAY_HOST: "127.0.0.1", RELAY_STATE: join(dir, "bus.json"), AGENT_BUS_DIR: dir, ...clock.env } });
   URL_BASE = hub.base;
 }
 
@@ -64,7 +68,7 @@ async function testReceipts() {
 
   console.log("\nHub: /peer does not fake presence:");
   const t0 = (await get("/peer?session=h:beta")).body.lastSeen;
-  await sleep(30);
+  clock.advance(1000);
   await get("/peer?session=h:beta");
   const t1 = (await get("/peer?session=h:beta")).body.lastSeen;
   ok("asking about a peer does not touch it", t0 === t1);
@@ -172,9 +176,9 @@ async function testStartAnchor() {
 
   // backlog from BEFORE the session started, then the session starts, then a message on its watch
   const { id: old } = await post("/send", { from: "h:sender", to: S, text: "ancient backlog, never replay this" });
-  await sleep(30);
+  await nextMs();
   writeFileSync(paths.startFile, String(Date.now()));     // the session starts here (first poll "failed": no cursor file)
-  await sleep(30);
+  await nextMs();
   const { id: fresh } = await post("/send", { from: "h:sender", to: S, text: "arrived on this session's watch" });
 
   const first = runDeliver();   // the first SUCCESSFUL poll, late
@@ -193,9 +197,9 @@ async function testStartAnchor() {
   const p2 = ledgerPaths(S2, INST2, join(dir, ".agent-bus"));
   await post("/register", { session: S2, project: "anchortest" });
   await post("/send", { from: "h:sender", to: S2, text: "before S2 existed" });
-  await sleep(30);
+  await nextMs();
   writeFileSync(p2.startFile, String(Date.now()));
-  await sleep(30);
+  await nextMs();
   await post("/send", { from: "h:sender", to: S2, text: "S2 you there" });
   const stop = execFileSync(process.execPath, [join(HERE, "hooks", "stop-inbox.mjs")], {
     input: JSON.stringify({ stop_hook_active: false, cwd: HERE, session_id: INST2 }),
