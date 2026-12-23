@@ -26,7 +26,6 @@ let pass = 0, fail = 0;
 const ok = (name, cond, detail = "") => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${detail}`); } };
 const post = (p, b) => fetch(base + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then(r => r.json());
 const get = (p) => fetch(base + p).then(r => r.json());
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const PROJ = "inflightproj";
 const start = (title, agentType) => post("/task", { project: PROJ, title, status: "doing", agentType, source: "cc-subagent", costKind: "subagent-notional", phase: "sub-agents", by: "host:" + PROJ });
 const stop = (title, costUsd, tokens) => post("/task", { project: PROJ, title, status: "done", source: "cc-subagent", costKind: "subagent-notional", costUsd, tokens, by: "host:" + PROJ });

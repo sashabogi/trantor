@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execSync } from "node:child_process";
 import { drillEnv } from "../drill-env.mjs";
-import { whileRunning, morePolls, stopRunner } from "./drill-waits.mjs";
+import { whileRunning, morePolls, stopRunner } from "../lib/drill-waits.mjs";
 import { ocCompactionContent, ocCompactionLogLine, reservedForContext } from "../../lib/seat-compaction.mjs";
 import { contextWindow } from "../../lib/model-catalog.mjs";
 let pass = 0, fail = 0;

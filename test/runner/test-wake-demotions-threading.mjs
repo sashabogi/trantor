@@ -22,7 +22,7 @@ console.log("\n## a demotion tells its sender");
   const r = await drill([
     { from: "hub:duty", text: "🤝 OVERSEER file-conflict: another seat edits the file you hold", ts: Date.now() - 31 * 60_000 },
     { text: "contract: card #7800, the real work" },
-  ], { waitMs: 5000 });
+  ]);
   ok("#7766: the real work in the batch still buys its turn", r.wakeTurns.length === 1, `${r.wakeTurns.length} wake turn(s)`);
   const notices = r.sent.filter(m => m.to === "hub:duty" && /did not turn on your direct message/.test(m.text || ""));
   ok("#7766: a demoted direct message (expired hub alert) tells its sender, once",
@@ -49,15 +49,15 @@ console.log("\n## threaded replies");
 {
   const r = await drill([
     { text: "corrected contract for #7288: the seat must wake on this", re: 18684 },
-  ], { waitMs: 5000 });
+  ]);
   ok("#7288: a direct work order riding `re` wakes the seat", r.wakeTurns.length === 1, `${r.wakeTurns.length} wake turn(s)`);
 }
 {
-  const r = await drill([{ kind: "receipt", text: "whatever the text says" }], { waitMs: 5000 });
+  const r = await drill([{ kind: "receipt", text: "whatever the text says" }]);
   ok("a typed receipt still never wakes", r.wakeTurns.length === 0, `${r.wakeTurns.length} wake turn(s)`);
 }
 {
-  const r = await drill([{ text: "✅ done on codex:t (exit 0, 9s) · asked: \"x\"" }], { waitMs: 5000 });
+  const r = await drill([{ text: "✅ done on codex:t (exit 0, 9s) · asked: \"x\"" }]);
   ok("the stable ✅ marker still never wakes", r.wakeTurns.length === 0, `${r.wakeTurns.length} wake turn(s)`);
 }
 {
@@ -67,7 +67,7 @@ console.log("\n## threaded replies");
     [{ text: "contract: card #9100, build it" }],
     [{ text: "thanks, accepted — nothing more owed on that card; the gate is mine", re: "@receipt" }],
     [{ text: "contract: card #9101, next one" }],
-  ], { waitMs: 9000 });
+  ]);
   const receipt = r.sent.find(m => m.kind === "receipt");
   ok("#7288: the seat really reported its outcome first (the thread target exists)",
     Boolean(receipt), JSON.stringify(r.sent.map(m => m.kind)));
@@ -79,16 +79,16 @@ console.log("\n## threaded replies");
 
 // #14520: a contract can ride an answer to any message, not just a seat outcome.
 for (const text of ["Contract #14509: build B4", "Yes, use that base. Contract #14509: build B4", "Yes. contract: build B4"]) {
-  const r = await drill([{ text, re: 35695 }], { waitMs: 5000 });
+  const r = await drill([{ text, re: 35695 }]);
   ok(`threaded assignment wakes: ${text}`, r.wakeTurns.length === 1);
 }
 {
   // #7766: the sender's flag decides; only a reply to the seat's OWN report with no work is a receipt
-  const r = await drill([{ text: "thanks, accepted", re: 35695 }], { waitMs: 5000 });
+  const r = await drill([{ text: "thanks, accepted", re: 35695 }]);
   ok("a plain threaded reply to someone else's message still earns its turn", r.wakeTurns.length === 1);
 }
 {
-  const r = await drill([{ text: "Contract #14509: context only", re: 35695, wake: false }], { waitMs: 5000 });
+  const r = await drill([{ text: "Contract #14509: context only", re: 35695, wake: false }]);
   ok("explicit wake:false still batches a threaded contract", r.wakeTurns.length === 0);
 }
 

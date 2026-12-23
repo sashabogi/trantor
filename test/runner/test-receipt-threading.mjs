@@ -14,10 +14,10 @@ import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync } from "
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
+import { whileRunning, morePolls, stopRunner } from "../lib/drill-waits.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = "") => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const read = (p) => { try { return readFileSync(p, "utf8"); } catch { return ""; } };
 
 console.log("# trantor receipt threading (#6987)");
@@ -46,7 +46,7 @@ await new Promise(r => hub.listen(0, "127.0.0.1", r));
 const HUB = `http://127.0.0.1:${hub.address().port}`;
 
 // ---- the REAL runner + a fake CLI whose success turns are substantive, not hollow ----
-async function drill({ batch, waitMs = 8000 }) {
+async function drill({ batch }) {
   sends.length = 0; served = 0;
   wakeBatch = batch.map(([id, text]) => ({ id, from: "operator@mac", text, ts: Date.now() }));
   const work = mkdtempSync(join(tmpdir(), "tt-receipt-"));
@@ -69,8 +69,9 @@ exit 0
       RELAY_URL: HUB, RELAY_AGENT: "codex", RELAY_PROJECT: PROJ,
       CREW_KICKOFF: "say hi and end your turn", TRANTOR_RETRY_MS: "1200" },
   });
-  await sleep(waitMs);
-  runner.kill("SIGKILL"); await sleep(150);
+  await whileRunning(runner, () => sends.some(s => s.kind === "receipt"), "the receipt of the turn");
+  await morePolls(runner, () => served, 6);   // each is held 250 ms: a second receipt or turn would have come by now
+  await stopRunner(runner);
   const turns = read(LOGF).split("===TURN===").filter(t => t.trim());
   return { sends: [...sends], wakeTurns: turns.filter(t => t.includes("NEW BUS MESSAGE")) };
 }

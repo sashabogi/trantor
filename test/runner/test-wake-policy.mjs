@@ -9,7 +9,6 @@ import { cardRef, cardRefs, assignedCardRef, wakeCard, servedContractCard, carri
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 console.log("# trantor wake-policy drill");
 
@@ -259,7 +258,7 @@ console.log("\n## cross-project wakes are dropped");
 {
   const r = await drill([
     { from: "claude:example-project-f", text: "contract: build card #7040 now" },
-  ], { waitMs: 5000 });
+  ]);
   ok("a wake from another, unlinked project never buys a turn", r.wakeTurns.length === 0, `${r.wakeTurns.length} wake turn(s)`);
   const dropped = r.sent.filter(m => /cross-project/.test(m.text || ""));
   ok("the seat reports the drop back to the sender, once",
@@ -269,7 +268,7 @@ console.log("\n## cross-project wakes are dropped");
   // Same shape, but the operator declared the projects linked: the wake goes through normally.
   const r = await drill([
     { from: "claude:example-project-f", text: "contract: build card #7050 now" },
-  ], { waitMs: 5000, projectLinks: [{ projects: ["tt-wake", "example-project-f"] }] });
+  ], { projectLinks: [{ projects: ["tt-wake", "example-project-f"] }] });
   ok("a linked project's wake still buys its turn", r.wakeTurns.length === 1, `${r.wakeTurns.length} wake turn(s)`);
   ok("nothing is reported as dropped once the projects are linked",
     !r.sent.some(m => /cross-project/.test(m.text || "")), JSON.stringify(r.sent));
@@ -279,7 +278,7 @@ console.log("\n## cross-project wakes are dropped");
   const r = await drill([
     { from: "claude:example-project-f", text: "contract: build card #7051 now" },
     { from: "claude:example-project-f", text: "contract: build card #7052 now" },
-  ], { waitMs: 5000, policyReadFails: true });
+  ], { policyReadFails: true });
   ok("a failed policy read refuses foreign wakes", r.wakeTurns.length === 0);
   const dropped = r.sent.filter(m => /cross-project/.test(m.text || ""));
   ok("failed-read refusals explain that links could not be read",

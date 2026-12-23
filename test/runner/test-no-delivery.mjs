@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { execSync } from "node:child_process";
 import { drillEnv } from "../drill-env.mjs";
 import { spawnRunner, killRunner } from "../lib/runner-process.mjs";
-import { whileRunning, morePolls } from "./drill-waits.mjs";
+import { whileRunning, morePolls } from "../lib/drill-waits.mjs";
 import { noDeliveryVerdict } from "../../lib/classify-failure.mjs";
 
 let pass = 0, fail = 0;

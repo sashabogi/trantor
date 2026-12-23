@@ -1,5 +1,5 @@
 // What a drill with a real runner waits for (#17931).
-import { eventually, ended } from "../lib/waits.mjs";
+import { eventually, ended } from "./waits.mjs";
 
 const gone = runner => runner.exitCode !== null || runner.signalCode !== null;
 
