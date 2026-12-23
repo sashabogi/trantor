@@ -4,6 +4,7 @@ import { interrupt } from './_interrupt.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chmodSync, existsSync, readFileSync, readdirSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { carryBackups } from '../../lib/carry.mjs';
@@ -22,7 +23,11 @@ test('Git filters and encoding travel in clean form to existing and fresh checko
     const row = ok(await b.restore(), fresh ? 'fresh' : 'restored');
     assert.equal(readFileSync(join(row.dir, 'ordinary'), 'utf8'), 'travels');
     assert.equal(readFileSync(join(row.dir, 'file.box'), 'utf8'), 'encoded');
-    assert.deepEqual(readFileSync(join(row.dir, 'file.wide')), Buffer.from('\ufeffwide', 'utf16le'));
+    // Which byte order Git writes for UTF-16 depends on the system, so plain Git in the same place is the measure.
+    const wide = join(row.dir, 'file.wide'), restored = readFileSync(wide);
+    rmSync(wide); execFileSync('git', ['-C', row.dir, 'checkout-index', '-f', '--', 'file.wide'], {env: b.env});
+    assert.deepEqual(restored, readFileSync(wide));
+    assert.equal(new TextDecoder(restored[0] === 0xff ? 'utf-16le' : 'utf-16be').decode(restored), 'wide');
     assert.doesNotMatch(allContent(w.vault, a.env), /changed plaintext/);
   }
 });
