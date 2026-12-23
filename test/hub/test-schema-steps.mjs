@@ -24,7 +24,7 @@ const TODAY_ROWS = `
 UPDATE identities SET kind='tool';
 UPDATE tasks SET extra='{"costKind":"notional"}';
 UPDATE messages SET re=8, wake=false, kind='receipt', options='["yes","no"]';
-UPDATE peers SET kind='agent', machine='mac', llm='kimi', model='k2', account_identity='{"id":1}', adapter_version='v3';
+UPDATE peers SET kind='agent', machine='mac', llm='kimi', model='k2', account_identity='{"id":1}', adapter_version='v3', unmerged='{"commits":[]}';
 INSERT INTO devices VALUES ('local','pk1','token','sandbox','app','phone',1,2,'private','["p"]');
 INSERT INTO turns(org_id,id,ts,project,agent,persona,machine,outcome,model,row) VALUES ('local','t1',1,'p','a','a','m','completed','x','{"id":"t1"}');
 `;
@@ -32,7 +32,7 @@ const UNDO_ADDITIONS = `
 DROP TABLE devices, turns;
 ALTER TABLE tasks DROP COLUMN extra;
 ALTER TABLE messages DROP COLUMN re, DROP COLUMN wake, DROP COLUMN kind, DROP COLUMN options;
-ALTER TABLE peers DROP COLUMN kind, DROP COLUMN machine, DROP COLUMN llm, DROP COLUMN model, DROP COLUMN account_identity, DROP COLUMN adapter_version;
+ALTER TABLE peers DROP COLUMN kind, DROP COLUMN machine, DROP COLUMN llm, DROP COLUMN model, DROP COLUMN account_identity, DROP COLUMN adapter_version, DROP COLUMN unmerged;
 ALTER TABLE identities DROP CONSTRAINT identities_kind_check;
 ALTER TABLE identities ADD CONSTRAINT identities_kind_check CHECK (kind IN ('human','agent'));
 `;
@@ -82,7 +82,7 @@ pgTest("a database with today's schema keeps its shape and every row", async t =
   const before = { catalog: await catalog(pool), rows: await rows(pool) };
   await new PgStore({ pool }).init();
   assert.deepEqual({ catalog: await catalog(pool), rows: await rows(pool) }, before);
-  assert.deepEqual(await versions(pool), [1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(await versions(pool), [1, 2, 3, 4, 5, 6, 7, 8]);
   const applied = await query(pool, "SELECT * FROM schema_meta ORDER BY version");
   await new PgStore({ pool }).init();
   assert.deepEqual(await query(pool, "SELECT * FROM schema_meta ORDER BY version"), applied, "a second start applies nothing");
@@ -113,7 +113,7 @@ pgTest("the first released shape gains what it lacks and loses nothing", async t
 pgTest("a database newer than the code is refused and left alone", async t => {
   const pool = await database(t, "steps_newer", V1_SCHEMA, V1_ROWS, UNDO_ADDITIONS, "INSERT INTO schema_meta VALUES (999,2)");
   const before = { catalog: await catalog(pool), rows: await rows(pool) };
-  await assert.rejects(new PgStore({ pool }).init(), /at version 999, but this Trantor only knows version 7\. Update Trantor/);
+  await assert.rejects(new PgStore({ pool }).init(), /at version 999, but this Trantor only knows version 8\. Update Trantor/);
   assert.deepEqual({ catalog: await catalog(pool), rows: await rows(pool) }, before);
   assert.deepEqual(await versions(pool), [1, 999]);
 });
@@ -122,10 +122,10 @@ pgTest("a failing step takes the steps before it back", async t => {
   const { migrateSchema, SCHEMA_STEPS } = await import("../../lib/store-schema.mjs");
   const pool = await database(t, "steps_failing", V1_SCHEMA, V1_ROWS, UNDO_ADDITIONS);
   const before = { catalog: await catalog(pool), rows: await rows(pool) };
-  const steps = [...SCHEMA_STEPS, { version: 8, readableFrom: 7, name: "broken", sql: "ALTER TABLE nowhere ADD COLUMN x INT" }];
+  const steps = [...SCHEMA_STEPS, { version: 9, readableFrom: 8, name: "broken", sql: "ALTER TABLE nowhere ADD COLUMN x INT" }];
   const store = new PgStore({ pool });
   await assert.rejects(store.transaction(client => migrateSchema(client, { steps }), { isolation: "read committed" }),
-    /database step 8 \(broken\) failed: relation "nowhere" does not exist/);
+    /database step 9 \(broken\) failed: relation "nowhere" does not exist/);
   assert.deepEqual({ catalog: await catalog(pool), rows: await rows(pool) }, before);
   assert.deepEqual(await versions(pool), [1]);
 });
@@ -133,7 +133,7 @@ pgTest("a failing step takes the steps before it back", async t => {
 pgTest("two hubs starting at once apply each step once", async t => {
   const pool = await database(t, "steps_race");
   await Promise.all([1, 2, 3, 4].map(() => new PgStore({ pool }).init()));
-  assert.deepEqual(await versions(pool), [1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(await versions(pool), [1, 2, 3, 4, 5, 6, 7, 8]);
 });
 
 pgTest("the identity check accepts every kind the code writes", async t => {
@@ -141,6 +141,13 @@ pgTest("the identity check accepts every kind the code writes", async t => {
   const store = new PgStore({ pool });
   await store.init();
   for (const kind of IDENTITY_KINDS) await store.upsertIdentity("local", { pubkey: `pk-${kind}`, name: kind, kind });
+});
+
+test("the released core step stays unchanged and step 8 alone adds unmerged", async () => {
+  const { SCHEMA_STEPS } = await import("../../lib/store-schema.mjs");
+  assert.doesNotMatch(SCHEMA_STEPS[0].sql, /\bunmerged\b/);
+  assert.equal(SCHEMA_STEPS[7].version, 8);
+  assert.match(SCHEMA_STEPS[7].sql, /ALTER TABLE peers ADD COLUMN IF NOT EXISTS unmerged JSONB/);
 });
 
 test("steps must be numbered in order without gaps", async () => {
@@ -155,15 +162,15 @@ test("steps must be numbered in order without gaps", async () => {
 
 pgTest("the previous code opens a database after a pure addition, and not after a breaking step", async t => {
   const { migrateSchema, SCHEMA_STEPS } = await import("../../lib/store-schema.mjs");
-  for (const [readableFrom, opens] of [[7, true], [8, false]]) {
+  for (const [readableFrom, opens] of [[8, true], [9, false]]) {
     const pool = await database(t, `steps_back_${readableFrom}`, V1_SCHEMA, V1_ROWS);
     const store = new PgStore({ pool });
-    const next = [...SCHEMA_STEPS, { version: 8, readableFrom, name: "a column", sql: "ALTER TABLE tasks ADD COLUMN later TEXT DEFAULT 'kept'" }];
+    const next = [...SCHEMA_STEPS, { version: 9, readableFrom, name: "a column", sql: "ALTER TABLE tasks ADD COLUMN later TEXT DEFAULT 'kept'" }];
     await store.transaction(client => migrateSchema(client, { steps: next }), { isolation: "read committed" });
     const before = { catalog: await catalog(pool), rows: await rows(pool) };
     if (opens) await store.init();
-    else await assert.rejects(store.init(), /at version 8, but this Trantor only knows version 7\. Update Trantor/);
+    else await assert.rejects(store.init(), /at version 9, but this Trantor only knows version 8\. Update Trantor/);
     assert.deepEqual({ catalog: await catalog(pool), rows: await rows(pool) }, before);
-    assert.deepEqual(await versions(pool), [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert.deepEqual(await versions(pool), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
   }
 });

@@ -35,6 +35,7 @@ const WRITERS = {
   review: "trantor review publish [--json]",
   harvest: "trantor harvest <seat-sha> <main-sha> [--card N] [--seat <agent>] [--project P] [--no-note]",
   sync: "trantor sync [<seat>] [--project P] [--dry-run] [--no-fetch]",
+  unmerged: "trantor unmerged [--project P] [--json]",
   carry: "trantor carry save [<project> | --all] [--card N] | restore [<project>] [--from <machine>] [--quiet] | backups [<project>] [--restore <id> | --remove <id>] | recover [<project>] | status [<project>]  [--json]",
   release: "trantor release",
   down: "trantor down [<agent>…] [--all] [--yes] [--json]",
@@ -136,6 +137,7 @@ switch (cmd) {
   case "attribution": run("bin/attribution.mjs"); break;
   case "harvest": run("bin/harvest.mjs"); break;
   case "sync": run("bin/sync.mjs"); break;
+  case "unmerged": run("bin/unmerged.mjs"); break;
   case "carry": run("bin/carry.mjs"); break;
   case "down":    runCrew(); break;
   case "swap":    runCrew(); break;
@@ -416,6 +418,7 @@ switch (cmd) {
   trantor review publish   publish each seat's diff to the hub for per-hunk review (Mixed mode)
   trantor harvest     receipt for a seat commit you landed on main by hand: harvest <seat-sha> <main-sha> [--card N]
   trantor sync        realign a seat branch with main from the receipts: sync [<seat>] [--dry-run] — refuses and names unharvested commits
+  trantor unmerged    report and print finished commits on seat branches that are not on main yet [--project P] [--json]
   trantor carry       keep unfinished work safe across machines: save [<project> | --all] | restore [<project>] [--from <machine>] [--quiet] | backups [<project>] [--restore <id> | --remove <id>] | recover [<project>] | status, [--json]
   trantor down        tear the crew down (kills processes, closes windows, no dialogs)
   trantor prune       drop dead crew-window tracking rows (ghost workspaces/panes) without spawning anything

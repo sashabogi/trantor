@@ -74,6 +74,7 @@ import { costLine } from "../lib/state/cost.mjs";
 import { resolveStateFlags, stateFeatureOn, defaultFlagsFile } from "../lib/state/flags.mjs";
 import { seatRetirementPolicy, seatRetirementReason, pruneDeadSeatRows, retireIdleSeat, closeRetiredPane } from "../lib/seat-retirement.mjs";
 import { createWorktreeStatusReporter } from "../lib/worktree-status.mjs";
+import { createUnmergedReporter } from "../lib/unmerged.mjs";
 
 import { awaitSwapRelease } from "./crew/stage.mjs";
 import { installedVersion, newerVersion } from "../lib/release-restart.mjs";
@@ -1971,6 +1972,13 @@ async function resolveWakeCard(messages, { session }) {
       signal: AbortSignal.timeout(2500),
     });
   } catch {}
+  if (ROLE === "orchestrator") {
+    const fleetScan = spawn(process.execPath, [join(import.meta.dirname, "unmerged.mjs"), "--project", PROJ, "--json"], {
+      cwd: DIR, detached: true, stdio: "ignore", timeout: 30_000,
+      env: { ...process.env, RELAY_SESSION: SESSION, RELAY_PROJECT: PROJ, RELAY_URL: HUB },
+    });
+    fleetScan.unref();
+  }
   if (releaseState || RUNNER_ARGV.includes("--await-contract")) {
     const since = Date.now();
     const phase = parkState ? "parked" : "idle";
@@ -2020,6 +2028,14 @@ async function resolveWakeCard(messages, { session }) {
     log,
   });
   worktreeStatus.start();
+  const unmerged = createUnmergedReporter({
+    cwd: TURN_DIR, branch: `seat/${PERSONA}`, session: SESSION, seat: PERSONA, project: PROJ,
+    post: async report => {
+      const result = await api("/unmerged", report);
+      if (!result?.ok) throw new Error(result?.error || "hub rejected unmerged report");
+    }, log,
+  });
+  unmerged.start();
   // #7778: the session's own inbox read got there first, so the poll stands down on these.
   const alreadyRead = m => {
     const entry = seenLedger.find(e => e.id === m.id);
@@ -2041,6 +2057,7 @@ async function resolveWakeCard(messages, { session }) {
   if (!releaseState && !RUNNER_ARGV.includes("--await-contract") && !refreshSwapInbox && !pendingWake.length) {
     stateSkip("kickoff");
     const ec0 = await runTurn(composedTurn({ base: KICKOFF, lessons: turnContract(LESSONS_RAW, "").lessons }), !runnerOption("resume"), runnerOption("resume") ? "reboot resume" : "kickoff", { orchestrator: await orchestratorTarget() });
+    await unmerged.turnEnded().catch(error => log(`unmerged report failed: ${error.message}`));
     if (ec0) {
       await reportUnaskedFailure(ec0, "kickoff", pendingWake.length, pendingWake);
       if (runTurn.memoryFailure) retryAt = await parkSeat(runTurn.memoryFailure.reason, pendingWake.length, 0, { evidence: runTurn.memoryFailure.evidence });
@@ -2204,6 +2221,7 @@ async function resolveWakeCard(messages, { session }) {
     if (!refreshSwapInbox && !parkState && PULSE_MS && Date.now() - lastTurnAt >= PULSE_MS) {
       stateSkip("pulse");
       const ecp = await runTurn(composedTurn({ base: PULSE_PROMPT + "\n\n", ...turnContract(LESSONS_RAW, PULSE_PROMPT) }), false, "pulse", { orchestrator: await orchestratorTarget() });
+      await unmerged.turnEnded().catch(error => log(`unmerged report failed: ${error.message}`));
       // #7778: a pulse turn is also a clean boundary when it succeeds — same reconcile rule.
       if (ecp) {
         await reportUnaskedFailure(ecp, "pulse");
@@ -2681,6 +2699,7 @@ async function resolveWakeCard(messages, { session }) {
         : await runTurn(prompt, fresh, deliveryFails ? `${trigger} (redelivery)` : trigger, { judgeOutcome: askJudge, assigners, orchestrator: turnOrch });
     }
     finally { stopDutyNudgeWatcher(); }
+    await unmerged.turnEnded().catch(error => log(`unmerged report failed: ${error.message}`));
     const secs = Math.round((Date.now() - tStart) / 1000);
     // #13474: enforced on EVERY turn ending, failed ones included (the burn came from failing turns
     // the old exit-0-only check never saw). One note and one message per episode: budgetStop latches.

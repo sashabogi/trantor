@@ -37,6 +37,7 @@ import { routeDevices } from "./hub/routes/devices.mjs";
 import { createSessionRuntime } from "./hub/routes/session.mjs";
 import { createPhonePreviewRuntime } from "./hub/routes/phone-preview.mjs";
 import { routeWorktreeStatus } from "./hub/routes/worktree-status.mjs";
+import { routeUnmerged } from "./hub/routes/unmerged.mjs";
 import { routeDispatcher } from "./hub/routes/dispatcher.mjs";
 import { dispatcherUnavailable, routeDispatcherOperations } from "./hub/routes/dispatcher-operations.mjs";
 import { routePeople } from "./hub/people.mjs";
@@ -217,7 +218,7 @@ const liveActivities = createLiveActivities({ state: store.state, markDirty: sto
 notifier.observeActivities(liveActivities.notify);
 context.liveActivities = liveActivities;
 const phonePreview = createPhonePreviewRuntime();
-const routes = [phonePreview.route, routeLease, routeLiveActivities, routeNotifications, routeGitPolicy, routeSeatChecks, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeDevices, routeAdmin, routePeople, routeIntake, routeTryAnswer, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
+const routes = [phonePreview.route, routeLease, routeLiveActivities, routeNotifications, routeGitPolicy, routeSeatChecks, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeUnmerged, routeDevices, routeAdmin, routePeople, routeIntake, routeTryAnswer, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
 
 const publicAuth = createAuthRuntime({
   state: store.state, markDirty: store.markDirty, AUTH_MODE: "enforce", SUPERSEDE_GRACE_MS,

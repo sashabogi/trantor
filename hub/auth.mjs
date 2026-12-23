@@ -195,7 +195,7 @@ function projectFromRequest(P, q, b, method) {
   return canon(String(b?.project || q?.project || "").slice(0, 80));
 }
 // Cross-project actions require a declared link or the operator identity, even with wildcard scopes (#6228).
-const CROSS_PROJECT_ENDPOINTS = new Set(["/send", "/task", "/task/update", "/register", "/invite", "/dispatch", "/lesson"]);
+const CROSS_PROJECT_ENDPOINTS = new Set(["/send", "/task", "/task/update", "/register", "/unmerged", "/invite", "/dispatch", "/lesson"]);
 function projectsLinked(a, b) {
   if (!a || !b || a === b) return true;
   return overseerPolicy().links.some(l => {
@@ -240,7 +240,7 @@ function crossProjectTarget(P, b) {
     const to = String(b.to);
     return canon(state.peers[to]?.project || (to.includes(":") ? to.slice(to.lastIndexOf(":") + 1) : ""));
   }
-  if (P === "/task" || P === "/register" || P === "/dispatch" || P === "/lesson") return canon(String(b?.project || "").slice(0, 80));
+  if (P === "/task" || P === "/register" || P === "/unmerged" || P === "/dispatch" || P === "/lesson") return canon(String(b?.project || "").slice(0, 80));
   if (P === "/task/update") {
     const t = state.tasks.find(x => x.id === Number(b?.id));
     return t?.project || "";

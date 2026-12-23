@@ -17,6 +17,7 @@ import { isOrchestrator, projectOrchestrator } from "../project-lead.mjs";
 import { tasksResponse } from "../tasks-response.mjs";
 import { applyGate, gateChange } from "../card-gate.mjs";
 import { applyTry, leaveTesting, tryChange, waitsForTry } from "../card-try.mjs";
+import { decorateUnmerged } from "../../lib/unmerged.mjs";
 
 // Board reads need counts. Keep logs, history, checklists and Capture conversations on detail reads (#6983).
 const SLIM_DROP = new Set(["log", "history", "checklist", "captureThread", "captureReplyKeys", "captureRedirectKeys", "captureBumps", "crewQuestion", "tryAnswer"]);
@@ -595,7 +596,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
     // drops exactly those (log becomes logCount, 16.8% of full) and `card=<id>[,<id>]` (#7763)
     // re-attaches full rows for the cards actually opened — opt-in, additive, old clients safe.
     if (req.method === "GET" && P === "/tasks") {
-      const proj = q.project ? canon(q.project) : ""; const ts = filterReadable(auth, proj ? state.tasks.filter(t => canon(t.project) === proj) : state.tasks, t => t.project || "");
+      const proj = q.project ? canon(q.project) : ""; const ts = decorateUnmerged(filterReadable(auth, proj ? state.tasks.filter(t => canon(t.project) === proj) : state.tasks, t => t.project || ""), state.peers);
       if (String(q.fields || "") !== "slim") return json(res, 200, tasksResponse({ tasks: ts }, q.since));
       // #7763: comma-separated ids too — relay_board's mine view re-attaches EVERY card the seat
       // owns in one request instead of one per card. Single-id and no-param behavior unchanged.
@@ -644,7 +645,8 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
     if (req.method === "GET" && P === "/card") {
       const id = Number(q.id);
       if (!Number.isInteger(id)) return json(res, 400, { error: "numeric id required" });
-      const task = state.tasks.find(t => t.id === id) || null;
+      const stored = state.tasks.find(t => t.id === id) || null;
+      const task = stored ? decorateUnmerged([stored], state.peers)[0] : null;
       if (task && !canRead(auth, task.project || "")) return json(res, 404, { task: null, events: [], messages: [] });
       const events = filterReadable(auth, state.events.filter(e => e.taskId === id), e => e.project || "");
       const re = new RegExp("#" + id + "(?![0-9])");   // #5 but not #50
