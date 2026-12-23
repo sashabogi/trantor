@@ -8,7 +8,6 @@ import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { setTimeout as sleep } from "node:timers/promises";
 import { randomBytes } from "node:crypto";
 import { drillEnv } from "../drill-env.mjs";
 
@@ -24,11 +23,10 @@ const env = {
   RELAY_DUTY_SESSION: "claude:trantor-duty",
   RELAY_DUTY_UNDELIVERED_MS: "600",
   RELAY_DUTY_DARK_MS: "700",
-  RELAY_OVERSEER_TICK_MS: "300",
   RELAY_ONLINE_MS: "60000",
 };
 delete env.RELAY_URL;
-const hub = await startTestHub({ dir, env });
+const hub = await startTestHub({ ticks: true, dir, env });
 const B = hub.base;
 const j = (r) => r.json();
 const post = (p, b) => fetch(B + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then(j);
@@ -37,15 +35,15 @@ const get = (p) => fetch(B + p).then(j);
 try {
   console.log("\n# test-duty-dark — a dead janitor is visible and routed around");
 
-  // Duty never polls: after a couple of ticks the hub must call it dark, on /health.
-  await sleep(1200);
+  // Duty never polls: past the dark window the hub must call it dark, on /health.
+  await hub.tick("dutyTick", { later: 1200 });
   let h = await get("/health");
   ok("duty is configured on /health", h.duty?.configured === true, JSON.stringify(h.duty));
   ok("a duty seat with no heartbeat reads DARK (online:false)", h.duty?.online === false, JSON.stringify(h.duty));
 
   // An undelivered DM while dark: the escalation goes to the SENDER, never the corpse.
   await post("/send", { from: "arch:projA", to: "ghost:projA", text: "please do the thing", project: "projA" });
-  await sleep(1800);
+  await hub.tick("dutyTick", { later: 1800 });
   const senderBox = await get(`/inbox?session=${encodeURIComponent("arch:projA")}&since=0&peek=1`);
   const routed = (senderBox.messages || []).filter(m => m.from === "hub:duty" && /UNDELIVERED/.test(m.text));
   ok("while dark, the escalation reaches the SENDER (the party owed the reply)", routed.length >= 1,
@@ -60,7 +58,7 @@ try {
 
   // Duty comes back (one poll = heartbeat): /health flips, and duty-back lands once.
   await get(`/inbox?session=${encodeURIComponent("claude:trantor-duty")}&since=0&peek=1`);
-  await sleep(400);   // one tick (300ms) inside the 700ms freshness window — checking later just re-darkens
+  await hub.tick("dutyTick");
   h = await get("/health");
   ok("a heartbeat flips duty back ONLINE on /health", h.duty?.online === true, JSON.stringify(h.duty));
   const ev2 = await get("/events?type=duty-back&limit=10");
@@ -68,7 +66,7 @@ try {
 } catch (e) {
   ok("suite ran", false, String(e?.stack || e).slice(0, 300));
 } finally {
-  hub.proc.kill(); await sleep(200);
+  await hub.stop();
   rmSync(dir, { recursive: true, force: true });
 }
 console.log(`\n${pass} passed, ${fail} failed`);

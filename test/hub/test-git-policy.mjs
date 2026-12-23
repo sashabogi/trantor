@@ -97,7 +97,7 @@ test("signed PUT authenticates its body and persists policy across a real hub re
   t.after(async () => { await hub?.stop(); rmSync(dir, { recursive: true, force: true }); });
   const env = { RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu", RELAY_HOST: "127.0.0.1", RELAY_STORE: "json",
     TRANTOR_DEV_ROOT: dir, RELAY_STATE: `${dir}/bus.json`, AGENT_BUS_DIR: dir, RELAY_BOOTSTRAP_TOKEN: "", RELAY_DATABASE_URL: "", POSTGRES_URL: "" };
-  hub = await startTestHub({ dir, env });
+  hub = await startTestHub({ ticks: true, dir, env });
   const call = async (who, method, path, input, signedInput = input) => {
     const body = input === undefined ? undefined : JSON.stringify(input);
     const signedBody = signedInput === undefined ? undefined : JSON.stringify(signedInput);
@@ -125,12 +125,8 @@ test("signed PUT authenticates its body and persists policy across a real hub re
   assert.ok(saved.body.updatedAtMs > 0);
   assert.equal(JSON.parse(readFileSync(`${repo}/.git/trantor-git-policy.json`, "utf8")).policy.mode, "orchestrator");
   assert.equal((await call(owner, "PUT", path, update())).status, 409);
-  const deadline = Date.now() + 5000;
-  while (!existsSync(`${dir}/bus.json`) || !readFileSync(`${dir}/bus.json`, "utf8").includes('"gitPolicy"')) {
-    assert.ok(Date.now() < deadline, "policy persisted before restart");
-    await new Promise(resolve => setTimeout(resolve, 20));
-  }
+  await hub.tick("persist");
   await hub.stop();
-  hub = await startTestHub({ dir, env });
+  hub = await startTestHub({ ticks: true, dir, env });
   assert.deepEqual((await call(reader, "GET", path)).body, saved.body);
 });

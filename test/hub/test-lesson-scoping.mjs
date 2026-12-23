@@ -45,7 +45,7 @@ const dir = join(process.env.TMPDIR, "lesson-scoping");
 mkdirSync(dir, { recursive: true });
 const stateFile = join(dir, "bus.json");
 writeFileSync(stateFile, JSON.stringify({ lessons: legacy }));
-let hub = await startTestHub({ dir, env: { RELAY_STATE: stateFile, TRANTOR_LEGACY_PROJECTS: legacyProjects } });
+let hub = await startTestHub({ ticks: true, dir, env: { RELAY_STATE: stateFile, TRANTOR_LEGACY_PROJECTS: legacyProjects } });
 const post = (path, body) => fetch(`${hub.base}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 try {
   const get = await fetch(`${hub.base}/lessons?agent=codex&project=trantor&role=seat`);
@@ -62,10 +62,10 @@ try {
   const updated = (await (await fetch(`${hub.base}/lessons?project=trantor&role=seat`)).json()).lessons.find(l => l.id === 1);
   assert.equal(updated.project, "trantor");
   assert.equal(updated.text, "Edited");
-  for (let i = 0; i < 40 && !JSON.parse(readFileSync(stateFile)).lessons[0].lessonVersion; i++) await new Promise(resolve => setTimeout(resolve, 100));
+  await hub.tick("persist");
   assert.equal(JSON.parse(readFileSync(stateFile)).lessons[0].lessonVersion, 1);
   await hub.stop();
-  hub = await startTestHub({ dir, env: { RELAY_STATE: stateFile, TRANTOR_LEGACY_PROJECTS: legacyProjects } });
+  hub = await startTestHub({ ticks: true, dir, env: { RELAY_STATE: stateFile, TRANTOR_LEGACY_PROJECTS: legacyProjects } });
   const restarted = (await (await fetch(`${hub.base}/lessons?project=trantor&role=seat`)).json()).lessons;
   assert(restarted.some(l => l.text === "New lesson"));
   assert(!restarted.some(l => l.project === "example-project-m" || l.role === "orchestrator"));

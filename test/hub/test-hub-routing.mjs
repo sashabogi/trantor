@@ -17,7 +17,6 @@ const { relayUrl } = await import("../../hooks/lib/api.mjs");
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = "") => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name}${extra ? " — " + extra : ""}`); } };
-const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
 console.log("\nResolution chain (no config):");
 ok("falls back to the built-in local default", resolveHub("example-project-b") === DEFAULT_HUB_URL, resolveHub("example-project-b"));
@@ -82,9 +81,7 @@ console.log("\nwriteConfig replaces config.json atomically (#14801):");
   const writer = spawn(process.execPath, ["--input-type=module", "-e", `
     const { writeConfigPublic } = await import(${JSON.stringify(projectModule)});
     const pad = "x".repeat(200000);
-    const end = Date.now() + 1500;
-    let n = 0;
-    while (Date.now() < end) writeConfigPublic({ url: "http://100.64.0.10:4477", pad, n: n++ });
+    for (let n = 0; n < 1500; n++) writeConfigPublic({ url: "http://100.64.0.10:4477", pad, n });
   `], { env: { ...process.env, AGENT_BUS_DIR: dir }, stdio: "ignore" });
   const exited = new Promise(resolve => writer.on("exit", resolve));
   let reads = 0, invalid = 0, done = false;
@@ -94,7 +91,7 @@ console.log("\nwriteConfig replaces config.json atomically (#14801):");
       try { JSON.parse(readFileSync(cfgPath, "utf8")); } catch { invalid++; }
       reads++;
     }
-    await sleep(0);
+    await new Promise(resolve => setImmediate(resolve));
   }
   ok("a reader racing writeConfig never sees invalid JSON", reads > 0 && invalid === 0, `${invalid} of ${reads} reads were invalid`);
 }
@@ -109,7 +106,8 @@ try {
   const pollBase = pollHub.base;
   const response = await fetch(`${pollBase}/poll?session=drill:routing&since=0&wait=0.001`);
   const payload = await response.json();
-  await sleep(400);
+  // The hub asks again on equal timers, in order: when this later poll is answered, a leftover timer has run too.
+  await (await fetch(`${pollBase}/poll?session=drill:later&since=0&wait=0.001`)).json();
   const health = await fetch(`${pollBase}/health`);
   ok("long-poll timer returns one 200 response", response.status === 200 && Array.isArray(payload.messages), `${response.status} ${JSON.stringify(payload)}`);
   ok("timer cannot answer again or crash the hub", health.status === 200 && pollHub.proc.exitCode === null, pollHubError.trim() || pollHub.stderr.trim());

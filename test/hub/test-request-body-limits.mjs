@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { startTestHub } from "../lib/test-hub.mjs";
+import { eventually } from "../lib/waits.mjs";
 import { generate, signRequest } from "../../lib/identity.mjs";
 import { createAuthRuntime } from "../../hub/auth.mjs";
 
@@ -23,9 +23,7 @@ async function boot(mode = "enforce") {
     RELAY_AUTH: mode, RELAY_ENROLL: "tofu", RELAY_PUBLIC_PORT: "0",
     RELAY_OVERSEER_TICK_MS: "600000",
   } });
-  for (let i = 0; i < 100 && !hub.stderr.includes("public hub on"); i++) await sleep(10);
-  const match = hub.stderr.match(/public hub on (http:\/\/127\.0\.0\.1:\d+)/);
-  if (!match) { await hub.stop(); rmSync(dir, { recursive: true, force: true }); throw new Error(hub.stderr); }
+  const match = await eventually(() => hub.stderr.match(/public hub on (http:\/\/127\.0\.0\.1:\d+)/), "the public listener");
   return { ...hub, publicBase: match[1], stop: async () => { await hub.stop(); rmSync(dir, { recursive: true, force: true }); } };
 }
 async function post(base, key, path, raw, extraHeaders = {}) {

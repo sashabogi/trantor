@@ -23,7 +23,6 @@ const ok = (name, cond, detail = "") => {
     console.log(`  FAIL  ${name}${detail ? `\n        ${detail}` : ""}`);
   }
 };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 scrubIdentityEnv();
 const outRoot = resolve(".agent-bus-out");
@@ -36,7 +35,7 @@ const orchName = `mac:${project}`;
 const seatName = `glm:${project}`;
 Object.assign(process.env, { HOME: dir, AGENT_BUS_DIR: busDir, RELAY_PROJECT: project });
 
-let hub = await startTestHub({
+let hub = await startTestHub({ ticks: true,
   dir,
   env: { AGENT_BUS_DIR: busDir, RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu" },
 });
@@ -381,9 +380,9 @@ try {
     JSON.stringify(pgRoundTrip.checklist),
   );
 
-  await sleep(1200);
+  await hub.tick("persist");
   await hub.stop();
-  hub = await startTestHub({
+  hub = await startTestHub({ ticks: true,
     dir,
     env: { AGENT_BUS_DIR: busDir, RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu" },
   });
@@ -406,7 +405,7 @@ try {
 
   const mcpDir = mkdtempSync(join(outRoot, "checklist-mcp-"));
   try {
-    mcpHub = await startTestHub({ dir: mcpDir });
+    mcpHub = await startTestHub({ ticks: true, dir: mcpDir });
     const mcp = await spawnMcp(mcpHub.base, seatName, { TRANTOR_SEAT: project });
     mcpProc = mcp.proc;
 

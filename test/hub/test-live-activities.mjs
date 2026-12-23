@@ -195,7 +195,7 @@ try {
   for(const mode of ['enforce','warn','off']) {
     writeFileSync(join(dir,'bus.json'),JSON.stringify(state));
     const publicPort=await freePort();
-    const hub=await startTestHub({dir,env:{RELAY_AUTH:mode,RELAY_PUBLIC_PORT:String(publicPort),RELAY_HOST:'127.0.0.1',APNS_KEY_ID:'',APNS_PRIVATE_KEY:'',RELAY_PERSIST_RETRY_BASE_MS:'20'}});
+    const hub=await startTestHub({ticks:true,dir,env:{RELAY_AUTH:mode,RELAY_PUBLIC_PORT:String(publicPort),RELAY_HOST:'127.0.0.1',APNS_KEY_ID:'',APNS_PRIVATE_KEY:'',RELAY_PERSIST_RETRY_BASE_MS:'20'}});
     try {
       const path='/device/live-activity/register';
       const input={activityId:'activity-one',pushToken:token1,schemaVersion:1};
@@ -203,7 +203,7 @@ try {
       check(`${mode}: unsigned public registry denied`,(await fetch(`http://127.0.0.1:${publicPort}`+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(input)})).status===401);
       check(`${mode}: signed public registry reports disabled APNs`,(await signed(`http://127.0.0.1:${publicPort}`,path,input)).status===409);
       check(`${mode}: signed unregister restored activity succeeds`,(await signed(hub.base,'/device/live-activity/unregister',{activityId:'activity-one',pushToken:token1})).status===200);
-      await new Promise(resolve=>setTimeout(resolve,100));
+      await hub.tick("persist");
       const disk=JSON.parse(readFileSync(join(dir,'bus.json'),'utf8'));
       check(`${mode}: JSON restart and unregister persist removal`,Array.isArray(disk.liveActivities)&&disk.liveActivities.length===0);
       check(`${mode}: logs omit tokens`,!hub.stderr.includes(token1));

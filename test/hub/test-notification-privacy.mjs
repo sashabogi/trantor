@@ -109,7 +109,7 @@ try {
   for(const mode of ['enforce','warn','off']) {
     writeFileSync(join(dir,'bus.json'),JSON.stringify(state));
     const publicPort=await freePort();
-    const hub=await startTestHub({dir,env:{RELAY_AUTH:mode,RELAY_PERSIST_RETRY_BASE_MS:'20',RELAY_PUBLIC_PORT:String(publicPort),RELAY_HOST:'127.0.0.1',APNS_KEY_ID:'',APNS_PRIVATE_KEY:''}});
+    const hub=await startTestHub({ticks:true,dir,env:{RELAY_AUTH:mode,RELAY_PERSIST_RETRY_BASE_MS:'20',RELAY_PUBLIC_PORT:String(publicPort),RELAY_HOST:'127.0.0.1',APNS_KEY_ID:'',APNS_PRIVATE_KEY:''}});
     try {
       const path='/notification/resolve?ref='+gateRef;
       check(`${mode}: unsigned resolve denied`, (await fetch(hub.base+path)).status===401);
@@ -132,7 +132,7 @@ try {
         check('project preview can be selected',r.status===200&&r.body.device.preview_mode==='project');
         r=await signed(hub.base,other,'POST','/device/register',{apnsToken:'b'.repeat(64)});
         check('legacy registration defaults to project',r.status===200&&r.body.device.preview_mode==='project');
-        await new Promise(resolve=>setTimeout(resolve,120));
+        await hub.tick("persist");
         const disk=JSON.parse(readFileSync(join(dir,'bus.json'),'utf8'));
         check('JSON persists reference and updated preview mode',disk.notificationRefs.some(row=>row.ref===gateRef)&&disk.devices.find(d=>d.pubkey===owner.pubkey).preview_mode==='project');
       }

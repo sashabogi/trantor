@@ -28,7 +28,7 @@ const env = {
   RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu", RELAY_OVERSEER_TICK_MS: "600000",
   RELAY_HEALTH_STALE_MS: "400",
 };
-const hub = await startTestHub({ dir, env });
+const hub = await startTestHub({ ticks: true, dir, env });
 try {
   const base = hub.base;
   const owner = generate();   // the operator / desktop reader
@@ -73,7 +73,7 @@ try {
   ok("fresh rows read stale:false with the window echoed", remotehost?.stale === false && r.json.staleAfterMs === 400, JSON.stringify(r.json));
 
   // ---- staleness -------------------------------------------------------------------
-  await new Promise(s => setTimeout(s, 500));   // > RELAY_HEALTH_STALE_MS=400
+  await hub.later(500);   // > RELAY_HEALTH_STALE_MS=400
   r = await sFetch(base, reader, "GET", "/machines/health");
   machines = r.json.machines || [];
   ok("a machine whose beats stopped reads stale:true",

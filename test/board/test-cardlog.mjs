@@ -12,15 +12,6 @@ const ok = (name, cond, detail = "") => {
   if (cond) { pass++; console.log(`  PASS  ${name}`); }
   else { fail++; console.log(`  FAIL  ${name}${detail ? `\n        ${detail}` : ""}`); }
 };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-
-async function stopHub(hub) {
-  hub.proc.kill();
-  await Promise.race([
-    new Promise(r => hub.proc.once("close", r)),
-    sleep(1500).then(() => hub.proc.kill("SIGKILL")),
-  ]);
-}
 
 function client(base) {
   return {
@@ -56,12 +47,12 @@ writeFileSync(join(dir, "bus.json"), JSON.stringify({
   events: [],
 }));
 
-let hub = await startTestHub({ dir, env: { RELAY_REAP_INTERVAL_MS: "120", RELAY_TODO_STALE_MS: "250", RELAY_ONLINE_MS: "999999" } });
+let hub = await startTestHub({ ticks: true, dir, env: { RELAY_TODO_STALE_MS: "250", RELAY_ONLINE_MS: "999999" } });
 base = hub.base;
 try {
   const A = client(base);
 
-  await sleep(550);
+  await hub.tick("reapStaleCards");
   const legacy = (await A.get("/tasks?project=cardlog")).tasks.find(t => t.id === 1);
   ok("boot backfills ts:0 from history", legacy?.ts === legacyTs - 1000, `got ${legacy?.ts}`);
   ok("todo-stale reaper moves old todo to stale", legacy?.status === "stale", `got ${legacy?.status}`);
@@ -89,10 +80,10 @@ try {
   ok("card log drops oldest entries first", capped?.log?.[0]?.text === "bulk 5", `first=${capped?.log?.[0]?.text}`);
   ok("card log keeps newest entry", capped?.log?.at(-1)?.text === "bulk 44", `last=${capped?.log?.at(-1)?.text}`);
 
-  await sleep(1400);
-  await stopHub(hub);
+  await hub.tick("persist");
+  await hub.stop();
 
-  hub = await startTestHub({ dir, env: { RELAY_REAP_INTERVAL_MS: "120", RELAY_TODO_STALE_MS: "250", RELAY_ONLINE_MS: "999999" } });
+  hub = await startTestHub({ ticks: true, dir, env: { RELAY_TODO_STALE_MS: "250", RELAY_ONLINE_MS: "999999" } });
   base = hub.base;   // restart lands on a NEW free port
   const B = client(base);
   const roundTrip = (await B.get(`/card?id=${id}`)).task;
@@ -101,7 +92,7 @@ try {
   fail++;
   console.log(`  FAIL  test threw\n        ${e?.stack || e}`);
 } finally {
-  if (hub?.proc?.exitCode === null) await stopHub(hub);
+  if (hub?.proc?.exitCode === null) await hub.stop();
   rmSync(dir, { recursive: true, force: true });
 }
 
