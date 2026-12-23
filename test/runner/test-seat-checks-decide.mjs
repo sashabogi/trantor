@@ -34,6 +34,7 @@ test("G3: only a real red counts, the rest says nothing about the work", () => {
     [{ startError: "no shell" }, /could not start: no shell/],
     [{ timedOut: true, limitMs: 1_200_000 }, /20 minutes/],
     [{ code: 127, output: "sh: nope: command not found\n" }, /could not start: sh: nope/],
+    [{ code: 143 }, /stopped from outside/], [{ signal: "SIGTERM" }, /stopped from outside/],
     [{ code: 137 }, /memory/], [{ signal: "SIGKILL" }, /memory/],
     [{ code: 134, output: "FATAL ERROR: JavaScript heap out of memory" }, /memory/],
     [{ code: 1, diskLow: true, output: "write ENOSPC" }, /disk is full/],

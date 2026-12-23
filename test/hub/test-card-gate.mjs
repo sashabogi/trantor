@@ -100,14 +100,35 @@ test("G4: a seat that unregisters and comes back as an orchestrator is still a s
   await post(seat, "/register", { session: SEAT, project, kind: "agent", persona: "codex", agent: "codex", adapterVersion: "1" });
 });
 
-test("G4: whoever works a card they did not file cannot choose its check, whatever they call themselves", async () => {
-  const other = await enroll("laptop:gp", "orch");
-  const t = await make({ status: "todo" });
-  assert.equal((await post(other, "/task/update", { id: t.id, gate: "npm test", by: "laptop:gp" })).status, 200, "not working on it");
-  await post(other, "/task/update", { id: t.id, status: "doing", by: "laptop:gp" });
-  await post(orch, "/task/update", { id: t.id, status: "testing", by: ORCH });
-  assert.equal((await post(other, "/task/update", { id: t.id, gate: "true", by: "laptop:gp" })).status, 403, "it worked the card before");
-  assert.equal((await post(orch, "/task/update", { id: t.id, gate: "npm run a", by: ORCH })).status, 200, "the one who filed it may");
+test("the project's orchestrator chooses on every card: its own, the operator's, and one from before the upgrade", async () => {
+  const change = (who, by, id) => post(who, "/task/update", { id, gate: "npm test", by });
+  const own = await make({ assignee: ORCH, status: "doing" });
+  await post(orch, "/task/update", { id: own.id, status: "testing", by: ORCH });
+  const theirs = (await post(owner, "/task", { project, title: "filed by the operator", assignee: ORCH, by: "operator" })).json.task;
+  for (const id of [own.id, theirs.id]) assert.equal((await change(orch, ORCH, id)).status, 200);
+});
+
+test("G4: a key nobody knows as orchestrator may not, and seat wins over orchestrator", async () => {
+  const t = await make();
+  const change = (who, by) => post(who, "/task/update", { id: t.id, gate: "true", by });
+  const fresh = await enroll("fresh:gp", "agent");
+  assert.equal((await change(fresh, "fresh:gp")).status, 403);
+  const both = await enroll("both:gp", "orch");
+  assert.equal((await change(both, "both:gp")).status, 200);
+  const run = { persona: "both", agent: "codex", adapterVersion: "1", role: "seat" };
+  await post(both, "/register", { session: "both:gp", project, kind: "agent", ...run });
+  await post(both, "/register", { session: "both:gp", project, kind: "orch" });
+  assert.equal((await change(both, "both:gp")).status, 403);
+});
+
+test("an orchestrator started by the runner counts as one, and an older runner does not brand it a seat", async () => {
+  const t = await make();
+  const change = (who, by) => post(who, "/task/update", { id: t.id, gate: "npm test", by });
+  const run = { persona: "codex", agent: "codex", adapterVersion: "1" };
+  const older = await enroll("codex-orch:gp", "agent", run);
+  assert.equal((await change(older, "codex-orch:gp")).status, 403, "it has not said so yet");
+  await post(older, "/register", { session: "codex-orch:gp", project, kind: "agent", ...run, role: "orchestrator" });
+  assert.equal((await change(older, "codex-orch:gp")).status, 200);
 });
 
 test("a key in a check is refused and shows up nowhere", async () => {

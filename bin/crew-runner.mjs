@@ -160,6 +160,8 @@ function ocSid(dir) {
 // seat but must live on the bus under its own name (claude-orch:proj), or it would collide with a
 // plain claude crew seat on the same project.
 const SESSION = process.env.RUNNER_SESSION || `${PERSONA}:${PROJ}`;
+// #17851: the hub remembers which keys do the work and which hand it out. Only this process knows.
+const ROLE = process.env.RUNNER_SESSION ? "orchestrator" : "seat";
 // One keypair per seat, so `deepseek:example-project-a` and `deepseek:trantor` are genuinely different
 // identities on the bus rather than one shared string label.
 const identity = loadOrCreate(SESSION, "agent");
@@ -243,11 +245,12 @@ const banner = (trigger) => {
   if (ABOUT && !aboutShown) { aboutShown = true; console.log(`\x1b[2m${ABOUT}\x1b[0m\n`); }
 };
 
-async function api(path, body) {
+async function api(path, body, withStatus = false) {
   let payload;
   if (body) {
     payload = { ...body };
     if (path === "/register") {
+      payload.role = ROLE;
       payload.machine = MACHINE_LABEL;
       payload.runnerId = process.env.CREW_RUNNER_ID || "";
     }
@@ -263,7 +266,8 @@ async function api(path, body) {
   // deadline of the poll's own wait window plus slack; a dead poll surfaces as a retryable error.
   const waitS = Number((path.match(/[?&]wait=(\d+)/) || [])[1] || 0);
   const r = await fetch(url, { ...opts, headers: { ...opts.headers, ...sig }, signal: AbortSignal.timeout((waitS + 30) * 1000) });
-  return r.json();
+  const json = await r.json();
+  return withStatus ? { status: r.status, json } : json;
 }
 
 // ---- cmux sidebar integration ----
@@ -851,6 +855,7 @@ async function registerStatus(status, extra = {}) {
   payload.runnerId = process.env.CREW_RUNNER_ID || "";
   payload.accountIdentity = cachedAccountIdentity;
   payload.adapterVersion = CREW_ADAPTER_VERSION;
+  payload.role = ROLE;
   const body = JSON.stringify(payload);
   try {
     const opts = { method: "POST", headers: { "content-type": "application/json", connection: "close" }, body };
@@ -877,8 +882,8 @@ async function notifyAssigners(pairs, text, max = 280, key = "") {
     const payload = { from: SESSION, to: f, text: text.slice(0, max), project: PROJ, kind: "receipt" };
     if (id) payload.re = id;
     if (key) payload.key = `${key}:${f}`;   // #17851: sent twice with one key is one message
-    const ack = await api("/send", payload).catch(() => ({}));
-    if (!ack?.ok) unsent.push({ from: f, error: ack?.error });
+    const { status, json: ack } = await api("/send", payload, true).catch(() => ({ status: 0, json: null }));
+    if (!(status >= 200 && status < 300)) unsent.push({ from: f, status, error: ack?.error });
     // #7288: remember the id, so a reply threaded onto THIS outcome can later be told apart from a
     // work order that merely rides `re`.
     if (Number(ack?.id) > 0) sentOutcomes.add(Number(ack.id));
@@ -1270,6 +1275,7 @@ async function runTurn(prompt, isFirst, trigger = "kickoff", opts = {}) {
     presencePayload.runnerId = process.env.CREW_RUNNER_ID || "";
     presencePayload.accountIdentity = cachedAccountIdentity;
     presencePayload.adapterVersion = CREW_ADAPTER_VERSION;
+    presencePayload.role = ROLE;
     writeFileSync(STAMPF, JSON.stringify({ turn: TURN, startedAt: Date.now(), runner: RUNNER_ID, box: boxPlan, activity,
       orchestrator: opts.orchestrator || "",
       assigners: (opts.assigners || []).map(a => ({ from: a.from, id: a.id })),
@@ -2020,7 +2026,7 @@ async function resolveWakeCard(messages, { session }) {
   const seatChecks = createSeatChecks({
     session: SESSION, project: PROJ, seat: PERSONA, dir: TURN_DIR, source: DIR, ownBranch: IN_SEAT_WORKTREE,
     busDir: process.env.AGENT_BUS_DIR || join(homedir(), ".agent-bus"), limitMs: Number(process.env.TRANTOR_CHECK_LIMIT_MS) || undefined,
-    api, log, notify: notifyAssigners, status: registerStatus, orchestrator: () => orchestratorTarget(), wakes: shouldWake,
+    api: (path, body) => api(path, body, true), log, notify: notifyAssigners, status: registerStatus, orchestrator: () => orchestratorTarget(), wakes: shouldWake,
     inbox: async () => ((await api(`/inbox?session=${encodeURIComponent(SESSION)}&since=${cursor}&peek=1`)).messages || [])
       .filter(m => m.from !== SESSION && !alreadyRead(m)),
     queue: { get: () => pendingWake, set: next => { pendingWake = next; savePending(pendingWake, pendingBcast); } },
@@ -2212,7 +2218,7 @@ async function resolveWakeCard(messages, { session }) {
     // cap the long-poll hold so neither a due pulse nor a due redelivery waits out a silent 280s window
     const due = [];
     if (parkState?.reason === "exhausted" && !pendingWake.length) due.push(parkState.until - Date.now());
-    if (seatChecks.owes()) due.push(5000);
+    if (seatChecks.owes()) due.push(seatChecks.dueIn());
     if (PULSE_MS) due.push(PULSE_MS - (Date.now() - lastTurnAt));
     if (pendingWake.length && !awaitingAsk) due.push(Math.min(retryAt, budgetRetryAt || retryAt) - Date.now());
     if (budgetStop && budgetProbeAt && pendingWake.length && !awaitingAsk) due.push(budgetProbeAt - Date.now());

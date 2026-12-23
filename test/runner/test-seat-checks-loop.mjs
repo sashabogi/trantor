@@ -24,8 +24,14 @@ function world(outcomes = []) {
     clock: 1000, keys: new Set() };
   w.task = { id: CARD, status: "testing", gate: "npm test", log: [], history: [] };
   w.move = (status, by = ME) => { w.task.history.push({ from: w.task.status, to: status, by, ts: ++w.clock }); w.task.status = status; };
+  // busy: how many calls the hub still turns away for now, and with what.
   const api = async (path, body) => {
     if (w.down) throw new Error("fetch failed");
+    if (w.busy?.when(path, body) && w.busy.times-- > 0) return { status: w.busy.status, json: { error: "try later" } };
+    const json = answer(path, body);
+    return { status: json.error ? json.status || 409 : 200, json };
+  };
+  const answer = (path, body) => {
     if (path.startsWith("/projects/") && body) { w.counts.push(body.result); return { ok: true }; }
     if (path.startsWith("/projects/")) return { on: w.on };
     if (path === "/task/update") {
@@ -43,10 +49,12 @@ function world(outcomes = []) {
     inbox: async () => w.inbox, now: () => ++w.clock,
     // Like the hub: a key it has seen is answered and not sent again. loseAnswer is a dropped connection.
     notify: async ([pair], text, _max, key) => {
-      if (w.down) return [{ from: pair.from }];
+      if (w.down) return [{ from: pair.from, status: 0 }];
+      if (w.busy?.when("/send") && w.busy.times-- > 0) return [{ from: pair.from, status: w.busy.status, error: "try later" }];
+      if (w.barred?.includes(pair.from)) return [{ from: pair.from, status: 403, error: "not for you" }];
       if (!w.keys.has(key)) w.sent.push({ to: pair.from, re: pair.id, text });
       if (key) w.keys.add(key);
-      if (w.loseAnswer) { w.loseAnswer = false; return [{ from: pair.from }]; }
+      if (w.loseAnswer) { w.loseAnswer = false; return [{ from: pair.from, status: 0 }]; }
       return [];
     },
     queue: { get: () => w.pending, set: next => { w.pending = next; } },
@@ -57,6 +65,8 @@ function world(outcomes = []) {
       return { sha: o.sha, output: "out", counts: "", uncommitted: [], checkFiles: [], ...r };
     } });
   w.checks = w.start();
+  // Longer than any pause between two tries.
+  w.later = async () => { w.clock += 400_000; await w.checks.tick(); };
   w.turn = async (messages = [order()], more = {}) => {
     const assigners = messages.flatMap(owedRows).map(m => ({ from: m.from, id: m.id }));
     const handled = await w.checks.turnEnded({ card: CARD, messages, assigners,
@@ -159,7 +169,7 @@ test("G3: a silent hub delays the result, it does not lose, repeat or count it",
   assert.equal(w.pending.length, 1);
   const g = world([{ outcome: "green", exit: 0 }]);
   g.dieAfterUpdate = true;
-  await g.turn(); await g.checks.tick();
+  await g.turn(); await g.later();
   assert.equal(g.sent.length, 1);
   assert.equal(g.task.log.length, 1, "the note whose answer got lost is found on the card, not written twice");
 });
@@ -264,6 +274,99 @@ test("a key in the command is not written to the runner's log", async () => {
   w.task.gate = "curl -H 'x: sk-" + "a1".repeat(12) + "'";
   await w.turn();
   assert.doesNotMatch(w.logs.join() + w.sent[0].text + w.task.log[0].text, /a1a1a1/);
+});
+
+test("a busy hub is asked again until it takes the result: green, red, and the last message", async () => {
+  const cases = [
+    { outcomes: [{ outcome: "green", exit: 0 }], end: w => /checks passed/.test(w.sent[0]?.text) },
+    { outcomes: [red], end: w => w.pending.length === 1 && w.task.status === "doing" },
+    { outcomes: [red], used: 2, end: w => /failed 3 times/.test(w.sent[0]?.text) && w.task.status === "failed" },
+  ];
+  for (const status of [429, 503, 500, 422]) for (const path of ["/task/update", "/send", "/card"]) for (const c of cases) {
+    const w = world([...c.outcomes]);
+    if (c.used) w.task.log = [{ ts: 1, by: ME, text: "checks failed at abcdef1 (round 2 of 3, contract 5)" }];
+    w.busy = { when: p => p.startsWith(path), times: 3, status };
+    await w.turn();
+    for (let i = 0; i < 4; i++) await w.later();
+    const what = `${status} on ${path}: ${JSON.stringify([w.sent, w.pending.length, w.task.status])}`;
+    assert.ok(c.end(w), what);
+    assert.equal(w.sent.length + w.pending.length, 1, what);
+    assert.equal(w.runs.length, 1, what);
+    assert.equal(w.checks.owes(), false, what);
+  }
+});
+
+test("the pauses grow, the main loop knows how long, and after half an hour the assigner is told once", async () => {
+  const w = world();
+  w.busy = { when: (p, body) => p === "/task/update" && !!body, times: 99, status: 429 };
+  await w.turn();
+  const pauses = [];
+  for (let i = 0; i < 14; i++) { const due = w.checks.dueIn(); pauses.push(due); w.clock += due + 1; await w.checks.tick(); }
+  assert.ok(pauses[0] <= 5000 && pauses[1] > 5000 && pauses[2] > pauses[1], String(pauses));
+  assert.ok(Math.max(...pauses) <= 300_000);
+  assert.equal(w.sent.length, 1);
+  assert.match(w.sent[0].text, /has not taken it for half an hour .*Still trying/);
+  w.busy = null;
+  await w.later();
+  assert.equal(w.sent.length, 2);
+  assert.match(w.sent[1].text, /checks passed/);
+});
+
+test("a waiting result does not hold up another card, and a new contract on its card answers the old one", async () => {
+  const w = world();
+  w.busy = { when: (p, body) => p === "/task/update" && body?.id === CARD, times: 99, status: 503 };
+  await w.turn();
+  await w.turn([order(8)], { card: 8 });
+  assert.deepEqual(w.sent.map(s => s.re), [8]);
+  w.busy = null;
+  await w.turn([order(9)]);
+  await w.later();
+  assert.deepEqual(w.sent.map(s => s.re), [8, 5, 9]);
+  assert.match(w.sent[1].text, /a newer turn on this card is checked instead/);
+});
+
+test("a reader the hub refuses: the orchestrator hears instead", async () => {
+  const w = world();
+  w.barred = ["sam:p"];
+  await w.turn([{ ...order(), from: "sam:p" }]);
+  assert.deepEqual(w.sent.map(s => s.to), [ORCH]);
+  assert.match(w.sent[0].text, /refused the full message to sam:p/);
+});
+
+test("back after the hub put the card on stale: the repair goes on, and rounds are kept", async () => {
+  for (const by of ["reaper", "operator"]) {
+    const w = world([red, red]);
+    await w.turn();
+    w.move("stale", by);
+    w.checks = w.start();
+    await w.checks.tick();
+    assert.equal(w.pending.length, 1);
+    assert.equal(w.task.status, "doing");
+    assert.deepEqual(w.sent, []);
+    await w.checks.tick();
+    assert.equal(w.pending.length, 1);
+    await w.repair();
+    assert.match(w.pending[0].text, /round 2 of 3/);
+  }
+  const t = world();
+  t.down = true; t.checks.state.on = true;
+  await t.turn();
+  t.down = false;
+  t.move("stale", "sweep");
+  await t.later();
+  assert.match(t.sent[0].text, /checks passed/, "also a check that had not run yet");
+});
+
+test("a repair whose card went elsewhere is told to the assigner once", async () => {
+  const w = world([red]);
+  await w.turn();
+  w.move("blocked", "operator");
+  await w.checks.tick(); await w.checks.tick();
+  w.checks = w.start();
+  await w.checks.tick();
+  assert.deepEqual(w.pending, []);
+  assert.equal(w.sent.length, 1);
+  assert.match(w.sent[0].text, /the checks failed, and the card was moved to blocked/);
 });
 
 test("G12: every ending is counted once", async () => {

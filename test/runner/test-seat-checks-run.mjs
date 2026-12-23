@@ -3,14 +3,16 @@
 import { drillEnv } from "../drill-env.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { baseOf, RECORD, seatCommit, workRoot } from "../../lib/seat-checks/checkout.mjs";
+import { baseOf, RECORD, remove, seatCommit, workRoot } from "../../lib/seat-checks/checkout.mjs";
 import { checkCommit } from "../../lib/seat-checks/run.mjs";
 import { takeLock } from "../../lib/seat-checks/lock.mjs";
-import { procTable, runCommand, stopRecorded, strays } from "../../lib/seat-checks/process.mjs";
+import { owner, procTable, runCommand, stopRecorded, strays } from "../../lib/seat-checks/process.mjs";
 
 Object.assign(process.env, { TRANTOR_CHECKS_ROOT: tmpdir() });
 const sleep = ms => new Promise(done => setTimeout(done, ms));
@@ -217,6 +219,49 @@ test("G8: one at a time, and a waiting check can be called off", async () => {
     const same = readFileSync(path, "utf8") === alone; lock.release(); return same;
   }));
   assert.deepEqual(both, [true, true]);
+});
+
+test("a machine that slept: a living holder keeps the lock and its folder, however old they are", async () => {
+  const f = fixture();
+  const holder = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { stdio: "ignore" });
+  const start = execFileSync("ps", ["-o", "lstart=", "-p", String(holder.pid)],
+    { encoding: "utf8", env: { ...process.env, LC_ALL: "C", TZ: "UTC" } });
+  // On Linux the start time is read another way; without one, being alive is enough.
+  const who = process.platform === "linux" ? { pid: holder.pid } : { pid: holder.pid, start: start.trim() };
+  const lock = join(f.busDir, "seat-checks", "lock"), folder = join(workRoot(f.busDir), "tchk-other");
+  mkdirSync(join(f.busDir, "seat-checks"), { recursive: true }); mkdirSync(folder);
+  const old = new Date(Date.now() - 3 * 3600_000);
+  const put = (path, value) => { writeFileSync(path, JSON.stringify(value)); utimesSync(path, old, old); };
+  put(lock, { ...who, id: "x" }); put(join(folder, "owner.json"), who); utimesSync(folder, old, old);
+  try {
+    assert.deepEqual(await takeLock(lock, { tickMs: 20, waitMs: 300 }), { busy: true });
+    rmSync(lock);
+    assert.equal((await f.check("true")).outcome, "green");
+    assert.ok(existsSync(folder), "a folder with a living owner stays, even under a free lock");
+    put(lock, { ...who, start: "another time", id: "x" });
+    put(join(folder, "owner.json"), { ...who, start: "another time" });
+    assert.equal((await f.check("true")).outcome, "green", "the id belongs to another process by now");
+    assert.equal(existsSync(folder), false);
+  } finally { holder.kill("SIGKILL"); }
+  assert.ok(owner().start, "this system tells when a process started");
+});
+
+test("removing a big copy does not hold up the runner", async () => {
+  const f = fixture();
+  let worst = 0, last = Date.now();
+  const beat = setInterval(() => { worst = Math.max(worst, Date.now() - last); last = Date.now(); }, 10);
+  await remove(join(f.root, "none"));
+  const big = join(f.root, "big");
+  for (let i = 0; i < 40; i++) {
+    mkdirSync(join(big, String(i)), { recursive: true });
+    for (let j = 0; j < 100; j++) writeFileSync(join(big, String(i), String(j)), "");
+  }
+  await sleep(20); worst = 0;
+  const started = Date.now();
+  await remove(big);
+  clearInterval(beat);
+  assert.equal(existsSync(big), false);
+  assert.ok(worst < Math.max(100, (Date.now() - started) / 2), `blocked for ${worst} ms`);
 });
 
 test("packages are linked when the lockfile matches, and a new lockfile is not the seat's failure", async () => {

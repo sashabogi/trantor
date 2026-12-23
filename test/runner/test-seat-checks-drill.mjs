@@ -68,6 +68,7 @@ async function between(meddle) {
       const body = Buffer.concat(chunks);
       const what = meddle(req, body.toString());
       if (what === "hold") return;
+      if (what === "busy") return res.writeHead(429, { "content-type": "application/json" }).end('{"error":"general-limit"}');
       try {
         const { host: _host, connection: _connection, "content-length": _length, ...headers } = req.headers;
         const answer = await fetch(hub.base + req.url, { method: req.method, headers, body: body.length ? body : undefined });
@@ -82,7 +83,7 @@ async function between(meddle) {
 }
 
 const GOOD = "grep -q good value && echo 1 passed";
-async function scenario(project, { through = hub.base, gate = GOOD, on = true, limitMs = 60_000, turns = [] }) {
+async function scenario(project, { through = hub.base, gate = GOOD, on = true, limitMs = 60_000, turns = [], runnerEnv = {} }) {
   const s = { project, seat: `codex:${project}`, orch: `mac:${project}`, dir: join(HOME, project), handled: 0 };
   const repo = join(s.dir, "repo"), bin = join(s.dir, "bin");
   for (const d of [repo, bin]) mkdirSync(d, { recursive: true });
@@ -108,7 +109,7 @@ seat '{"id":CARD,"status":"testing","note":"finished"}'
   chmodSync(join(bin, "codex"), 0o755);
   const env = drillEnv({ HOME, AGENT_BUS_DIR: BUS, PATH: `${bin}:${process.env.PATH}`, RELAY_URL: through, RELAY_AGENT: "codex",
     RELAY_PROJECT: project, RELAY_HOST_ID: "fixture-host", TRANTOR_NO_DESKTOP_NOTIFY: "1", TRANTOR_RETRY_MS: "1200",
-    TRANTOR_CHECK_LIMIT_MS: String(limitMs), TRANTOR_CHECKS_ROOT: HOME, CREW_KICKOFF: "say hi and end your turn" });
+    TRANTOR_CHECK_LIMIT_MS: String(limitMs), TRANTOR_CHECKS_ROOT: HOME, CREW_KICKOFF: "say hi and end your turn", ...runnerEnv });
   s.start = () => {
     s.runner = spawnRunner(["bin/crew-runner.mjs", "codex", repo], { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], env });
     for (const out of [s.runner.stdout, s.runner.stderr]) out.on("data", d => { s.out = ((s.out || "") + d).slice(-20_000); });
@@ -116,17 +117,21 @@ seat '{"id":CARD,"status":"testing","note":"finished"}'
   s.say = (text, more = {}) => call(s.id, "POST", "/send", { from: s.orch, to: s.seat, project, text, ...more });
   s.contract = () => s.say(`contract: #${s.card} make value good`, { kind: "contract" });
   s.task = async () => (await call(s.id, "GET", `/card?project=${project}&id=${s.card}`)).json.task;
-  s.heard = async () => (await call(s.id, "GET", `/inbox?session=${encodeURIComponent(s.orch)}&since=0&peek=1`)).json.messages
-    .filter(m => m.from === s.seat && m.to === s.orch);
+  s.heard = async () => {
+    const { status, json } = await call(s.id, "GET", `/inbox?session=${encodeURIComponent(s.orch)}&since=0&peek=1`);
+    if (!json.messages) throw new Error(`inbox: ${status} ${JSON.stringify(json)}`);
+    return json.messages.filter(m => m.from === s.seat && m.to === s.orch);
+  };
   s.turns = () => Number(existsSync(join(s.dir, "n")) && readFileSync(join(s.dir, "n"), "utf8"));
   s.prompt = n => readFileSync(join(s.dir, `prompt-${n}`), "utf8");
-  s.until = async (what, probe, ms = 60_000) => {
-    for (const end = Date.now() + ms; Date.now() < end; await sleep(150)) { const v = await probe(); if (v) return v; }
+  s.until = async (what, probe, { ms = 60_000, every = 150 } = {}) => {
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(every)) { const v = await probe(); if (v) return v; }
     throw new Error(`${project}: no ${what}\n${s.out}`);
   };
   // The one message, and that no second one follows.
   s.only = async () => {
-    await s.until("message", async () => (await s.heard()).length);
+    // This session has the hub's limit of calls a minute too.
+    await s.until("message", async () => (await s.heard()).length, { every: 700 });
     await sleep(1500);
     const all = await s.heard();
     assert.equal(all.length, 1, JSON.stringify(all.map(m => m.text)));
@@ -258,6 +263,44 @@ test("the hub took the result but its answer got lost: the assigner has it once"
     await s.until("second try", () => drops > 1);
     assert.match((await s.only()).text, /checks passed/);
   } finally { await s.stop(); link.stop(); }
+});
+
+test("a hub that turns calls away for a while still gets the result, once", async () => {
+  let turnedAway = 0;
+  const link = await between((req, body) => (/checks (passed|failed)/.test(body) && turnedAway < 2 && ++turnedAway ? "busy" : ""));
+  const s = await scenario("limit", { through: link.base, turns: [["good"]] });
+  try {
+    await s.contract();
+    assert.match((await s.only()).text, /checks passed/);
+    assert.equal(turnedAway, 2);
+    assert.equal((await s.task()).log.filter(e => /^checks/.test(e.text)).length, 1);
+  } finally { await s.stop(); link.stop(); }
+});
+
+test("killed during the repair, back after the card went stale: the repair goes on", async () => {
+  const s = await scenario("away", { turns: [["bad"], ["never", "sleep 15; exit 1"], ["good"]] });
+  try {
+    await s.contract();
+    await s.until("repair", () => s.turns() === 2);
+    s.runner.kill("SIGKILL");
+    const swept = await call(owner, "POST", "/sweep", { project: "away", olderMs: 0, by: "operator" });
+    assert.equal(swept.json.swept, 1);
+    assert.equal((await s.task()).status, "stale");
+    s.start();
+    assert.match((await s.only()).text, /checks passed/);
+    assert.equal(s.turns(), 3);
+    assert.match(s.prompt(3), /round 1 of 3/);
+  } finally { await s.stop(); }
+});
+
+test("a runner started as orchestrator may choose checks, a runner started as seat may not", async () => {
+  const s = await scenario("roles", { runnerEnv: { RUNNER_SESSION: "codex-orch:roles" } });
+  const t = await scenario("seated", {});
+  try {
+    const change = (name, x) => call(loadOrCreate(name, "agent"), "POST", "/task/update", { id: x.card, gate: "npm test", by: name });
+    assert.equal((await change("codex-orch:roles", s)).status, 200);
+    assert.equal((await change("codex:seated", t)).status, 403);
+  } finally { await s.stop(); await t.stop(); }
 });
 
 test("switched off, the message is the one of today and nothing is checked (G10)", async () => {
