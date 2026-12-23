@@ -1,10 +1,10 @@
 import "../isolate-bus.mjs";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { spawnRunner } from "../lib/runner-process.mjs";
 
 mkdirSync(".agent-bus-out", { recursive: true });
 const root = mkdtempSync(resolve(".agent-bus-out/runner-release-"));
@@ -62,8 +62,8 @@ await new Promise(r => server.listen(0, "127.0.0.1", r));
 let output = "";
 let runner;
 const startRunner = (releaseState) => {
-  const child = spawn(process.execPath, [join(install, "bin/crew-runner.mjs"), "dsh", root], {
-    cwd: root, stdio: ["ignore", "pipe", "pipe"], detached: true,
+  const child = spawnRunner([join(install, "bin/crew-runner.mjs"), "dsh", root], {
+    cwd: root, stdio: ["ignore", "pipe", "pipe"],
     env: { HOME: home, PATH: `${fakebin}:/usr/bin:/bin`, RELAY_PROJECT: "release-drill", RELAY_AGENT: "dsh",
       RELAY_URL: `http://127.0.0.1:${server.address().port}`, CREW_KICKOFF: "fixture kickoff",
       TRANTOR_NO_KEYCHAIN: "1", TRANTOR_SECRETS_BACKEND: "file", TRANTOR_NO_DESKTOP_NOTIFY: "1",

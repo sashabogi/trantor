@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { spawn, execSync, execFileSync } from "node:child_process";
 import { call, formatCommand, parseJsonOutput, shellQuote } from "./core.mjs";
-import { createWorkspace, herdrCall, paneAlive, reportOrchestratorSession, splitPane, workspaceList, workspacePane } from "./herdr.mjs";
+import { createWorkspace, herdrCall, paneAlive, reportOrchestratorSession, splitPane, workspaceGone, workspaceList, workspacePane } from "./herdr.mjs";
 import { dropState, readRows, recordState } from "./state.mjs";
 import { resolveOrchestratorDir } from "./worktrees.mjs";
 import { herdrBin } from "../herdr-agent.mjs";
@@ -263,7 +263,7 @@ async function reattach(ctx, workspace, pane, id) {
 }
 
 function chooseWorkspace(ctx, live, existing) {
-  if (existing) return { workspace: existing, pane: "", fresh: false };
+  if (existing && !workspaceGone(live, existing)) return { workspace: existing, pane: "", fresh: false };
   if (ctx.dry) {
     console.error(`[dry] herdr: workspace create (cwd ${ctx.dir}) --label 'trantor:${ctx.project}'`);
     return { workspace: "%DRYWS", pane: "", fresh: false };

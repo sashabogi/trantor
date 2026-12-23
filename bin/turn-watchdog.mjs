@@ -193,8 +193,16 @@ if (stallFile) {
   }
 }
 
+// #17858: a killed runner cannot stop its watchdog, so the wait itself notices.
+async function sleepWhileRunnerLives(ms) {
+  for (const until = Date.now() + ms; Date.now() < until;) {
+    await sleep(Math.min(2000, until - Date.now()));
+    if (!runnerAlive()) process.exit(0);
+  }
+}
+
 for (;;) {
-  await sleep(windowMs);
+  await sleepWhileRunnerLives(windowMs);
   const s = readStamp();
   if (!s || s.turn !== armed.turn || (armed.runner && s.runner !== armed.runner)) process.exit(0); // turn ended, or a NEWER runner owns the stamp now
   if (!runnerAlive()) process.exit(0);                       // our runner is gone — never speak for it

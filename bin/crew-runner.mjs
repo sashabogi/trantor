@@ -24,9 +24,11 @@ import { loadOrCreate } from "../lib/identity.mjs";
 import { signedHeaders } from "../lib/signed-fetch.mjs";
 import { ensureEnrolled } from "../lib/enroll.mjs";
 import { redactKeys } from "../lib/redact.mjs";
+import { goneText, watchOutput } from "../lib/runner-output.mjs";
 import { readTurnState, writeTurnState } from "../lib/turnstate.mjs";
 import { NON_RUNNABLE_CARD_STATUSES, TURNLESS_AFTER_MS, stampWakeDelivery, turnlessContract } from "../lib/seat-liveness.mjs";
 import { completeTurnRow, isTurnRow, shipTurnRows } from "../lib/telemetry-ship.mjs";
+import { mergedNote, startedFrom } from "../lib/seat-base.mjs";
 import { alignSeatWorktree, applySeatCommitAuthor, applyWorktreeDeclaration, ensureSeatWorktree, installSeatDeps, provisioningLines, readWorktreeDeclaration } from "../lib/seat-worktree.mjs";
 import {
   classifyFailure, cleanExitFailure, verdictFor, substantiveOutput, stallVerdict, cutSignalFor,
@@ -135,10 +137,12 @@ const TEST_SANDBOX = /(?:^|\/)test-home-[^/]+(?:\/|$)/.test(DIR);
 const TEST_HUB_DEAD_AFTER_MS = Math.max(100, Number(process.env.TRANTOR_TEST_HUB_DEAD_AFTER_MS) || 120000);
 
 // #13921: an explicit contract base wins; without one, fetch the current origin/main instead of
-// trusting a cached local ref from when this seat worktree was created.
-const originMainHead = () => {
+// trusting a cached local ref from when this seat worktree was created. #17811: a branch that keeps
+// its work is told the commit it started from, not a newer main it does not contain.
+const originMainHead = (aligning) => {
   spawnSync("git", ["fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main"], { cwd: TURN_DIR, stdio: "ignore", timeout: 20000 });
-  return gitOut(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}"], TURN_DIR);
+  const head = gitOut(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}"], TURN_DIR);
+  return aligning ? head : startedFrom(TURN_DIR, head);
 };
 const resolvesHere = (sha) =>
   spawnSync("git", ["cat-file", "-e", `${sha}^{commit}`], { cwd: TURN_DIR, stdio: "ignore", timeout: 8000 }).status === 0;
@@ -201,6 +205,7 @@ const enrolment = await ensureEnrolled(HUB, identity, PROJ);
 if (!enrolment.ok && enrolment.reason !== "hub-unreachable") {
   console.log(`\x1b[33m[runner]\x1b[0m not enrolled on ${HUB} (${enrolment.reason}) — cards may not record`);
 }
+const output = watchOutput();
 process.on("uncaughtException", (e) => { console.log(`\x1b[31m[runner] UNCAUGHT: ${e?.stack || e}\x1b[0m`); });
 process.on("unhandledRejection", (e) => { console.log(`\x1b[31m[runner] UNHANDLED REJECTION: ${e?.stack || e}\x1b[0m`); });
 const log = (s) => console.log(`\x1b[38;5;43m[runner]\x1b[0m ${redactKeys(String(s))}`);
@@ -2179,6 +2184,13 @@ async function resolveWakeCard(messages, { session }) {
 
   let hubUnreachableSince = 0;
   while (true) {
+    if (output.gone) {
+      savePending(pendingWake, pendingBcast);
+      const text = goneText({ session: SESSION, owed: pendingWake.length, revive: REVIVE_COMMAND });
+      telemetry({ ts: Date.now(), persona: PERSONA, project: PROJ, text });
+      await api("/send", { from: SESSION, to: "all", text, project: PROJ, kind: "status" }).catch(() => {});
+      process.exit(0);
+    }
     restartForRelease();
     sweepDeadRows();
     await seatChecks.tick();
@@ -2517,13 +2529,13 @@ async function resolveWakeCard(messages, { session }) {
     // card cited in the text, so the unresolvable-base branch blocks the cited card.
     const baseCard = card || servedContractCard(wakeForTurn, { session: SESSION });
     const statedBase = contractBase(wakeForTurn);
-    const base = statedBase || originMainHead();
     const recentCardCommits = card && !statedBase
       ? gitOut(["log", "-5", "--format=%s%n%b"], TURN_DIR)
       : "";
     // #17851: a failed check is about the commits on this branch, so it never moves the branch.
     const repairs = !statedBase && wakeForTurn.some(m => m.kind === CHECKS_KIND && m.card === card);
     const alignForContract = !repairs && shouldAlignForContract(card, statedBase, sessionCard, recentCardCommits);
+    const base = statedBase || originMainHead(!card || alignForContract);
     // #17384: fetch the advertised default branch even when the base object is already local.
     let originDefaultHead = "";
     let originFetchFailed = false;
@@ -2555,7 +2567,7 @@ async function resolveWakeCard(messages, { session }) {
     if (base && IN_SEAT_WORKTREE && card && alignForContract) {
       aligned = originFetchFailed
         ? { ok: false, reason: "could not fetch origin default branch; seat left unchanged" }
-        : alignSeatWorktree({ dir: TURN_DIR, project: PROJ, agent: PERSONA, base, originDefaultHead });
+        : alignSeatWorktree({ dir: TURN_DIR, project: PROJ, agent: PERSONA, base, originDefaultHead, followUp: card === sessionCard });
     }
     // #15901: a stated base must be in HEAD before the CLI can discover it is stale.
     const alignmentRefused = aligned && !aligned.ok;
@@ -2585,7 +2597,7 @@ async function resolveWakeCard(messages, { session }) {
       for (const to of (owed.length ? owed : ["all"]))
         await api("/send", { from: SESSION, to, text: notice, project: PROJ, kind: "alert" }).catch(() => {});
     }
-    const baseText = (base ? `\n${baseLine(base)}\n` : "") + await seatChecks.turnStarts(card);   // #17871: also marks where the work starts
+    const baseText = (base ? `\n${baseLine(base)}\n${aligned?.merged ? mergedNote : ""}` : "") + await seatChecks.turnStarts(card);   // #17871: also marks where the work starts
     // #6289: the session SHAPE (fresh vs resume) reads the served contract's raw citation — a wake
     // whose card the board lacks still opens fresh, never a bare resume of the kickoff's CLI.
     // #10824: the LABEL is the binding, 0 included — a wake that binds nothing labels its turn 0

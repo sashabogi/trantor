@@ -20,9 +20,11 @@ export function workspaceList(ctx) {
   const result = herdrCall(ctx, ["workspace", "list"]);
   const parsed = parseJsonOutput(result.stdout);
   if (!result.ok || !parsed) return { proven: false, ids: new Set(), names: new Set(), items: [] };
-  const items = Array.isArray(parsed) ? parsed : parsed.workspaces || parsed.result?.workspaces || [];
+  const list = Array.isArray(parsed) ? parsed : parsed.workspaces || parsed.result?.workspaces;
+  const items = Array.isArray(list) ? list : [];
   return {
     proven: items.length > 0,
+    answered: Array.isArray(list),   // #17823: an empty list is an answer too: herdr drops a workspace with its last pane
     ids: new Set(items.map(item => item.workspace_id || item.id).filter(Boolean)),
     names: new Set(items.map(item => item.label || item.name || item.custom_title).filter(Boolean)),
     items,
@@ -168,6 +170,11 @@ function orchPaneWorkspaces(ctx) {
   return spaces;
 }
 
+// #17823: true only when herdr answered and does not list it. No answer proves nothing.
+export function workspaceGone(live, id) {
+  return Boolean(id && live.answered && !live.ids.has(id));
+}
+
 function prepareWorkspace(ctx, prune) {
   const tracked = trackedWorkspace(ctx);
   if (ctx.swap) return tracked.reuse;
@@ -183,7 +190,13 @@ function prepareWorkspace(ctx, prune) {
   if (tracked.stale.length) prune();
   if (ctx.dry) return tracked.reuse;
   let reuse = tracked.reuse;
-  const live = workspaceList(ctx).items.filter(item => [item.label, item.name, item.custom_title].includes(`trantor:${ctx.project}`));
+  const listed = workspaceList(ctx);
+  if (workspaceGone(listed, reuse)) {
+    console.log(`  → crew workspace ${reuse} of ${ctx.project} is closed; starting a new one`);
+    dropState(ctx, ctx.project, "herdrws", "", reuse);
+    reuse = "";
+  }
+  const live = listed.items.filter(item => [item.label, item.name, item.custom_title].includes(`trantor:${ctx.project}`));
   for (const item of live) {
     const id = item.workspace_id || item.id || "";
     if (!id || id === reuse || readRows(ctx).some(row => row.handle === id)) continue;
