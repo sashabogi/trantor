@@ -12,7 +12,7 @@ export async function whileRunning(runner, check, what, detail = () => "") {
     catch (error) { if (!last) throw error; }
     return last && over;
   }, what);
-  if (answer === over) throw new Error(`the runner ended (exit ${runner.exitCode}, signal ${runner.signalCode}) while the test waited for ${what}\n${detail()}`);
+  if (answer === over) throw new Error(`runner exited before ${what} (exit=${runner.exitCode}, signal=${runner.signalCode})\n${detail()}`);
   return answer;
 }
 

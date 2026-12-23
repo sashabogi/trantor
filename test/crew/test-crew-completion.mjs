@@ -9,6 +9,7 @@ import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync } from "
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
+import { quoteOrder } from "../../lib/turn-policy.mjs";
 import { whileRunning, morePolls, stopRunner } from "../lib/drill-waits.mjs";
 
 let pass = 0, fail = 0;
@@ -77,7 +78,7 @@ exit 0
   chmodSync(join(fakebin, "codex"), 0o755);
   const runner = spawn("node", ["bin/crew-runner.mjs", "codex", work], {
     cwd: process.cwd(), stdio: "ignore",
-    env: { ...drillEnv(), HOME, PATH: `${fakebin}:${process.env.PATH}`,
+    env: { ...drillEnv({ HOME }), PATH: `${fakebin}:${process.env.PATH}`,
       RELAY_URL: HUB, RELAY_AGENT: "codex", RELAY_PROJECT: PROJ,
       CREW_KICKOFF: "say hi and end your turn", TRANTOR_RETRY_MS: "1200" },
   });
@@ -93,6 +94,7 @@ console.log("\nA seat that finishes its contract reports back, without being ask
   const previousText = servedText;
   servedText = `contract: #6079 ${"x".repeat(170)} · asked: "an older nested receipt"`;
   const r = await drill({ exitCode: 0, until: () => sends.some(s => s.to === ORCH) });
+  const quote = quoteOrder(servedText.slice(0, 120));   // #17919: a quoted order must not read as one
   servedText = previousText;
   ok("the seat actually ran the contract", r.wakeTurns.length === 1, `${r.wakeTurns.length} wake turn(s)`);
   const done = r.sends.filter(s => s.to === ORCH);
@@ -106,7 +108,7 @@ console.log("\nA seat that finishes its contract reports back, without being ask
     done.some(s => /exit 0|✅/.test(s.text || "")), done.map(s => s.text).join(" | ").slice(0, 160));
   ok("…tagged as a machine-readable receipt", done.length >= 1 && done.every(s => s.kind === "receipt"));
   const asked = /asked: "([^"]*)"/.exec(done[0]?.text || "")?.[1] || "";
-  ok("…quotes at most one 120-character asked level", asked.length === 120 && !asked.includes("older nested"), asked);
+  ok("…quotes at most one 120-character asked level", asked === quote && !asked.includes("older nested"), asked);
   console.log(`     ↳ what the orchestrator receives: ${JSON.stringify(done[0]?.text || "")}`);
 }
 
@@ -188,7 +190,7 @@ exit 0
     chmodSync(join(fakebin, "codex"), 0o755);
     const runner = spawn("node", ["bin/crew-runner.mjs", "codex", work], {
       cwd: process.cwd(), stdio: "ignore",
-      env: { ...drillEnv(), HOME: home, PATH: `${fakebin}:${process.env.PATH}`,
+      env: { ...drillEnv({ HOME: home }), PATH: `${fakebin}:${process.env.PATH}`,
         RELAY_URL: echoUrl, RELAY_AGENT: "codex", RELAY_PROJECT: project,
         RUNNER_SESSION: session, CREW_KICKOFF: "say hi and end your turn" },
     });

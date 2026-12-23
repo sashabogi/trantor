@@ -177,7 +177,7 @@ exit 0
   };
   // #14794: each scenario names its terminal evidence. Six polls of 250 ms outlast the 1200 ms retry of an owed wake.
   try {
-    await whileRunning(runner, () => until(observe()), `the terminal evidence of ${mode}`, detail);
+    await whileRunning(runner, () => until(observe()), "terminal evidence", detail);
     await morePolls(runner, () => polls, observe().pendingLeft ? 6 : 2, detail);
   } catch (error) {
     hub.close();
