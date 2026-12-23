@@ -1,5 +1,5 @@
 import { captureThread, openQuestion } from "./capture-thread.mjs";
-import { orchestratorPresence } from "./orchestrator.mjs";
+import { isOrchestrator, projectOrchestrator } from "./project-lead.mjs";
 import { waitsForTry } from "./card-try.mjs";
 
 export function captureWaiting(ctx, task) {
@@ -8,14 +8,13 @@ export function captureWaiting(ctx, task) {
   const request = state.tasks.find(row => row.kind === "request" && row.status !== "done" &&
     (row.requestCard === task.id || (episode?.active && episode.cards.includes(task.id) && row.id === episode.request)));
   const question = openQuestion(captureThread(task, state.messages));
-  const presence = orchestratorPresence(state.peers, task.project, { now: ctx.now(), onlineMs: ctx.ONLINE_MS });
-  const assignee = state.peers[task.assignee];
+  const presence = projectOrchestrator(ctx, task.project);
   const tryIt = waitsForTry(task) ? task.tryIt : null;
   let on = null;
   if (task.status !== "done") {
     if (request || question || tryIt) on = "operator";
     else if (task.needsApproval) on = "approval";
-    else if (task.assignee && assignee?.kind !== "orch" && task.status !== "testing") on = "seat";
+    else if (task.assignee && !isOrchestrator(ctx, task.project, task.assignee) && task.status !== "testing") on = "seat";
     else on = presence.state === "absent" ? "nobody" : "orchestrator";
   }
   const requestId = on === "operator" ? request?.id ?? null : null;
