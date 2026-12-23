@@ -1,0 +1,243 @@
+// The one answer to "who may call this route". A route without a row does not exist: the hub answers 404.
+//
+// needs     public, signed (any enrolled key), or the least role: read, write, approver, owner
+// project   where the project comes from that the role is asked about (hub/access-projects.mjs); "none" for the whole hub,
+//           whatever project the request names
+// unnamed   which signers pass when no project comes out of that. Left out: only those with the role on "*".
+//             route   the role on any project; the route itself checks every row it shows or changes
+//             shared  the role on any project; the whole fleet gets the same answer
+//             home    those with the role on their own project
+// person    only a person's key, whatever the role: these reach a session as the operator's own words (#17873)
+// duty      the duty seat may do this in every project; it may read everywhere anyway
+// crosses   the project acted on, which may be another than the signer's when the owner linked the two (#6228)
+const row = (method, path, needs, project, more) => Object.freeze({ method, path, needs, project, ...more });
+const get = (path, needs, project, more) => row("GET", path, needs, project, more);
+const put = (path, needs, project, more) => row("PUT", path, needs, project, more);
+const post = (path, needs, project, more) => row("POST", path, needs, project, more);
+
+const byRoute = { unnamed: "route" }, shared = { unnamed: "shared" }, person = { person: true };
+
+export const ACCESS = Object.freeze([
+  get("/", "public", "declared"),
+  get("/ui", "public", "declared"),
+  row("*", "/health", "public", "declared"),
+  post("/enroll", "public", "declared"),
+  post("/invite", "owner", "declared", { crosses: "scopes" }),
+  get("/_op", "read", "declared"),
+
+  // presence and messages
+  get("/peers", "read", "declared", byRoute),
+  get("/peer", "read", "declared", byRoute),
+  post("/register", "write", "declared", { crosses: "declared" }),
+  post("/unregister", "write", "declared"),
+  post("/status", "write", "session"),
+  post("/send", "write", "sender", { duty: true, crosses: "recipient" }),
+  post("/delivered", "write", "declared", byRoute),
+  post("/read", "write", "declared"),
+  get("/inbox", "read", "declared", byRoute),
+  get("/poll", "read", "declared", byRoute),
+  get("/stream", "read", "declared", byRoute),
+  get("/recent", "read", "declared", byRoute),
+  get("/contracts", "read", "session"),
+  get("/contracts/transfer", "read", "declared"),
+  post("/contracts/transfer", "write", "declared"),
+
+  // board
+  get("/tasks", "read", "declared", byRoute),
+  get("/card", "read", "card", byRoute),
+  get("/history", "read", "declared", byRoute),
+  get("/events", "read", "declared", byRoute),
+  get("/focus", "read", "declared", byRoute),
+  post("/focus", "write", "declared"),
+  post("/task", "write", "declared", { crosses: "declared" }),
+  post("/task/update", "write", "card or declared", { crosses: "card" }),
+  post("/task/checklist-toggle", "write", "card"),
+  post("/task/try-answer", "approver", "card"),
+  post("/todos", "write", "declared"),
+  post("/sweep", "owner", "declared"),
+  get("/phases", "read", "declared"),
+  post("/phase", "write", "declared"),
+  get("/verify-gates", "read", "declared", byRoute),
+  post("/verify-gate", "write", "declared"),
+  get("/review", "read", "declared"),
+  post("/review/snapshot", "write", "declared"),
+  post("/review/decision", "approver", "declared"),
+  get("/worktree-status", "read", "declared"),
+  post("/worktree-status", "write", "declared"),
+
+  // projects
+  get("/projects", "read", "declared", byRoute),
+  get("/catchup", "read", "declared"),
+  post("/project", "write", "declared"),
+  post("/project/start", "write", "declared", byRoute),
+  post("/project/delete", "owner", "declared"),
+  post("/project/merge", "write", "merge target"),
+  get("/projects/:project/git-policy", "read", "path"),
+  put("/projects/:project/git-policy", "read", "path"), // the route asks for the owner
+  get("/projects/:project/checks", "read", "path"),
+  put("/projects/:project/checks", "read", "path"), // the route asks for the owner
+  post("/projects/:project/checks", "write", "path"),
+  get("/lessons", "read", "declared"),
+  post("/lesson", "write", "declared", { unnamed: "home", crosses: "declared" }),
+  post("/lesson/update", "owner", "none"),
+
+  // rules, claims and what an agent asks to be allowed
+  get("/policy", "signed", "none"), // the route shows a signer only its own links
+  post("/policy", "owner", "none"),
+  get("/proposals", "read", "declared", byRoute),
+  post("/propose", "write", "declared"),
+  post("/proposal/decide", "write", "proposal"), // the route asks for an approver
+  post("/proposal/withdraw", "write", "proposal"),
+  get("/grants", "read", "declared", byRoute),
+  get("/claims", "read", "declared", byRoute),
+  post("/claim", "write", "declared"),
+  get("/holds", "read", "declared", byRoute),
+  post("/hold/check", "write", "declared"),
+  post("/hold/decide", "write", "declared", byRoute),
+
+  // sessions
+  get("/session/chat", "read", "declared"),
+  post("/session/chat", "write", "declared"),
+  get("/session/prompt", "read", "prompt or declared"),
+  // This one makes a row, so an id in the body must not borrow the project of an existing one (#12161).
+  post("/session/prompt", "write", "declared", person),
+  post("/session/prompt/cancel", "write", "prompt", person),
+  post("/session/prompt/claim", "owner", "prompt"),
+  post("/session/prompt/ack", "owner", "prompt"),
+  get("/session/prompts", "owner", "declared", byRoute),
+  get("/session/prompts/status", "read", "declared"),
+  get("/session/attachment", "owner", "prompt"),
+  post("/session/answer", "write", "declared", person),
+  post("/session/control", "approver", "declared", person),
+  get("/handoffs", "read", "declared", byRoute),
+  post("/handoff", "write", "declared"),
+  post("/instance/supersede", "write", "declared", byRoute),
+  post("/instance/unretire", "write", "declared", byRoute),
+  get("/orchestrator/lease", "read", "declared"),
+  post("/orchestrator/lease", "write", "declared"),
+  post("/orchestrator/switch-progress", "write", "declared"),
+
+  // the fleet
+  get("/crew/roster", "read", "none", shared),
+  post("/crew/roster", "write", "none"),
+  post("/crew/command", "write", "declared", byRoute),
+  get("/machines/health", "read", "declared", shared),
+  post("/machines/health", "write", "declared"),
+  get("/capacity", "read", "declared", byRoute),
+  get("/balances", "read", "none", shared),
+  post("/balances", "write", "none", shared),
+  post("/usage/claude", "write", "none", shared),
+  post("/subagent-recost", "write", "none", shared),
+  get("/economics", "read", "none", shared),
+  get("/learning", "read", "declared", byRoute),
+  get("/telemetry/turns", "read", "declared", byRoute),
+  post("/telemetry/turns", "write", "declared", byRoute),
+  get("/telemetry/attempts", "read", "declared", byRoute),
+  get("/keys/usage", "owner", "none"),
+  get("/overseer/status", "read", "none", shared),
+  get("/overseer/context", "read", "declared"),
+  post("/overseer/narrate", "write", "declared"),
+  post("/overseer/duty", "owner", "none"),
+  post("/duty/failure", "write", "declared", { duty: true }),
+
+  // Capture
+  get("/intake", "owner", "none"),
+  post("/intake", "owner", "none"),
+  post("/intake/announce", "owner", "none"),
+  post("/intake/file", "owner", "none"),
+  get("/people", "owner", "none"),
+  post("/people", "owner", "none"),
+  get("/requests", "read", "declared", byRoute),
+  post("/requests/answer", "owner", "none"),
+  post("/requests/redirect", "owner", "none"),
+  get("/capture/status", "read", "declared"),
+  post("/capture/approve", "approver", "card"),
+  post("/capture/ask", "write", "declared"),
+  post("/capture/reply", "write", "declared"),
+
+  // phones
+  get("/devices", "signed", "declared"),
+  post("/device/register", "signed", "declared"),
+  post("/device/unregister", "signed", "declared"),
+  post("/device/live-activity/register", "signed", "declared"),
+  post("/device/live-activity/unregister", "signed", "declared"),
+  get("/notification/resolve", "read", "declared", byRoute),
+  get("/phone/preview/targets", "read", "declared"),
+  post("/phone/preview/target", "write", "declared"),
+  post("/phone/preview/stop", "write", "declared"),
+  get("/phone/preview/snapshot", "read", "declared"),
+  post("/phone/preview/snapshot", "write", "declared"),
+  get("/phone/changes", "read", "declared"),
+  post("/phone/changes", "write", "declared"),
+  get("/phone/changes/diff", "read", "declared"),
+
+  // dispatcher: its own store checks the signer's role on every project it touches
+  post("/advise", "write", "declared"),
+  post("/dispatch", "write", "declared", { crosses: "declared" }),
+  get("/dispatch/:id", "read", "declared", byRoute),
+  post("/dispatch/:id/heartbeat", "write", "declared", byRoute),
+  post("/dispatch/:id/events", "write", "declared", byRoute),
+  post("/dispatch/:id/stop", "write", "declared", byRoute),
+  post("/dispatch/:id/verify", "write", "declared", byRoute),
+  post("/dispatch/:id/acceptance", "write", "declared", byRoute),
+  get("/dispatch/:id/top-up", "read", "declared", byRoute),
+  post("/dispatch/:id/top-ups/:ask/decision", "write", "declared", byRoute),
+  get("/dispatcher/rollout", "read", "declared", byRoute),
+  post("/dispatcher/rollout/shadow", "write", "declared", byRoute),
+  post("/dispatcher/rollout/rating", "write", "declared", byRoute),
+  post("/dispatcher/rollout/freeze", "write", "declared", byRoute),
+  post("/dispatcher/rollout/baseline", "write", "declared", byRoute),
+  post("/dispatcher/rollout/drill", "write", "declared", byRoute),
+  get("/dispatcher/pacing", "read", "declared", byRoute),
+  get("/dispatcher/policy", "read", "declared", byRoute),
+  post("/dispatcher/policy/activate", "write", "declared", byRoute),
+  post("/dispatcher/policy/draft", "write", "declared", byRoute),
+  post("/dispatcher/policy/rollback", "write", "declared", byRoute),
+  post("/dispatcher/control", "write", "declared", byRoute),
+  post("/dispatcher/evidence", "write", "declared", byRoute),
+  post("/dispatcher/cards", "write", "declared", byRoute),
+  post("/dispatcher/collectors", "write", "declared", byRoute),
+  post("/dispatcher/bridge-grants", "write", "declared", byRoute),
+  post("/dispatcher/shadow-grants", "write", "declared", byRoute),
+  post("/dispatcher/verifiers", "write", "declared", byRoute),
+  post("/dispatcher/verification-jobs/claim", "write", "declared", byRoute),
+  post("/dispatcher/verification-jobs/:id/heartbeat", "write", "declared", byRoute),
+  post("/dispatcher/account-bindings/:id/repairs", "write", "declared", byRoute),
+  get("/dispatcher/account-binding-repairs/:id", "read", "declared", byRoute),
+]);
+
+const exact = new Map(ACCESS.map(entry => [entry.method + " " + entry.path, entry]));
+const patterns = ACCESS.filter(entry => entry.path.includes(":"))
+  .map(entry => ({ entry, matches: new RegExp("^" + entry.path.replace(/:\w+/g, "[^/]+") + "$") }));
+
+export function accessTo(method, path) {
+  return exact.get(method + " " + path) || exact.get("* " + path)
+    || patterns.find(p => p.entry.method === method && p.matches.test(path))?.entry;
+}
+
+const RANK = { read: 1, write: 2, approver: 3, owner: 4 };
+
+/// grants: [{ project, role }] with canonical names. An empty project is only covered by "*".
+export function grantsAllow(grants, project, role) {
+  const need = RANK[role] || RANK.read;
+  return grants.some(grant => (RANK[grant.role] || 0) >= need && (grant.project === "*" || (!!project && grant.project === project)));
+}
+
+const refuse = (code, error) => ({ ok: false, code, error });
+
+/// signer: { retired, warning, identity, duty, home, grants }. project: what the row's source found, canonical, or "".
+export function decide({ mode, method, entry, signer, project }) {
+  if (signer.retired && method !== "GET") return refuse(409, "orchestrator instance retired by switch");
+  if (!entry) return refuse(404, "not found");
+  if (mode === "off" || entry.needs === "public") return { ok: true };
+  if (signer.warning && mode === "warn") return { ok: true };
+  if (!signer.identity) return refuse(401, "signature required");
+  if (entry.person && signer.identity.kind !== "human") return refuse(403, "only a person can write to a session as the operator");
+  if (entry.needs === "signed") return { ok: true };
+  if (signer.duty && (entry.needs === "read" || entry.duty)) return { ok: true };
+  const asked = entry.project === "none" ? "" : project || (entry.unnamed === "home" ? signer.home : "");
+  const anywhere = !asked && (entry.unnamed === "route" || entry.unnamed === "shared");
+  const allowed = anywhere ? signer.grants.some(grant => grantsAllow([grant], grant.project, entry.needs))
+    : grantsAllow(signer.grants, asked, entry.needs);
+  return allowed ? { ok: true } : refuse(403, "forbidden");
+}

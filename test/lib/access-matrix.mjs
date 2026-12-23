@@ -100,7 +100,7 @@ function payload(path, asked) {
 
 const REFUSED = { "signature required": "S", "only a person can write to a session as the operator": "P",
   "orchestrator instance retired by switch": "R", forbidden: "F" };
-const letter = answer => answer.ok ? "." : /^cross-project/.test(answer.error) ? "X" : REFUSED[answer.error] || "?";
+const letter = answer => answer.ok ? "." : answer.error.startsWith("cross-project") ? "X" : REFUSED[answer.error] || "?";
 
 function ask(runtime, { method, path }, asked) {
   const fields = payload(path, asked);
