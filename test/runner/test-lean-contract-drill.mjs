@@ -48,7 +48,7 @@ await new Promise(r => hub.listen(0, "127.0.0.1", r));
 const HUB = `http://127.0.0.1:${hub.address().port}`;
 const PROJ = "tt-lean";
 
-async function drill(extraEnv, { waitMs = 8000, slowCard = "" } = {}) {
+async function drill(extraEnv, { slowCard = "" } = {}) {
   queued = [{ text: "contract: card #7101, build the thing" }]; served = 0;
   const HOME = join(W, `home-${Date.now()}`);
   mkdirSync(join(HOME, ".agent-bus"), { recursive: true });
@@ -68,11 +68,25 @@ exit 0
     RELAY_URL: HUB, RELAY_AGENT: "codex", RELAY_PROJECT: PROJ, CREW_KICKOFF: "say hi and end your turn", ...extraEnv };
   for (const k of Object.keys(env)) if (env[k] === undefined) delete env[k];
   const runner = spawn("node", ["bin/crew-runner.mjs", "codex", REPO], { cwd: process.cwd(), stdio: "ignore", env });
-  await sleep(waitMs);
-  runner.kill("SIGKILL"); await sleep(150);
-  const turns = read(LOGF).split("===TURN===").filter(t => t.trim());
-  const rows = read(join(HOME, ".agent-bus", "logs", `codex-${PROJ}.jsonl`)).split("\n").filter(Boolean)
-    .map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(r => r && r.turn);
+  let turns = [], rows = [];
+  // #17919: poll for the wake's persisted row, allowing slow machines up to 60s to start and finish.
+  const deadline = Date.now() + 60000;
+  while (true) {
+    turns = read(LOGF).split("===TURN===").filter(t => t.trim());
+    rows = read(join(HOME, ".agent-bus", "logs", `codex-${PROJ}.jsonl`)).split("\n").filter(Boolean)
+      .map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(r => r && r.turn);
+    const wakeIndex = turns.findIndex(t => t.includes("NEW BUS MESSAGE"));
+    if (wakeIndex >= 0 && rows.some(row => row.turn === wakeIndex + 1 && (!slowCard || row.cut === true))) break;
+    if (Date.now() >= deadline) {
+      ok("the wake turn and its expected row arrive within 60s", false, JSON.stringify({ turns: turns.length, rows }));
+      break;
+    }
+    await sleep(100);
+  }
+  if (runner.exitCode === null && runner.signalCode === null) {
+    const stopped = new Promise(resolve => runner.once("exit", resolve));
+    runner.kill("SIGKILL"); await stopped;
+  }
   return { turns, wake: turns.find(t => t.includes("NEW BUS MESSAGE")) || "", rows };
 }
 
@@ -114,9 +128,9 @@ console.log("\n## a list naming only the twin leaves this seat on the full contr
 console.log("\n## TRANTOR_SEAT_TIMEOUTS moves this seat's box");
 {
   const clocks = { turnMaxMs: 2000, ceilingMs: 2000 };
-  const r = await drill({ ...OFF, TRANTOR_SEAT_TIMEOUTS: JSON.stringify({ codex: clocks }) }, { waitMs: 12000, slowCard: "#7101" });
-  // The fake seat sleeps 20s on the contract turn; only the per-seat 2s box can end it inside the
-  // 12s this drill waits (the default box is 20 minutes).
+  const r = await drill({ ...OFF, TRANTOR_SEAT_TIMEOUTS: JSON.stringify({ codex: clocks }) }, { slowCard: "#7101" });
+  // The fake seat sleeps 20s on the contract turn; only the per-seat 2s box can end it with a
+  // duration under 10s (the default box is 20 minutes), regardless of the polling deadline.
   const cut = r.rows.find(row => row.cut === true && row.outcome === "cut");
   ok("the contract turn is cut at the per-seat 2s box, not the 20m default", !!cut && cut.duration_ms >= 2000 && cut.duration_ms < 10000, JSON.stringify(r.rows.map(x => ({ outcome: x.outcome, cut: x.cut, ms: x.duration_ms }))));
   ok("the row records the clocks it ran under", !!cut && cut.clocks?.turnMaxMs === 2000 && cut.clocks?.ceilingMs === 2000 && cut.clocks?.watchdogMs === 600000, JSON.stringify(cut?.clocks));
