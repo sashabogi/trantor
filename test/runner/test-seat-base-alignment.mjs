@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // #15745/#15901: align inside a seat worktree, including successive contracts on one card.
 import http from "node:http";
+import { seatRules } from "../../bin/crew-payload.mjs";
 import { runInNewContext } from "node:vm";
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
@@ -260,7 +261,7 @@ fi
 }
 
 try {
-  const brief = read(resolve("bin/crew-runner.mjs"));
+  const brief = seatRules({ session: "codex:demo", turnDir: "/work", proj: "demo" });
   check("brief: runner aligns the branch and seats cannot reset it by hand",
     brief.includes("runner has already aligned your seat branch")
     && /Never \\`git reset\\`, \\`rebase\\` or \\`checkout\\` your seat branch yourself/.test(brief));
