@@ -39,14 +39,14 @@ if (r.refused) {
   process.exit(1);
 }
 if (!r.ok) { console.error(`${RED}sync failed${R}: ${r.reason}`); process.exit(1); }
-if (r.noop) { console.log(`${D}${r.branch} already at ${r.target.ref} (${short(r.head)})${R}`); await runUnmerged({ cwd: dir, project }); process.exit(0); }
+if (r.noop) { console.log(`${D}${r.branch} already at ${r.target.ref} (${short(r.head)})${R}`); try { await runUnmerged({ cwd: dir, project }); } catch (error) { console.error(`warning: ${error.message}`); } process.exit(0); }
 const dropped = r.harvested.map(c => c.receipt
   ? `${short(c.sha)}→${short(c.receipt.main)}`
   : `${short(c.sha)} (patch already in target)`).join(", ");
 if (r.dry) {
   console.log(`${Y}[dry]${R} would move ${r.branch} ${short(r.head)} → ${r.target.ref} ${short(r.target.sha)}${dropped ? ` ${D}(harvested: ${dropped})${R}` : ""}`);
-  await runUnmerged({ cwd: dir, project });
+  try { await runUnmerged({ cwd: dir, project }); } catch (error) { console.error(`warning: ${error.message}`); }
   process.exit(0);
 }
 console.log(`${G}synced${R} ${r.branch} ${short(r.from)} → ${r.target.ref} ${short(r.to)}${dropped ? ` ${D}(harvested: ${dropped})${R}` : ""}`);
-await runUnmerged({ cwd: dir, project });
+try { await runUnmerged({ cwd: dir, project }); } catch (error) { console.error(`warning: ${error.message}`); }

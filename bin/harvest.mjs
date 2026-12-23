@@ -42,4 +42,5 @@ if (receipt.card && !args.includes("--no-note")) {
   if (r.ok) console.log(`card #${receipt.card} noted: ${line}`);
   else console.error(`warning: card #${receipt.card} not noted (${r.status || r.reason || "hub unreachable"}); the receipt is recorded on this machine only`);
 } else console.log("No card noted, so only this machine knows the receipt. Add --card N for a seat on another machine.");
-await runUnmerged({ cwd: repo, project });
+try { await runUnmerged({ cwd: repo, project }); }
+catch (error) { console.error(`warning: unmerged report failed (${error.message}); the harvest receipt is recorded`); }

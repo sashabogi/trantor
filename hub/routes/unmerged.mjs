@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isOrchestrator } from "../project-lead.mjs";
 
 const sha = z.string().regex(/^[a-f0-9]{40}$/);
 const commit = z.object({
@@ -21,8 +22,7 @@ export async function routeUnmerged({ req, res, P, auth, ctx }) {
   if (!cpg.ok) return ctx.json(res, cpg.code, { error: cpg.error });
   const signer = auth?.identity?.name;
   const own = signer === current.session;
-  const leadPeer = ctx.state.peers[signer];
-  const lead = !!auth?.pubkey && !auth?.warning && leadPeer?.kind === "orch" && leadPeer.project === current.project
+  const lead = !!auth?.pubkey && !auth?.warning && isOrchestrator(ctx, current.project, signer)
     && ctx.callerProject(auth) === current.project;
   if (ctx.AUTH_MODE === "enforce" && auth?.identity?.kind !== "agent") {
     return ctx.json(res, 403, { error: "only a seat or the project orchestrator may report unmerged work" });
