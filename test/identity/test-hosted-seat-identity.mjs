@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { drillEnv } from "../drill-env.mjs";
 import { eventually } from "../lib/waits.mjs";
+import { endProcessesNaming } from "../lib/end-named.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const work = mkdtempSync(join(tmpdir(), "trantor-hosted-identity-"));
@@ -193,6 +194,7 @@ try {
   try { mcp?.kill("SIGKILL"); } catch {}
   try { runner?.kill("SIGKILL"); } catch {}
   await new Promise(resolve => hub.close(resolve));
+  endProcessesNaming(work);   // the runner's turn watchdog outlives a killed runner
   rmSync(work, { recursive: true, force: true });
 }
 
