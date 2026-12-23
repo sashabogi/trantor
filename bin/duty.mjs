@@ -22,6 +22,7 @@ import { fileURLToPath } from "node:url";
 import { loadOrCreate } from "../lib/identity.mjs";
 import { sfetchJson } from "../lib/signed-fetch.mjs";
 import { nodeResolverSnippet } from "../lib/launch-node.mjs";
+import { heldMail, readSeatState } from "../lib/seat-state.mjs";
 import { programArgumentsXml, serviceLauncherPath, writeServiceLauncher } from "../lib/launchd.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -353,22 +354,16 @@ if (IS_MAIN && cmd === "down") {
 }
 
 /** Read the persisted delivery queue, not the process table. Its oldest entry distinguishes a
- * parked seat from an active retry; the file disappears when delivery drains. */
+ * parked seat from an active retry. */
 const STALL_HOURS = 1;
 function dutyHealth() {
-  const f = join(BUS, `pending-${AGENT}-trantor-duty.json`);
   try {
-    const j = JSON.parse(readFileSync(f, "utf8"));
-    const wake = Array.isArray(j.wake) ? j.wake : [];
-    const bcast = Array.isArray(j.bcast) ? j.bcast : [];
-    const held = wake.length + bcast.length;
+    const { held, oldest } = heldMail(readSeatState(BUS, AGENT, "trantor-duty"));
     if (!held) return { held: 0, stalled: false, oldestHours: "0.0" };
-    const stamps = [...wake, ...bcast].map(m => m?.ts).filter(Number.isFinite);
-    const oldest = stamps.length ? Math.min(...stamps) : j.ts;
     const hours = (Date.now() - oldest) / 3.6e6;
     return { held, stalled: hours >= STALL_HOURS, oldestHours: hours.toFixed(1) };
   } catch {
-    return { held: 0, stalled: false, oldestHours: "0.0" };   // no queue file = nothing held
+    return { held: 0, stalled: false, oldestHours: "0.0" };   // no record = nothing held
   }
 }
 
