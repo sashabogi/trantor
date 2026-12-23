@@ -2,8 +2,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
-import {join} from 'node:path';
+import {join, basename} from 'node:path';
 import {started, cloned, saved, PROJECT} from './_world.mjs';
+import {carryBackups} from '../../lib/carry.mjs';
+import {retireStore} from '../../lib/carry/store.mjs';
 
 async function diverged() {
   const {laptop, desk} = cloned(started());
@@ -28,4 +30,38 @@ test('review6 F1: an edited finished copy stays and a new complete copy is made'
   assert.equal(fs.readFileSync(join(first.dir, 'ignored', 'owner.txt'), 'utf8'), 'owner ignored file');
   assert.equal(fs.readFileSync(join(again.dir, 'README.txt'), 'utf8'), 'incoming');
   assert.equal((await desk.restore()).dir, again.dir);
+});
+
+test('review6 F2: fresh copies survive removal of an independent retired store', async () => {
+  const desk = await diverged(), row = await desk.restore();
+  const store = join(desk.bus, 'carry', PROJECT + '.git');
+  assert.ok(!row.dir.startsWith(store + '/'));
+  fs.writeFileSync(join(row.dir, 'README.txt'), 'owner edits');
+  retireStore(desk.env, PROJECT);
+  const list = await carryBackups({project: PROJECT, env: desk.env});
+  const old = list.backups.find(item => item.kind === 'retired-store');
+  const removed = await carryBackups({project: PROJECT, env: desk.env, remove: old.id});
+  assert.equal(removed.status, 'ok', removed.message);
+  assert.equal(fs.readFileSync(join(row.dir, 'README.txt'), 'utf8'), 'owner edits');
+  assert.equal(desk.git('-C', row.dir, 'fsck', '--no-dangling'), '');
+});
+
+test('review6 F2: a legacy fresh folder prevents store retirement', async () => {
+  const desk = await diverged(), row = await desk.restore();
+  const store = join(desk.bus, 'carry', PROJECT + '.git'), legacy = join(store, 'fresh-legacy');
+  fs.renameSync(row.dir, legacy);
+  fs.writeFileSync(join(legacy, 'README.txt'), 'owner edits');
+  assert.throws(() => retireStore(desk.env, PROJECT), /fresh/i);
+  assert.equal(fs.readFileSync(join(legacy, 'README.txt'), 'utf8'), 'owner edits');
+});
+
+test('review6 F2: a legacy fresh folder prevents retired store removal', async () => {
+  const desk = await diverged(), row = await desk.restore();
+  const store = join(desk.bus, 'carry', PROJECT + '.git'), old = store + '.old-fixture';
+  fs.renameSync(row.dir, join(store, 'fresh-legacy'));
+  fs.renameSync(store, old);
+  const result = await carryBackups({project: PROJECT, env: desk.env, remove: basename(old)});
+  assert.equal(result.status, 'decision', result.message);
+  assert.match(result.message, /fresh/i);
+  assert.equal(fs.readFileSync(join(old, 'fresh-legacy', 'README.txt'), 'utf8'), 'incoming');
 });
