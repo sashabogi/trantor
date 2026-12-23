@@ -1,10 +1,10 @@
 // #17933: one list of everything that waits on a person, and one way to answer it. Each kind is still decided by
 // the code and the permission rule of its older route, so this route allows nothing those refuse.
-import { randomUUID } from "node:crypto";
-import { closeRequest } from "../capture-availability.mjs";
+import { DISMISSED_TEXT } from "../../lib/inbox-question.mjs";
 import { withLease } from "../orchestrator-leases.mjs";
-import { alreadySettled, requestById, settleRequest } from "../requests.mjs";
-import { sendCaptureMessage, sendMessage } from "../send-message.mjs";
+import { endQuestion, maySettle } from "../question-answer.mjs";
+import { alreadySettled, namedRequest } from "../requests.mjs";
+import { sendMessage } from "../send-message.mjs";
 import { approveCapture } from "./intake.mjs";
 import { decideProposal, withdrawProposal } from "./proposals.mjs";
 import { answerTry } from "./try-answer.mjs";
@@ -16,24 +16,19 @@ const sent = ({ code, payload }) => ({ code, ...payload });
 
 function answerQuestion(ctx, auth, row, b) {
   const by = nameOf(auth, b) || "operator";
-  if (by === row.asker) return { path: "/send", run: () => refuse(409, "the asking session cannot answer itself") };
-  const text = String(b.text || "").trim();
-  const words = b.state === "declined" ? `Declined.${text ? ` ${text}` : ""}` : text;
-  const reply = { project: row.project, from: by, re: row.ref, text: words };
-  if (row.input.request) {
-    const input = { ...reply, card: row.input.request, by, key: randomUUID() };
-    return { path: "/requests/answer", input, run: () => sent(sendCaptureMessage(ctx, auth, input, false, true, b.state)) };
+  if (!maySettle(ctx, auth, row, by) || by === row.asker) {
+    return { path: "/send", run: () => refuse(403, "only the person this was put to, or a person with approver rights in the project, can answer") };
   }
-  const input = { ...reply, to: row.asker, kind: "delivery" };
+  const input = { project: row.project, from: by, to: row.asker, re: row.ref, kind: "delivery", text: String(b.text || "").trim() };
+  if (b.state === "declined") input.text = `Declined.${input.text ? ` ${input.text}` : ""}`;
+  if (b.state === "dismissed") Object.assign(input, { text: DISMISSED_TEXT, wake: false });
   return { path: "/send", input, run: () => sent(sendMessage(ctx, auth, input, undefined, b.state)) };
 }
 
 function withdrawQuestion(ctx, auth, row, b) {
   const by = nameOf(auth, b);
   if (by !== row.asker) return refuse(403, "only the session that asked may withdraw");
-  const text = String(b.text || "").trim().slice(0, 300) || `Withdrawn by ${by}`;
-  settleRequest(row, { state: "withdrawn", outcome: { text }, by, at: ctx.now() });
-  if (row.input.request) closeRequest(ctx, row.input.request, by, text);
+  endQuestion(ctx, row, { state: "withdrawn", text: String(b.text || "").trim().slice(0, 300) || `Withdrawn by ${by}`, from: by });
   ctx.markDirty();
   return { code: 200 };
 }
@@ -53,6 +48,7 @@ function decideHold(ctx, auth, row, b) {
 /// The older route this answer belongs to, and what it does there.
 function decision(ctx, auth, row, b) {
   if (b.state === "withdrawn") return withdraw(ctx, auth, row, b);
+  if (b.state === "dismissed" && row.type !== "question") return { path: "/task/update", run: () => refuse(400, "only a question can be dismissed") };
   const yes = b.state === "answered";
   switch (row.type) {
     case "question": return answerQuestion(ctx, auth, row, b);
@@ -65,12 +61,13 @@ function decision(ctx, auth, row, b) {
   }
 }
 
-/// POST /person-requests/answer { id, state: answered | declined | withdrawn, text, until }.
+/// POST /person-requests/answer { id, state: answered | declined | dismissed | withdrawn, text, until }. A
+/// session knows its question by the id of its message: `ask` stands in for `id`.
 async function answerRequest({ res, auth, ctx }, b) {
   const { json, state } = ctx;
-  const row = requestById(state, Number(b.id));
+  const row = namedRequest(state, b);
   if (!row) return json(res, 404, { error: "no such request" });
-  if (!["answered", "declined", "withdrawn"].includes(b.state)) return json(res, 400, { error: "state must be answered, declined or withdrawn" });
+  if (!["answered", "declined", "dismissed", "withdrawn"].includes(b.state)) return json(res, 400, { error: "state must be answered, declined, dismissed or withdrawn" });
   const { path, input = {}, run } = decision(ctx, auth, row, b);
   const allowed = ctx.authorize(auth, "POST", path, row.project);
   if (!allowed.ok) return json(res, allowed.code || 403, { error: allowed.error || "forbidden" });

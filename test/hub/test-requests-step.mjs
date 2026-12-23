@@ -2,17 +2,24 @@
 // #17933: what already waited when the hub was updated gets its stored request at boot, once.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { convertRequests, oldQuestionState } from "../../hub/requests-convert.mjs";
+import { migrateState } from "../../hub/migrations.mjs";
+import { DISMISSED_TEXT } from "../../lib/inbox-question.mjs";
 import { PgStore } from "../../lib/store-pg.mjs";
-import { openRequest, questionView, settleRequest } from "../../hub/requests.mjs";
+import { openQuestionRequest, openRequest, questionView, settleRequest, trimMessages } from "../../hub/requests.mjs";
 
-const now = 1_800_000_000_000;
+const now = Date.now();
 const ask = { id: 1, ts: now - 1000, from: "seat:demo", to: "owner", kind: "ask", project: "demo", text: "Choose #10?" };
 const card = { id: 10, project: "demo", status: "blocked" };
-const stateWith = over => ({ messages: [], tasks: [], proposals: [], requests: [], requestSeq: 0, ...over });
+const stateWith = over => ({ stateVersion: 5, messages: [], tasks: [], proposals: [], requests: [], requestSeq: 0, ...over });
+const convert = state => migrateState(Object.assign(state, { stateVersion: 5 }));
 
 test("questions asked under the old rules are judged by them once", () => {
-  const old = (message = ask, messages = [message], cards = [card], at = now) => oldQuestionState(message, messages, cards, at).state;
+  // `age` is how long ago the question was asked.
+  const old = (message = ask, messages = [message], cards = [card], age = 1000) => {
+    const state = stateWith({ messages: messages.map(m => ({ ...m, ts: m.ts - (age - 1000) })), tasks: structuredClone(cards) });
+    convert(state);
+    return state.requests.find(row => row.ref === message.id).state;
+  };
   const move = (from, to, by, ts) => ({ from, to, by, ts });
   const blockedByAsk = move("doing", "blocked", ask.from, ask.ts);
   const on = (status, ...history) => [{ ...card, status, history }];
@@ -27,41 +34,71 @@ test("questions asked under the old rules are judged by them once", () => {
   assert.equal(old(ask, [ask], on("done", move("doing", "done", ask.from, now))), "withdrawn");
   assert.equal(old(ask, [ask, { ...ask, id: 2, text: "Choose #20?" }]), "open");
   assert.equal(old(ask, [ask, { ...ask, id: 2 }]), "withdrawn");
-  assert.equal(old(ask, [ask], [], ask.ts + 86400000 - 1), "open");
-  assert.equal(old(ask, [ask], [], ask.ts + 86400000), "expired");
-  assert.equal(old(ask, [ask], [card], ask.ts + 30 * 86400000), "open");
-  assert.equal(old(ask, [ask], [{ ...card, project: "other" }], ask.ts + 86400000), "expired");
+  assert.equal(old(ask, [ask], [], 86_400_000 - 600_000), "open");
+  assert.equal(old(ask, [ask], [], 86_400_000), "expired");
+  assert.equal(old(ask, [ask], [card], 30 * 86_400_000), "open");
+  assert.equal(old(ask, [ask], [{ ...card, project: "other" }], 86_400_000), "expired");
 });
 
 test("an open question converts once and then no card move ends it", () => {
   const state = stateWith({ messages: [ask], tasks: [{ ...card }] });
-  assert.equal(convertRequests(state, now), true);
-  assert.equal(convertRequests(state, now), false);
+  assert.deepEqual(convert(state), [6]);
+  assert.deepEqual(migrateState(state), []);
+  convert(state);
   assert.deepEqual([state.requests.length, state.requests[0].state, state.requests[0].card], [1, "open", 10]);
   Object.assign(state.tasks[0], { status: "done", history: [{ from: "blocked", to: "done", by: "x", ts: now + 1 }] });
-  assert.equal(convertRequests(state, now + 90 * 86400000), false);
+  convert(state);
   assert.deepEqual(questionView(state, ask), { state: "open" });
 });
 
 test("an answered question keeps its answer, also when an older hub took it in between", () => {
   const reply = { id: 2, ts: now, from: "phone", to: ask.from, re: 1, kind: "delivery", project: "demo", text: "Yes" };
   const state = stateWith({ messages: [ask, reply], tasks: [card] });
-  convertRequests(state, now);
+  convert(state);
   assert.deepEqual([state.requests[0].state, state.requests[0].by, state.requests[0].outcome.text], ["answered", "phone", "Yes"]);
   const later = stateWith({ messages: [ask], tasks: [card] });
-  convertRequests(later, now);
+  convert(later);
   later.messages.push(reply);
-  assert.equal(convertRequests(later, now), true);
+  convert(later);
   assert.equal(later.requests[0].state, "answered");
+});
+
+test("a question its asker took back, a dismissal and an agent's reply are not answers", () => {
+  const reply = { id: 2, ts: now, to: ask.from, re: 1, kind: "delivery", project: "demo", text: "Hold on" };
+  const identities = { a: { name: "other:demo", kind: "agent" }, b: { name: "phone", kind: "human" } };
+  const ended = rows => {
+    const state = stateWith({ messages: [ask, ...rows], tasks: [card], identities });
+    convert(state);
+    return [state.requests[0].state, state.requests[0].by, state.requests[0].outcome.text];
+  };
+  assert.deepEqual(ended([{ ...reply, from: ask.from }]), ["withdrawn", ask.from, "Hold on"]);
+  assert.deepEqual(ended([{ ...reply, from: "phone", wake: false, text: DISMISSED_TEXT }]), ["dismissed", "phone", DISMISSED_TEXT]);
+  assert.deepEqual(ended([{ ...reply, from: "other:demo" }]), ["withdrawn", "", "other:demo replied"]);
+  assert.deepEqual(ended([{ ...reply, from: "other:demo" }, { ...reply, id: 3, from: "phone", text: "No" }]), ["answered", "phone", "No"]);
+  const known = stateWith({ messages: [ask], tasks: [card], identities });
+  convert(known);
+  known.messages.push({ ...reply, from: "other:demo" });
+  convert(known);
+  assert.equal(known.requests[0].state, "open", "an agent's reply under an older hub does not end a stored question");
 });
 
 test("a person request keeps its question after the message left the bus", () => {
   const task = { id: 11, kind: "request", project: "demo", status: "todo", requestCard: 10, to: { id: "sam", name: "Sam" },
     captureThread: [{ id: 7, from: "agent", by: "seat:demo", kind: "question", text: "Which?", at: new Date(now).toISOString() }] };
-  const state = stateWith({ tasks: [{ ...card, status: "done" }, task] });
-  convertRequests(state, now);
+  const state = stateWith({ tasks: [card, task] });
+  convert(state);
   const { type, ref, to, card: about, input, state: is } = state.requests[0];
   assert.deepEqual({ type, ref, to, about, input, is }, { type: "question", ref: 7, to: "person:sam", about: 10, input: { text: "Which?", request: 11 }, is: "open" });
+  // The old rules count for request cards too: 54368, 54394 and 54377 came back when they did not.
+  for (const change of [{ status: "done" }, { history: [{ from: "blocked", to: "doing", by: "orch:demo", ts: now + 1 }] }]) {
+    const settled = stateWith({ tasks: [{ ...card, ...change }, task] });
+    convert(settled);
+    assert.equal(settled.requests[0].state, "withdrawn");
+  }
+  const onBus = { ...ask, id: 7, to: "person:sam", text: "❓ ask on #10: Which?" };
+  const withMessage = stateWith({ messages: [onBus], tasks: [{ ...card, status: "done" }, task] });
+  convert(withMessage);
+  assert.deepEqual(withMessage.requests.map(row => [row.state, row.input.request]), [["withdrawn", 11]]);
 });
 
 test("tries, proposals, tickets and holds convert from their own records", () => {
@@ -73,14 +110,14 @@ test("tries, proposals, tickets and holds convert from their own records", () =>
       { id: 2, status: "approved", project: "demo", session: "seat:demo" }],
     overseerState: { holds: [["k", { id: 9, project: "demo", session: "seat:demo", other: "b", file: "f", status: "pending", ts: 8 }]] },
   });
-  convertRequests(state, now);
+  convert(state);
   assert.deepEqual(state.requests.map(r => [r.type, r.ref, r.state]), [["try", "old", "answered"], ["try", "new", "open"],
     ["proposal", 1, "open"], ["approval", 2, "open"], ["hold", 9, "open"]]);
   delete state.tasks[0].tryIt;
   state.proposals[0].status = "denied";
   Object.assign(state.tasks[1], { needsApproval: undefined, approvedBy: "phone", approvedAt: 9 });
   state.overseerState.holds = [];
-  convertRequests(state, now);
+  convert(state);
   assert.deepEqual(state.requests.map(r => r.state), ["answered", "withdrawn", "declined", "answered", "expired"]);
 });
 
@@ -108,4 +145,12 @@ test("old settled requests make room, open ones and questions the bus still carr
   assert.ok(state.requests.length <= 1001);
   assert.ok(state.requests.includes(waiting));
   assert.ok(state.requests.some(r => r.ref === 0) && !state.requests.some(r => r.ref === 1));
+});
+
+test("the bus forgets old messages but keeps a question somebody still has to answer", () => {
+  const state = stateWith({ messages: Array.from({ length: 5001 }, (_, i) => ({ ...ask, id: i + 1 })) });
+  openQuestionRequest(state, state.messages[4]);
+  settleRequest(openQuestionRequest(state, state.messages[5]), { state: "answered", by: "phone", at: 1 });
+  trimMessages(state);
+  assert.deepEqual([state.messages.length, state.messages[0].id, state.messages[1].id], [4002, 5, 1001]);
 });

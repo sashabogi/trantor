@@ -17,6 +17,7 @@ import { isOrchestrator, projectOrchestrator } from "../project-lead.mjs";
 import { tasksResponse } from "../tasks-response.mjs";
 import { applyGate, gateChange } from "../card-gate.mjs";
 import { forgetProject, openApproval, renameProject, withdrawForCard } from "../requests.mjs";
+import { withdrawQuestions } from "../request-cards.mjs";
 import { applyTry, leaveTesting, tryChange, waitsForTry } from "../card-try.mjs";
 
 // Board reads need counts. Keep logs, history, checklists and Capture conversations on detail reads (#6983).
@@ -387,6 +388,9 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
         delete t.testingRemindedSince;
         t.status = b.status;
         leaveTesting(t, { state, now, by: auth?.identity?.name || b.by });
+        if (t.kind === "request" && ["done", "failed", "stale"].includes(t.status)) {
+          withdrawQuestions(ctx, t, auth?.identity?.name || b.by, `Request #${t.id} was closed`);
+        }
         // WHO is actually working this card — the SIGNED mover, not the assignee. A card filed by
         // the orchestrator and built by a seat wore the orchestrator's face on every board
         // (operator caught it: "they all say claude"). The assignee stays intent; workedBy is
@@ -425,6 +429,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       if (b.delete) {
         eventType = "deleted"; eventFrom = null; eventTo = null; state.tasks = state.tasks.filter(x => x.id !== t.id);
         withdrawForCard(state, t.id, auth?.identity?.name || b.by, now());
+        if (t.kind === "request") withdrawQuestions(ctx, t, auth?.identity?.name || b.by, `Request #${t.id} was deleted`);
       }
       // #7968: the blast radius a seat measured rides the card EVENT only, never the card itself.
       const blast = cleanBlast(b.blast);

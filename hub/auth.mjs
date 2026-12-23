@@ -6,6 +6,7 @@ import { timingSafeEqual, randomBytes } from "node:crypto";
 import { publicView } from "../lib/identity.mjs";
 import { IDENTITY_KINDS } from "../lib/store-contract.mjs";
 import { hasContractText } from "../lib/turn-policy.mjs";
+import { namedRequest } from "./requests.mjs";
 
 export function createAuthRuntime({ state, markDirty, AUTH_MODE, SUPERSEDE_GRACE_MS, LOOPBACK_BIND, ENROLL_MODE, seenNonces = new Map(), diagnostics = null }) {
 const now = () => Date.now();
@@ -97,7 +98,8 @@ const PUBLIC_ENDPOINTS = new Set(["/", "/ui", "/health", "/enroll"]);
 const OWNER_ENDPOINTS = new Set(["/project/delete", "/sweep", "/reconcile", "/invite", "/policy", "/session/prompts", "/session/prompt/claim", "/session/prompt/ack", "/session/attachment"]);
 const APPROVER_ENDPOINTS = new Set(["/review/decision", "/capture/approve", "/session/control", "/task/try-answer"]);
 // #17873: these reach a session as the operator's own words. An agent key may not, whatever its role.
-const PERSON_ENDPOINTS = new Set(["/session/prompt", "/session/answer", "/session/prompt/cancel", "/session/control"]);
+const PERSON_ENDPOINTS = new Set(["/session/prompt", "/session/answer", "/session/prompt/cancel", "/session/control",
+  "/capture/reply", "/requests/answer"]);
 const DEVICE_ENDPOINTS = new Set(["/device/register", "/device/unregister", "/devices", "/device/live-activity/register", "/device/live-activity/unregister"]);
 // These reads apply project/signer checks to every returned row or stream frame.
 const FILTERED_READ_ENDPOINTS = new Set(["/peers", "/tasks", "/events", "/inbox", "/poll", "/peer", "/card", "/stream", "/history", "/projects", "/handoffs", "/recent", "/claims", "/proposals", "/grants", "/focus", "/holds", "/verify-gates", "/telemetry/turns", "/telemetry/attempts", "/capacity", "/learning", "/requests", "/person-requests"]);
@@ -171,7 +173,7 @@ function projectFromRequest(P, q, b, method) {
     const fromProj = state.peers[from]?.project || (from.includes(":") ? from.split(":").pop() : "");
     return canon(String(b?.project || fromProj || "").slice(0, 80));
   }
-  if (P === "/person-requests/answer") return state.requests?.find(row => row.id === Number(b?.id))?.project || "";
+  if (P === "/person-requests/answer") return namedRequest(state, b ?? {})?.project || "";
   if (P === "/project/merge") return canon(String(b?.to || b?.from || "").slice(0, 80));
   if (P === "/status" || P === "/contracts") {
     const session = String(b?.session || q?.session || "");
@@ -347,7 +349,7 @@ function authorize(auth, method, P, project) {
   if (auth?.warning && AUTH_MODE === "warn") return { ok: true };
   if (!auth?.identity) return { ok: false, code: 401, error: "signature required" };
   if (method === "POST" && PERSON_ENDPOINTS.has(P) && auth.identity.kind !== "human") {
-    return { ok: false, code: 403, error: "only a person can write to a session as the operator" };
+    return { ok: false, code: 403, error: "only a person can write as the operator or answer for one" };
   }
   // Device management is self-keyed, not project-scoped; the route enforces the signer boundary.
   if (DEVICE_ENDPOINTS.has(P)) return { ok: true };

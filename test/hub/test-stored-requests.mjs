@@ -5,7 +5,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { scrubIdentityEnv } from "../drill-env.mjs";
+import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { drillEnv, scrubIdentityEnv } from "../drill-env.mjs";
+import { DISMISSED_TEXT } from "../../lib/inbox-question.mjs";
 import { loadOrCreate, signRequest } from "../../lib/identity.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
 import { eventually } from "../lib/waits.mjs";
@@ -103,7 +107,7 @@ test("the answer route answers, declines and withdraws a question once", async (
   const yes = (await ask(t.id, "One?")).request, no = (await ask(t.id, "Two?")).request, off = (await ask(t.id, "Three?")).request;
   assert.equal((await settle(phone, { id: yes.id, state: "maybe" })).status, 400);
   assert.equal((await settle(phone, { id: yes.id, state: "answered", text: " " })).status, 400);
-  assert.equal((await settle(seat, { id: yes.id, state: "answered", text: "mine" })).status, 409);
+  assert.equal((await settle(seat, { id: yes.id, state: "answered", text: "mine" })).status, 403);
   assert.equal((await settle(phone, { id: yes.id, state: "answered", text: "Go" })).json.request.outcome.text, "Go");
   assert.equal((await settle(owner, { id: yes.id, state: "answered", text: "Stop" })).status, 409);
   assert.equal((await settle(phone, { id: no.id, state: "declined", text: "not now" })).json.request.state, "declined");
@@ -195,21 +199,109 @@ test("a question to a person is answered by the owner, and its request card clos
   const rows = await list("&type=question");
   const row = rows.find(r => r.ref === one.id), other = rows.find(r => r.ref === two.id);
   assert.deepEqual([row.to, row.card, row.input.request], ["person:sam", t.id, one.request]);
-  assert.equal((await settle(phone, { id: row.id, state: "answered", text: "Serif" })).status, 403);
+  assert.equal((await settle(writer, { id: row.id, state: "answered", text: "Serif" })).status, 403);
   assert.equal((await settle(owner, { id: row.id, state: "answered", text: "Serif" })).json.request.state, "answered");
   assert.equal((await card(one.request)).status, "done");
   assert.equal((await settle(seat, { id: other.id, state: "withdrawn" })).status, 200);
   assert.equal((await card(two.request)).status, "done");
 });
 
-test("a question moves with its seat, and the answer to the new seat ends it", async () => {
+test("an agent's reply answers nothing for the person, on any path", async () => {
+  const other = await enroll("kimi:rq", { register: { kind: "agent", persona: "kimi", agent: "kimi", adapterVersion: "1", role: "seat" } });
+  const boss = await enroll("boss:rq", { role: "owner", scope: "*" });
+  const t = await make();
+  const { message, request } = await ask(t.id, "May I delete the backup?");
+  for (const [who, from] of [[other, "kimi:rq"], [orch, ORCH], [boss, "boss:rq"], [writer, "writer"]]) {
+    await ok(who, "/send", { from, to: SEAT, project, kind: "delivery", re: message, text: `${from}: I am asking him, hold on` });
+    assert.equal((await settle(who, { id: request.id, state: "answered", text: "yes" })).status, 403);
+  }
+  assert.equal((await stored(request.id)).state, "open");
+  assert.equal((await card(t.id)).status, "blocked");
+  const told = (await inbox(seat, SEAT)).filter(m => m.text.endsWith("hold on"));
+  assert.deepEqual([told.length, told.some(m => m.re)], [4, false], "delivered, but not as a reply to the question");
+  await ok(phone, "/send", { from: "phone", to: SEAT, project, kind: "delivery", re: message, text: "No, keep it" });
+  assert.deepEqual([(await stored(request.id)).by, (await card(t.id)).status], ["phone", "doing"]);
+});
+
+test("an agent key cannot answer a person's request card or a recorder's question", async () => {
+  const boss = await enroll("chief:rq", { role: "owner", scope: "*" });
+  await ok(owner, "/people", { people: [{ id: "sam", name: "Sam", roles: [], about: "", projects: [project], identities: ["writer"] }] });
+  const t = await make();
+  const sent = await ok(seat, "/send", { from: SEAT, to: "person:sam", project, kind: "ask", text: `❓ ask on #${t.id}: Which icon?` });
+  const key = "11111111-1111-4111-8111-111111111111";
+  assert.equal((await post(boss, "/requests/answer", { project, card: sent.request, from: "chief:rq", by: "Sam", text: "Any", key })).status, 403);
+  const ticket = (await ok(orch, "/task", { project, title: "T", source: "capture", note: "capture:rq/77", by: ORCH, recorded_by: { name: "Sam" } })).task;
+  const { id: re } = await ok(orch, "/send", { from: ORCH, to: "recorder", project, kind: "ask", text: `❓ ask on #${ticket.id}: Which page?` });
+  const open = async () => (await call(orch, "GET", `/capture/status?project=${project}&cards=${ticket.id}`)).json.cards[0].open_question;
+  assert.equal((await post(boss, "/capture/reply", { project, card: ticket.id, from: "chief:rq", by: "Sam", text: "Any", key, re })).status, 403);
+  await ok(boss, "/send", { from: "chief:rq", to: ORCH, project, kind: "delivery", re, text: "Any" });
+  assert.equal(await open(), re);
+  await ok(writer, "/capture/reply", { project, card: ticket.id, from: "writer", by: "Sam", text: "The first", key, re });
+  assert.equal(await open(), null);
+  await ok(writer, "/send", { from: "writer", to: SEAT, project, kind: "delivery", re: sent.id, text: "The round one" });
+  const row = (await list("&type=question&state=answered")).find(r => r.ref === sent.id);
+  assert.equal(row.by, "writer", "the person it was put to answers without the approver right");
+  assert.equal((await card(sent.request)).status, "done");
+});
+
+test("a question its asker takes back is withdrawn, by a reply or by the tool", async () => {
+  const t = await make();
+  for (const to of [SEAT, "owner"]) {
+    const { message, request } = await ask(t.id, "Which branch?");
+    await ok(seat, "/send", { from: SEAT, to, project, kind: "delivery", re: message, text: "Found it myself" });
+    const row = await stored(request.id);
+    assert.deepEqual([row.state, row.by, row.outcome.text], ["withdrawn", SEAT, "Found it myself"], to);
+    assert.deepEqual(await asked(message), { state: "resolved", reason: "Found it myself" });
+  }
+  const mine = await ask(t.id, "Which tag?");
+  const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+  const tool = async (session, withdraw) => {
+    const client = new Client({ name: "withdraw", version: "1" });
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(ROOT, "mcp.mjs")], cwd: ROOT, stderr: "ignore",
+      env: { ...drillEnv(), HOME: dir, AGENT_BUS_DIR: busDir, RELAY_URL: hub.base, RELAY_SESSION: session, RELAY_PROJECT: project,
+        TRANTOR_SEAT: "1", TRANTOR_NO_UPDATE_CHECK: "1", TRANTOR_NO_KEYCHAIN: "1" } }));
+    try { return await client.callTool({ name: "relay_ask", arguments: { withdraw } }); }
+    finally { await client.close(); }
+  };
+  assert.equal((await tool(ORCH, mine.message)).isError, true);
+  assert.equal((await stored(mine.request.id)).state, "open");
+  const done = await tool(SEAT, mine.message);
+  assert.ok(!done.isError, JSON.stringify(done));
+  assert.equal((await stored(mine.request.id)).state, "withdrawn");
+});
+
+test("closing or deleting a person's request card withdraws the question", async () => {
+  for (const end of [{ status: "done", note: "Drill: settled by phone" }, { status: "stale" }, { delete: true }]) {
+    const t = await make();
+    const sent = await ok(seat, "/send", { from: SEAT, to: "person:sam", project, kind: "ask", text: `❓ ask on #${t.id}: Which logo?` });
+    const row = (await list("&type=question")).find(r => r.ref === sent.id);
+    await ok(orch, "/task/update", { id: sent.request, by: ORCH, ...end });
+    assert.equal((await stored(row.id)).state, "withdrawn", JSON.stringify(end));
+    await ok(orch, "/task/update", { id: t.id, by: ORCH, status: "done", note: "Drill: looked at it" });
+    assert.equal((await stored(row.id)).state, "withdrawn");
+  }
+});
+
+test("a dismissal is stored as dismissed", async () => {
+  const t = await make();
+  const { message, request } = await ask(t.id, "Shall I wait?");
+  await ok(phone, "/send", { from: "phone", to: SEAT, project, re: message, wake: false, text: DISMISSED_TEXT });
+  assert.equal((await stored(request.id)).state, "dismissed");
+  assert.deepEqual(await asked(message), { state: "resolved", reason: "Dismissed" });
+  const next = await ask(t.id, "And now?");
+  assert.equal((await settle(phone, { id: next.request.id, state: "dismissed" })).json.request.state, "dismissed");
+});
+
+test("a question moves with its seat, and an answer to either seat reaches the new one", async () => {
   const next = "glm:rq", t = await make();
   await enroll(next, { register: { kind: "agent", persona: "glm", agent: "glm", adapterVersion: "1", role: "seat" } });
   const { message, request } = await ask(t.id, "Keep the cache?");
   await ok(owner, "/contracts/transfer", { from: SEAT, to: next, project, readySession: next, heldAsk: message });
   assert.equal((await stored(request.id)).asker, next);
-  await ok(phone, "/send", { from: "phone", to: next, project, kind: "delivery", re: message, text: "Keep it" });
+  const sent = await ok(phone, "/send", { from: "phone", to: SEAT, project, kind: "delivery", re: message, text: "Keep it" });
+  assert.equal(sent.to, next);
   assert.equal((await stored(request.id)).state, "answered");
+  assert.ok((await inbox(await loadOrCreate(next), next)).some(m => m.re === message && m.text === "Keep it"));
 });
 
 test("only readers of the project see its requests, and they survive a restart", async () => {

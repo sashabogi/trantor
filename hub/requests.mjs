@@ -1,13 +1,16 @@
 // #17933: everything that waits on a person is one stored request. It ends once, by an answer, a decline, a
-// withdrawal or an end date, and never because a card moved or a newer message arrived.
+// dismissal, a withdrawal or an end date, and never because a card moved or a newer message arrived.
 import { isOperatorQuestion } from "../lib/inbox-question.mjs";
 
 const KEPT = 1000;
-const NO_ANSWER = new Set(["ask", "receipt", "status"]);
+const BUS_ROWS = 5000, BUS_DROP = 1000;
 const PROPOSAL_STATES = { approved: "answered", denied: "declined", withdrawn: "withdrawn" };
 
 const all = state => (state.requests ||= []);
 export const requestById = (state, id) => all(state).find(row => row.id === id) ?? null;
+
+/// The request an answer names: by its own id, or a question by the id of its message.
+export const namedRequest = (state, { id, ask }) => ask === undefined ? requestById(state, Number(id)) : requestFor(state, "question", Number(ask));
 
 /// `ref` is what the request is about in its own list: a message, a try, a proposal, a ticket or a hold.
 export const requestFor = (state, type, ref) => all(state).findLast(row => row.type === type && row.ref === ref) ?? null;
@@ -53,21 +56,17 @@ export function openQuestionRequest(state, message, { card = null, ...input } = 
     to: message.to, input: { text: message.text, ...input }, options: message.options ?? null, at: message.ts });
 }
 
-/// The request a message answers, whatever state it is in.
-export function questionAnswered(state, { re, kind, from, to }) {
-  if (!re || NO_ANSWER.has(kind)) return null;
-  const row = requestFor(state, "question", Number(re));
-  return row && to === row.asker && from !== row.asker ? row : null;
+/// A swapped seat's question belongs to the new seat, and an answer to the old one still finds it.
+export function moveAsker(state, message, to) {
+  const row = requestFor(state, "question", message);
+  if (row && row.asker !== to) Object.assign(row, { former: [...(row.former || []), row.asker], asker: to });
 }
 
-/// What a second answer gets. The same one again is a repeated request. After a withdrawal the words still
-/// go through as an ordinary message.
-export function repeatedAnswer(row, { from, text }) {
-  if (row?.state !== "answered" && row?.state !== "declined") return null;
-  if (row.outcome?.from === from && row.outcome.text === text) {
-    return { code: 200, payload: { ok: true, id: row.outcome.message, deduped: true } };
-  }
-  return { code: 409, payload: { error: `${alreadySettled(row)}. To say more, send a message without re`, request: row.id } };
+/// The bus forgets its oldest messages, but not a question somebody still has to answer.
+export function trimMessages(state) {
+  if (state.messages.length <= BUS_ROWS) return;
+  const waiting = new Set(all(state).filter(row => row.type === "question" && row.state === "open").map(row => row.ref));
+  state.messages.unshift(...state.messages.splice(0, BUS_DROP).filter(message => waiting.has(message.id)));
 }
 
 /// The `inboxQuestion` field both apps read.
@@ -76,6 +75,7 @@ export function questionView(state, message) {
   switch (row?.state) {
     case "answered": return { state: "resolved", reason: "Answered" };
     case "declined": return { state: "resolved", reason: "Declined" };
+    case "dismissed": return { state: "resolved", reason: "Dismissed" };
     case "withdrawn": return { state: "resolved", reason: row.outcome?.text || "Withdrawn" };
     case "expired": return { state: "stale", reason: row.outcome?.text || "Expired" };
     default: return { state: "open" };

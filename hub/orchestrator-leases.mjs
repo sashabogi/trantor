@@ -3,6 +3,7 @@ import { hasContractText, cardRefs } from "../lib/turn-policy.mjs";
 import { activeCapture, captureWork, standbyWrite } from "./orchestrator-work.mjs";
 import { captureKey } from "./capture-keys.mjs";
 import { captureApproval } from "./capture-approval.mjs";
+import { requestFor } from "./requests.mjs";
 import { rememberRows } from "./lease-memory.mjs";
 
 const lifetime = 300_000;
@@ -181,6 +182,10 @@ function systemSend(ctx, auth, input, project) {
 function ownerAnswer(ctx, auth, input, project) {
   if (!auth.trusted || auth.superseded || !auth.pubkey || auth.identity?.kind !== "human" || !input.re ||
       (input.kind && input.kind !== "delivery") || hasContractText(input.text)) return false;
+  const row = requestFor(ctx.state, "question", Number(input.re));
+  if (row) {
+    return row.project === project && (row.asker === input.to || !!row.former?.includes(input.to)) && ctx.scopeAllows(auth.identity, project, "owner");
+  }
   const ask = ctx.state.messages.find(m => m.id === Number(input.re));
   return ask?.kind === "ask" && ask.project === project && ask.from === input.to &&
     (ask.to === "owner" || ask.to.startsWith("person:")) && ctx.scopeAllows(auth.identity, project, "owner");

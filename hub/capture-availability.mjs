@@ -1,8 +1,8 @@
 import { readConfig } from "../lib/project.mjs";
 import { machinesSeen, startMachine } from "./capture-machine.mjs";
-import { openQuestion } from "./capture-thread.mjs";
 import { recordPersonQuestion } from "./people.mjs";
-import { requestFor, settleRequest, trackProposal } from "./requests.mjs";
+import { closeRequestCard } from "./request-cards.mjs";
+import { trackProposal } from "./requests.mjs";
 import { projectOrchestrator } from "./project-lead.mjs";
 import { rememberCaptureWaiting } from "./capture-waiting.mjs";
 import { wakeApprovedCapture } from "./capture-handoff.mjs";
@@ -24,20 +24,7 @@ const backoff = (count, first, max) => Math.min(first * 2 ** (count - 1), max);
 const ticketList = cards => cards.map(id => `#${id}`).join(", ");
 const startRow = (ctx, episode) => ctx.state.sessionPrompts.find(row => row.id === episode.start?.id);
 
-export function closeRequest(ctx, id, by = BY, text = "The project no longer needs a session for these tickets.") {
-  const request = ctx.state.tasks.find(task => task.id === id);
-  if (!request || request.status === "done") return;
-  const task = ctx.copyTask(request);
-  const question = openQuestion(task.captureThread);
-  task.status = "done"; task.doneAt = ctx.now(); task.updated = ctx.now(); task.open_question = null;
-  if (question) {
-    task.captureThread.push({ id: ++ctx.state.seq, from: "operator", by, kind: "answer", text, re: question.id,
-      at: new Date(ctx.now()).toISOString() });
-    settleRequest(requestFor(ctx.state, "question", question.id), { state: "withdrawn", outcome: { text }, by, at: ctx.now() });
-  }
-  ctx.appendCardEvent("moved", task, by, request.status, "done");
-  ctx.markDirty();
-}
+const closeRequest = (ctx, id) => closeRequestCard(ctx, id, BY, "The project no longer needs a session for these tickets.");
 
 function withdrawProposal(ctx, proposal) {
   proposal.status = "withdrawn"; proposal.decidedTs = ctx.now();
