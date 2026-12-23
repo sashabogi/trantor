@@ -85,7 +85,7 @@ test("an outcome whose answer was lost is sent again by the next runner, with th
   const [one, two] = await eventually(() => { const all = d.sends.filter(lose); return all.length > 1 && all; }, "the second try");
   assert.ok(one.requestId);
   assert.equal(two.requestId, one.requestId);
-  await eventually(() => !d.kept().length, "the outbox to be empty");
+  await eventually(() => { if (d.kept().length) throw new Error(d.kept().join(" ")); return true; }, "the outbox to be empty");
 });
 
 test("during a long turn the outcome of the one before is still sent again", async t => {
