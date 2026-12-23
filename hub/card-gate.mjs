@@ -12,8 +12,9 @@ const kept = (state, list, key) => Object.values(state.projectMeta || {}).some(m
 /// wins over orchestrator. What stays open: a key that registers as orchestrator and never ran a seat.
 export function markKey({ state, markDirty, canon }, auth, input) {
   const key = auth?.identity && !auth.warning && auth.pubkey;
+  if (!key || auth.identity.name !== input.session) return;
   const project = canon(String(input.project || "").slice(0, 80));
-  if (!key || !project || Object.hasOwn(Object.prototype, project) || auth.identity.name !== input.session) return;
+  if (!project || Object.hasOwn(Object.prototype, project)) return;
   const list = roleList(input);
   if (!list || (list === "seatKeys" ? kept(state, list, key) : state.projectMeta[project]?.orchKeys?.includes(key))) return;
   const meta = state.projectMeta[project] ?? {};
