@@ -9,20 +9,10 @@ import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync } from "
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
+import { whileRunning, morePolls, stopRunner } from "../runner/drill-waits.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-// #8446: wait on a condition with a deadline instead of betting on a wall-clock budget — a loaded
-// box makes the wait longer, never wrong. Returns the check's truthy value, null on deadline.
-const waitFor = async (check, timeoutMs = 15000) => {
-  const t0 = Date.now();
-  for (;;) {
-    try { const v = await check(); if (v) return v; } catch {}
-    if (Date.now() - t0 >= timeoutMs) return null;
-    await sleep(50);
-  }
-};
 const read = (p) => { try { return readFileSync(p, "utf8"); } catch { return ""; } };
 
 console.log("# trantor crew-completion drill");
@@ -61,7 +51,7 @@ const HUB = `http://127.0.0.1:${hub.address().port}`;
 // The fake CLI is the whole point: it does the work and ends its turn WITHOUT reporting on the
 // bus, exactly like a cheap seat that ignored that line of the RULES prompt.
 // #8446: no wall-clock budget — `until(ctx)` names the drill's own terminal signal (the receipt
-// landing in sends, or the turnstate file proving the wake turn ENDED), with a 30s deadline.
+// landing in sends, or the turnstate file proving the wake turn ENDED).
 async function drill({ exitCode = 0, until } = {}) {
   sends.length = 0; served = 0;
   const work = mkdtempSync(join(tmpdir(), "tt-complete-"));
@@ -91,8 +81,9 @@ exit 0
       RELAY_URL: HUB, RELAY_AGENT: "codex", RELAY_PROJECT: PROJ,
       CREW_KICKOFF: "say hi and end your turn", TRANTOR_RETRY_MS: "1200" },
   });
-  await waitFor(() => until(ctx), 30000);
-  runner.kill("SIGKILL"); await sleep(150);
+  await whileRunning(runner, () => until(ctx), "the seat's own report on its turn");
+  await morePolls(runner, () => served, 2);   // back at the bus: whatever the turn's end sends has been sent
+  await stopRunner(runner);
   const turns = read(LOGF).split("===TURN===").filter(t => t.trim());
   return { turns, wakeTurns: turns.filter(t => t.includes("NEW BUS MESSAGE")), sends: [...sends] };
 }
@@ -141,7 +132,6 @@ console.log("\nAn outcome is never acked back to a hub pseudo-id (that loops):")
   const r = await drill({ exitCode: 0,
     until: (c) => c.phase() === "idle" && read(c.logFile).includes("NEW BUS MESSAGE") });
   servedFrom = prevServe;
-  await sleep(250);   // settle: a mis-addressed ack is sent as the turn ends — give it its chance
   ok("the seat still ran the overseer's wake", r.wakeTurns.length === 1, `${r.wakeTurns.length} wake turn(s)`);
   ok("but nothing is addressed back to hub:duty",
     !r.sends.some(s => s.to === "hub:duty"),
@@ -156,7 +146,7 @@ console.log("\nTwo runners consume receipts and status chatter without starting 
   // presents an advanced cursor after CONSUMING everything up to that id and deciding whether it
   // wakes (deliverWake is awaited before the loop polls again), so the cursor is the runner's own
   // receipt of consumption — the signal every wait below keys on instead of a fixed sleep.
-  const seen = {};
+  const seen = {}, polled = {};
   const echoHub = http.createServer((req, res) => {
     let buf = ""; req.on("data", c => (buf += c));
     req.on("end", () => {
@@ -171,7 +161,7 @@ console.log("\nTwo runners consume receipts and status chatter without starting 
       if (P === "/inbox" || P === "/poll") {
         const since = Number(u.searchParams.get("since") || 0);
         const session = u.searchParams.get("session");
-        if (P === "/poll" && session) seen[session] = Math.max(seen[session] || 0, since);
+        if (P === "/poll" && session) { seen[session] = Math.max(seen[session] || 0, since); polled[session] = (polled[session] || 0) + 1; }
         const found = messages.filter(m => m.id > since && m.from !== session && (m.to === session || m.to === "all"));
         const cursor = found.length ? found.at(-1).id : since;
         return setTimeout(() => reply({ messages: found, cursor }), P === "/poll" && !found.length ? 80 : 0);
@@ -212,8 +202,12 @@ exit 0
   // message deliverable TO it — not the global last id.
   const watermark = (s) => messages.reduce((top, m) =>
     m.from !== s && (m.to === s || m.to === "all") ? Math.max(top, m.id) : top, 0);
+  const polledPast = async (what) => {
+    await whileRunning(a.runner, () => seen[sessA] >= watermark(sessA), `runner-a to read ${what}`);
+    await whileRunning(b.runner, () => seen[sessB] >= watermark(sessB), `runner-b to read ${what}`);
+  };
   // Both runners parked in the poll loop (past boot + kickoff) before anything is pushed.
-  await waitFor(() => seen[sessA] !== undefined && seen[sessB] !== undefined);
+  await polledPast("the empty bus");
   messages.push(
     { id: ++seq, ts: Date.now(), from: sessA, to: sessB, kind: "receipt", re: 4,
       text: `✅ done on runner-a:${project} (exit 0, 1s) · asked: "old contract"` },
@@ -227,24 +221,26 @@ exit 0
       text: "thanks, acknowledged" },
   );
   // Both runners have POLLED PAST every message meant for them => consumed and decided, no wake.
-  await waitFor(() => seen[sessA] >= watermark(sessA) && seen[sessB] >= watermark(sessB));
-  await sleep(250);   // settle: a spawned turn's log line lands just after its cursor advances
+  await polledPast("the receipts and the status chatter");
+  await morePolls(a.runner, () => polled[sessA], 2);
+  await morePolls(b.runner, () => polled[sessB], 2);
   ok("exchanged typed and legacy receipts produce zero turns", wakeCount(a.logFile) === 0 && wakeCount(b.logFile) === 0,
     `runner-a=${wakeCount(a.logFile)}, runner-b=${wakeCount(b.logFile)}, cursors a=${seen[sessA]}/${watermark(sessA)} b=${seen[sessB]}/${watermark(sessB)}`);
   messages.push({ id: ++seq, ts: Date.now(), from: sessA, to: sessB,
     kind: "contract", text: "contract: implement card #6079" });
-  // The wake's own evidence is the ===TURN=== marker in b's log — wait for it, 15s deadline.
-  const woken = await waitFor(() => wakeCount(b.logFile) === 1);
-  ok("a real card contract still wakes exactly one runner", !!woken && wakeCount(a.logFile) === 0,
-    `runner-a=${wakeCount(a.logFile)}, runner-b=${wakeCount(b.logFile)}${woken ? "" : " (15s deadline hit)"}`);
+  // The wake's own evidence is the ===TURN=== marker in b's log.
+  await whileRunning(b.runner, () => wakeCount(b.logFile) >= 1, "runner-b's turn");
+  ok("a real card contract still wakes exactly one runner", wakeCount(b.logFile) === 1 && wakeCount(a.logFile) === 0,
+    `runner-a=${wakeCount(a.logFile)}, runner-b=${wakeCount(b.logFile)}`);
   // The receipt b's runner posts for that turn must not wake a: wait until it EXISTS and a has
   // polled past its id — the same consumption signal as the zero-turn case above.
-  const receipt = await waitFor(() => messages.find(m => m.from === sessB && m.to === sessA && m.kind === "receipt"));
-  if (receipt) await waitFor(() => seen[sessA] >= receipt.id);
+  const receipt = await whileRunning(b.runner,
+    () => messages.find(m => m.from === sessB && m.to === sessA && m.kind === "receipt"), "the receipt of runner-b");
+  await whileRunning(a.runner, () => seen[sessA] >= receipt.id, "runner-a to read the receipt");
+  await morePolls(a.runner, () => polled[sessA], 2);
   ok("the resulting receipt is typed and does not wake the sender",
-    !!receipt && wakeCount(a.logFile) === 0,
-    receipt ? `runner-a=${wakeCount(a.logFile)}` : "no receipt from runner-b within 15s");
-  a.runner.kill("SIGKILL"); b.runner.kill("SIGKILL"); await sleep(150);
+    wakeCount(a.logFile) === 0 && wakeCount(b.logFile) === 1, `runner-a=${wakeCount(a.logFile)}, runner-b=${wakeCount(b.logFile)}`);
+  await Promise.all([stopRunner(a.runner), stopRunner(b.runner)]);
   echoHub.close();
 }
 

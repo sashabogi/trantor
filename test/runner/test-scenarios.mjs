@@ -4,12 +4,14 @@
 // so they can never silently regress. Run: node test-scenarios.mjs   (part of npm test)
 import { asRecord } from "../../lib/decode.mjs";
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { drillEnv } from "../drill-env.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
+import { eventually } from "../lib/waits.mjs";
 import { generate, signRequest } from "../../lib/identity.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
@@ -17,7 +19,6 @@ const FAKE_HOME = mkdtempSync(join(tmpdir(), "ab-scn-"));
 let pass = 0, fail = 0;
 const ok = (name, cond, detail = "") => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${detail}`); } };
 const api = async (path, body) => (await fetch(HUB + path, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {})).json();
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 // SIGNED calls — /register etc. above deliberately go through unsigned `api()` (warn-mode, protocol
 // scenarios unrelated to identity). The cross-project guard (#6228) only fences a request that
 // resolved to a real identity, so exercising it needs a real signature, not a bare fetch.
@@ -41,23 +42,30 @@ try {
   ok("registered agent online", peers.find(p => p.session === "mock:proj")?.online === true);
 
   console.log("scenario: dead agent goes visibly stale (no 5-minute green lie)");
-  await sleep(2300);                                   // agent 'dies': no heartbeat
-  peers = (await api("/peers")).peers;
-  ok("dead agent offline after cutoff", peers.find(p => p.session === "mock:proj")?.online === false);
+  const peer = async (session) => (await api("/peers")).peers.find(p => p.session === session);
+  ok("dead agent offline after cutoff", await eventually(async () => (await peer("mock:proj"))?.online === false, "the silent agent to go offline"));
 
   console.log("scenario: runner heartbeat keeps an idle agent alive");
-  const hb = (async () => { for (let i = 0; i < 3; i++) { await api(`/poll?session=hb:proj&since=0&wait=1`); } })();
-  await sleep(1200);
-  peers = (await api("/peers")).peers;
-  ok("polling agent stays online while idle", peers.find(p => p.session === "hb:proj")?.online === true);
-  await hb;
+  await api("/register", { session: "idle:proj", project: "proj" });
+  const poll = () => api("/poll?session=hb:proj&since=0&wait=1");
+  while ((await peer("idle:proj"))?.online) await poll();   // polls until the cutoff has passed for an agent that does not poll
+  const polling = poll();
+  ok("polling agent stays online while idle", await eventually(async () => (await peer("hb:proj"))?.online === true, "the polling agent to be online"));
+  await polling;
 
   console.log("scenario: spawn verification catches a no-show (the take-1 killer)");
-  const ver = spawn("node", [join(ROOT, "bin/crew-verify.mjs"), "proj", "codex", "kimi", "--timeout", "4"], { env: { ...drillEnv(), RELAY_URL: HUB }, stdio: ["ignore", "pipe", "ignore"] });
+  let asked; const firstLook = new Promise(resolve => { asked = resolve; });
+  const door = createServer(async (req, res) => {   // passes the verifier's reads on, and tells when it has looked once
+    const answer = await (await fetch(HUB + req.url)).text();
+    res.writeHead(200, { "content-type": "application/json" }).end(answer, () => { if (req.url === "/peers") asked(); });
+  });
+  await new Promise(resolve => door.listen(0, "127.0.0.1", resolve));
+  const ver = spawn("node", [join(ROOT, "bin/crew-verify.mjs"), "proj", "codex", "kimi", "--timeout", "4"], { env: { ...drillEnv(), RELAY_URL: `http://127.0.0.1:${door.address().port}` }, stdio: ["ignore", "pipe", "ignore"] });
   let vout = ""; ver.stdout.on("data", d => (vout += d));
-  await sleep(600);
+  await firstLook;
   await api("/register", { session: "codex:proj", project: "proj" });   // codex comes up DURING verify; kimi never does
-  const vcode = await new Promise(r => ver.on("exit", r));
+  const vcode = await new Promise(r => ver.on("close", r));
+  door.close();
   ok("verifier confirms the real agent", vout.includes("✓ codex:proj"));
   ok("verifier flags the no-show", vout.includes("✗ kimi:proj") && vout.includes("FAILED:kimi"));
   ok("verifier exits non-zero on failure", vcode === 1);
@@ -261,9 +269,7 @@ try {
   const { task: ptask } = await api("/task", { project: "prune-proj", title: "survivor", by: "oldie:prune-proj" });
   let pBefore = (await api("/peers")).peers;
   ok("prune-target peer is present before TTL", pBefore.some(p => p.session === "oldie:prune-proj"));
-  await sleep(5000);                                    // past RELAY_PEER_TTL_MS=4000
-  let pAfter = (await api("/peers")).peers;             // /peers triggers opportunistic prune
-  ok("prune-target peer removed from /peers after TTL", !pAfter.some(p => p.session === "oldie:prune-proj"));
+  ok("prune-target peer removed from /peers after TTL", await eventually(async () => !(await peer("oldie:prune-proj")), "the prune of a peer past RELAY_PEER_TTL_MS"));   // /peers triggers opportunistic prune
   ok("prune project cards survive purge", (await api("/tasks?project=prune-proj")).tasks.some(t => t.id === ptask.id));
 
   console.log("scenario: /history — card create+move produces chronological events with correct from/to/by");

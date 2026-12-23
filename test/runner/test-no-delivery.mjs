@@ -10,11 +10,11 @@ import { tmpdir } from "node:os";
 import { execSync } from "node:child_process";
 import { drillEnv } from "../drill-env.mjs";
 import { spawnRunner, killRunner } from "../lib/runner-process.mjs";
+import { whileRunning, morePolls } from "./drill-waits.mjs";
 import { noDeliveryVerdict } from "../../lib/classify-failure.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const read = (p) => { try { return readFileSync(p, "utf8"); } catch { return ""; } };
 
 console.log("# trantor no-delivery drill (#10197)");
@@ -31,6 +31,7 @@ const CARD = 10491;
 const sends = [];
 let eventSeq = 0;
 let handed = 0;
+let polls = 0;
 let cardFail = false;
 let followup = false;
 let blockedFollowup = false;
@@ -72,6 +73,7 @@ const hub = http.createServer((req, res) => {
     if (P === "/lessons") return reply({ lessons: [] });
     if (P === "/policy") return reply({ links: [], autonomy: { "*": 1 } });
     if (P === "/poll") {
+      polls++;
       if (handed === 0) { handed = 1; return reply({ messages: [{ ...MSG, to: u.searchParams.get("session") }], cursor: 1 }); }
       if (blockedFollowup && handed === 1 && sends.some(s => /✅ done on/.test(s.text || ""))) {
         handed++;
@@ -169,27 +171,20 @@ exit 0
       card: cards.get(CARD),
     };
   };
-  // #14794: each scenario names its terminal evidence; a loaded runner gets the full deadline.
-  const deadline = Date.now() + 30_000;
+  const detail = () => {
+    const r = observe();
+    return `${mode}: ${JSON.stringify({ wakeTurns: r.wakeTurns.length, handed: r.handed, pendingLeft: r.pendingLeft, rows: directRows(r) })}\n${runnerOutput}`;
+  };
+  // #14794: each scenario names its terminal evidence. Six polls of 250 ms outlast the 1200 ms retry of an owed wake.
   try {
-    while (!until(observe())) {
-      if (runner.exitCode !== null || runner.signalCode !== null) {
-        throw new Error(`${mode}: runner exited before terminal evidence (exit=${runner.exitCode}, signal=${runner.signalCode})\n${runnerOutput}`);
-      }
-      if (Date.now() >= deadline) {
-        const r = observe();
-        throw new Error(`${mode}: timed out waiting for terminal evidence: ${JSON.stringify({ wakeTurns: r.wakeTurns.length, handed: r.handed, pendingLeft: r.pendingLeft, rows: directRows(r) })}\n${runnerOutput}`);
-      }
-      await sleep(50);
-    }
-    await sleep(500);
+    await whileRunning(runner, () => until(observe()), `the terminal evidence of ${mode}`, detail);
+    await morePolls(runner, () => polls, observe().pendingLeft ? 6 : 2, detail);
   } catch (error) {
     hub.close();
     throw error;
   } finally {
     await killRunner(runner);
   }
-  await sleep(150);
   return observe();
 }
 
