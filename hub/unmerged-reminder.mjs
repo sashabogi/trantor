@@ -1,4 +1,4 @@
-import { registeredOrchestrator } from "../lib/orchestrator-target.mjs";
+import { projectOrchestrator } from "./project-lead.mjs";
 
 const STALE_MS = 3 * 60 * 60_000;
 
@@ -31,7 +31,7 @@ function alertSeat(ctx, session, peer) {
     const failing = ctx.state.tasks.some(task => task.project === current.project && namesCommit(task, commit) && checkFailing(task, commit.sha));
     if (!failing) eligible.push(commit);
   }
-  const to = registeredOrchestrator(ctx.state.peers, { project: current.project, session });
+  const to = projectOrchestrator(ctx, current.project, { except: session }).session;
   if (!to || !eligible.length) return false;
   const work = eligible.slice(0, 8).map(commit => `${commit.sha.slice(0, 7)}${commit.cards.length ? ` (${commit.cards.map(id => `#${id}`).join(", ")})` : ""}`).join(", ");
   ctx.hubSend(to, `Finished commits on ${session} are older than 3 hours and not on main yet: ${work}. Merge or harvest them.`, current.project);

@@ -13,7 +13,7 @@ export async function runUnmerged({ cwd = process.cwd(), project = resolveProjec
   if (json) console.log(JSON.stringify(reports, null, 2));
   else {
     if (!reports.length) console.log("no seat branches found");
-    for (const report of reports) {
+    for (const report of reports.filter(r => r.commits.length)) {
       console.log(`${report.seat}: ${report.commits.length} finished commit(s) not on main yet, on ${report.branch}`);
       for (const commit of report.commits) {
         const labels = [commit.wip && "WIP", commit.docsOnly && "docs-only"].filter(Boolean).join(", ");

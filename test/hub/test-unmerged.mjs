@@ -33,7 +33,7 @@ function directFixture() {
     tasks: [{ id: 17952, project: "trantor", status: "testing", log: [{ text: `verified at ${SHA}` }] }],
   };
   const ctx = {
-    state, AUTH_MODE: "enforce", now: () => 4 * 60 * 60_000,
+    state, AUTH_MODE: "enforce", ONLINE_MS: 90_000, now: () => 4 * 60 * 60_000,
     body: async req => req.payload, canon: value => value,
     json: (res, code, payload) => { Object.assign(res, { code, payload }); return true; },
     scopeAllows: () => true, crossProjectGuard: () => ({ ok: true }), callerProject: auth => auth?.identity?.name?.split(":").pop(), markDirty: () => {},

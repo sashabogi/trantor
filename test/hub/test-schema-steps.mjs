@@ -24,15 +24,17 @@ const TODAY_ROWS = `
 UPDATE identities SET kind='tool';
 UPDATE tasks SET extra='{"costKind":"notional"}';
 UPDATE messages SET re=8, wake=false, kind='receipt', options='["yes","no"]';
-UPDATE peers SET kind='agent', machine='mac', llm='kimi', model='k2', account_identity='{"id":1}', adapter_version='v3', unmerged='{"commits":[]}';
+UPDATE peers SET kind='agent', machine='mac', llm='kimi', model='k2', account_identity='{"id":1}', adapter_version='v3';
 INSERT INTO devices VALUES ('local','pk1','token','sandbox','app','phone',1,2,'private','["p"]');
 INSERT INTO turns(org_id,id,ts,project,agent,persona,machine,outcome,model,row) VALUES ('local','t1',1,'p','a','a','m','completed','x','{"id":"t1"}');
 `;
+// What later steps add to that schema; the dump itself stays as it was.
+const LATER_STEPS = SCHEMA_STEPS.filter(step => step.version > 7).map(step => step.sql).join("\n");
 const UNDO_ADDITIONS = `
 DROP TABLE devices, turns;
 ALTER TABLE tasks DROP COLUMN extra;
 ALTER TABLE messages DROP COLUMN re, DROP COLUMN wake, DROP COLUMN kind, DROP COLUMN options;
-ALTER TABLE peers DROP COLUMN kind, DROP COLUMN machine, DROP COLUMN llm, DROP COLUMN model, DROP COLUMN account_identity, DROP COLUMN adapter_version, DROP COLUMN unmerged;
+ALTER TABLE peers DROP COLUMN kind, DROP COLUMN machine, DROP COLUMN llm, DROP COLUMN model, DROP COLUMN account_identity, DROP COLUMN adapter_version;
 ALTER TABLE identities DROP CONSTRAINT identities_kind_check;
 ALTER TABLE identities ADD CONSTRAINT identities_kind_check CHECK (kind IN ('human','agent'));
 `;
@@ -79,7 +81,8 @@ async function rows(pool) {
 
 pgTest("a database with today's schema keeps its shape and every row", async t => {
   const pool = await database(t, "steps_today", V1_SCHEMA, V1_ROWS, TODAY_ROWS);
-  const before = { catalog: await catalog(pool), rows: await rows(pool) };
+  const expected = await database(t, "steps_today_expected", V1_SCHEMA, V1_ROWS, TODAY_ROWS, LATER_STEPS);
+  const before = { catalog: await catalog(expected), rows: await rows(expected) };
   await new PgStore({ pool }).init();
   assert.deepEqual({ catalog: await catalog(pool), rows: await rows(pool) }, before);
   assert.deepEqual(await versions(pool), [1, 2, 3, 4, 5, 6, 7, 8]);
@@ -90,14 +93,14 @@ pgTest("a database with today's schema keeps its shape and every row", async t =
 });
 
 pgTest("an empty database gets today's schema", async t => {
-  const today = await database(t, "steps_reference", V1_SCHEMA);
+  const today = await database(t, "steps_reference", V1_SCHEMA, LATER_STEPS);
   const fresh = await database(t, "steps_fresh");
   await new PgStore({ pool: fresh }).init();
   assert.deepEqual(await catalog(fresh), await catalog(today));
 });
 
 pgTest("the first released shape gains what it lacks and loses nothing", async t => {
-  const today = await database(t, "steps_target", V1_SCHEMA);
+  const today = await database(t, "steps_target", V1_SCHEMA, LATER_STEPS);
   const old = await database(t, "steps_first", V1_SCHEMA, V1_ROWS, UNDO_ADDITIONS);
   const before = await rows(old);
   await new PgStore({ pool: old }).init();

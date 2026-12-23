@@ -4,7 +4,7 @@ import { watchHandoffs } from "./handoff-watch.mjs";
 import { hasContractText } from "../lib/turn-policy.mjs";
 
 export function createReaper({
-  state, now, canon, hubSend, appendCardEvent, appendEvent, appendTaskLog, copyTask, markDirty, sweepPresence,
+  state, now, canon, leases, hubSend, appendCardEvent, appendEvent, appendTaskLog, copyTask, markDirty, sweepPresence,
   ONLINE_MS, PEER_TTL_MS, PEER_FORGET_MS, FOCUS_OFFLINE_MS, FOCUS_IDLE_MS,
   REAP_GRACE_MS, TODO_STALE_MS, REAP_INTERVAL_MS,
   CONTRACT_ABANDON_MS, CONTRACT_WINDOW_MS,
@@ -174,8 +174,8 @@ function reapStaleCards() {
       t.status = "stale"; t.updated = reapedAt; t._reaped = true; changed = true;
     }
   }
-  if (remindStaleTesting({ state, now, ONLINE_MS, hubSend })) changed = true;
-  if (remindUnmerged({ state, now, hubSend })) changed = true;
+  if (remindStaleTesting({ state, now, ONLINE_MS, leases, hubSend })) changed = true;
+  if (remindUnmerged({ state, now, ONLINE_MS, leases, hubSend })) changed = true;
   if (changed) markDirty();
 }
 setInterval(reapStaleCards, REAP_INTERVAL_MS).unref?.();

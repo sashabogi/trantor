@@ -148,6 +148,31 @@ test("a fleet scan reports local and origin-only seat branches, including empty 
   assert(scanned.every(report => report.session === `${report.seat}:trantor`));
 });
 
+test("a fleet scan leaves out branches from another history, and one refused seat doesn't end it", async t => {
+  const { scanSeatBranches } = await import("../../lib/unmerged.mjs");
+  const cwd = fs.mkdtempSync(join(outputDir, "unmerged-fleet-old-"));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  git(cwd, "init", "-b", "main");
+  git(cwd, "config", "user.email", "seat@example.test");
+  git(cwd, "config", "user.name", "Seat Test");
+  const base = commit(cwd, "base.txt", "base\n", "base");
+  git(cwd, "update-ref", "refs/remotes/origin/main", base);
+  for (const seat of ["codex-1", "codex-2"]) {
+    git(cwd, "checkout", "-b", `seat/${seat}`, "main");
+    commit(cwd, `${seat}.txt`, "work\n", "feat: work #17952");
+  }
+  git(cwd, "checkout", "--orphan", "seat/ancient");
+  commit(cwd, "old.txt", "old\n", "feat: before the fresh start #1");
+  const reports = [];
+  const scanned = await scanSeatBranches({ cwd, project: "trantor", fetch: async () => {}, post: async report => {
+    if (report.seat === "codex-1") throw new Error("register the seat before reporting");
+    reports.push(report.seat);
+  } });
+  assert.deepEqual(scanned.map(r => [r.seat, r.commits.length]), [["ancient", 0], ["codex-1", 1], ["codex-2", 1]]);
+  assert.deepEqual(reports, ["ancient", "codex-2"]);
+  assert.match(scanned[1].refused, /register the seat/);
+});
+
 test("the CLI and successful maintenance paths run fleet scans, and orchestrator startup is bounded", () => {
   const cli = fs.readFileSync(join(ROOT, "bin/cli.mjs"), "utf8");
   const harvest = fs.readFileSync(join(ROOT, "bin/harvest.mjs"), "utf8");
