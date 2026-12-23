@@ -15,7 +15,7 @@ const sourceSlice = (start, end) => {
   return source.slice(from, to);
 };
 
-const apiSource = sourceSlice("async function api(path, body) {", "\n// ---- cmux sidebar integration");
+const apiSource = sourceSlice("async function api(path, body, withStatus = false) {", "\n// ---- cmux sidebar integration");
 const identitySource = sourceSlice("const ACCOUNT_IDENTITY_REFRESH_MS", "// ---- activity truth");
 const statusSource = sourceSlice("async function registerStatus(status, extra = {}) {", "\n// ---- telling the ASSIGNER");
 const presenceSource = sourceSlice("    const presencePayload = {", "\n    writeFileSync(STAMPF");
@@ -30,7 +30,7 @@ function runnerContext(configuredLabel) {
   const secretsReads = [];
   const timers = [];
   const context = createContext({
-    CREW_ADAPTER_VERSION: "crew-v3",
+    CREW_ADAPTER_VERSION: "crew-v3", ROLE: "seat",
     process: { env: {} }, cli: {}, join: (...parts) => parts.join('/'), homedir: () => '/fixture',
     resolveKeys: env => env, resolveSecrets: () => { secretsReads.push(true); return {}; },
     runnerAccountIdentity: ({ harness }) => {

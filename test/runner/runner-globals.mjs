@@ -734,6 +734,7 @@ export function runnerGlobals(
   const globals = {
     spawnSeat: (shell, options) => globals.spawnSync("/bin/bash", ["-c", shell], options),
     CREW_ADAPTER_VERSION,
+    ROLE: "seat",
     chooseQuotaContinuation,
     loadQuotaCapabilities: () => ({}),
     machineConfig: {},
