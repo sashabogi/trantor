@@ -16,55 +16,38 @@ test('review2 interrupted push is adopted and remote A B A stays writable', asyn
   a.put('draft', 'third'); await saved(a);
 });
 
-test('review2 status clears an owned swap lock offline after double kill and preserves foreign locks', async () => {
-  const { prepareIndex } = await import('../../lib/carry/index.mjs');
-  const { laptop: a } = cloned(started());
-  await saved(a);
-  const index = a.at('.git/index'), before = readFileSync(index);
-  const swap = prepareIndex(a.env, PROJECT, index, before, before);
-  linkSync(swap.prepared, index + '.lock');
-  a.config({ carryRemote: '' });
-  const match = "name === 'rmSync' && String(args[0]).endsWith('/index.lock')";
-  assert.equal((await fault(a, { action: 'carryStatus', match })).killed, true);
-  const again = prepareIndex(a.env, PROJECT, index, before, before);
-  linkSync(again.prepared, index + '.lock');
-  assert.equal((await fault(a, { action: 'carryStatus', match })).killed, true);
-  await a.status();
-  assert.equal(existsSync(index + '.lock'), false);
-  a.git('add', 'README.txt');
-  prepareIndex(a.env, PROJECT, index, before, before);
-  writeFileSync(index + '.lock', 'foreign lock');
-  await a.status();
-  assert.equal(readFileSync(index + '.lock', 'utf8'), 'foreign lock');
-});
-
-test('swap ownership keeps every bit of a large inode', async () => {
-  const fs = (await import('node:fs')).default;
-  const {syncBuiltinESMExports} = await import('node:module');
-  const {identity} = await import('../../lib/carry/index.mjs');
-  const original = fs.lstatSync, inode = 9007199254740993n;
-  try {
-    fs.lstatSync = (_path, options) => ({dev: 1, ino: options?.bigint ? inode : Number(inode)});
-    syncBuiltinESMExports();
-    assert.equal(identity('fixture'), '1:' + inode);
-  } finally { fs.lstatSync = original; syncBuiltinESMExports(); }
-});
-
-test('an older journal releases only its proven lock and its backup still extracts', async () => {
-  const {carryBackups} = await import('../../lib/carry.mjs');
+test('review2 status clears an owned lock offline after two interruptions and preserves foreign locks', async () => {
   const { laptop: a, desk: b } = cloned(started());
-  a.put('README.txt', 'incoming'); await saved(a); const restored = ok(await b.restore(), 'restored');
-  const dir = restored.backup.dir, file = join(dir, 'journal.json');
-  const journal = JSON.parse(readFileSync(file));
-  delete journal.version; delete journal.staged; delete journal.preparedDir;
-  for (const entry of journal.originals) delete entry.aside;
-  writeFileSync(file, JSON.stringify(journal));
-  writeFileSync(join(b.bus, 'carry', PROJECT + '.active'), JSON.stringify({dir, root: b.dir}));
-  const marker = join(b.bus, 'carry', PROJECT + '.index-lock');
-  writeFileSync(marker, 'old carry lock'); linkSync(marker, b.at('.git/index.lock'));
+  a.put('README.txt', 'incoming'); await saved(a);
+  const match = "name === 'linkSync' && String(args[1]).endsWith('/index.lock')";
+  assert.equal((await fault(b, {match})).killed, true);
+  b.config({carryRemote: ''});
+  assert.equal((await fault(b, {action: 'carryStatus', match: "name === 'rmSync' && String(args[0]).endsWith('/index.lock')"})).killed, true);
   ok(await b.status(), 'decision'); assert.equal(b.has('.git/index.lock'), false);
-  const recovered = ok(await carryBackups({project: PROJECT, env: b.env, id: restored.backup.id}), 'restored');
-  assert.equal(readFileSync(join(recovered.dir, 'README.txt'), 'utf8'), 'hello\n');
-  writeFileSync(marker, 'ours'); b.put('.git/index.lock', 'foreign');
-  await b.status(); assert.equal(b.read('.git/index.lock'), 'foreign');
+  b.put('.git/index.lock', 'foreign'); await b.status();
+  assert.equal(b.read('.git/index.lock'), 'foreign');
+});
+
+test('lock ownership journals every bit of a large inode', async () => {
+  const {laptop: a, desk: b} = cloned(started()); a.put('new', 'incoming'); await saved(a);
+  assert.equal((await fault(b, {match: "name === 'linkSync' && String(args[1]).endsWith('/index.lock')", setup: `
+    const original = fs.statSync;
+    fs.statSync = (path, options) => {
+      const result = original(path, options);
+      if (String(path).includes('/.git/carry-')) return {...result, dev: 1n, ino: 9007199254740993n};
+      return result;
+    };
+  `})).killed, true);
+  const state = JSON.parse(readFileSync(join(b.bus, 'carry', PROJECT + '.json')));
+  assert.equal(state.journal.inode, '1:9007199254740993');
+});
+
+test('missing private snapshot folder ends once and leaves Git usable', async () => {
+  const {rmSync} = await import('node:fs');
+  const {laptop: a, desk: b} = cloned(started()); a.put('new', 'incoming'); await saved(a);
+  assert.equal((await fault(b, {match: "name === 'spawnSync' && args[1].includes('read-tree') && args[1].includes('-u')"})).killed, true);
+  rmSync(join(b.bus, 'carry', PROJECT + '.git', 'tmp'), {recursive: true});
+  const row = await b.status(); assert.ok(['restored', 'decision'].includes(row.status), row.message);
+  assert.equal(b.has('.git/index.lock'), false); b.git('add', 'README.txt');
+  assert.equal(JSON.parse(readFileSync(join(b.bus, 'carry', PROJECT + '.json'))).journal, null);
 });

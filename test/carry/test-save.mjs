@@ -5,8 +5,8 @@ import { test } from "node:test";
 import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { carryMachine } from "../../lib/carry.mjs";
-import { lockProject, readState } from "../../lib/carry/store.mjs";
+import { carryMachine, carryBackups } from "../../lib/carry.mjs";
+import { lockProject, readState, installationId } from "../../lib/carry/store.mjs";
 
 const saved = async (m, options) => { const row = await m.save(options); assert.equal(row.status, "saved", row.message); return row; };
 const inVault = (w, ref) => w.laptop.git("--git-dir", w.vault, "ls-tree", "-r", "-z", "--name-only", ref).split("\0").filter(Boolean);
@@ -166,7 +166,7 @@ test("a busy checkout is skipped with a reason", async () => {
   const release = lockProject(m.env, PROJECT);
   assert.match((await m.save()).message, /another carry run/);
   release();
-  writeFileSync(join(m.bus, "carry", `${PROJECT}.lock`), "999999999");
+  writeFileSync(join(m.bus, "carry", `${PROJECT}.lock`), JSON.stringify({machine: installationId(m.env), pid: 999999999, start: "old"}));
   await saved(m);
 });
 
@@ -207,7 +207,10 @@ test("a file swapped for a link or folder, a mode change and hidden index flags 
   await saved(m);
   const tree = m.git("--git-dir", w.vault, "ls-tree", "-r", workRef(m));
   assert.match(tree, /120000 blob \S+\tone\.txt/); assert.match(tree, /100755 blob \S+\ttwo\.txt/); assert.match(tree, /README\.txt\/inner\.txt/);
-  assert.equal(m.git("--git-dir", w.vault, "show", `${workRef(m)}:three.txt`), "hidden edit");
+  assert.equal(m.git("--git-dir", w.vault, "show", `${workRef(m)}:three.txt`), "three");
+  assert.match(m.git("ls-files", "-v", "three.txt"), /^h /);
+  const refs = (await carryBackups({project: PROJECT, env: m.env})).backups;
+  assert.equal(m.git("--git-dir", refs[0].dir, "show", `refs/trantor/before/${refs[0].id}:three.txt`), "hidden edit");
 });
 
 test("the manifest names the hand-off, session, cards and base, and no login", async () => {

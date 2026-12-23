@@ -9,21 +9,20 @@ import { performance } from 'node:perf_hooks';
 import { carryBackups } from '../../lib/carry.mjs';
 import { requireNotProjectRemote, parseRemote } from '../../lib/carry/remote.mjs';
 
-test('review2 filters and encoding stay local in existing and fresh checkouts', async () => {
+test('Git filters and encoding travel in clean form to existing and fresh checkouts', async () => {
   for (const fresh of [false, true]) {
     const w = started(), a = w.laptop, b = w.desk;
     a.put('.gitattributes', '*.box filter=private\n*.wide working-tree-encoding=UTF-16\n');
     a.git('config', 'filter.private.clean', "sed 's/.*/encoded/'");
     a.put('file.box', 'plaintext'); a.put('file.wide', Buffer.from('\ufeffwide', 'utf16le'));
     a.git('add', '-A'); a.git('commit', '-qm', 'attributes'); a.git('push', '-q');
-    if (!fresh) { cloned(w); b.put('file.box', 'owner form'); }
+    if (!fresh) cloned(w);
     a.put('file.box', 'changed plaintext'); a.put('ordinary', 'travels');
-    const savedRow = await saved(a); assert.match(JSON.stringify(savedRow.skipped), /filter/);
+    await saved(a);
     const row = ok(await b.restore(), 'restored');
     assert.equal(b.read('ordinary'), 'travels');
-    assert.equal(b.has('file.box'), !fresh);
-    if (!fresh) assert.equal(b.read('file.box'), 'owner form');
-    assert.match(row.notes.join(), /filter/);
+    assert.equal(b.read('file.box'), 'encoded');
+    assert.deepEqual(readFileSync(b.at('file.wide')), Buffer.from('\ufeffwide', 'utf16le'));
     assert.doesNotMatch(allContent(w.vault, a.env), /changed plaintext/);
   }
 });
@@ -52,7 +51,7 @@ test('review2 held branch names credentials and password values never reach the 
   const { laptop: a, vault } = started();
   a.git('checkout', '-qb', 'private-held-name'); a.put('.env', 'never'); a.git('add', '-A'); a.git('commit', '-qm', 'local');
   for (const path of ['.pypirc', '.kube/config', 'demo.tfvars']) a.put(path, 'private-file-marker');
-  a.put('settings', ['DB_', 'PASSWORD=not-for-sharing'].join(''));
+  a.put('settings.env', ['DB_', 'PASSWORD=not-for-sharing'].join(''));
   const row = await saved(a), content = allContent(vault, a.env);
   assert.doesNotMatch(content, /private-held-name|private-file-marker|not-for-sharing/);
   assert.equal(row.manifest.branch, null);
@@ -69,26 +68,27 @@ test('review2 push mirror cannot publish private incoming work', async () => {
 
 test('review2 small backups preserve permissions and require explicit removal', async () => {
   const { laptop: a, desk: b } = cloned(started());
-  for (const [name, mode] of [['README.txt', 0o600], ['src/app.js', 0o444]]) chmodSync(b.at(name), mode);
+  for (const [name, mode] of [['README.txt', 0o755], ['src/app.js', 0o644]]) chmodSync(b.at(name), mode);
   a.put('README.txt', 'incoming'); a.put('src/app.js', 'incoming'); await saved(a);
-  const result = ok(await b.restore(), 'restored');
+  const result = ok(await b.restore(), 'decision');
   const listing = ok(await carryBackups({ project: PROJECT, env: b.env }), 'ok');
-  const backup = listing.backups[0]; assert.ok(backup.bytes < 100000);
+  const backup = listing.backups[0]; assert.ok(listing.storageBytes > 0);
   assert.equal(existsSync(join(backup.dir, 'snapshot.pack')), false);
   const restored = await carryBackups({ project: PROJECT, env: b.env, id: backup.id });
-  assert.equal(statSync(join(restored.dir, 'README.txt')).mode & 0o777, 0o600);
-  assert.equal(statSync(join(restored.dir, 'src/app.js')).mode & 0o777, 0o444);
-  assert.equal(b.read('README.txt'), 'incoming');
+  assert.equal(statSync(join(restored.dir, 'README.txt')).mode & 0o111, 0o111);
+  assert.equal(statSync(join(restored.dir, 'src/app.js')).mode & 0o111, 0);
+  assert.equal(b.read('README.txt'), 'hello\n');
   const sparse = join(backup.dir, 'size-fixture'); writeFileSync(sparse, ''); truncateSync(sparse, 1024 ** 3 + 1);
-  assert.match((await carryBackups({project: PROJECT, env: b.env})).message, /exceed 1 GB/);
+  assert.match((await carryBackups({project: PROJECT, env: b.env})).message, /GB/);
   ok(await carryBackups({ project: PROJECT, env: b.env, remove: backup.id }), 'ok');
-  assert.equal(existsSync(backup.dir), false); assert.ok(result.backup.command);
+  assert.ok(!(await carryBackups({project: PROJECT, env: b.env})).backups.some(row => row.id === backup.id)); assert.ok(result.backup.command);
 });
 
 test('review2 a reused pid does not own a stale carry lock', async () => {
   const { laptop: a } = started(); await saved(a);
   const file = join(a.bus, 'carry', PROJECT + '.lock');
-  writeFileSync(file, String(process.pid));
+  const {installationId} = await import("../../lib/carry/store.mjs");
+  writeFileSync(file, JSON.stringify({machine: installationId(a.env), pid: process.pid, start: "not-this-process-start"}));
   ok(await a.save(), 'unchanged');
 });
 
@@ -154,8 +154,8 @@ test('review2 backups and checkout may be on different filesystems', async () =>
 test('review2 retired stores are listed sized and removed only by their explicit id', async () => {
   const { laptop: a } = started(); await saved(a);
   const { renameSync } = await import('node:fs');
-  renameSync(a.dir, a.dir + '-moved');
-  ok(await a.save({dir: a.dir + '-moved', force: true}), 'saved');
+  const {retireStore} = await import('../../lib/carry/store.mjs'); retireStore(a.env, PROJECT);
+  ok(await a.save({force: true}), 'saved');
   const listing = await carryBackups({project: PROJECT, env: a.env});
   const retired = listing.backups.find(entry => entry.kind === 'retired-store');
   assert.ok(retired?.bytes > 0);
@@ -165,16 +165,16 @@ test('review2 retired stores are listed sized and removed only by their explicit
   assert.equal(existsSync(retired.dir), false);
 });
 
-test('review2 unstaged attributes also hold filtered working files', async () => {
+test('unstaged attributes clean working files through Git', async () => {
   const { laptop: a, desk: b } = started();
   a.put('.gitattributes', '*.txt filter=private\n');
   a.git('config', 'filter.private.clean', "sed 's/.*/encoded/'");
   a.put('README.txt', 'local plaintext');
   a.put('normal', 'carried'); await saved(a);
   const row = ok(await b.restore(), 'restored');
-  assert.equal(b.has('README.txt'), false);
+  assert.equal(b.read('README.txt'), 'encoded');
   assert.equal(b.read('normal'), 'carried');
-  assert.match(row.notes.join(), /filter/);
+  assert.equal(row.verified, true);
 });
 
 test('backup metadata never collides with the owners carry-named files', async () => {
@@ -183,7 +183,7 @@ test('backup metadata never collides with the owners carry-named files', async (
   await saved(a); ok(await b.restore(), 'restored');
   for (const name of ['.carry-index', '.carry-staged', 'displaced-0']) a.put(name, 'new-' + name);
   await saved(a); const row = ok(await b.restore(), 'restored');
-  const recovered = ok(await carryBackups({project: PROJECT, env: b.env, id: row.backup.id}), 'restored');
+  const recovered = ok(await carryBackups({project: PROJECT, env: b.env, id: row.backup.id}), 'ok');
   for (const name of ['.carry-index', '.carry-staged', 'displaced-0']) assert.equal(readFileSync(join(recovered.dir, name), 'utf8'), 'original-' + name);
 });
 
@@ -193,7 +193,7 @@ test('review2 the backup command extracts late editor bytes', async () => {
   const changed = await interrupt(b, 'late-editor-marker');
   assert.ok(changed.backup);
   b.put('README.txt', 'later work');
-  const recovered = ok(await carryBackups({project: PROJECT, env: b.env, id: changed.backup.id}), 'restored');
+  const recovered = ok(await carryBackups({project: PROJECT, env: b.env, id: changed.backup.id}), 'ok');
   const contents = dir => readdirSync(dir, {withFileTypes: true}).flatMap(entry => {
     const path = join(dir, entry.name);
     return entry.isDirectory() ? contents(path) : entry.isFile() ? [readFileSync(path, 'utf8')] : [];

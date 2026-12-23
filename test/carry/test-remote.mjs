@@ -79,7 +79,7 @@ test("the command line saves, restores and reports in plain text and JSON", () =
   assert.deepEqual(all.projects.map(row => [row.project, row.status]), [[PROJECT, "unchanged"]]);
   assert.match(run(w.laptop, "status").stdout, /ready to restore/);
   cloned(w); w.desk.put("mine.txt", "mine\n");
-  const restore = run(w.desk, "restore", PROJECT);
-  assert.equal(restore.status, 3, restore.stdout); assert.match(restore.stdout, /needs you: this checkout has its own uncommitted changes/);
+  const restore = run(w.desk, "restore", PROJECT, "--quiet");
+  assert.equal(restore.status, 3, restore.stdout); assert.match(restore.stdout, /needs you: both machines changed or staged work/);
   for (const bad of [[], ["wipe"], ["save", "a", "b"], ["save", "--nope"], ["restore", "--all"]]) assert.equal(run(w.laptop, ...bad).status, 2, bad.join(" "));
 });

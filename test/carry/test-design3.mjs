@@ -13,7 +13,15 @@ test('review3 1: owner add and commit are refused at each index step; the next c
   a.put('README.txt', 'incoming commit\n'); a.git('add', 'README.txt'); a.git('commit', '-qm', 'incoming');
   a.put('src/app.js', 'incoming draft\n'); await saved(a);
   const result = await fault(b, { effect: 'trace', setup: `
-    const originalSpawn = cp.spawnSync;
+    const originalSpawn = cp.spawnSync, originalRename = fs.renameSync;
+    fs.renameSync = (src, dst, ...args) => {
+      const result = originalRename(src, dst, ...args);
+      if (String(src) === root + '/README.txt') {
+        fs.writeFileSync(root + '/z', 'owner stages only this');
+        originalSpawn('git', ['-C', root, 'add', 'z'], {env: process.env, timeout: 10000});
+      }
+      return result;
+    };
     cp.spawnSync = (...args) => {
       if (args[0] === 'git' && args[1].includes('read-tree') && fs.existsSync(root + '/.git/index.lock')) {
         fs.writeFileSync(root + '/z', 'owner stages only this\\n');
@@ -62,8 +70,8 @@ for (const point of ['link', 'read-tree', 'head']) test(`review3 5: offline reco
   const w = cloned(started()), a = w.laptop, b = w.desk;
   a.put('README.txt', 'incoming\n'); a.git('add', 'README.txt'); a.git('commit', '-qm', 'incoming'); await saved(a);
   const match = point === 'link' ? `name === 'linkSync' && String(args[1]).endsWith('/index.lock')`
-    : point === 'head' ? `name === 'spawnSync' && args[1]?.includes('symbolic-ref') && args[1]?.includes('refs/heads/main')`
-    : `name === 'spawnSync' && args[1]?.includes('read-tree') && args[1]?.includes('-u')`;
+    : point === 'head' ? `name === 'spawnSync' && (args[1]?.includes('symbolic-ref') || args[1]?.includes('update-ref')) && args[1]?.includes('refs/heads/main') && args[1]?.includes(root)`
+    : `name === 'spawnSync' && args[1]?.includes('read-tree') && args[1]?.includes('-u') || name === 'renameSync' && String(args[0]) === root + '/README.txt'`;
   assert.equal((await fault(b, { match })).killed, true);
   const result = await recoverCarry({ project: 'demo-app', env: b.env });
   assert.ok(['restored', 'decision'].includes(result.status), result.message);
@@ -81,4 +89,18 @@ test('review3 7: before refs preserve raw CRLF bytes despite autocrlf input', as
   const backup = await carry.carryBackups({ project: 'demo-app', env: b.env, id });
   assert.equal(backup.status, 'ok', backup.message);
   assert.equal(readFileSync(backup.dir + '/README.txt', 'utf8'), 'hello\r\n');
+});
+
+test('review3 4: a password type in an unpushed code commit travels without holding the commit', async () => {
+  assert.equal(contentReason('types.ts', Buffer.from('password: string')), '');
+  const {laptop: a, desk: b} = cloned(started()); a.put('types.ts', 'type Form = {password: string};\n');
+  a.git('add', 'types.ts'); a.git('commit', '-qm', 'ordinary type'); const row = await saved(a);
+  assert.equal(row.manifest.head, a.git('rev-parse', 'HEAD')); assert.equal(row.held.length, 0);
+  ok(await b.restore(), 'restored'); assert.equal(b.read('types.ts'), a.read('types.ts'));
+});
+test('review3 medium: container cloud and kube credential names stay local', async () => {
+  for (const path of ['kubeconfig', '.docker/config.json', 'secrets.json']) assert.ok(nameReason(path), path);
+  const {laptop: a} = started();
+  for (const path of ['kubeconfig', '.docker/config.json', 'secrets.json']) a.put(path, 'private marker');
+  const row = await saved(a); assert.equal(row.skipped.length, 3);
 });

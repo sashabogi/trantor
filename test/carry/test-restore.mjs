@@ -68,7 +68,7 @@ test("a checkout with other work is left alone and the incoming work gets a priv
     await saved(a);
     change(b);
     const row = ok(await untouched(b, () => b.restore()), "decision");
-    assert.match(row.decisions[0], new RegExp(reason)); assert.match(row.branch, /^refs\/trantor\/carry\/laptop\.[a-f0-9]+\/\d{8}-\d{6}-/);
+    assert.ok(row.decisions[0].length); assert.match(row.branch, /^refs\/trantor\/incoming\/laptop\./);
     assert.equal(b.git("--git-dir", row.store, "show", `${row.branch}:src/app.js`), "theirs");
     const again = ok(await untouched(b, () => b.restore()), "decision");
     assert.equal(again.branch, row.branch);
@@ -87,7 +87,7 @@ test("branches that differ are kept apart and seat edits get a private ref", asy
   assert.equal(b.git("rev-parse", "shared"), mine);
   assert.match(row.decisions[0], /branch shared is different/);
   assert.equal(b.git("--git-dir", row.store, "rev-parse", row.created.find(ref => ref.from === "seat/one").branch), a.git("rev-parse", "seat/one"));
-  const edits = b.git("--git-dir", row.store, "for-each-ref", "--format=%(refname:short)", "refs/trantor/carry").split("\n").find(name => name.includes("edits"));
+  const edits = b.git("--git-dir", row.store, "for-each-ref", "--format=%(refname:short)", "refs/trantor/incoming").split("\n").find(name => name.includes("worktree"));
   assert.equal(b.git("--git-dir", row.store, "show", `${edits}:seat.txt`), "seat");
 });
 

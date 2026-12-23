@@ -50,8 +50,9 @@ test("random two-clone swaps edits renames and kills retain every saved byte", {
     for (const path of [...loose, "README.txt", "src/app.js", "swap/item"]) found.add(m.read(path));
     const listing = ok(await carry.carryBackups({ project: PROJECT, env: m.env }), "ok");
     for (const backup of listing.backups) {
-      const journal = JSON.parse(readFileSync(join(backup.dir, "journal.json")));
-      for (const entry of journal.originals) found.add(readFileSync(join(backup.dir, "before-" + entry.key), "utf8"));
+      if (!backup.ref) continue;
+      const paths = m.git('--git-dir', backup.dir, 'ls-tree', '-r', '--name-only', backup.ref).split('\n');
+      for (const path of paths) found.add(m.git('--git-dir', backup.dir, 'show', `${backup.ref}:${path}`));
     }
   }
   assert.deepEqual([...expected].filter(value => !found.has(value)), []);

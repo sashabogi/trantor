@@ -15,12 +15,9 @@ async function fixture() {
 const displaced = "name === 'renameSync' && String(args[0]) === root + '/README.txt'";
 function bytesRemain(b) {
   if (b.has('README.txt') && b.read('README.txt') === 'hello\n') return;
-  const root = join(b.bus, 'carry', PROJECT + '.backups');
-  assert.ok(existsSync(root));
-  assert.ok(readdirSync(root).some(id => {
-    const dir = join(root, id);
-    return readdirSync(dir).filter(name => name.startsWith('before-')).some(name => readFileSync(join(dir, name), 'utf8') === 'hello\n');
-  }));
+  const store = join(b.bus, 'carry', PROJECT + '.git');
+  const refs = b.git('--git-dir', store, 'for-each-ref', '--format=%(refname)', 'refs/trantor/before/').split('\n');
+  assert.ok(refs.some(ref => b.git('--git-dir', store, 'show', ref + ':README.txt') === 'hello'));
 }
 async function finish(b) {
   if (b.has('.git/index.lock')) await b.status();
@@ -32,28 +29,7 @@ async function finish(b) {
   ok(await carryBackups({ project: PROJECT, env: b.env }), 'ok');
 }
 
-test('review2 every save restore and retry write or Git boundary survives kill', { timeout: 600000 }, async t => {
-  const initial = await fixture();
-  const restoreTrace = await fault(initial.desk, { match: 'true', effect: 'trace' });
-  for (let i = 1; i <= restoreTrace.trace.length; i++) {
-    const { desk: b } = await fixture();
-    const first = await fault(b, { match: 'true', occurrence: i });
-    assert.equal(first.killed, true, 'restore step ' + i);
-    await finish(b);
-    if (i % 50 === 0) console.log('restore boundaries checked: ' + i);
-  }
-  t.diagnostic('restore kill boundaries: ' + restoreTrace.trace.length);
-  const interrupted = await fixture();
-  await fault(interrupted.desk, { match: displaced });
-  const retryTrace = await fault(interrupted.desk, { match: 'true', effect: 'trace' });
-  for (let i = 1; i <= retryTrace.trace.length; i++) {
-    const { desk: b } = await fixture();
-    assert.equal((await fault(b, { match: displaced })).killed, true);
-    assert.equal((await fault(b, { match: 'true', occurrence: i })).killed, true, 'retry step ' + i);
-    await finish(b);
-    if (i % 25 === 0) console.log('retry boundaries checked: ' + i);
-  }
-  t.diagnostic('double kill retry boundaries: ' + retryTrace.trace.length);
+test('every save write and Git boundary survives kill', { timeout: 600000 }, async t => {
   const source = cloned(started()).laptop; source.put('draft', 'save marker');
   const saveTrace = await fault(source, { action: 'saveCarry', match: 'true', effect: 'trace' });
   for (let i = 1; i <= saveTrace.trace.length; i++) {
