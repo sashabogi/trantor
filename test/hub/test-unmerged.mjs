@@ -36,7 +36,7 @@ function directFixture() {
     state, AUTH_MODE: "enforce", now: () => 4 * 60 * 60_000,
     body: async req => req.payload, canon: value => value,
     json: (res, code, payload) => { Object.assign(res, { code, payload }); return true; },
-    scopeAllows: () => true, crossProjectGuard: () => ({ ok: true }), markDirty: () => {},
+    scopeAllows: () => true, crossProjectGuard: () => ({ ok: true }), callerProject: auth => auth?.identity?.name?.split(":").pop(), markDirty: () => {},
     hubSend: (to, text, project) => { alerts.push({ to, text, project }); },
   };
   const call = async (auth, payload) => {
@@ -78,6 +78,16 @@ test("only the seat writes its row; stale work alerts once and checks can turn g
 
   assert.equal((await call({ identity: identity("codex-19:trantor") }, { ...report(), commits: [] })).code, 200);
   assert.deepEqual(state.peers["codex-19:trantor"].unmerged.commits, []);
+});
+
+test("the signed current orchestrator can report and clear another seat's row", async () => {
+  const { call, state } = directFixture();
+  const lead = { identity: identity("Mac:trantor"), pubkey: "signed-lead" };
+  assert.equal((await call(lead, report())).code, 200);
+  assert.equal(state.peers["codex-19:trantor"].unmerged.commits.length, 1);
+  assert.equal((await call(lead, { ...report(), commits: [] })).code, 200);
+  assert.deepEqual(state.peers["codex-19:trantor"].unmerged.commits, []);
+  assert.equal((await call({ identity: identity("other:trantor"), pubkey: "not-the-lead" }, report())).code, 403);
 });
 
 test("cards name the seat for both subject references and verified-at notes", () => {
@@ -175,7 +185,7 @@ test("the signed route persists its row and board labels clear after the merge",
 
 test("a hub tick alerts for a stopped seat after its fresh commit ages past three hours", async t => {
   const dir = fs.mkdtempSync(join(tmpdir(), "trantor-unmerged-tick-"));
-  const hub = await startTestHub({ dir, ticks: true, env: { RELAY_AUTH: "off" } });
+  const hub = await startTestHub({ dir, ticks: true, env: { RELAY_AUTH: "off", RELAY_PEER_FORGET_MS: "1000" } });
   t.after(async () => { await hub.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
   const owner = loadOrCreate("tick-operator", "human");
   const seat = loadOrCreate("codex-19:trantor", "agent");
@@ -212,6 +222,10 @@ test("a hub tick alerts for a stopped seat after its fresh commit ages past thre
   assert.equal(board.body.task.notOnMain, "not on main yet, on codex-19", "retirement preserves the work row");
   await hub.tick("reapStaleCards");
   assert.equal((await request(orch, "GET", inboxPath)).body.messages.filter(m => /not on main yet/.test(m.text)).length, 1);
+  assert.equal((await request(orch, "POST", "/unmerged", { ...fresh, commits: [] })).status, 200);
+  assert.equal((await request(owner, "GET", `/card?project=trantor&id=${card}`)).body.task.notOnMain, undefined);
+  await hub.tick("prunePeers");
+  assert.equal((await request(owner, "GET", `/peer?session=${encodeURIComponent(seat.name)}`)).status, 404, "an empty stopped row can be forgotten");
 });
 
 test("Postgres persists and reloads the same peer-row report on every write path", async () => {

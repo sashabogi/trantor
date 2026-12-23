@@ -143,6 +143,13 @@ pgTest("the identity check accepts every kind the code writes", async t => {
   for (const kind of IDENTITY_KINDS) await store.upsertIdentity("local", { pubkey: `pk-${kind}`, name: kind, kind });
 });
 
+test("the released core step stays unchanged and step 8 alone adds unmerged", async () => {
+  const { SCHEMA_STEPS } = await import("../../lib/store-schema.mjs");
+  assert.doesNotMatch(SCHEMA_STEPS[0].sql, /\bunmerged\b/);
+  assert.equal(SCHEMA_STEPS[7].version, 8);
+  assert.match(SCHEMA_STEPS[7].sql, /ALTER TABLE peers ADD COLUMN IF NOT EXISTS unmerged JSONB/);
+});
+
 test("steps must be numbered in order without gaps", async () => {
   const { latestVersion } = await import("../../lib/store-steps.mjs");
   assert.equal(latestVersion([{ version: 1, name: "a" }, { version: 2, name: "b" }]), 2);

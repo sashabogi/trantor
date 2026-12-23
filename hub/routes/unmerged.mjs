@@ -19,11 +19,16 @@ export async function routeUnmerged({ req, res, P, auth, ctx }) {
   const current = { ...parsed.data, project: ctx.canon(parsed.data.project) };
   const cpg = ctx.crossProjectGuard(auth, P, current);
   if (!cpg.ok) return ctx.json(res, cpg.code, { error: cpg.error });
+  const signer = auth?.identity?.name;
+  const own = signer === current.session;
+  const leadPeer = ctx.state.peers[signer];
+  const lead = !!auth?.pubkey && !auth?.warning && leadPeer?.kind === "orch" && leadPeer.project === current.project
+    && ctx.callerProject(auth) === current.project;
   if (ctx.AUTH_MODE === "enforce" && auth?.identity?.kind !== "agent") {
-    return ctx.json(res, 403, { error: "only a seat may report unmerged work" });
+    return ctx.json(res, 403, { error: "only a seat or the project orchestrator may report unmerged work" });
   }
-  if (auth?.identity && auth.identity.name !== current.session) {
-    return ctx.json(res, 403, { error: "a seat may report only its own row" });
+  if (auth?.identity && !own && !lead) {
+    return ctx.json(res, 403, { error: "a seat may report only its own row, or any row as the project orchestrator" });
   }
   if (ctx.AUTH_MODE === "enforce" && !ctx.scopeAllows(auth?.identity, current.project, "write")) {
     return ctx.json(res, 403, { error: "project write permission required" });

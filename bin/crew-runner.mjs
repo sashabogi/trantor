@@ -1972,6 +1972,13 @@ async function resolveWakeCard(messages, { session }) {
       signal: AbortSignal.timeout(2500),
     });
   } catch {}
+  if (ROLE === "orchestrator") {
+    const fleetScan = spawn(process.execPath, [join(import.meta.dirname, "unmerged.mjs"), "--project", PROJ, "--json"], {
+      cwd: DIR, detached: true, stdio: "ignore", timeout: 30_000,
+      env: { ...process.env, RELAY_SESSION: SESSION, RELAY_PROJECT: PROJ, RELAY_URL: HUB },
+    });
+    fleetScan.unref();
+  }
   if (releaseState || RUNNER_ARGV.includes("--await-contract")) {
     const since = Date.now();
     const phase = parkState ? "parked" : "idle";

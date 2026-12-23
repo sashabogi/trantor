@@ -115,6 +115,51 @@ test("the seat reports on turn end and hourly, at most once for the same change"
   assert.equal(fetches, scans, "every scan fetches before it collects");
 });
 
+test("a fleet scan reports local and origin-only seat branches, including empty lists", async t => {
+  const { scanSeatBranches } = await import("../../lib/unmerged.mjs");
+  const cwd = fs.mkdtempSync(join(outputDir, "unmerged-fleet-work-"));
+  const remote = fs.mkdtempSync(join(outputDir, "unmerged-fleet-remote-"));
+  t.after(() => { fs.rmSync(cwd, { recursive: true, force: true }); fs.rmSync(remote, { recursive: true, force: true }); });
+  git(cwd, "init", "-b", "main");
+  git(cwd, "config", "user.email", "seat@example.test");
+  git(cwd, "config", "user.name", "Seat Test");
+  const base = commit(cwd, "base.txt", "base\n", "base");
+  git(cwd, "checkout", "-b", "seat/kimi-9");
+  commit(cwd, "kimi.txt", "waiting\n", "feat: waiting #17952");
+  git(cwd, "checkout", "main");
+  git(cwd, "checkout", "-b", "seat/codex-19");
+  const merged = commit(cwd, "codex.txt", "merged\n", "feat: merged #17952");
+  git(cwd, "checkout", "main");
+  git(cwd, "cherry-pick", merged);
+  git(remote, "init", "--bare");
+  git(cwd, "remote", "add", "origin", remote);
+  git(cwd, "push", "origin", "main", "seat/codex-19");
+  git(cwd, "branch", "-D", "seat/codex-19");
+  git(cwd, "update-ref", "refs/remotes/origin/main", base);
+
+  const reports = [];
+  const scanned = await scanSeatBranches({ cwd, project: "trantor", post: async report => { reports.push(report); } });
+  assert.deepEqual(scanned.map(report => report.seat), ["codex-19", "kimi-9"]);
+  assert.deepEqual(reports, scanned);
+  assert.deepEqual(scanned[0].commits, []);
+  assert.equal(scanned[0].branch, "origin/seat/codex-19");
+  assert.equal(scanned[1].commits.length, 1);
+  assert.equal(scanned[1].branch, "seat/kimi-9");
+  assert(scanned.every(report => report.session === `${report.seat}:trantor`));
+});
+
+test("the CLI and successful maintenance paths run fleet scans, and orchestrator startup is bounded", () => {
+  const cli = fs.readFileSync(join(ROOT, "bin/cli.mjs"), "utf8");
+  const harvest = fs.readFileSync(join(ROOT, "bin/harvest.mjs"), "utf8");
+  const sync = fs.readFileSync(join(ROOT, "bin/sync.mjs"), "utf8");
+  const runner = fs.readFileSync(join(ROOT, "bin/crew-runner.mjs"), "utf8");
+  assert.match(cli, /unmerged:\s*"trantor unmerged \[--project P\] \[--json\]"/);
+  assert.match(cli, /case "unmerged":\s*run\("bin\/unmerged.mjs"\)/);
+  assert.match(harvest, /await runUnmerged\(/);
+  assert.match(sync, /await runUnmerged\(/);
+  assert.match(runner, /ROLE === "orchestrator"[\s\S]*?unmerged\.mjs[\s\S]*?timeout: 30_000[\s\S]*?\.unref\(\)/);
+});
+
 test("the production runner wires turn-end and idle reporting", () => {
   const source = fs.readFileSync(join(ROOT, "bin/crew-runner.mjs"), "utf8");
   assert.match(source, /createUnmergedReporter/);
