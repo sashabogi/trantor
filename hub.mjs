@@ -152,7 +152,8 @@ setInterval(() => {
   const cutoff = Date.now() - OP_OUTCOME_WINDOW_MS;
   for (const [id, o] of opOutcomes) { if (o.ts < cutoff) opOutcomes.delete(id); }
 }, 60000).unref?.();
-const opIdOf = (b) => String(b?._op || "").slice(0, 80) || null;
+// A stored reply belongs to the key that made the write; for any other key the id is unknown.
+const opKey = (auth, id) => id ? `${auth.pubkey || ""} ${String(id).slice(0, 80)}` : null;
 // Only a definite answer is stored: 2xx is committed, 4xx is rejected, a 5xx stays unknown.
 function recordOpOutcome(res, op) {
   const end = res.end.bind(res);
@@ -269,10 +270,10 @@ function requestHandler(runtime, ctx, gate = null) {
       if (!authorization.ok) return runtime.json(res, authorization.code || 403, { error: authorization.error || "forbidden" });
       if (gate && P === "/stream" && !gate.openStream(req, res)) return;
       if (req.method === "GET" && P === "/_op") {
-        const o = opOutcomes.get(String(q.id || "").slice(0, 80));
+        const o = opOutcomes.get(opKey(auth, q.id));
         return runtime.json(res, 200, o ? { status: o.status, code: o.code, body: o.body } : { status: "unknown" });
       }
-      const op = req.method === "POST" ? opIdOf(b0) : null;
+      const op = req.method === "POST" ? opKey(auth, b0?._op) : null;
       const seen = op ? opOutcomes.get(op) : null;
       if (seen) return runtime.json(res, seen.code, seen.body);
       if (op) recordOpOutcome(res, op);

@@ -25,7 +25,7 @@ export const ACCESS = Object.freeze([
   row("*", "/health", "public", "declared"),
   post("/enroll", "public", "declared"),
   post("/invite", "owner", "declared", { crosses: "scopes" }),
-  get("/_op", "read", "declared"),
+  get("/_op", "read", "declared", byRoute), // a signer sees the replies to its own writes only
 
   // presence and messages
   get("/peers", "read", "declared", byRoute),
