@@ -139,8 +139,24 @@ if (heavy && process.env.TRANTOR_HEAVY_GATE_HELD !== "1") {
 
 // ---- 3. run in parallel, longest first, per-suite timeout, process-group kill ----
 stopSuitesOnSignal();
-// Preserve failed assertion lines so retries do not hide the first failure.
-const failLines = (out) => out.split("\n").filter((l) => /✗|\bFAIL\b/.test(l));
+// Preserve failed assertion lines (and real TAP not ok result lines, never quoted text) so retries do not hide them.
+const failLines = (out) => {
+  const lines = out.split("\n");
+  let yamlEnd = null;
+  return lines.filter((l, i) => {
+    if (yamlEnd) {
+      if (yamlEnd.test(l)) yamlEnd = null;
+      return /✗|\bFAIL\b/.test(l);
+    }
+    const fence = /^(\s*)---\s*$/.exec(l);
+    if (fence) { yamlEnd = new RegExp(`^\\s{${fence[1].length}}\\.\\.\\.\\s*$`); return false; }
+    if (/✗|\bFAIL\b/.test(l)) return true;
+    const tap = /^(\s*)not ok \d+\b/.exec(l);
+    if (!tap || /#\s*(?:todo|skip)\b/i.test(l)) return false;
+    const diag = /^(\s*)---\s*$/.exec(lines[i + 1] || "");
+    return !!diag && diag[1].length === tap[1].length + 2;
+  });
+};
 const printFlagged = (lines, indent = "    | ") => {
   if (!lines.length) return;
   console.log(lines.slice(0, 20).map((l) => `${indent}${l}`).join("\n") + (lines.length > 20 ? `\n${indent}… ${lines.length - 20} more` : ""));
