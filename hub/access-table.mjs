@@ -18,6 +18,8 @@ const post = (path, needs, project, more) => row("POST", path, needs, project, m
 const byRoute = { unnamed: "route" }, shared = { unnamed: "shared" };
 // These reach a session as the operator's own words (#17873).
 const person = { person: "write to a session as the operator" };
+// An agent never answers a question that was put to a person (#17933).
+const answers = { person: "answer a question put to a person" };
 
 export const ACCESS = Object.freeze([
   get("/", "public", "declared"),
@@ -83,6 +85,10 @@ export const ACCESS = Object.freeze([
   get("/lessons", "read", "declared"),
   post("/lesson", "write", "declared", { unnamed: "home", crosses: "declared" }),
   post("/lesson/update", "owner", "none"),
+
+  // what waits on a person
+  get("/person-requests", "read", "declared", byRoute),
+  post("/person-requests/answer", "write", "stored request"), // the route asks what the older route of its kind asks
 
   // rules, claims and what an agent asks to be allowed
   get("/policy", "signed", "none"), // the route shows a signer only its own links
@@ -151,12 +157,12 @@ export const ACCESS = Object.freeze([
   get("/people", "owner", "none"),
   post("/people", "owner", "none"),
   get("/requests", "read", "declared", byRoute),
-  post("/requests/answer", "owner", "none"),
+  post("/requests/answer", "owner", "none", answers),
   post("/requests/redirect", "owner", "none"),
   get("/capture/status", "read", "declared"),
   post("/capture/approve", "approver", "card"),
   post("/capture/ask", "write", "declared"),
-  post("/capture/reply", "write", "declared"),
+  post("/capture/reply", "write", "declared", answers),
 
   // phones
   get("/devices", "signed", "declared"),

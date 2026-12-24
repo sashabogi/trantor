@@ -9,17 +9,21 @@ const card = (id: number, status: string): Card =>
   ({ id, project: "trantor", title: `card ${id}`, status });
 
 describe("stalenessOf", () => {
-  it("a newer message from the same sender supersedes the older one", () => {
+  it("a newer question from the same sender leaves the older one waiting", () => {
     const older = msg({ id: 10 });
     const newer = msg({ id: 11 });
-    expect(stalenessOf(older, [older, newer], [], []))
-      .toEqual({ stale: true, reason: "seat:trantor asked again since" });
+    expect(stalenessOf(older, [older, newer], [], []).stale).toBe(false);
+    expect(stalenessOf(newer, [older, newer], [], []).stale).toBe(false);
   });
 
-  it("…but the newer message itself is not superseded", () => {
-    const older = msg({ id: 10 });
-    const newer = msg({ id: 11 });
-    expect(stalenessOf(newer, [older, newer], [], []).stale).toBe(false);
+  it("the hub's stored decision ends a question, with its reason", () => {
+    const m = msg({ inboxQuestion: { state: "resolved", reason: "Declined" } });
+    expect(stalenessOf(m, [m], [], [])).toEqual({ stale: true, reason: "Declined" });
+  });
+
+  it("a reply ends it before the mailbox refresh brings the decision", () => {
+    const m = msg({ id: 10, inboxQuestion: { state: "open" } });
+    expect(stalenessOf(m, [m, msg({ id: 11, from: "owner", to: m.from, re: 10, kind: "delivery" })], [], []).stale).toBe(true);
   });
 
   it("a newer message from a DIFFERENT sender supersedes nothing", () => {
@@ -28,16 +32,11 @@ describe("stalenessOf", () => {
     expect(stalenessOf(m, [m, other], [], []).stale).toBe(false);
   });
 
-  it("the work is over when EVERY cited card is closed", () => {
+  it("closed cards do not answer a question about them", () => {
     const m = msg({ refs: [100, 101] });
-    const cards = [card(100, "done"), card(101, "failed")];
-    expect(stalenessOf(m, [m], [], cards))
-      .toEqual({ stale: true, reason: "#100, #101 are done" });
-  });
-
-  it("stale and cancelled count as closed too, not just done and failed", () => {
-    expect(stalenessOf(msg({ refs: [100] }), [], [], [card(100, "stale")]).stale).toBe(true);
-    expect(stalenessOf(msg({ refs: [100] }), [], [], [card(100, "cancelled")]).stale).toBe(true);
+    for (const status of ["done", "failed", "stale", "cancelled"]) {
+      expect(stalenessOf(m, [m], [], [card(100, status), card(101, status)]).stale).toBe(false);
+    }
   });
 
   it("a single OPEN cited card keeps the thread live", () => {
@@ -56,12 +55,11 @@ describe("stalenessOf", () => {
     expect(stalenessOf(m, [m], [], [card(100, "doing")]).stale).toBe(false);
   });
 
-  it("a question without an answerable subject becomes stale at 24 hours", () => {
-    const now = Date.now();
-    const m = msg({ ts: now - 24 * 60 * 60 * 1000 });
-    expect(stalenessOf(m, [m], [], [], now - 1).stale).toBe(false);
-    expect(stalenessOf(m, [m], [], [], now))
-      .toEqual({ stale: true, reason: "No answerable subject after 24 hours" });
+  it("age alone does not end a question without a card either; the hub says when one expired", () => {
+    const m = msg({ ts: Date.now() - 25 * 60 * 60 * 1000 });
+    expect(stalenessOf(m, [m], [], []).stale).toBe(false);
+    expect(stalenessOf({ ...m, inboxQuestion: { state: "stale", reason: "Expired" } }, [m], [], []))
+      .toEqual({ stale: true, reason: "Expired" });
   });
 
   it("sender liveness is not a signal — an offline sender's question still matters", () => {

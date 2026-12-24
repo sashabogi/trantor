@@ -29,9 +29,10 @@ describe("Inbox model", () => {
       .toEqual(["message-2", "message-1"]);
   });
 
-  it("groups superseded and fully closed questions as stale with their reasons", () => {
+  it("groups questions the hub has settled as stale with their reasons", () => {
     const items = makeInboxItems({
-      messages: [message(10, "codex-8"), message(11, "codex-8"), message(12, "kimi-9", [20]), message(13, "glm-5", [21])],
+      messages: [{ ...message(10, "codex-8"), inboxQuestion: { state: "resolved", reason: "codex-8 asked again since" } }, message(11, "codex-8"),
+        { ...message(12, "kimi-9", [20]), inboxQuestion: { state: "resolved", reason: "#20 is done" } }, message(13, "glm-5", [21])],
       proposals: [], holds: [], peers: [], cards: [card(20, "done"), card(21, "testing")],
     });
     const groups = splitStaleItems(items);

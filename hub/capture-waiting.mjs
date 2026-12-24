@@ -2,10 +2,13 @@ import { captureThread, openQuestion } from "./capture-thread.mjs";
 import { isOrchestrator, projectOrchestrator } from "./project-lead.mjs";
 import { waitsForTry } from "./card-try.mjs";
 
+// A request somebody closed as failed or stale asks nothing any more. One that only aged out still does.
+const asks = row => row.kind === "request" && row.status !== "done" && (!["failed", "stale"].includes(row.status) || !!row.open_question);
+
 export function captureWaiting(ctx, task) {
   const { state } = ctx;
   const episode = state.projectMeta[task.project]?.captureSession;
-  const request = state.tasks.find(row => row.kind === "request" && row.status !== "done" &&
+  const request = state.tasks.find(row => asks(row) &&
     (row.requestCard === task.id || (episode?.active && episode.cards.includes(task.id) && row.id === episode.request)));
   const question = openQuestion(captureThread(task, state.messages));
   const presence = projectOrchestrator(ctx, task.project);
