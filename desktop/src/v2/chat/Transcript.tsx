@@ -5,6 +5,8 @@
 import { memo, useMemo, useRef, useSyncExternalStore, type Ref, type ReactNode } from "react";
 import { keepSame } from "../../shared/keepSame";
 import { systemMessageMode, watchSystemMessageMode, type SystemMessageMode } from "../../features/chat/prefs";
+import { parseAgentEnvelopes } from "../../features/chat/agentEnvelopes";
+import { AgentEnvelopeRow } from "../../features/chat/AgentEnvelopeRow";
 import { group } from "../../features/chat/groupTurns";
 import { changedFiles, isDividerTurn, isSessionBoundary, promptFacts, type ToolResult, type Turn } from "../../features/chat/streaming";
 import { foldBeforeReply, groupBlocks } from "../../features/chat/toolGroups";
@@ -81,6 +83,14 @@ const Turns = memo(function Turns({ turns, results, working, systemMode }: { tur
                 {t.blocks.map((b, j) => {
                   if (b.kind === "image") return <div key={j} className="text-v2-small text-[var(--v2-muted)]">[image]</div>;
                   if (b.kind !== "text") return null;
+                  const envelopes = parseAgentEnvelopes(b.text);
+                  if (envelopes) {
+                    return systemMode === "hide" ? null : (
+                      <div key={j} className="flex min-w-0 flex-col">
+                        {envelopes.map((item, k) => <AgentEnvelopeRow key={k} item={item} ts={t.ts} mode={systemMode} />)}
+                      </div>
+                    );
+                  }
                   const system = parseSystemMessage(b.text);
                   if (system) return systemMode === "hide" ? null : <SystemMessage key={j} message={system} ts={t.ts} mode={systemMode} />;
                   const data: PromptData = { id: `${i}.${j}`, ts: t.ts, reply: facts[i]?.reply, workedMs: facts[i]?.workedMs, files: changed[i] };

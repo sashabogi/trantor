@@ -96,24 +96,9 @@ describe("UserMessage", () => {
       label: "REPL", text: "Eval #14 finished · card #15696 added", icon: "harness",
     },
     {
-      name: "duty nudge",
-      raw: `<cross-session-message from="uds:/tmp/trantor-duty.sock" from-name="trantor-duty-1">\nTrantor delivery nudge from the duty seat: your trantor bus inbox has 2 unread (ids #41228..#41229). Read them with the relay_inbox tool.\n</cross-session-message>`,
-      label: "Duty seat", text: "2 unread bus messages", icon: "seat",
-    },
-    {
-      name: "wake nudge",
-      raw: `<cross-session-message from="trantor:wake">\nYour Trantor bus inbox has unread message ids #12, #13. Read them with relay_inbox.\n</cross-session-message>`,
-      label: "Trantor wake", text: "2 unread bus messages", icon: "harness",
-    },
-    {
       name: "inbox delivery",
       raw: `<trantor-inbox count="2">\n📬 2 new bus message(s) arrived while you were working:\n[codex-9:trantor] Gate finished.\n</trantor-inbox>`,
       label: "Trantor inbox", text: "2 new bus messages", icon: "harness",
-    },
-    {
-      name: "task notification",
-      raw: `<task-notification>\n<task-id>bavlqfmzq</task-id>\n<tool-use-id>toolu_123</tool-use-id>\n<status>completed</status>\n<summary>Agent ended</summary>\n</task-notification>`,
-      label: "Background task", text: "Completed · Agent ended", icon: "brand",
     },
     {
       name: "system reminder",
@@ -155,7 +140,7 @@ describe("UserMessage", () => {
   });
 
   it("supports all and hide without turning an envelope back into a bubble", async () => {
-    const wake = envelopes.find(sample => sample.name === "wake nudge")!.raw;
+    const wake = envelopes.find(sample => sample.name === "REPL status")!.raw;
     saveSystemMessageMode("all");
     await show(<Transcript turns={[user(wake)]} results={{}} />);
     expect(host.querySelector("[data-system-message-raw]")?.textContent).toBe(wake);

@@ -17,6 +17,8 @@ import { useTasks } from "../../shared/tasks";
 import { ErrorState } from "../../v2/ui/ErrorState";
 import { Select } from "../../v2/ui/Select";
 import { parseSystemMessage, SystemMessage } from "../../v2/chat/SystemMessage";
+import { parseAgentEnvelopes } from "./agentEnvelopes";
+import { AgentEnvelopeRow } from "./AgentEnvelopeRow";
 import { Skeleton } from "../../v2/ui/Skeleton";
 import { LoadingState } from "../../v2/ui/Spinner";
 
@@ -161,6 +163,8 @@ export function Conversation({ client, project, me, lens, onLens }: {
             )}
             {!loading && (() => {
               const MsgRow = ({ m, first, dense }: { m: Msg; first: boolean; dense?: boolean }) => {
+                const envelopes = parseAgentEnvelopes(m.text);
+                if (envelopes) return <div>{envelopes.map((item, idx) => <AgentEnvelopeRow key={idx} item={item} ts={m.ts} />)}</div>;
                 const system = parseSystemMessage(m.text);
                 if (system) return <SystemMessage message={system} ts={m.ts} />;
                 return (
