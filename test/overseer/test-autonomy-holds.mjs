@@ -37,7 +37,9 @@ try {
     return { code: response.status, ...await response.json() };
   };
   for (const [identity, name, project, role] of [[owner, "operator", "*", "owner"], [agent, "later:alpha", "alpha", "write"], [first, "first:alpha", "alpha", "write"], [outsider, "elsewhere", "elsewhere", "owner"]]) {
-    await request(identity, "POST", "/enroll", { name, kind: role === "owner" ? "human" : "agent", scopes: [{ project, role }] });
+    const kind = role === "owner" ? "human" : "agent", scopes = [{ project, role }];
+    const token = identity === outsider ? (await request(owner, "POST", "/invite", { scopes, kind })).token : undefined;
+    await request(identity, "POST", "/enroll", { name, kind, scopes, token });
   }
   await request(owner, "POST", "/policy", { autonomy: { alpha: 3 } });
   const claim = (session, file = "same.ts") => request(session === "first:alpha" ? first : agent, "POST", "/claim", { project: "alpha", session, file, gitRoot: gitCheckoutRoot(root) });

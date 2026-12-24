@@ -1,6 +1,6 @@
 use super::*;
 
-type Call = (String, Vec<String>, Option<PathBuf>, Duration);
+type Call = (String, Vec<String>, Option<PathBuf>, Option<Duration>);
 struct FakeRunner {
     calls: Mutex<Vec<Call>>,
     replies: Mutex<VecDeque<Result<CommandOutput, String>>>,
@@ -24,7 +24,7 @@ impl Runner for FakeRunner {
         program: &str,
         args: &[String],
         cwd: Option<&Path>,
-        timeout: Duration,
+        timeout: Option<Duration>,
     ) -> Result<CommandOutput, String> {
         self.calls.lock().unwrap().push((
             program.into(),
@@ -180,7 +180,7 @@ async fn uses_only_matching_herdr_pane_checkout_and_maps_exit_status() {
                 "trantor".into(),
                 vec!["up".into(), "glm".into()],
                 Some(PathBuf::from("/hosted checkout")),
-                Duration::from_secs(240)
+                None
             )
         );
     }
@@ -431,7 +431,7 @@ async fn real_runner_captures_both_streams_and_kills_on_timeout() {
         "-c",
         "import sys; print('out'); print('err', file=sys.stderr); sys.exit(7)",
     ]);
-    let result = run_command(command, Duration::from_secs(10)).await.unwrap();
+    let result = run_command(command, None).await.unwrap();
     assert!(!result.success);
     assert_eq!(result.stdout, "out\n");
     assert_eq!(result.stderr, "err\n");
@@ -445,7 +445,7 @@ async fn real_runner_captures_both_streams_and_kills_on_timeout() {
             "import os,sys,time; open(sys.argv[1],'w').write(str(os.getpid())); time.sleep(30)",
         ])
         .arg(&path);
-    let result = run_command(command, Duration::from_secs(2)).await;
+    let result = run_command(command, Some(Duration::from_secs(2))).await;
     assert!(result.err().unwrap().contains("timed out"));
     let pid: i32 = std::fs::read_to_string(&path).unwrap().parse().unwrap();
     let mut exited = false;
@@ -476,7 +476,7 @@ async fn rechecks_host_and_switch_after_resolving_checkout() {
             program: &str,
             args: &[String],
             cwd: Option<&Path>,
-            timeout: Duration,
+            timeout: Option<Duration>,
         ) -> Result<CommandOutput, String> {
             let result = self.fake.run(program, args, cwd, timeout).await;
             if self.disable {

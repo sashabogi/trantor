@@ -1,4 +1,5 @@
 // OpenCode's session store: one SQLite database read through the system sqlite3, as JSON.
+use crate::bounded::Bounded as _;
 use super::*;
 
 pub(super) fn open_code_row(value: &Value) -> Option<SessionRecord> {
@@ -155,7 +156,7 @@ pub(super) fn sqlite_json_at(db: &Path, sql: &str) -> Result<Value, String> {
         .args(["-readonly", "-json"])
         .arg(db)
         .arg(sql)
-        .output()
+        .output_within(crate::bounded::READ)
         .map_err(|e| format!("{}: {e}", db.display()))?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());

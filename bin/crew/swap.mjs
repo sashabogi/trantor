@@ -7,7 +7,7 @@ import { setTimeout } from "node:timers/promises";
 import { call, commandExists } from "./core.mjs";
 import { resolveSpec } from "./models.mjs";
 import { runnerRecord, seatProcesses, signalProcesses } from "./processes.mjs";
-import { down, readRows, unregisterSeat, writeRows } from "./state.mjs";
+import { down, editRows, readRows, unregisterSeat } from "./state.mjs";
 import { providerStatus } from "../../lib/providers.mjs";
 import { lookup } from "../../lib/model-catalog.mjs";
 import { resolveKeys } from "../../lib/provider-keys.mjs";
@@ -160,7 +160,7 @@ export function swapRuntime(ctx, adapters, spawn, { now = Date.now, pause = setT
       if (code) throw new Error("replacement hub row could not be removed");
     },
     release(stage, persona, cursor) {
-      writeRows(ctx, readRows(ctx).map(row => row.project === ctx.project && row.persona === stage.label ? { ...row, persona } : row));
+      editRows(ctx, rows => rows.map(row => row.project === ctx.project && row.persona === stage.label ? { ...row, persona } : row));
       writeFileSync(runnerRecord(ctx, ctx.project, persona), JSON.stringify({ label: stage.label, dir: ctx.dir }));
       updatePersona({ dir: join(ctx.home, ".agent-bus"), project: ctx.project, persona, agent: stage.agent, model: stage.model });
       writeFileSync(`${stage.path}.release`, JSON.stringify({ agent: stage.agent, persona, cursor }));

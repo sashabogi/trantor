@@ -1,3 +1,5 @@
+use crate::bounded::Bounded as _;
+use crate::terminal_path::{Answer, Memory};
 #[allow(unused_imports)]
 use super::*;
 
@@ -94,6 +96,11 @@ pub(crate) fn loopback_hub(base: &str) -> bool {
     }
 }
 
+pub(crate) fn unknown_identity(body: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(body).ok()
+        .is_some_and(|value| value.get("error").and_then(|error| error.as_str()) == Some("unknown identity"))
+}
+
 // Recovery is bounded to one enroll and one replay per request; remote owners require an invite.
 async fn request_with_local_enrollment<F, Fut>(
     owner: &str, base: &str, method: &str, path: &str, body: Option<String>, mut send: F,
@@ -103,10 +110,10 @@ where
     Fut: std::future::Future<Output = Result<(u16, String), String>>,
 {
     let response = send(method.into(), path.into(), body.clone()).await?;
-    let unknown = serde_json::from_str::<serde_json::Value>(&response.1).ok()
-        .and_then(|value| value.get("error").and_then(|error| error.as_str()).map(str::to_owned))
-        .as_deref() == Some("unknown identity");
-    if response.0 != 401 || !unknown || !loopback_hub(base) || path == "/enroll" {
+    if response.0 == 401 && unknown_identity(&response.1) && identity::finish_rotation(owner, base) {
+        return send(method.into(), path.into(), body).await;
+    }
+    if response.0 != 401 || !unknown_identity(&response.1) || !loopback_hub(base) || path == "/enroll" {
         return Ok(response);
     }
     let enrollment = serde_json::json!({ "name": owner, "kind": "human" }).to_string();
@@ -173,11 +180,11 @@ pub(crate) async fn start_stream(app: tauri::AppHandle, base: String) {
 /// cargo CLI is invisible to what we spawn; the login shell's answer wins, then the usual roots.
 pub(crate) fn terminal_path() -> String {
     // one login shell per app run: every CLI spawn asked for it, about 60 shells a minute
-    static PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    PATH.get_or_init(resolve_terminal_path).clone()
+    static PATH: Memory = Memory::new();
+    PATH.path(resolve_terminal_path)
 }
 
-fn resolve_terminal_path() -> String {
+fn resolve_terminal_path(limit: Duration) -> Answer {
     let home = std::env::var("HOME").unwrap_or_default();
     let mut parts: Vec<String> = Vec::new();
     let mut push = |raw: &str| {
@@ -192,11 +199,12 @@ fn resolve_terminal_path() -> String {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
     // -lic so rc files that set PATH are read. Take the LAST line: a noisy profile may print a
     // banner first, and a banner silently swallowing the PATH is exactly this bug again.
-    if let Ok(out) = std::process::Command::new(&shell)
+    let asked = std::process::Command::new(&shell)
         .arg("-lic")
         .arg("printf '%s' \"$PATH\"")
-        .output()
-    {
+        .output_within(limit);
+    let late = asked.as_ref().is_err_and(|error| error.kind() == std::io::ErrorKind::TimedOut);
+    if let Ok(out) = asked {
         if out.status.success() {
             let text = String::from_utf8_lossy(&out.stdout);
             if let Some(line) = text.lines().filter(|l| l.contains('/')).next_back() {
@@ -216,7 +224,8 @@ fn resolve_terminal_path() -> String {
         push(p);
     }
     push(&std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".to_string()));
-    parts.join(":")
+    let path = parts.join(":");
+    if late { Answer::Late(path) } else { Answer::Known(path) }
 }
 
 /// Run the installed Trantor CLI and hand back its JSON stdout. TRANTOR_ROOT deliberately changes

@@ -94,7 +94,7 @@ queries.length=0;
 await pg.saveSnapshot('local',state);
 check('PG snapshot writes privacy mode and references', queries.some(q=>q.sql.includes('INSERT INTO devices')&&q.values[9]==='private') && queries.some(q=>q.sql.includes('INSERT INTO kv')&&q.values.includes('notificationRefs')));
 const readClient={query:async sql=>({rows:String(sql).includes('MAX(id)')?[{max_id:6}]:String(sql).includes('FROM devices')?[{...state.devices[0],created:1}]:String(sql).includes('FROM kv')?[{key:'notificationRefs',value:state.notificationRefs}]:[]})};
-const restored=await new PgStore({pool:readClient}).loadSnapshot('local');
+const restored=await new PgStore({pool:{connect:async()=>({...readClient,release(){}})}}).loadSnapshot('local');
 check('PG load restores privacy and routing', restored.devices[0].preview_mode==='private' && restored.notificationRefs.some(row=>row.ref===gateRef));
 
 const out=resolve('.agent-bus-out'); mkdirSync(out,{recursive:true});

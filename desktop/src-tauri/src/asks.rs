@@ -1,4 +1,5 @@
 //! Live AskUserQuestion state exported by the Claude hook.
+use crate::bounded::Bounded as _;
 use notify::Watcher;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -715,7 +716,7 @@ fn live_pane_for_session(session_id: &str) -> Option<String> {
     let output = crate::identity_env::command("herdr")
         .args(["agent", "list"])
         .env("PATH", crate::terminal_path())
-        .output()
+        .output_within(crate::bounded::HERDR)
         .ok()?;
     pane_for_session(&String::from_utf8_lossy(&output.stdout), session_id)
 }
@@ -940,7 +941,7 @@ fn recent_picker_rows(pane: &str, lines: usize) -> String {
         .args(["--format", "text"])
         .env("PATH", crate::terminal_path())
         .stdin(std::process::Stdio::null())
-        .output()
+        .output_within(crate::bounded::HERDR)
         .ok()
         .filter(|out| out.status.success())
         .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
@@ -1393,7 +1394,7 @@ fn herdr_output(args: &[&str], cwd: &Path) -> Result<serde_json::Value, String> 
         .args(args)
         .current_dir(cwd)
         .env("PATH", crate::terminal_path())
-        .output()
+        .output_at_last("preparing the drill")
         .map_err(|error| format!("herdr {}: {error}", args.join(" ")))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     if !output.status.success() {

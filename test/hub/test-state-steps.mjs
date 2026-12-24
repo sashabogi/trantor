@@ -12,12 +12,14 @@ import { startTestHub } from "../lib/test-hub.mjs";
 import { eventually } from "../lib/waits.mjs";
 import { pgTest, postgresConnection } from "../dispatcher/pg-fixture.mjs";
 import { PgStore } from "../../lib/store-pg.mjs";
+import { STATE_VERSION, migrateState } from "../../hub/migrations.mjs";
 
 const HUB = fileURLToPath(new URL("../../hub.mjs", import.meta.url));
 const subagent = (id, over = {}) => ({ id, project: "p", title: "Recall: last session", status: "done", source: "cc-subagent",
   ts: 100 + id, updated: 100 + id, costUsd: 900, tokens: { input: 1, output: 2, cacheWrite: 3, cacheRead: 4 }, ...over });
 const oldState = () => ({
-  messages: [], peers: {}, seq: 0, taskSeq: 5, projectMeta: { p: { goal: "ship" } }, lessons: [],
+  messages: [{ id: 7, ts: Date.now(), from: "seat:p", to: "owner", kind: "ask", project: "p", text: "Which colour?" }],
+  peers: {}, seq: 7, taskSeq: 5, projectMeta: { p: { goal: "ship" } }, lessons: [],
   tasks: [
     { id: 1, project: "p", title: "card", status: "done", updated: 60, log: [{ ts: 5, by: "a", text: "no\u0000te" }, "junk"],
       history: [{ to: "todo", by: "a", ts: 50 }, { from: "todo", to: "done", by: "b", ts: 60 }] },
@@ -37,7 +39,8 @@ function folder(t, state) {
 const smoke = dir => spawnSync(process.execPath, [HUB, "--smoke"], { encoding: "utf8", timeout: 60_000,
   env: { ...drillEnv(), HOME: dir, RELAY_DATA_DIR: dir, RELAY_STORE: "json", RELAY_AUTH: "off", TRANTOR_NO_UPDATE_CHECK: "1" } });
 
-function assertMoved({ tasks, events, projectMeta }) {
+function assertMoved({ tasks, events, projectMeta, requests }) {
+  assert.deepEqual(requests.map(r => [r.id, r.type, r.ref, r.state]), [[1, "question", 7, "open"]]);
   assert.deepEqual(tasks.map(t => Number(t.id)), [1, 2, 4]);
   assert.equal(bySubject(tasks, 1).ts, 50);
   assert.deepEqual(bySubject(tasks, 1).log, [{ ts: 5, by: "a", text: "note" }]);
@@ -54,7 +57,7 @@ function assertMoved({ tasks, events, projectMeta }) {
 test("an old JSON state goes through every step once and is saved with its version", async t => {
   const saved = folder(t, oldState());
   let hub = await startTestHub({ dir: saved.dir });
-  await eventually(() => saved.read().stateVersion === 5, "the state file to carry its version");
+  await eventually(() => saved.read().stateVersion === STATE_VERSION, "the state file to carry its version");
   await hub.stop();
   const first = saved.read();
   assertMoved(first);
@@ -65,8 +68,7 @@ test("an old JSON state goes through every step once and is saved with its versi
   for (const key of ["stateVersion", "tasks", "events", "projectMeta"]) assert.deepEqual(second[key], first[key], key);
 });
 
-test("a state every step already covered only gains its version", async () => {
-  const { migrateState, STATE_VERSION } = await import("../../hub/migrations.mjs");
+test("a state every step already covered only gains its version", () => {
   const state = { stateVersion: 0, subagentCostReset: true, cardEventsBackfilled: true, eventSeq: 9,
     projectMeta: { p: { reviews: { version: 1, seats: { a: { tip: "x" } } } } },
     events: [{ id: 9, ts: 5, type: "created", taskId: 1 }],
@@ -83,7 +85,7 @@ test("a JSON state newer than the code stops the hub and stays as it is", t => {
   const before = readFileSync(saved.path, "utf8");
   const result = smoke(saved.dir);
   assert.equal(result.status, 1, result.stderr);
-  assert.match(result.stderr, /bus\.json is at version 999, but this Trantor only knows version 5\. Update Trantor/);
+  assert.match(result.stderr, /bus\.json is at version 999, but this Trantor only knows version 6\. Update Trantor/);
   assert.equal(readFileSync(saved.path, "utf8"), before);
 });
 
@@ -96,14 +98,14 @@ test("the smoke check leaves the state file to the hub that is running", t => {
 });
 
 test("a newer JSON state this code can still read opens, and its newer steps run again later", async t => {
-  const saved = folder(t, { ...oldState(), stateVersion: 6, stateReadableFrom: 5 });
+  const saved = folder(t, { ...oldState(), stateVersion: 7, stateReadableFrom: 6 });
   const hub = await startTestHub({ dir: saved.dir });
   await fetch(`${hub.base}/task`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project: "p", title: "written by older code", by: "a" }) });
   await eventually(() => saved.read().tasks.some(task => task.title === "written by older code"), "the new card to be saved");
   await hub.stop();
-  assert.equal(saved.read().stateVersion, 5);
-  const refused = folder(t, { ...oldState(), stateVersion: 6, stateReadableFrom: 6 });
-  assert.match(smoke(refused.dir).stderr, /bus\.json is at version 6, but this Trantor only knows version 5\. Update Trantor/);
+  assert.equal(saved.read().stateVersion, STATE_VERSION);
+  const refused = folder(t, { ...oldState(), stateVersion: 7, stateReadableFrom: 7 });
+  assert.match(smoke(refused.dir).stderr, /bus\.json is at version 7, but this Trantor only knows version 6\. Update Trantor/);
 });
 
 test("the smoke check does not rewrite the turns file", t => {
@@ -139,7 +141,7 @@ pgTest("an old Postgres state goes through every step and the changed rows are s
   let hub = await startTestHub({ dir, env });
   const saved = await eventually(async () => {
     const snapshot = await store.loadSnapshot("local");
-    return snapshot.stateVersion === 5 && snapshot;
+    return snapshot.stateVersion === STATE_VERSION && snapshot;
   }, "Postgres to carry the state version");
   await hub.stop();
   assertMoved(saved);
@@ -154,6 +156,6 @@ pgTest("a Postgres state newer than the code stops the hub", async t => {
   const { store, env } = await database(t, "state_newer");
   await store.setKV("local", "meta", { stateVersion: 999, taskSeq: 7 });
   const { dir } = folder(t, {});
-  await assert.rejects(startTestHub({ dir, env }).then(hub => hub.stop()), /at version 999, but this Trantor only knows version 5/);
+  await assert.rejects(startTestHub({ dir, env }).then(hub => hub.stop()), /at version 999, but this Trantor only knows version 6/);
   assert.deepEqual(await store.getKV("local", "meta"), { stateVersion: 999, taskSeq: 7 });
 });

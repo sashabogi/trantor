@@ -17,6 +17,8 @@ function readStdin() {
     setTimeout(() => res(d), 100); });
 }
 import { focusText, titleFrom } from "./lib/focus-title.mjs";
+import { hostHere } from "../lib/helper-host.mjs";
+import { hostContext } from "./lib/helper-note.mjs";
 
 // §5 recap net (SYSTEM-CONTRACT): while this session carries a claimed-but-unrecapped handoff, EVERY
 // prompt before its first Stop carries the reminder; stop-inbox clears the stamp at the first boundary.
@@ -45,8 +47,12 @@ function emitAndExit() {
 }
 
 try {
-  if (process.env.TRANTOR_NO_FOCUS === "1") { emitAndExit(); }   // opt-out
   const input = JSON.parse((await readStdin()) || "{}");
+  if (hostHere()) {
+    RECAP_CTX = hostContext(resolveProject(input.cwd || process.cwd()));
+    emitAndExit();
+  }
+  if (process.env.TRANTOR_NO_FOCUS === "1") { emitAndExit(); }   // opt-out
   RECAP_CTX = loadRecapCtx(String(input.session_id || ""));
   const prompt = String(input.prompt || "");
   const cwd = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();

@@ -24,6 +24,8 @@ import { orchestrationPolicies } from "./lib/orchestration.mjs";
 import { createLeases, fileLeases, postgresLeases, routeLease, withLease } from "./hub/orchestrator-leases.mjs";
 import { routeAdmin } from "./hub/routes/admin.mjs";
 import { routeCards } from "./hub/routes/cards.mjs";
+import { routeProposals } from "./hub/routes/proposals.mjs";
+import { routeRequests } from "./hub/routes/requests.mjs";
 import { routeInsights } from "./hub/routes/insights.mjs";
 import { routeMessages } from "./hub/routes/messages.mjs";
 import { routeGitPolicy } from "./hub/routes/git-policy.mjs";
@@ -102,14 +104,14 @@ let leases;
 if (policies.size) {
   if (AUTH_MODE !== "enforce") throw new Error("Orchestrator leases require enforced authentication");
   if (PG_URL && !store.durableStore) throw new Error("Orchestrator lease database unavailable");
-  const records = SMOKE ? null : store.durableStore ? await postgresLeases(store.durableStore.pool, ORG_ID) : fileLeases(DATA + ".leases");
+  const records = SMOKE ? null : store.durableStore ? await postgresLeases(store.durableStore.pool, ORG_ID, store.durableStore.lockPool()) : fileLeases(DATA + ".leases");
   leases = createLeases({ policies, store: records });
   if (records) await leases.load();
 }
 const seenNonces = new Map();
 const authRuntime = createAuthRuntime({
   state: store.state, markDirty: store.markDirty, AUTH_MODE, SUPERSEDE_GRACE_MS,
-  LOOPBACK_BIND, ENROLL_MODE, seenNonces, diagnostics,
+  LOOPBACK_BIND, ENROLL_MODE, seenNonces, diagnostics, stored: store.stored, saving: () => store.persistHealth.view().ok,
 });
 const notifier = createNotifier({ state: store.state, markDirty: store.markDirty, canRead: authRuntime.canRead });
 const events = createEventRuntime({ state: store.state, markDirty: store.markDirty, AUTH_MODE, ONLINE_MS, canon: authRuntime.canon, scopeAllows: authRuntime.scopeAllows, notifier, leases });
@@ -160,7 +162,10 @@ setInterval(() => {
   const cutoff = Date.now() - OP_OUTCOME_WINDOW_MS;
   for (const [id, o] of opOutcomes) { if (o.ts < cutoff) opOutcomes.delete(id); }
 }, 60000).unref?.();
-// A stored reply belongs to the key that made the write; for any other key the id is unknown.
+// An id names one write of one key: that key can send it again and gets the stored reply. The same id from another
+// key is another write and is carried out, so an id two keys may both send does not make their work happen once.
+// The fixed ids in use don't need that: a quota swap (bin/crew/continue.mjs) finds nothing left to move the second
+// time, and a guardian alert (lib/guardian/runtime.mjs) carries its machine, which signs with one key.
 const opKey = (auth, id) => id ? `${auth.pubkey || ""} ${String(id).slice(0, 80)}` : null;
 // Only a definite answer is stored: 2xx is committed, 4xx is rejected, a 5xx stays unknown.
 function recordOpOutcome(res, op) {
@@ -219,11 +224,11 @@ const liveActivities = createLiveActivities({ state: store.state, markDirty: sto
 notifier.observeActivities(liveActivities.notify);
 context.liveActivities = liveActivities;
 const phonePreview = createPhonePreviewRuntime();
-const routes = [phonePreview.route, routeLease, routeLiveActivities, routeNotifications, routeGitPolicy, routeSeatChecks, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeUnmerged, routeDevices, routeAdmin, routePeople, routeIntake, routeTryAnswer, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
+const routes = [phonePreview.route, routeLease, routeLiveActivities, routeNotifications, routeGitPolicy, routeSeatChecks, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeUnmerged, routeDevices, routeAdmin, routePeople, routeIntake, routeTryAnswer, routeRequests, routeProposals, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
 
 const publicAuth = createAuthRuntime({
   state: store.state, markDirty: store.markDirty, AUTH_MODE: "enforce", SUPERSEDE_GRACE_MS,
-  LOOPBACK_BIND: true, ENROLL_MODE: "invite", seenNonces, diagnostics,
+  LOOPBACK_BIND: true, ENROLL_MODE: "invite", seenNonces, diagnostics, stored: store.stored, saving: () => store.persistHealth.view().ok,
 });
 const publicContext = { ...context, ...publicAuth, AUTH_MODE: "enforce" };
 
@@ -238,6 +243,7 @@ function requestHandler(runtime, ctx, gate = null) {
       const q = Object.fromEntries(u.searchParams);
       const P = u.pathname;
       if (gate && !gate.admit(req, res, P)) return;
+      if (P !== "/health") await ctx.ready();
       if (dispatcherUnavailable({ req, res, P, q, ctx })) return;
       const cap = gate ? runtime.bodyCap(P) : runtime.ownerBodyCap(req, P);
       let ownerAuth;
@@ -253,11 +259,11 @@ function requestHandler(runtime, ctx, gate = null) {
       if (ownerAuth && !runtime.scopeAllows(ownerAuth.identity, runtime.projectFromRequest(P, q, b0, req.method), "owner")) {
         return runtime.json(res, 403, { error: "large request body requires a project owner" });
       }
-      if (runtime.handleEnrollment({ req, res, P, u, b0, inviteOnly: !!gate })) return;
+      if (await runtime.handleEnrollment({ req, res, P, u, b0, inviteOnly: !!gate })) return;
       const auth = ownerAuth || (runtime.PUBLIC_ENDPOINTS.has(P)
         ? { ok: true, mode: ctx.AUTH_MODE, trusted: false }
         : await runtime.authenticate(req, runtime.authPath(u)));
-      if (runtime.handleInvite({ req, res, P, auth, b0 })) return;
+      if (await runtime.handleInvite({ req, res, P, auth, b0 })) return;
       if (!auth.ok) return runtime.json(res, auth.code || 401, { error: auth.error || "unauthorized" });
       // #15466: a code-mode seat can fire many relay calls in one turn; the hub meters + records
       // each one here (the main listener only — the phone's public gate has its own limits).
@@ -277,6 +283,7 @@ function requestHandler(runtime, ctx, gate = null) {
       }
       const authorization = runtime.authorize(auth, req.method, P, runtime.projectFromRequest(P, q, b0, req.method));
       if (!authorization.ok) return runtime.json(res, authorization.code || 403, { error: authorization.error || "forbidden" });
+      runtime.signBody(auth, P, b0);
       if (gate && P === "/stream" && !gate.openStream(req, res)) return;
       if (req.method === "GET" && P === "/_op") {
         const o = opOutcomes.get(opKey(auth, q.id));

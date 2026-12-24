@@ -26,7 +26,12 @@ export async function createWakeHarness() {
         }
         return reply({ links, autonomy: { "*": 1 } });
       }
-      if (P === "/send") { try { sent.push(JSON.parse(buf || "{}")); } catch {} return reply({ ok: true, id: sent.length }); }
+      if (P === "/send") {
+        // The runner's drop notices are fire-and-forget: a late /send restarts the quiet-poll count.
+        quietPolls = 0;
+        try { sent.push(JSON.parse(buf || "{}")); } catch {}
+        return reply({ ok: true, id: sent.length });
+      }
       if (P === "/card") { const id = Number(u.searchParams.get("id")); return reply({ task: cardStore[id] || null, events: [], messages: [] }); }
       if (P === "/tasks") return reply({ tasks: tasksList });
       if (P === "/poll") {
@@ -55,7 +60,7 @@ export async function createWakeHarness() {
 
   // The fake CLI logs one record per turn: how it was invoked (`exec` = a fresh session, `resume` =
   // continuing one) and the prompt it was handed. That is exactly what both rules are about.
-  async function spawnDrill() {
+  async function spawnDrill(until) {
     quietPolls = 0;
     const work = mkdtempSync(join(tmpdir(), "tt-wake-"));
     const HOME = join(work, "home");
@@ -83,28 +88,30 @@ exit 0
     let output = "";
     runner.stdout.on("data", chunk => { output += chunk; });
     runner.stderr.on("data", chunk => { output += chunk; });
+    const turns = () => read(LOGF).split("===TURN===").filter(t => t.trim());
     // A runner asks the bus again only after it has dealt with everything it was handed, turn included.
-    await whileRunning(runner, () => quietPolls >= 4, "the runner to be done with its messages", () => output.slice(-4000));
+    await whileRunning(runner, () => (!until || until({ sent, turns: turns() })) && quietPolls >= 4,
+      "the runner to be done with its messages", () => output.slice(-4000));
     await stopRunner(runner);
 
-    const turns = read(LOGF).split("===TURN===").filter(t => t.trim());
+    const turnTexts = turns();
     return {
-      turns, output,
-      wakeTurns: turns.filter(t => t.includes("NEW BUS MESSAGE")),
+      turns: turnTexts, output,
+      wakeTurns: turnTexts.filter(t => t.includes("NEW BUS MESSAGE")),
       // `codex exec resume --last` carries "resume" as the SECOND argv word; a fresh `codex exec`
       // has none. (#6289 regression: mode=$1 alone read "exec" for BOTH shapes, so these fresh/
       // resumed counts were vacuous and the resume downgrade slipped past them.)
-      fresh: turns.filter(t => t.includes("NEW BUS MESSAGE") && !/^ mode=\S+ sub=resume\b/.test(t)),
-      resumed: turns.filter(t => t.includes("NEW BUS MESSAGE") && /^ mode=\S+ sub=resume\b/.test(t)),
+      fresh: turnTexts.filter(t => t.includes("NEW BUS MESSAGE") && !/^ mode=\S+ sub=resume\b/.test(t)),
+      resumed: turnTexts.filter(t => t.includes("NEW BUS MESSAGE") && /^ mode=\S+ sub=resume\b/.test(t)),
       sent,
     };
   }
-  async function drill(messages, { projectLinks = [], cards, tasks, policyReadFails = false } = {}) {
+  async function drill(messages, { projectLinks = [], cards, tasks, policyReadFails = false, until } = {}) {
     policyError = policyReadFails;
     queued = messages; served = 0; links = projectLinks; sent = []; batchQueue = [];
     // #7763: the mock BOARD for this drill — the cards whose ids the wake cites, and what the seat owns.
     cardStore = cards || {}; tasksList = tasks || [];
-    return spawnDrill();
+    return spawnDrill(until);
   }
   // #7288: several batches handed out one per poll, so a message can REPLY to something the seat
   // said in an earlier batch (re:"@receipt" resolves to the receipt the runner last sent).

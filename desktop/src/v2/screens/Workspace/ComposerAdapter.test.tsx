@@ -673,6 +673,25 @@ describe("project permission chip (#14563)", () => {
     expect(chip()?.textContent).toContain("Ask first");
   });
 
+  it("says what was saved when only the second setting fails, and shows it", async () => {
+    let harness = "bypass";
+    ipc((cmd, args) => {
+      if (cmd === "autonomy_get") return JSON.stringify({ resolved: { harness, baton: "ask" } });
+      if (cmd === "autonomy_set") {
+        if (!args || !("dial" in args) || args.dial === "baton") return Promise.reject("trantor autonomy set: no answer");
+        harness = String(args.value);
+        return JSON.stringify({ resolved: { harness, baton: "ask" } });
+      }
+      return claudeAt("default")(cmd);
+    });
+    await mount();
+    await open();
+    await pick("Ask before acting");
+    expect(host.textContent).toContain("Permission saved as Ask before acting, but the setting for handoffs was not changed");
+    expect(host.textContent).not.toContain("Permission not changed");
+    expect(chip()?.getAttribute("aria-label")).toContain("permission: Ask before acting");
+  });
+
   it("does not invent a permission when the saved setting cannot be read", async () => {
     ipc(cmd => cmd === "autonomy_get" ? Promise.reject(new Error("offline")) : claudeAt("unknown")(cmd));
     await mount();

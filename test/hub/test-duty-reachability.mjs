@@ -43,7 +43,7 @@ async function request(identity, method, path, payload) {
 
 async function enrollAgent(owner, name, project) {
   const identity = generate();
-  const invite = await request(owner, "POST", "/invite", { scopes: [{ project, role: "write" }], ttlSec: 3600 });
+  const invite = await request(owner, "POST", "/invite", { scopes: [{ project, role: "write" }], ttlSec: 3600, name });
   await request(identity, "POST", "/enroll", { token: invite.json.token, name, kind: "agent" });
   return identity;
 }

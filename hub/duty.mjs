@@ -1,4 +1,6 @@
+import { nextMessageId } from "./message-ids.mjs";
 import { isContractDelivery } from "../lib/contract-delivery.mjs";
+import { trimMessages } from "./requests.mjs";
 
 export function createDuty({ state, now, appendEvent, appendTaskLog, copyTask, canon, markDirty, pushToStreams, OVERSEER_TICK_MS,
   ONLINE_MS = Number(process.env.RELAY_ONLINE_MS || 5 * 60 * 1000) }) {
@@ -137,9 +139,10 @@ function dutyFailures() {
     return [{ ...failure, ageMs: Math.max(0, at - (Number(failure.since) || Number(failure.ts) || at)) }];
   }).sort((a, b) => (b.ts || 0) - (a.ts || 0));
 }
-function hubSend(to, text, project) {
-  const msg = { id: ++state.seq, ts: now(), from: "hub:duty", to, text: String(text).slice(0, 2000), project: String(project || "").slice(0, 80) };
-  state.messages.push(msg); if (state.messages.length > 5000) state.messages.splice(0, 1000);
+function hubSend(to, text, project, { re } = {}) {
+  const msg = { id: nextMessageId(state), ts: now(), from: "hub:duty", to, text: String(text).slice(0, 2000), project: String(project || "").slice(0, 80) };
+  if (re) msg.re = re;
+  state.messages.push(msg); trimMessages(state);
   markDirty(); pushToStreams(msg);
   appendEvent("message", msg.project, msg.from, { msgId: msg.id, toSession: msg.to, text: msg.text.slice(0, 2000), refs: [] });
   return msg;

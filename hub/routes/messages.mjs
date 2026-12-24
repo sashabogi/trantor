@@ -7,6 +7,28 @@ import { setTimeout, setInterval, clearInterval } from "node:timers";
 // #14765: a parked long poll is a live seat; refresh lastSeen while it waits, under the 90 s seat TTL.
 const POLL_TOUCH_MS = Math.max(1000, Number(process.env.RELAY_POLL_TOUCH_MS) || 30_000);
 
+// Work under a lease must let go of it before it waits (hub/orchestrator-leases.mjs).
+function answerOnceStored({ res, ctx, auth }, result, repeatable) {
+  const answer = async () => { const { code, payload } = await onceStored(ctx, result, repeatable); return ctx.json(res, code, payload); };
+  if (!auth?.afterLease || result.code !== 200 || !result.lasting) return answer();
+  auth.afterLease.push(answer);
+  return true;
+}
+
+// Everything that is not lasting keeps its fast answer and is saved with the next tick.
+// A client from before request ids makes a second message when it tries again, so it never hears an error for one
+// that has been delivered. It gets the answer it always got, sooner than the shortest time such a client waits (5 s).
+async function onceStored(ctx, result, repeatable) {
+  if (result.code !== 200 || !result.lasting) return result;
+  try { await ctx.stored(repeatable ? {} : { limitMs: 2000 }); return result; }
+  catch (error) {
+    if (!repeatable) return { code: 200, payload: { ...result.payload, saved: false } };
+    process.stderr.write(`[trantor] message ${result.payload.id} is not saved yet: ${error.message}\n`);
+    return { code: 503, payload: { id: result.payload.id, saved: false,
+      error: "The hub has this message but could not save it yet, and keeps trying. Send it again only with the same requestId, otherwise it arrives twice." } };
+  }
+}
+
 export async function routeMessages({ req, res, q, P, auth, ctx }) {
   if (await routeContractTransfer({ req, res, q, P, auth, ctx })) return true;
   const { state, body, json, touch, markDelivered, contractsFor, CONTRACT_WINDOW_MS } = ctx;
@@ -21,7 +43,7 @@ export async function routeMessages({ req, res, q, P, auth, ctx }) {
         auth.captureHolder = projectOrchestrator(ctx, project).session;
       }
       const result = P === "/send" ? sendMessage(ctx, auth, b) : sendCaptureMessage(ctx, auth, b, P === "/capture/ask", P === "/requests/answer");
-      return json(res, result.code, result.payload);
+      return answerOnceStored({ res, ctx, auth }, result, b.requestId !== undefined);
     }
     // ---- /contracts: what this session dispatched and has not been answered on ----------------
     // Open contracts carry the assignee's presence — the actionable half of "still waiting" is
@@ -149,6 +171,7 @@ function routeMessageViews({ req, res, q, P, auth, ctx }) {
     // #8723: the count is a listing in aggregate — memory rows (past PEER_TTL_MS) never count.
     if (P === "/health") return json(res, 200, { ok: true, authMode: AUTH_MODE, peers: Object.values(state.peers).filter(v => (v.lastSeen || 0) >= now() - PEER_TTL_MS).length, messages: state.messages.length, streams: streams.length,
       persist: persistHealth.view(),
+      sendIds: true,   // a runner repeats a message only to a hub that says this
       telemetry: turnTelemetry.health(),
       // v1.4: the public front door, empty when RELAY_PUBLIC_URL is unset — pairing hands it out.
       publicUrl: PUBLIC_URL,

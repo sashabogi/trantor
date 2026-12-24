@@ -3,6 +3,7 @@ import { handoffDir } from "../../lib/project.mjs";
 import { renderStateBlock, capSummary } from "./handoff.mjs";
 import { stateTurnLabel, handoffFactsBlock } from "./handoff-facts.mjs";
 import { formatSubagentManifest } from "../../lib/subagent-manifest.mjs";
+import { runningHelpersBlock } from "./helper-note.mjs";
 
 function sanitize(s) {
   let out = "";
@@ -56,6 +57,7 @@ export function renderHandoffContext(handoff, { claimed = true } = {}) {
   if (transcriptPath) {
     handoffCtx += `Previous transcript: ${transcriptPath} (grep it for detail the summary left out)\n\n`;
   }
+  handoffCtx += sanitize(runningHelpersBlock(handoff.projectName || ""));
   // Verification gates FIRST — these are structured "must verify before shipping" claims the prior
   // session couldn't independently prove. They go above the summary on purpose: a safety-critical
   // check must not be skimmed past (the lesson of the lost "verify Gail coefficients" intent).
@@ -87,7 +89,7 @@ export function renderHandoffContext(handoff, { claimed = true } = {}) {
   // (reconciles against current disk) and trust that over the baked snapshot.
   if (handoff.subagents && handoff.subagents.counts && handoff.subagents.counts.total) {
     const sa = handoff.subagents;
-    handoffCtx += `\n## Sub-agents the prior session ran (${sa.counts.total}: ${sa.counts.completed} completed, ${sa.counts.inFlight} in-flight at handoff)\n`;
+    handoffCtx += `\n## Sub-agents the prior session ran (${sa.counts.total}: ${sa.counts.completed} completed, ${sa.counts.inFlight} still working at handoff)\n`;
     handoffCtx += `**Before continuing, get the LIVE manifest** — run \`trantor agents ${sanitize(handoff.session_id)}\` (or \`trantor agents\` from this project). It re-derives from CURRENT disk, flagging any file an agent finished that was later clobbered — do NOT assume "nothing survived"; recover from the agent's transcript. Trust the live command over the snapshot below.\n`;
     if (sa.counts.suspectFiles) handoffCtx += `⚠️ ${sa.counts.suspectFiles} file(s) an agent wrote looked CLOBBERED at handoff time — verify with the live command and recover.\n`;
     handoffCtx += `\n\`\`\`\n${sanitize(formatSubagentManifest(sa, { heading: false }))}\n\`\`\`\n`;

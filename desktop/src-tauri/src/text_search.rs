@@ -206,8 +206,8 @@ fn parse_record(raw: &[u8]) -> Option<(String, u64, String)> {
 }
 
 fn grep_command(root: &Path, query: &str, how: &SearchHow, untracked: bool) -> Command {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(root).args(["grep", "-n", "-z", "-I", "--no-color"]);
+    let mut cmd = crate::git_call::read(root);
+    cmd.args(["grep", "-n", "-z", "-I", "--no-color"]);
     if untracked {
         cmd.arg("--untracked");
     }

@@ -90,11 +90,8 @@ fn worktree_gitdir(dir: &Path) -> std::path::PathBuf {
 
 /// Read-only git: no optional locks, so listing never rewrites an agent's index under its feet.
 async fn git_quiet(dir: &Path, args: &[&str]) -> Option<String> {
-    let out = tokio::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    let out = crate::git_call::read_io(dir)
         .args(args)
-        .env("GIT_OPTIONAL_LOCKS", "0")
         .output()
         .await
         .ok()?;

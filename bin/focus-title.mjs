@@ -16,9 +16,7 @@
 // clears it on every refocus so a stale line can never shadow live work.
 import { execSync, spawnSync } from "node:child_process";
 import { readFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
-import { homedir } from "node:os";
-import { loadOrCreate } from "../lib/identity.mjs";
+import { ownerKey } from "../lib/identity.mjs";
 import { sfetchJson } from "../lib/signed-fetch.mjs";
 
 const argv = process.argv.slice(2);
@@ -50,8 +48,7 @@ ${raw.slice(0, 1800)}`;
   // answer, a refusal, or the model echoing the prompt back at us.
   if (title.length < 8 || /^(sorry|i can|as an ai)/i.test(title) || title.toLowerCase() === raw.toLowerCase().slice(0, title.length)) process.exit(0);
 
-  const owner = (() => { try { return JSON.parse(readFileSync(join(process.env.AGENT_BUS_DIR || join(homedir(), ".agent-bus"), "config.json"), "utf8")).ownerIdentity; } catch { return ""; } })();
-  const identity = loadOrCreate(owner || "admin", "human");
+  const identity = await ownerKey(HUB);
   await sfetchJson(`${HUB}/task/update`, { identity, payload: { id: ID, summary: title, by: "scrooge-focus-title" }, signal: AbortSignal.timeout(8000) });
 } catch { /* a board title is never worth surfacing an error for */ }
 process.exit(0);

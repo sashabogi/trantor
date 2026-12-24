@@ -46,6 +46,8 @@ try {
   writeFileSync(join(dir, ".agent-bus/keys/host_fixture.json"), JSON.stringify({ ...owner, name: "host:fixture", kind: "human" }));
   const seat = await enroll("kimi:fixture", "fixture", "write");
   const sibling = await enroll("codex:fixture", "fixture", "write");
+  // The machine that ran the seat has its key, and without a configured owner the stop signs with it.
+  writeFileSync(join(dir, ".agent-bus/keys/kimi_fixture.json"), JSON.stringify({ ...seat, name: "kimi:fixture", kind: "agent" }));
   await register(seat, "kimi:fixture"); await register(sibling, "codex:fixture");
   writeFileSync(statePath, "fixture\therdr\tkimi\tp1\nfixture\therdr\tcodex\tp2\nfixture\torch\t__orch__\tp0\n");
   assert.equal(await down(ctx, ["kimi"], adapters), 0);

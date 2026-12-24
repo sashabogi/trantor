@@ -10,14 +10,24 @@
 // person    what only a person's key may do, whatever the role
 // duty      the duty seat may do this in every project; it may read everywhere anyway
 // crosses   the project acted on, which may be another than the signer's when the owner linked the two (#6228)
+// by        "speaker": the body names the person whose words the signer passes on. "route": the route refuses any
+//           name but the signer's. "stored": the route keeps it, so the hub adds the signer's name where it is missing.
+//           Everywhere but "speaker" and "route" the hub writes the signer's name over any other
 const row = (method, path, needs, project, more) => Object.freeze({ method, path, needs, project, ...more });
 const get = (path, needs, project, more) => row("GET", path, needs, project, more);
 const put = (path, needs, project, more) => row("PUT", path, needs, project, more);
 const post = (path, needs, project, more) => row("POST", path, needs, project, more);
 
-const byRoute = { unnamed: "route" }, shared = { unnamed: "shared" };
+const byRoute = { unnamed: "route" }, shared = { unnamed: "shared" }, speaker = { by: "speaker" }, stored = { by: "stored" };
 // These reach a session as the operator's own words (#17873).
 const person = { person: "write to a session as the operator" };
+// Approving is for people: the operator, or the phone's approver key. Many orchestrator keys own their project
+// from old invites, and that must not let them say yes to themselves (#17969).
+const approves = { person: "approve or decide this" };
+const rules = { person: "set the rules" };
+// An agent never answers a question that was put to a person (#17933).
+const answers = { person: "answer a question put to a person" };
+const recorder = { person: "speak for who recorded a ticket" };
 
 export const ACCESS = Object.freeze([
   get("/", "public", "declared"),
@@ -52,26 +62,26 @@ export const ACCESS = Object.freeze([
   get("/events", "read", "declared", byRoute),
   get("/focus", "read", "declared", byRoute),
   post("/focus", "write", "declared"),
-  post("/task", "write", "declared", { crosses: "declared" }),
-  post("/task/update", "write", "card or declared", { crosses: "card" }),
+  post("/task", "write", "declared", { crosses: "declared", ...stored }),
+  post("/task/update", "write", "card or declared", { crosses: "card", ...stored }),
   post("/task/checklist-toggle", "write", "card"),
-  post("/task/try-answer", "approver", "card"),
+  post("/task/try-answer", "approver", "card", approves),
   post("/todos", "write", "declared"),
   post("/sweep", "owner", "declared"),
   get("/phases", "read", "declared"),
-  post("/phase", "write", "declared"),
+  post("/phase", "write", "declared", stored),
   get("/verify-gates", "read", "declared", byRoute),
-  post("/verify-gate", "write", "declared"),
+  post("/verify-gate", "write", "declared", stored),
   get("/review", "read", "declared"),
-  post("/review/snapshot", "write", "declared"),
-  post("/review/decision", "approver", "declared"),
+  post("/review/snapshot", "write", "declared", { by: "route" }),
+  post("/review/decision", "approver", "declared", { by: "route", ...approves }),
   get("/worktree-status", "read", "declared"),
   post("/worktree-status", "write", "declared"),
 
   // projects
   get("/projects", "read", "declared", byRoute),
   get("/catchup", "read", "declared"),
-  post("/project", "write", "declared"),
+  post("/project", "write", "declared", stored),
   post("/project/start", "write", "declared", byRoute),
   post("/project/delete", "owner", "declared"),
   post("/project/merge", "owner", "merge target", { person: "merge projects" }), // the route asks the same for the project that goes away
@@ -81,22 +91,26 @@ export const ACCESS = Object.freeze([
   put("/projects/:project/checks", "owner", "path"),
   post("/projects/:project/checks", "write", "path"),
   get("/lessons", "read", "declared"),
-  post("/lesson", "write", "declared", { unnamed: "home", crosses: "declared" }),
-  post("/lesson/update", "owner", "none"),
+  post("/lesson", "write", "declared", { unnamed: "home", crosses: "declared", ...stored }),
+  post("/lesson/update", "owner", "none", stored),
+
+  // what waits on a person
+  get("/person-requests", "read", "declared", byRoute),
+  post("/person-requests/answer", "write", "stored request"), // the route asks what the older route of its kind asks
 
   // rules, claims and what an agent asks to be allowed
   get("/policy", "signed", "none"), // the route shows a signer only its own links
-  post("/policy", "owner", "none"),
+  post("/policy", "owner", "none", rules), // when a hold or a ticket needs a yes
   get("/proposals", "read", "declared", byRoute),
   post("/propose", "write", "declared"),
-  post("/proposal/decide", "write", "proposal"), // the route asks for an approver
+  post("/proposal/decide", "write", "proposal", approves), // the route asks for an approver
   post("/proposal/withdraw", "write", "proposal"),
   get("/grants", "read", "declared", byRoute),
   get("/claims", "read", "declared", byRoute),
   post("/claim", "write", "declared"),
   get("/holds", "read", "declared", byRoute),
   post("/hold/check", "write", "declared"),
-  post("/hold/decide", "write", "declared", byRoute),
+  post("/hold/decide", "write", "declared", { ...byRoute, ...approves }),
 
   // sessions
   get("/session/chat", "read", "declared"),
@@ -128,7 +142,7 @@ export const ACCESS = Object.freeze([
   post("/machines/health", "write", "declared"),
   get("/capacity", "read", "declared", byRoute),
   get("/balances", "read", "none", shared),
-  post("/balances", "write", "none", shared),
+  post("/balances", "write", "none", { ...shared, ...stored }),
   post("/usage/claude", "write", "none", shared),
   post("/subagent-recost", "write", "none", shared),
   get("/economics", "read", "none", shared),
@@ -149,14 +163,14 @@ export const ACCESS = Object.freeze([
   post("/intake/announce", "owner", "none"),
   post("/intake/file", "owner", "none"),
   get("/people", "owner", "none"),
-  post("/people", "owner", "none"),
+  post("/people", "owner", "none", rules), // whose tickets need no yes
   get("/requests", "read", "declared", byRoute),
-  post("/requests/answer", "owner", "none"),
-  post("/requests/redirect", "owner", "none"),
+  post("/requests/answer", "owner", "none", { ...answers, ...speaker }),
+  post("/requests/redirect", "owner", "none", { ...approves, ...speaker }),
   get("/capture/status", "read", "declared"),
-  post("/capture/approve", "approver", "card"),
-  post("/capture/ask", "write", "declared"),
-  post("/capture/reply", "write", "declared"),
+  post("/capture/approve", "approver", "card", approves),
+  post("/capture/ask", "write", "declared", { ...recorder, ...speaker }),
+  post("/capture/reply", "write", "declared", { ...answers, ...speaker }),
 
   // phones
   get("/devices", "signed", "declared"),

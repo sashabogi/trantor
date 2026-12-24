@@ -3,6 +3,9 @@ export function askCard(text) {
   return Number(String(text).match(/#(\d{1,7})(?![0-9])/)?.[1] || 0);
 }
 
+/// A note that something arrived or how it stands. It leaves the question it names open, whoever sends it.
+export const answersNothing = kind => kind === "receipt" || kind === "status";
+
 export function openQuestion(thread) {
   const answered = new Set(thread.filter(row => row.kind === "answer" || (row.kind === "redirect" && row.request)).map(row => row.re));
   return thread.findLast(row => row.from === "agent" && row.kind === "question" && !answered.has(row.id)) ?? null;
@@ -24,7 +27,7 @@ export function captureThread(task, messages) {
       if (msg.to !== "recorder" || askCard(msg.text) !== task.id) continue;
       const text = msg.text.replace(/^❓\s*ask on #\d+:\s*/, "");
       rows.set(msg.id, { id: msg.id, from: "agent", to: msg.to, by: msg.from, kind: "question", text, at: new Date(msg.ts).toISOString() });
-    } else if (msg.re && !rows.has(msg.id)) {
+    } else if (msg.re && !answersNothing(msg.kind) && !rows.has(msg.id)) {
       const question = rows.get(Number(msg.re));
       if (question?.from !== "agent" || question.kind !== "question") continue;
       rows.set(msg.id, { id: msg.id, from: "operator", by: msg.from, kind: "answer", text: msg.text,

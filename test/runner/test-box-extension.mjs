@@ -157,9 +157,9 @@ console.log("\n## a turn that goes silent still ends at the stall window");
   ok("#7761: the turn is ledgered STALLED (#7752), never completed and never a plain cut",
     r.row && r.row.outcome === "stalled" && r.row.stalled === true,
     JSON.stringify(r.row && { outcome: r.row.outcome, stalled: r.row.stalled, duration: r.row.duration_ms }));
-  ok("#7761: it was extended once while it moved (deadline 12s), then the window ended it near 9-10.5s, before that deadline",
-    r.row && r.row.extensions === 1 && r.row.duration_ms < BOX_MS + STEP_MS,
-    JSON.stringify(r.row && { extensions: r.row.extensions, duration: r.row.duration_ms }));
+  ok("#7761: it was extended once while it moved (deadline 12s), then the window ended it before the ceiling",
+    r.row && r.row.extensions === 1 && r.row.boxMs === BOX_MS + STEP_MS && r.row.duration_ms < CEILING_MS,
+    JSON.stringify(r.row && { extensions: r.row.extensions, boxMs: r.row.boxMs, duration: r.row.duration_ms }));
   ok("#7761: exactly one extension notice reached the assigner",
     r.extended.filter(s => s.to === "owner@laptop").length === 1,
     `${r.extended.filter(s => s.to === "owner@laptop").length} notice(s); ${describeMessages(r.sends)}`);

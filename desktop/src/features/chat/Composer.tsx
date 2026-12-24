@@ -13,6 +13,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ArrowUp, ChevronDown, FileText, Image as ImageIcon, Paperclip, Square, X } from "lucide-react";
 import { searchFiles } from "../code/fileApi";
+import { savePermission } from "../settings/savePermission";
 import { attachmentInfo } from "../../shared/api/client";
 import { describeHit, dropPointToCss } from "../../shared/dropPoint";
 import { addChips, formatBytes, makeChip, removeChip, serializeForSend, type AttachmentChip } from "./attachments";
@@ -562,12 +563,9 @@ export function Composer({ project, target, agent = "claude", live, liveWhy, blo
       setLongRun(s => ({ ...s, busy: false, label: "Mode not changed" }));
       return;
     }
-    // Both dials, harness then baton — full auto is one idea, set atomically enough that a
-    // failure between the two still lands on an honest "partly on" read from the second fetch.
-    invoke<string>("autonomy_set", { project, dial: "harness", value: next ? "bypass" : "prompt" })
-      .then(() => invoke<string>("autonomy_set", { project, dial: "baton", value: next ? "auto" : "ask" }))
+    savePermission(project, next ? "bypass" : "prompt", next ? "auto" : "ask")
       .then(raw => setLongRun(autonomyState(raw)))
-      .catch(e => setLongRun(s => ({ ...s, busy: false, error: String(e), label: "autonomy change failed" })));
+      .catch(e => setLongRun(s => ({ ...s, busy: false, error: e instanceof Error ? e.message : String(e), label: "autonomy change failed" })));
   };
 
   /** The @token being typed, or null. Anchored to the LAST @ so a message can mention several. */

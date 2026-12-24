@@ -58,17 +58,17 @@ fn patch_args(path: &str, action: &str) -> Result<Vec<String>, String> {
 }
 
 async fn apply_patch(dir: &Path, args: &[String], patch: &str) -> Result<(), String> {
-    let mut child = tokio::process::Command::new("git")
-        .arg("-C").arg(dir).args(args)
+    let doing = crate::git_call::doing(dir, &args.iter().map(String::as_str).collect::<Vec<_>>());
+    let _work = crate::slow_work::begin(&doing);
+    let mut child = crate::git_call::change_io(dir)
+        .args(args)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true)
         .spawn().map_err(|e| format!("git apply could not start: {e}"))?;
     child.stdin.take().ok_or_else(|| "git apply has no stdin".to_string())?
         .write_all(patch.as_bytes()).await.map_err(|e| format!("could not send the patch to git: {e}"))?;
-    let out = tokio::time::timeout(Duration::from_secs(30), child.wait_with_output()).await
-        .map_err(|_| "git apply timed out after 30 seconds".to_string())?
+    let out = child.wait_with_output().await
         .map_err(|e| format!("git apply failed: {e}"))?;
     if out.status.success() {
         return Ok(());

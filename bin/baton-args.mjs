@@ -24,7 +24,7 @@ export async function checkHandoffArgs(args = process.argv.slice(2)) {
       await new Promise((resolve, reject) => process.stdout.write(text + "\n", error => error ? reject(error) : resolve()));
       process.exit(0);
     }
-    const flags = new Set(["--baton", "--latest", "--force", "--write-only"]);
+    const flags = new Set(["--baton", "--latest", "--force", "--write-only", "--beside-helpers"]);
     for (let i = 0; i < args.length; i++) {
       if (flags.has(args[i])) continue;
       if (args[i] === "--reason") {

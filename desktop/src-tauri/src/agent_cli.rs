@@ -213,8 +213,6 @@ pub(crate) async fn agent_cli_compatibility() -> Vec<AgentCliCompatibility> {
 
 // ── update, on a click only (#14030 slice 2) ───────────────────────────────────────────────────
 
-/// The updater runs minutes-long installs; a CLI that never finishes must not hang the button.
-const UPDATE_TIMEOUT: Duration = Duration::from_secs(600);
 /// Updater output is captured for the failure line, not for an archive: bounded, tail-kept.
 const OUTPUT_CAP: usize = 8 * 1024;
 
@@ -266,22 +264,22 @@ pub(crate) fn update_result(
     AgentCliUpdate { ok, before, after, output: cap_output(raw_output) }
 }
 
-/// Runs the CLI's own updater as argv with a timeout, capturing stdout+stderr capped (#14030).
+/// Runs the CLI's own updater as argv, capturing stdout+stderr capped (#14030). It installs, so it
+/// is never stopped; the window says that it still runs.
 async fn run_updater(spec: &AgentCliSpec) -> Result<(bool, String), String> {
     let argv = update_argv(spec)?;
     let program = &argv[0];
+    let _work = crate::slow_work::begin(&format!("updating {}", spec.label));
     let child = crate::identity_env::async_command(program)
         .args(&argv[1..])
         .env("PATH", crate::hub::terminal_path())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true)
         .spawn()
         .map_err(|e| format!("could not start {program}: {e}"))?;
-    match tokio::time::timeout(UPDATE_TIMEOUT, child.wait_with_output()).await {
-        Err(_) => Ok((false, format!("timed out after {}s and was stopped", UPDATE_TIMEOUT.as_secs()))),
-        Ok(Err(e)) => Ok((false, format!("the updater did not finish: {e}"))),
-        Ok(Ok(out)) => {
+    match child.wait_with_output().await {
+        Err(e) => Ok((false, format!("the updater did not finish: {e}"))),
+        Ok(out) => {
             let mut text = String::from_utf8_lossy(&out.stdout).to_string();
             let stderr = String::from_utf8_lossy(&out.stderr).to_string();
             if !stderr.trim().is_empty() {

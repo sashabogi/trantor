@@ -4,7 +4,8 @@
 import { spawn } from "node:child_process";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readFileSync, existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { readFileSync, readdirSync, existsSync } from "node:fs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const [, , cmd, ...args] = process.argv;
@@ -69,10 +70,10 @@ const WRITERS = {
   patrol: "trantor patrol [--json] [--reap]",
   disk: "trantor disk [--dry-run] [--clean] [--json] [--hourly|--daily|--weekly] | install",
   retire: "trantor retire [--hours N] [--yes] [--auto] [--quiet] [--json] [--keep <names>]",
-  identity: "trantor identity <show|rotate> [name]",
-  invite: "trantor invite --name <name> --scope <project>:<role>",
+  identity: "trantor identity <show|rotate> [name] [--replace] [--force]",
+  invite: "trantor invite --name <name> --scope <project>:<role> [--replace]",
   pair: "trantor pair [--role owner] [--sim] [--tailnet] [--json]",
-  enroll: "trantor enroll <token>",
+  enroll: "trantor enroll <token> [--name <name>]",
   duty: "trantor duty up [--hub <url>] [--agent claude] [--model M] [--window] | down | status",
   state: "trantor state <show|validate|reset|gc> [args] [--project P] [--json] [--force] [--apply] [--older 14d]",
   helper: "trantor helper run [--project P] [--label L] [--cwd DIR] -- <command…> | list | stop <pane>",
@@ -106,6 +107,14 @@ const runCrew = () => {
   spawn(process.execPath, [join(ROOT, "bin/crew.mjs"), cmd, ...args], { stdio: "inherit", cwd: process.cwd() })
     .on("exit", c => process.exit(c ?? 0));
 };
+
+// A key rotation the last run did not finish, before anything signs with the key it ended.
+try {
+  if (readdirSync(join(process.env.AGENT_BUS_DIR || join(homedir(), ".agent-bus"), "keys")).some(file => file.endsWith(".json.next"))) {
+    const { finishRotations } = await import(join(ROOT, "lib/key-rotation.mjs"));
+    for (const name of await finishRotations()) console.error(`trantor: finished the key rotation of ${name}`);
+  }
+} catch {}
 
 switch (cmd) {
   case "setup":   run("deploy/setup.sh", "/bin/bash"); break;
@@ -325,27 +334,23 @@ switch (cmd) {
   case "disk": run("bin/disk.mjs"); break;
   case "retire": run("bin/retire.mjs"); break;
   case "identity": {
-    const { load, publicView, generate, keyPath } = await import(join(ROOT, "lib/identity.mjs"));
+    const { load, publicView } = await import(join(ROOT, "lib/identity.mjs"));
     const sub = args[0], name = args[1] || "human";
     if (sub === "show") {
       const id = load(name);
       if (!id) { console.error(`No identity found for "${name}".`); process.exit(1); }
       console.log(JSON.stringify(publicView(id), null, 2));
     } else if (sub === "rotate") {
-      const { writeFileSync, chmodSync, renameSync, mkdirSync } = await import("node:fs");
-      const { randomBytes } = await import("node:crypto");
-      const { pubkey, privkey } = generate();
-      const nId = { name: String(name), kind: "human", pubkey, privkey, createdAt: Date.now() };
-      const f = keyPath(name);
-      mkdirSync(join(f, ".."), { recursive: true, mode: 0o700 });
-      try { chmodSync(join(f, ".."), 0o700); } catch {}
-      const tmp = `${f}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-      writeFileSync(tmp, JSON.stringify(nId), { mode: 0o600 });
-      renameSync(tmp, f);
-      chmodSync(f, 0o600);
-      console.log(JSON.stringify({ name: String(name), pubkey, rotated: true }, null, 2));
+      const { rotateKey } = await import(join(ROOT, "lib/key-rotation.mjs"));
+      const { resolveHubInfo } = await import(join(ROOT, "lib/project.mjs"));
+      const rotated = await rotateKey(name, resolveHubInfo().url, { replace: args.includes("--replace"), force: args.includes("--force") });
+      if (!rotated.ok) {
+        console.error(`Not rotated: ${rotated.reason}.`);
+        process.exit(1);
+      }
+      console.log(JSON.stringify({ name: String(name), pubkey: rotated.pubkey, rotated: true }, null, 2));
     } else {
-      console.error("usage: trantor identity <show|rotate> [name]");
+      console.error("usage: trantor identity <show|rotate> [name] [--replace] [--force]");
       process.exit(1);
     }
     break;
@@ -355,29 +360,31 @@ switch (cmd) {
     const nameIdx = args.indexOf("--name"), scopeIdx = args.indexOf("--scope");
     const name = nameIdx >= 0 ? args[nameIdx + 1] : "";
     const scopeRaw = scopeIdx >= 0 ? (args[scopeIdx + 1] || "") : "";
-    if (!name || !scopeRaw) { console.error("usage: trantor invite --name <name> --scope <project>:<role>"); process.exit(1); }
+    if (!name || !scopeRaw) { console.error("usage: trantor invite --name <name> --scope <project>:<role> [--replace]"); process.exit(1); }
     const [project, role = "write"] = scopeRaw.split(":");
     const { resolveHubInfo } = await import(join(ROOT, "lib/project.mjs"));
     const hub = resolveHubInfo().url;
     const id = await resolveOwnerIdentity(hub);
-    const payload = { scopes: [{ project, role }], ttlSec: 86400 };
+    const payload = { scopes: [{ project, role }], ttlSec: 86400, name, replace: args.includes("--replace") };
     const body = JSON.stringify(payload);
     const sig = signRequest(id, { method: "POST", path: "/invite", body });
     const r = await fetch(`${hub}/invite`, { method: "POST", headers: { "content-type": "application/json", ...sig }, body });
     const j = await r.json();
-    if (r.ok) console.log(`Invite token: ${j.token}\nShare this with the new member: trantor enroll ${j.token}`);
+    if (r.ok) console.log(`Invite token: ${j.token}\nShare this with the new member: trantor enroll ${j.token} --name ${name}`);
     else console.error(`Invite failed: ${j.error || r.statusText}`);
     break;
   }
   case "pair":    run("bin/pair.mjs"); break;
   case "enroll": {
     const token = args[0];
-    if (!token) { console.error("usage: trantor enroll <token>"); process.exit(1); }
+    if (!token) { console.error("usage: trantor enroll <token> [--name <name>]"); process.exit(1); }
+    const nameAt = args.indexOf("--name");
+    const name = (nameAt >= 0 && args[nameAt + 1]) || "human";
     let hub = "http://127.0.0.1:4477";
     try { hub = JSON.parse(readFileSync(join(process.env.HOME || "", ".agent-bus", "config.json"), "utf8")).url || hub; } catch {}
     const { loadOrCreate, signRequest } = await import(join(ROOT, "lib/identity.mjs"));
-    const id = loadOrCreate("human", "human");
-    const payload = { token, name: "human", pubkey: id.pubkey, kind: "human" };
+    const id = loadOrCreate(name, "human");
+    const payload = { token, name, pubkey: id.pubkey, kind: "human" };
     const body = JSON.stringify(payload);
     const sig = signRequest(id, { method: "POST", path: "/enroll", body });
     const r = await fetch(`${hub}/enroll`, { method: "POST", headers: { "content-type": "application/json", ...sig }, body });

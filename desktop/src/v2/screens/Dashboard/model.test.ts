@@ -12,11 +12,12 @@ const card = (id: number, status: string, ageDays: number, project = "p"): Card 
   ({ id, project, title: `card ${id}`, status, updated: NOW - ageDays * DAY });
 const msg = (id: number, from: string, extra: Partial<Message> = {}): Message =>
   ({ id, ts: NOW - 1000, from, to: "owner", kind: "ask", project: "p", text: "hi", ...extra });
+const settled: Partial<Message> = { inboxQuestion: { state: "resolved", reason: "Withdrawn" } };
 const base = { holds: [], proposals: [], decided: new Set<string>(), now: NOW };
 
 describe("buildQueue", () => {
-  it("drops messages the Inbox calls stale (asked again, or every cited card closed)", () => {
-    const messages = [msg(1, "kimi"), msg(2, "kimi"), msg(3, "glm", { refs: [9] }), msg(4, "codex")];
+  it("drops messages the Inbox calls stale, because the hub has settled them", () => {
+    const messages = [msg(1, "kimi", settled), msg(2, "kimi"), msg(3, "glm", { refs: [9], ...settled }), msg(4, "codex")];
     const cards = [card(9, "done", 1)];
     const q = buildQueue({ ...base, cards, messages });
     expect(q.map(i => i.key)).toEqual(["message:2", "message:4"]);
@@ -24,14 +25,14 @@ describe("buildQueue", () => {
 
   it("sees a newer message that the unseen list no longer holds", () => {
     const q = buildQueue({ ...base, cards: [], messages: [msg(1, "kimi")], allMessages: [msg(1, "kimi"), msg(2, "kimi")] });
-    expect(q.map(i => i.key)).toEqual(["message:2"]);
+    expect(q.map(i => i.key)).toEqual(["message:1", "message:2"]);
   });
 
   it("#14060: the Inbox header, the Dashboard and the rail badge count one set; answered and stale never count", () => {
     const all = [
       msg(101, "trantor-duty", { refs: [7] }),  // opened in the Inbox weeks ago, never answered: still waits
       msg(102, "glm", { refs: [8] }),           // answered from the Inbox
-      msg(103, "kimi", { refs: [9] }),          // its card is done: stale
+      msg(103, "kimi", { refs: [9], ...settled }),   // the hub has settled it: stale
     ];
     const cards = [card(7, "doing", 26), card(8, "doing", 1), card(9, "done", 1)];
     markSeen(101); markSeen(102); markAnswered(102);
