@@ -272,7 +272,8 @@ describe("Branches and seats", () => {
     await flush();
     const row = host.querySelector("[data-direct-agent]")!;
     expect(row).not.toBeNull();
-    expect(row.textContent).toContain("codex");
+    expect(row.textContent).toContain("Codex");
+    expect(row.textContent).toContain("outside Trantor");
     expect(row.textContent).toContain("/Users/alice/3d/codex-yeva");
     expect(row.textContent).toContain("3m ago");
     expect(host.textContent).not.toContain("No seat sessions for this project.");

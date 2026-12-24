@@ -31,14 +31,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("names the agent, its folder and the running time", () => {
+it("names the agent, its folder and the running time, with outside Trantor on the row", () => {
   act(() => root.render(<DirectAgentRow agent={AGENT} />));
   const row = host.querySelector("[data-direct-agent]")!;
   expect(row.getAttribute("data-direct-agent")).toBe("codex");
-  expect(row.textContent).toContain("codex");
+  expect(row.textContent).toContain("Codex");
+  expect(row.textContent).toContain("outside Trantor");
   expect(row.textContent).toContain("/Users/alice/development/side-quest/3d/codex-yeva");
   expect(row.textContent).toContain("12m ago");
-  expect(row.getAttribute("title")).toContain("runs outside a Trantor seat");
+  expect(row.getAttribute("title")).toContain("no branch, commits or usage are recorded");
 });
 
 it("a null start shows it just started, an empty folder says so", () => {
