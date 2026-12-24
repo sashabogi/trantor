@@ -422,7 +422,7 @@ switch (cmd) {
   trantor up …        spawn a crew here:   trantor up codex kimi deepseek:deepseek glm:zai-coding-plan
   trantor open        host THIS session as the project's orchestrator pane (trantor down spares it)
   trantor herdr       install|remove|status the login agent that keeps panes alive across a reboot
-  trantor autonomy    how much Trantor may do unasked: seats, your harness, commit/push/deploy
+  trantor autonomy    how much Trantor may do unasked: seats, your harness, commit/push/deploy, directAgents
   trantor adopt       take over a session already running in a Terminal, then open it here
   trantor takeover    the whole move in one command: idle-gate the Terminal session, end it gracefully, adopt, open in the pane — [--force] [--session <id>] [--dry-run]
   trantor switch      change the orchestrator agent with handoff, recap confirmation and rollback

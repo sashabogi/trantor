@@ -31,6 +31,7 @@ function fixture() {
   const spawn = (script, args) => spawnSync(process.execPath, [join(root, script), ...args], { env, cwd: dir, encoding: "utf8", timeout: 120000 });
   const state = join(dir, ".agent-bus");
   return {
+    dir,
     run: (...args) => spawn("bin/crew.mjs", ["up", ...args]),
     viaCli: (...args) => spawn("bin/cli.mjs", ["up", ...args]),
     // has-session is the one read-only probe a dry run still makes; every other call launches or changes something.
@@ -122,5 +123,25 @@ test("an unknown flag or --dry-run never reaches a remote machine", () => {
     assert.equal(dry.status, 1, dry.stdout + dry.stderr);
     assert.match(dry.stderr, /dry-run does not launch seats/);
     assert.equal(f.launched(), "", `ssh was called:\n${f.launched()}`);
+  } finally { f.close(); }
+});
+
+test("up in a folder without a git commit says in one line how to make it a project", () => {
+  const f = fixture();
+  const git = (...args) => spawnSync("git", ["-C", f.dir, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8", timeout: 20000 });
+  const hints = () => {
+    const result = f.run("codex", "--dry-run");
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    return result.stdout.split("\n").filter(line => line.includes("no git commit"));
+  };
+  try {
+    const [line, ...more] = hints();
+    assert.equal(more.length, 0);
+    assert.match(line, /seats get no branch here\. .*git init && git add \. && git commit -m start/);
+    assert.ok(!existsSync(join(f.dir, ".git")), "up never runs git init itself");
+    assert.equal(git("init", "-q").status, 0);
+    assert.equal(hints().length, 1, "a repo without a commit gives a seat no worktree either");
+    assert.equal(git("commit", "-q", "--allow-empty", "-m", "start").status, 0);
+    assert.deepEqual(hints(), []);
   } finally { f.close(); }
 });

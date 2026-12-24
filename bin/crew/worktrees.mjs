@@ -1,7 +1,14 @@
 import { basename, join } from "node:path";
 import { existsSync } from "node:fs";
-import { call } from "./core.mjs";
+import { call, shellQuote } from "./core.mjs";
 import { checkoutFor, localCheckoutFor, devRootFor, readProjectId } from "../../lib/project.mjs";
+
+// #18106: without a commit a seat gets no worktree and works in the folder itself. "" when there is one.
+export function noProjectLine(dir) {
+  if (call("git", ["-C", dir, "rev-parse", "--verify", "--quiet", "HEAD"]).ok) return "";
+  return `[crew] ${dir} has no git commit, so seats get no branch here. To make it a project, list keys and big files in .gitignore, ` +
+    `then: cd ${shellQuote(dir)} && git init && git add . && git commit -m start`;
+}
 
 function gitRoot(dir) {
   const result = call("git", ["-C", dir, "rev-parse", "--show-toplevel"]);
