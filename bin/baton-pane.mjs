@@ -9,7 +9,7 @@ import { createConnection } from "node:net";
 import { readOrchSessionRecord } from "../lib/project.mjs";
 import { transcriptTurn } from "../lib/transcript-turn.mjs";
 import { dropHost, readMarker, sameProcess, saveHost, startWatcher, updateHost } from "../lib/helper-host.mjs";
-import { withOpenLock } from "../lib/open-lock.mjs";
+import { launchArrived, withOpenLock } from "../lib/open-lock.mjs";
 import { busSender, nobodyReport } from "../lib/helper-reports.mjs";
 import { abandonHosting, beginHosting, helperVerdict } from "../lib/helper-handoff.mjs";
 import { readOrchestratorChoice } from "../lib/orchestrator-agents.mjs";
@@ -177,6 +177,7 @@ async function endPredecessor(pane, pid) {
     const killAt = Date.now() + 10_000;
     while (alive(pid) && Date.now() < killAt) await sleep(200);
     if (alive(pid)) { try { process.kill(pid, "SIGKILL"); } catch {} }
+    launchArrived(projectName, busDir);
     log(`ended pid ${pid}`);
   } else {
     log("no foreground process to end (already gone, or only the pane's shell is in the foreground)");

@@ -272,13 +272,15 @@ async function reattach(ctx, workspace, pane, id) {
   }
   const renamed = herdrCall(ctx, ["pane", "rename", pane, `orchestrator · ${ctx.project}`]);
   if (!renamed.ok) { dropState(ctx, ctx.project, "orch"); return false; }
-  if (!paneAgent(ctx, pane)) await launchShows(ctx, pane);
+  if (!paneAgent(ctx, pane)) {
+    await checkLaunch(ctx);
+    await launchShows(ctx, pane);
+  }
   const active = paneAgent(ctx, pane);
   if (active && ctx.explicitAgent && active !== ctx.agent) {
     throw new Error(`trantor open: ${active} is still running in ${pane}; finish its turn and retire it before opening ${ctx.agent}`);
   }
   if (!active) {
-    await checkLaunch(ctx);
     noteLaunch(ctx.project, busOf(ctx), pane);
     const started = herdrCall(ctx, ["pane", "run", pane, orchestratorCommand(ctx, id)]);
     if (!started.ok) throw new Error(`trantor open: could not start the orchestrator in pane ${pane}`);

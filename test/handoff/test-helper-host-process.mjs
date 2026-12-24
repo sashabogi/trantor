@@ -17,7 +17,7 @@ afterEach(async () => { await world?.close(); await hub?.stop(); world = hub = n
 
 async function handedOver(state, options = {}) {
   hub = await startTestHub();
-  world = await helperWorld({ hub: hub.base, takeoverMs: state === "returned" ? 1000 : 60_000, ...options });
+  world = await helperWorld({ hub: hub.base, takeoverMs: state === "returned" ? 4000 : 60_000, ...options });
   const alpha = world.old.helper("alpha", [asks("go"), calls("Bash", "t1")]);
   world.old.parent([launched("tool-alpha", "alpha"), turnEnded()]);
   assert.equal((await world.baton()).code, 0, world.log());

@@ -9,6 +9,7 @@ import { dropHost, listHosts, provenProcess, readHost, readMarker, sameProcess, 
 import { orchestratorPane, pointOrchestratorTo } from "../lib/helper-handoff.mjs";
 import { transcriptsOf } from "../lib/own-process.mjs";
 import { leaderProcesses, paneOfProcess } from "../lib/leader.mjs";
+import { openAtWork } from "../lib/open-lock.mjs";
 import { STATES } from "../lib/helper-states.mjs";
 import { createHelperWatch, helperReader, HOURS } from "../lib/helper-watch.mjs";
 import { busSender } from "../lib/helper-reports.mjs";
@@ -126,6 +127,7 @@ async function main() {
     drop: () => { if (mine()) dropHost(pid, bus); },
     alive: sameProcess,
     successor: host => !!successorOf(host, host.nextPane ? infoOf(host.nextPane) : null, bus),
+    opening: host => !!openAtWork(host.project, bus),
     helpers: helperReader(() => transcriptsOf(first, bus)),
     turn: host => turnOf(host, bus),
     commands: shellCommands,
