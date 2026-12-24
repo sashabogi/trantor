@@ -2,6 +2,7 @@ import { z } from "zod";
 import { createHash } from "node:crypto";
 import { parse } from "yaml";
 import { validateCapture } from "../lib/capture/bundle.mjs";
+import { networkError, noteCall, serviceFailure } from "./capture-relay-failures.mjs";
 import { captureKey } from "./capture-keys.mjs";
 
 const sessionId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
@@ -15,6 +16,7 @@ const listing = z.object({ handoffs: z.array(handoff) });
 const manifest = z.object({ schema: z.literal(1), session_id: sessionId,
   files: z.array(z.object({ path: z.string(), size: z.number().int().nonnegative(), sha256: z.string().regex(/^[a-f0-9]{64}$/i) })) });
 const CLAIM_MS = 300_000;
+const CLAIM = "v1/sessions/{id}/handoff/claim";
 const author = z.object({ id: z.string(), display_name: z.string() });
 const reply = z.object({ key: z.string().regex(/^[A-Za-z0-9-]{8,64}$/), text: z.string().max(4000), by: author,
   state: z.literal("pending"), kind: z.string().optional() });
@@ -29,39 +31,51 @@ export function createCaptureRelayService({ serviceUrl, key, version, now = Date
   if (!/^https?:$/.test(base.protocol) || base.username || base.password || base.search || base.hash) throw new Error("invalid Capture service URL");
   base.pathname = base.pathname.replace(/\/?$/, "/");
   const claims = new Map();
-  async function call(path, method, payload, signal, text = false) {
+  // A route is a template: its braces take ids and keys, which a log line must never carry.
+  const address = (route, values) => route.replace(/\{(\w+)\}/g, (_, name) => encodeURIComponent(values[name]).replace(/%2F/g, "/"));
+  async function call(method, route, values, payload, signal, text = false) {
     const controller = new AbortController();
     const abort = () => controller.abort();
     signal.throwIfAborted();
     signal.addEventListener("abort", abort, { once: true });
     const timeout = setTimeout(abort, timeoutMs);
+    noteCall(signal, `${method} ${route}`);
     try {
       const options = { method, signal: controller.signal, redirect: "error", headers: { authorization: `Bearer relay:${key}` } };
       if (payload !== undefined) {
         options.headers["content-type"] = "application/json";
         options.body = JSON.stringify(payload);
       }
-      const response = await fetcher(new URL(path, base), options);
-      if (method === "POST" && path.endsWith("/handoff/claim") && response.status === 409) return null;
-      if (!response.ok) throw new Error(`Capture service HTTP ${response.status}`);
+      let response;
+      try { response = await fetcher(new URL(address(route, values), base), options); }
+      catch (error) {
+        if (signal.aborted) throw error;
+        throw serviceFailure(method, route, controller.signal.aborted ? `no answer within ${timeoutMs} ms` : networkError(error));
+      }
+      if (method === "POST" && route === CLAIM && response.status === 409) return null;
+      if (!response.ok) throw serviceFailure(method, route, `HTTP ${response.status}`);
       if (response.status === 204) return null;
-      return await (text ? response.text() : response.json());
+      try { return await (text ? response.text() : response.json()); }
+      catch (error) {
+        if (signal.aborted || error instanceof SyntaxError) throw error;
+        throw serviceFailure(method, route, controller.signal.aborted ? `no answer within ${timeoutMs} ms` : "incomplete answer");
+      }
     } finally { clearTimeout(timeout); signal.removeEventListener("abort", abort); }
   }
   const path = id => `v1/sessions/${encodeURIComponent(id)}`;
-  const getList = async (state, signal) => listing.parse(await call(`v1/handoffs?state=${state}`, "GET", undefined, signal)).handoffs;
+  const getList = async (state, signal) => listing.parse(await call("GET", `v1/handoffs?state=${state}`, {}, undefined, signal)).handoffs;
 
   async function load(row, signal) {
     const id = row.session_id;
     const bundleUrl = new URL(`${path(id)}/manifest`, base).href;
-    const index = manifest.parse(await call(`${path(id)}/manifest`, "GET", undefined, signal));
+    const index = manifest.parse(await call("GET", "v1/sessions/{id}/manifest", { id }, undefined, signal));
     if (index.session_id !== id) throw new Error("manifest session mismatch");
     const files = new Map(index.files.map(file => [file.path, file]));
     if (files.size !== index.files.length) throw new Error("duplicate manifest path");
     async function read(name) {
       const entry = files.get(name);
       if (!entry) throw new Error("missing Capture metadata");
-      const text = await call(`${path(id)}/files/${name.split("/").map(encodeURIComponent).join("/")}`, "GET", undefined, signal, true);
+      const text = await call("GET", "v1/sessions/{id}/files/{file}", { id, file: name }, undefined, signal, true);
       if (Buffer.byteLength(text) !== entry.size || createHash("sha256").update(text).digest("hex") !== entry.sha256.toLowerCase()) throw new Error("Capture metadata differs from manifest");
       return text;
     }
@@ -93,7 +107,7 @@ export function createCaptureRelayService({ serviceUrl, key, version, now = Date
   }
 
   return {
-    heartbeat: signal => call("v1/relay/heartbeat", "PUT", { name: "hub", version }, signal),
+    heartbeat: signal => call("PUT", "v1/relay/heartbeat", {}, { name: "hub", version }, signal),
     async pending(signal) {
       const requested = await getList("requested", signal);
       const relaying = await getList("relaying", signal);
@@ -105,7 +119,7 @@ export function createCaptureRelayService({ serviceUrl, key, version, now = Date
     async claim(id, signal) {
       let row = claims.get(id);
       if (!row || now() - Date.parse(row.claimed_at) >= CLAIM_MS) {
-        const result = await call(`${path(id)}/handoff/claim`, "POST", {}, signal);
+        const result = await call("POST", CLAIM, { id }, {}, signal);
         if (result === null) { claims.delete(id); return null; }
         row = z.object({ handoff }).parse(result).handoff;
         if (row.session_id !== id || row.state !== "relaying" || !Number.isFinite(Date.parse(row.claimed_at))) throw new Error("invalid claim");
@@ -114,23 +128,23 @@ export function createCaptureRelayService({ serviceUrl, key, version, now = Date
       return load(row, signal);
     },
     async complete(id, document, signal) {
-      const result = await call(`${path(id)}/handoff/result`, "PUT", { state: "done", receipt: document, error: null }, signal);
+      const result = await call("PUT", "v1/sessions/{id}/handoff/result", { id }, { state: "done", receipt: document, error: null }, signal);
       claims.delete(id);
       return result;
     },
     async failHandoff(id, error, signal) {
-      const result = await call(`${path(id)}/handoff/result`, "PUT", { state: "failed", receipt: null, error: error.slice(0, 4000) }, signal);
+      const result = await call("PUT", "v1/sessions/{id}/handoff/result", { id }, { state: "failed", receipt: null, error: error.slice(0, 4000) }, signal);
       claims.delete(id);
       return result;
     },
     sessions: async signal => (await getList("done", signal)).filter(row => row.receipt).map(row => ({ id: row.session_id, receipt: row.receipt, status: row.status })),
-    status: (id, document, signal) => call(`${path(id)}/handoff/status`, "PUT", { status: document }, signal),
-    handoff: async (id, signal) => z.object({ handoff }).parse(await call(`${path(sessionId.parse(id))}/handoff`, "GET", undefined, signal)).handoff,
-    ticketReplies: async signal => ticketReplies.parse(await call("v1/handoff-replies?state=pending", "GET", undefined, signal)).replies,
-    requestReplies: async signal => requestReplies.parse(await call("v1/request-replies?state=pending", "GET", undefined, signal)).replies,
-    ticketReplyResult: (key, result, signal) => call(`v1/handoff-replies/${encodeURIComponent(key)}/result`, "PUT", result, signal),
-    requestReplyResult: (key, result, signal) => call(`v1/request-replies/${encodeURIComponent(key)}/result`, "PUT", result, signal),
-    roster: signal => call("v1/people", "GET", undefined, signal, true),
-    putRequest: (id, entry, signal) => call(`v1/requests/${encodeURIComponent(id)}`, "PUT", entry, signal),
+    status: (id, document, signal) => call("PUT", "v1/sessions/{id}/handoff/status", { id }, { status: document }, signal),
+    handoff: async (id, signal) => z.object({ handoff }).parse(await call("GET", "v1/sessions/{id}/handoff", { id: sessionId.parse(id) }, undefined, signal)).handoff,
+    ticketReplies: async signal => ticketReplies.parse(await call("GET", "v1/handoff-replies?state=pending", {}, undefined, signal)).replies,
+    requestReplies: async signal => requestReplies.parse(await call("GET", "v1/request-replies?state=pending", {}, undefined, signal)).replies,
+    ticketReplyResult: (key, result, signal) => call("PUT", "v1/handoff-replies/{key}/result", { key }, result, signal),
+    requestReplyResult: (key, result, signal) => call("PUT", "v1/request-replies/{key}/result", { key }, result, signal),
+    roster: signal => call("GET", "v1/people", {}, undefined, signal, true),
+    putRequest: (id, entry, signal) => call("PUT", "v1/requests/{id}", { id }, entry, signal),
   };
 }

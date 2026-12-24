@@ -28,26 +28,27 @@ async function capture(run, answer) {
     let raw = "";
     for await (const chunk of req) raw += chunk;
     const [status, value] = answer(req.method, req.url, raw ? JSON.parse(raw) : null);
-    calls.push({ call: `${req.method} ${req.url.slice(1)}`, status });
+    calls.push({ call: `${req.method} ${req.url.slice(1)}`, status, at });
     if (status === "hang") { res.writeHead(200, { "content-type": "application/json" }); res.write('{"handoffs":'); return; }
     res.writeHead(status, { "content-type": "application/json" });
-    res.end(typeof value === "string" ? value : JSON.stringify(value));
+    res.end(JSON.stringify(value));
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   let at = start;
   const now = () => at;
   const logs = [];
-  const make = options => createCaptureRelay({ now, log: line => logs.push(line), timeoutMs: 5_000,
+  const times = [];
+  const make = options => createCaptureRelay({ now, log: line => { logs.push(line); times.push(at); }, timeoutMs: 5_000,
     service: createCaptureRelayService({ serviceUrl: `http://127.0.0.1:${server.address().port}`, key, version: "test", now }),
     intake: async () => { throw new Error("no hand-off is listed"); }, readStatuses: async () => new Map(),
     pushRoster: async () => {}, deliverTicket: async () => {}, deliverRequestReply: async () => {}, ...options });
-  try { await run({ calls, logs, advance: ms => { at += ms; }, relay: make }); }
+  try { await run({ calls, logs, times, advance: ms => { at += ms; }, relay: make }); }
   finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 }
 
 const ok = (method, path, body) => path === "/v1/relay/heartbeat" ? [200, { ...body, seen_at: since }]
-  : path === "/v1/people" ? [200, '{"people":[]}'] : path.startsWith("/v1/handoffs?") ? [200, { handoffs: [] }]
+  : path === "/v1/people" ? [200, { people: [] }] : path.startsWith("/v1/handoffs?") ? [200, { handoffs: [] }]
   : path.endsWith("-replies?state=pending") ? [200, { replies: [] }] : [404, {}];
 const unauthorized = () => [401, {}];
 const relayOnly = (logs, service, extra = {}) => createCaptureRelay({ now: () => start, log: line => logs.push(line),
@@ -55,21 +56,36 @@ const relayOnly = (logs, service, extra = {}) => createCaptureRelay({ now: () =>
 
 test("against a service that answers 401 and then 200, the log names each call, the status and the recovery", async () => {
   let answer = unauthorized;
-  await capture(async ({ calls, logs, advance, relay }) => {
+  await capture(async ({ calls, logs, times, advance, relay }) => {
     const pass = relay();
+    // The relay ticks every thirty seconds; the clock here does the same.
+    const run = async seconds => { for (let left = seconds; left > 0; left -= 30) { advance(30_000); await pass.tick(); } };
+    const refused = (call, until = Infinity) => calls.filter(row => row.call === call && row.status === 401 && row.at <= until).length;
+    const soon = call => call === HEARTBEAT || call === LISTING ? "30 s" : "10 min";
+    // One line for each call in an hour window, and the count is what the service had refused by then.
+    const hourly = from => {
+      const lines = logs.slice(from);
+      assert.equal(lines.length, PASS_ORDER.length);
+      const named = lines.map(line => line.slice(STILL.length, line.indexOf(": HTTP")));
+      assert.deepEqual([...named].sort(), [...PASS_ORDER].sort());
+      lines.forEach((line, offset) => {
+        const call = named[offset];
+        assert.equal(line, `${STILL}${call}: HTTP 401 (${refused(call, times[from + offset])} times since ${since}; next try in ${soon(call)})`);
+      });
+    };
     await pass.tick();
     assert.deepEqual(logs, PASS_ORDER.map(call => `${FAILED}${call}: HTTP 401 (1 time since ${since}; next try in 30 s)`));
-    for (const seconds of [30, 60, 120, 240, 480, 600]) { advance(seconds * 1000); await pass.tick(); }
+    await run(3570);
     assert.equal(logs.length, PASS_ORDER.length, "the same failure is not said again within the hour");
-    advance(2070 * 1000); await pass.tick();
-    const refused = call => calls.filter(row => row.call === call && row.status === 401).length;
-    const soon = call => refused(call) === 1 || call === HEARTBEAT ? "30 s" : "10 min";
-    assert.deepEqual(logs.slice(PASS_ORDER.length), PASS_ORDER.map(call =>
-      `${STILL}${call}: HTTP 401 (${refused(call)} times since ${since}; next try in ${soon(call)})`));
+    await run(1020);
+    hourly(PASS_ORDER.length);
+    await run(3600);
+    hourly(2 * PASS_ORDER.length);
     answer = ok;
-    advance(300_000); await pass.tick(); pass.stop();
-    assert.deepEqual(logs.slice(2 * PASS_ORDER.length), PASS_ORDER.map(call =>
-      `${AGAIN}${call} after 1 h 5 min (failed ${refused(call)} times since ${since})`));
+    await run(600); pass.stop();
+    const waited = { [HEARTBEAT]: "2 h 17 min", [LISTING]: "2 h 17 min" };
+    const again = [...PASS_ORDER].sort().map(call => `${AGAIN}${call} after ${waited[call] ?? "2 h 25 min"} (failed ${refused(call)} times since ${since})`);
+    assert.deepEqual(logs.slice(3 * PASS_ORDER.length).sort(), again);
     assert.deepEqual(leaking(logs), []);
   }, (method, path, body) => answer(method, path, body));
 });
@@ -158,7 +174,7 @@ test("a failure that is not an HTTP answer is named by its class or its kind, ne
   }, (method, path, body) => path === "/v1/handoffs?state=requested" ? [200, { handoffs: "none" }] : ok(method, path, body));
 });
 
-test("an outage that stopped without a known recovery does not stretch the next one", async () => {
+test("a failure that comes an hour after its last try is a new outage, not a longer old one", async () => {
   let listed = "first";
   const session = () => ({ session_id: listed, project: "demo", state: "done", receipt: { project: "demo", tickets: {} }, status: { tickets: [] } });
   const line = (word, count, from, wait) => `${word}${STATUS}: HTTP 503 (${count} time${count === 1 ? "" : "s"} since ${from}; next try in ${wait})`;
@@ -166,11 +182,10 @@ test("an outage that stopped without a known recovery does not stretch the next 
     const pass = relay({ readStatuses: async due => new Map(due.map(row => [row.id, { tickets: [{ status: "doing" }] }])) });
     await pass.tick();
     assert.deepEqual(logs, [line(FAILED, 1, since, "1 min")]);
-    advance(3_600_000); await pass.tick();
-    assert.deepEqual(logs.slice(1), [line(STILL, 2, since, "2 min")]);
+    // Nobody tried for an hour, so whether the call worked in between is not known.
     listed = "second";
     advance(3_600_000); await pass.tick(); pass.stop();
-    assert.deepEqual(logs.slice(2), [line(FAILED, 1, "2026-12-22T17:12:00Z", "1 min")]);
+    assert.deepEqual(logs.slice(1), [line(FAILED, 1, "2026-12-22T16:12:00Z", "1 min")]);
   }, (method, path, body) => method === "PUT" && path !== "/v1/relay/heartbeat" ? [503, {}]
     : path === "/v1/handoffs?state=done" ? [200, { handoffs: [session()] }] : ok(method, path, body));
 });
