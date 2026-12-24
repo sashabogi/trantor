@@ -4,7 +4,8 @@
 import { spawn } from "node:child_process";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readFileSync, existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { readFileSync, readdirSync, existsSync } from "node:fs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const [, , cmd, ...args] = process.argv;
@@ -69,7 +70,7 @@ const WRITERS = {
   patrol: "trantor patrol [--json] [--reap]",
   disk: "trantor disk [--dry-run] [--clean] [--json] [--hourly|--daily|--weekly] | install",
   retire: "trantor retire [--hours N] [--yes] [--auto] [--quiet] [--json] [--keep <names>]",
-  identity: "trantor identity <show|rotate> [name] [--force]",
+  identity: "trantor identity <show|rotate> [name] [--replace] [--force]",
   invite: "trantor invite --name <name> --scope <project>:<role> [--replace]",
   pair: "trantor pair [--role owner] [--sim] [--tailnet] [--json]",
   enroll: "trantor enroll <token> [--name <name>]",
@@ -106,6 +107,14 @@ const runCrew = () => {
   spawn(process.execPath, [join(ROOT, "bin/crew.mjs"), cmd, ...args], { stdio: "inherit", cwd: process.cwd() })
     .on("exit", c => process.exit(c ?? 0));
 };
+
+// A key rotation the last run did not finish, before anything signs with the key it ended.
+try {
+  if (readdirSync(join(process.env.AGENT_BUS_DIR || join(homedir(), ".agent-bus"), "keys")).some(file => file.endsWith(".json.next"))) {
+    const { finishRotations } = await import(join(ROOT, "lib/key-rotation.mjs"));
+    for (const name of await finishRotations()) console.error(`trantor: finished the key rotation of ${name}`);
+  }
+} catch {}
 
 switch (cmd) {
   case "setup":   run("deploy/setup.sh", "/bin/bash"); break;
@@ -325,34 +334,23 @@ switch (cmd) {
   case "disk": run("bin/disk.mjs"); break;
   case "retire": run("bin/retire.mjs"); break;
   case "identity": {
-    const { load, publicView, generate, keyPath } = await import(join(ROOT, "lib/identity.mjs"));
+    const { load, publicView } = await import(join(ROOT, "lib/identity.mjs"));
     const sub = args[0], name = args[1] || "human";
     if (sub === "show") {
       const id = load(name);
       if (!id) { console.error(`No identity found for "${name}".`); process.exit(1); }
       console.log(JSON.stringify(publicView(id), null, 2));
     } else if (sub === "rotate") {
-      const { writeFileSync, chmodSync, renameSync, mkdirSync } = await import("node:fs");
-      const { randomBytes } = await import("node:crypto");
-      const { pubkey, privkey } = generate();
-      const nId = { name: String(name), kind: "human", pubkey, privkey, createdAt: Date.now() };
-      const { passName } = await import(join(ROOT, "lib/enroll.mjs"));
+      const { rotateKey } = await import(join(ROOT, "lib/key-rotation.mjs"));
       const { resolveHubInfo } = await import(join(ROOT, "lib/project.mjs"));
-      const passed = await passName(resolveHubInfo().url, load(name), nId);
-      if (!passed.ok && !args.includes("--force")) {
-        console.error(`Not rotated: ${passed.reason}. With --force the new key is written anyway; the owner then has to let it in: trantor invite --name ${name} --scope <project>:<role> --replace`);
+      const rotated = await rotateKey(name, resolveHubInfo().url, { replace: args.includes("--replace"), force: args.includes("--force") });
+      if (!rotated.ok) {
+        console.error(`Not rotated: ${rotated.reason}.`);
         process.exit(1);
       }
-      const f = keyPath(name);
-      mkdirSync(join(f, ".."), { recursive: true, mode: 0o700 });
-      try { chmodSync(join(f, ".."), 0o700); } catch {}
-      const tmp = `${f}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-      writeFileSync(tmp, JSON.stringify(nId), { mode: 0o600 });
-      renameSync(tmp, f);
-      chmodSync(f, 0o600);
-      console.log(JSON.stringify({ name: String(name), pubkey, rotated: true }, null, 2));
+      console.log(JSON.stringify({ name: String(name), pubkey: rotated.pubkey, rotated: true }, null, 2));
     } else {
-      console.error("usage: trantor identity <show|rotate> [name]");
+      console.error("usage: trantor identity <show|rotate> [name] [--replace] [--force]");
       process.exit(1);
     }
     break;

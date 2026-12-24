@@ -8,7 +8,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, openSync, rmSync } 
 import { join, dirname, basename } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { loadOrCreate } from "../lib/identity.mjs";
+import { loadOrCreate, ownerKey } from "../lib/identity.mjs";
 import { sfetchJson } from "../lib/signed-fetch.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -48,7 +48,7 @@ async function ensureIdentity(hub) {
   const id = loadOrCreate(SESSION, "agent");
   const probe = await sfetchJson(`${hub}/peers`, { method: "GET", identity: id, signal: AbortSignal.timeout(5000) }).catch(() => null);
   if (probe && probe.status !== 401) return true;
-  const owner = loadOrCreate(config.ownerIdentity || "admin", "human");
+  const owner = await ownerKey(hub);
   const inv = await sfetchJson(`${hub}/invite`, { identity: owner, payload: { scopes: [{ project: PROJ, role: "write" }], ttlSec: 3600, name: SESSION, replace: true }, signal: AbortSignal.timeout(5000) }).catch(() => null);
   const invJson = await inv?.json().catch(() => ({})) ?? {};
   if (!inv?.ok || !invJson.token) { console.error(`could not mint invite on ${hub}: ${invJson.error || (inv ? inv.status : "unreachable")}`); return false; }
