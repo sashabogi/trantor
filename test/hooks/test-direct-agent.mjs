@@ -148,6 +148,34 @@ test("reading, searching, quoting, help, login and unparseable input are never r
   for (const command of harmless) assert.equal(check(command), null, command);
 });
 
+// The file doesn't exist yet when the guard looks: its body is in the command.
+test("a script written by a heredoc and run in the same command is read from the command", () => {
+  const run = [
+    ["codex", "script", "cat > go.sh <<'EOF'\ncodex exec x\nEOF\nbash go.sh"],
+    ["codex", "script", "cat <<'EOF' > /tmp/y/go.sh\ncd /a\ncodex exec resume 1\nEOF\nnohup bash /tmp/y/go.sh > log 2>&1 &"],
+    ["claude", "script", "tee go.sh <<'EOF'\nclaude -p x\nEOF\nchmod +x go.sh && ./go.sh"],
+    ["kimi", "script", "cat <<EOF | tee /tmp/go.sh >/dev/null\nkimi -p x\nEOF\nsh /tmp/go.sh"],
+    ["codex", "script", "cat > \"$S/go.sh\" <<'EOF'\ncodex exec x\nEOF\nbash \"$S/go.sh\""],
+    ["codex", "script", "cat > go <<-'EOF'\n\t#!/bin/bash\n\tcodex exec x\n\tEOF\nchmod +x go; ./go"],
+    ["codex", "script", "cd sub && cat > go.sh <<'EOF'\ncodex exec x\nEOF\nbash /work/sub/go.sh"],
+    ["codex", "script", "cat > go.sh <<'A'\ncodex exec x\nA\ncat >> go.sh <<'B'\necho done\nB\nsource go.sh"],
+    ["codex", "command", "bash <<'EOF'\ncodex exec x\nEOF"],
+    ["codex", "command", "bash -s arg <<EOF\ncodex exec x\nEOF"],
+    ["codex", "command", "zsh <<< 'codex exec x'"],
+    ["codex", "command", "cat <<'EOF' | bash\ncodex exec x\nEOF"],
+  ];
+  for (const [agent, via, command] of run) assert.deepEqual(check(command), { agent, via }, command);
+  for (const command of [
+    "cat > go.sh <<'EOF'\ncodex exec x\nEOF",
+    "cat > go.sh <<'EOF'\necho codex exec\nEOF\nbash go.sh",
+    "python3 <<'EOF'\ncodex exec x\nEOF",
+    "cat > notes.md <<'EOF'\ncodex exec x\nEOF\nbash quiet.sh",
+    "bash quiet.sh <<'EOF'\ncodex exec x\nEOF",
+    "cat <<'EOF' | grep bash\ncodex exec x\nEOF",
+    "cat <<'EOF' || bash\ncodex exec x\nEOF",
+  ]) assert.equal(check(command), null, command);
+});
+
 test("a script under HOME is read through ~ and $HOME", t => {
   const home = process.env.HOME;
   process.env.HOME = "/home/me";
