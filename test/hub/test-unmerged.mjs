@@ -228,6 +228,132 @@ test("a hub tick alerts for a stopped seat after its fresh commit ages past thre
   assert.equal((await request(owner, "GET", `/peer?session=${encodeURIComponent(seat.name)}`)).status, 404, "an empty stopped row can be forgotten");
 });
 
+test("an own forgotten commit is named once per episode with its duration, never once per batch", async () => {
+  const { remindUnmerged } = await import("../../hub/unmerged-reminder.mjs");
+  const { alerts, call, ctx, state } = directFixture();
+  let clock = 30 * 60 * 60_000;
+  ctx.now = () => clock;
+
+  const firstReport = { ...report(), commits: [{ ...commit(SHA), committedAt: clock - 5 * 60 * 60_000 }] };
+  assert.equal((await call({ identity: identity("codex-19:trantor") }, firstReport)).code, 200);
+  remindUnmerged(ctx);
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0].text, /codex-19/);
+  assert.match(alerts[0].text, /17952/);
+  assert.match(alerts[0].text, /5h\b/, `the reminder names how long it has lasted: ${alerts[0].text}`);
+
+  clock += 25 * 60 * 60_000;
+  remindUnmerged(ctx);
+  assert.equal(alerts.length, 1, "an unchanged own forgotten commit is named once and not repeated at 24 hours");
+
+  const second = "d".repeat(40);
+  const both = [{ ...commit(SHA), committedAt: clock - 30 * 60 * 60_000 }, { ...commit(second), committedAt: clock - 4 * 60 * 60_000 }];
+  assert.equal((await call({ identity: identity("codex-19:trantor") }, { ...report(), commits: both })).code, 200);
+  remindUnmerged(ctx);
+  assert.equal(alerts.length, 2, "a second stale commit after 25 hours brings one new message");
+  assert.match(alerts[1].text, new RegExp(SHA.slice(0, 7)));
+  assert.match(alerts[1].text, new RegExp(second.slice(0, 7)));
+  assert.match(alerts[1].text, /1d 6h/, `the whole list carries its duration: ${alerts[1].text}`);
+
+  const extra = "f".repeat(40);
+  both.push({ ...commit(extra), committedAt: clock - 3 * 60 * 60_000 });
+  assert.equal((await call({ identity: identity("codex-19:trantor") }, { ...report(), commits: both })).code, 200);
+  remindUnmerged(ctx);
+  assert.equal(alerts.length, 2, "at most one message per seat in 24 hours even when another batch arrives");
+
+  assert.equal((await call({ identity: identity("codex-19:trantor") }, { ...report(), commits: [] })).code, 200);
+  assert.equal(remindUnmerged(ctx), true);
+  assert.equal(state.peers["codex-19:trantor"].unmerged.episode, undefined, "the episode ends once commits are gone");
+
+  const third = "e".repeat(40);
+  const laterReport = { ...report(third), commits: [{ ...commit(third), committedAt: clock - 4 * 60 * 60_000 }] };
+  assert.equal((await call({ identity: identity("codex-19:trantor") }, laterReport)).code, 200);
+  remindUnmerged(ctx);
+  assert.equal(alerts.length, 3, "a later episode after clearing alerts once again");
+});
+
+test("drill: on an isolated hub a seat branch with swarm/merge stays quiet and an own commit alerts once", async t => {
+  const { execFileSync } = await import("node:child_process");
+  const { scanSeatBranches } = await import("../../lib/unmerged.mjs");
+  const dir = fs.mkdtempSync(join(tmpdir(), "trantor-unmerged-drill-"));
+  const repo = fs.mkdtempSync(join(tmpdir(), "trantor-unmerged-drill-git-"));
+  const hub = await startTestHub({ dir, ticks: true, env: { RELAY_AUTH: "off" } });
+  t.after(async () => {
+    await hub.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(repo, { recursive: true, force: true });
+  });
+  const owner = loadOrCreate("drill-owner", "human");
+  const seat = loadOrCreate("kimi-9:trantor", "agent");
+  const orch = loadOrCreate("Mac:trantor", "agent");
+  const request = async (id, method, path, payload) => {
+    const body = payload === undefined ? undefined : JSON.stringify(payload);
+    const headers = { "content-type": "application/json", ...signRequest(id, { method, path, body }) };
+    const response = await fetch(hub.base + path, { method, headers, body });
+    return { status: response.status, body: await response.json() };
+  };
+  for (const [id, kind, scopes] of [
+    [owner, "human", [{ project: "*", role: "owner" }]],
+    [seat, "agent", [{ project: "trantor", role: "write" }]],
+    [orch, "agent", [{ project: "trantor", role: "write" }]],
+  ]) assert.equal((await request(id, "POST", "/enroll", { name: id.name, kind, scopes })).status, 200);
+  assert.equal((await request(seat, "POST", "/register", { session: seat.name, project: "trantor", kind: "agent" })).status, 200);
+  assert.equal((await request(orch, "POST", "/register", { session: orch.name, project: "trantor", kind: "orch" })).status, 200);
+
+  const sh = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  sh("init", "-b", "main");
+  sh("config", "user.email", "seat@example.test");
+  sh("config", "user.name", "Seat Test");
+  fs.writeFileSync(join(repo, "base.txt"), "base\n");
+  sh("add", "base.txt");
+  sh("commit", "-m", "base");
+  const base = sh("rev-parse", "HEAD");
+  sh("update-ref", "refs/remotes/origin/main", base);
+  sh("checkout", "-b", "seat/other-1");
+  fs.writeFileSync(join(repo, "foreign.txt"), "foreign\n");
+  sh("add", "foreign.txt");
+  sh("commit", "-m", "feat: foreign lane commit #16846");
+  sh("checkout", "main");
+  sh("checkout", "-b", "swarm/merge");
+  sh("merge", "--no-ff", "seat/other-1", "-m", "merge foreign lane");
+  sh("checkout", "-b", "seat/kimi-9", "main");
+  sh("merge", "--no-ff", "swarm/merge", "-m", "merge swarm/merge into seat");
+
+  const reportFor = async () => {
+    const reports = await scanSeatBranches({ cwd: repo, project: "trantor", fetch: async () => {} });
+    const own = reports.find(r => r.seat === "kimi-9");
+    assert.equal((await request(seat, "POST", "/unmerged", own)).status, 200);
+    return own;
+  };
+  const inboxCount = async () => (await request(orch, "GET", `/inbox?session=${encodeURIComponent(orch.name)}&since=0&peek=1`)).body.messages
+    .filter(m => /not on main yet/.test(m.text)).length;
+
+  await reportFor();
+  await hub.tick("reapStaleCards", { later: 4 * 60 * 60_000 });
+  assert.equal(await inboxCount(), 0, "a seat branch holding swarm/merge's foreign commits gets no reminder");
+
+  const card = (await request(owner, "POST", "/task", {
+    project: "trantor", title: "own forgotten work", status: "testing", assignee: seat.name,
+    drill: "named once", note: `verified at ${SHA}`, by: owner.name,
+  })).body.task.id;
+  sh("checkout", "seat/kimi-9");
+  fs.writeFileSync(join(repo, "own.txt"), "own\n");
+  sh("add", "own.txt");
+  sh("commit", "-m", `feat: own fix #${card}\n\nTrantor-Seat: kimi-9:trantor`);
+  await reportFor();
+  await hub.tick("reapStaleCards");
+  assert.equal(await inboxCount(), 1, "the seat's own forgotten commit is named");
+
+  fs.writeFileSync(join(repo, "own2.txt"), "own2\n");
+  sh("add", "own2.txt");
+  sh("commit", "-m", "feat: second own fix\n\nTrantor-Seat: kimi-9:trantor");
+  await reportFor();
+  await hub.tick("reapStaleCards", { later: 23 * 60 * 60_000 });
+  assert.equal(await inboxCount(), 1, "a second batch inside 24 hours sends nothing yet");
+  await hub.tick("reapStaleCards", { later: 2 * 60 * 60_000 });
+  assert.equal(await inboxCount(), 2, "after 25 hours the new stale commit is named in one new message");
+});
+
 test("Postgres persists and reloads the same peer-row report on every write path", async () => {
   assert.match(SCHEMA_SQL, /ALTER TABLE peers ADD COLUMN IF NOT EXISTS unmerged JSONB/);
   const session = "codex-19:trantor";

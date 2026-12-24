@@ -35,7 +35,10 @@ export async function routeUnmerged({ req, res, P, auth, ctx }) {
   }
   const peer = ctx.state.peers[current.session];
   if (!peer || peer.project !== current.project) return ctx.json(res, 404, { error: "register the seat before reporting" });
-  peer.unmerged = { ...current, reportedAt: ctx.now(), alerted: peer.unmerged?.alerted || [] };
+  const previous = peer.unmerged || {};
+  const next = { ...current, reportedAt: ctx.now(), alerted: previous.alerted || [] };
+  if (previous.episode) next.episode = previous.episode;
+  peer.unmerged = next;
   ctx.markDirty();
   return ctx.json(res, 200, { ok: true, commits: current.commits.length });
 }

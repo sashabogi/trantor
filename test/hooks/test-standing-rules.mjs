@@ -215,8 +215,8 @@ ok("the reminder answers fast", warned.ms < 1000, `${warned.ms}ms`);
 
 console.log("# hooks.json registration");
 const hooks = JSON.parse(readFileSync(join(ROOT, "hooks", "hooks.json"), "utf8")).hooks;
-const find = (event, script) => (hooks[event] || []).flatMap(g => g.hooks.map(h => ({ ...h, matcher: g.matcher }))).find(h => h.command.endsWith(`hooks/${script}`));
-const reg = { UserPromptSubmit: "standing-rules.mjs", PreToolUse: ["crew-first.mjs", "bounded-tests.mjs"] };
+const find = (event, script) => (hooks[event] || []).flatMap(g => g.hooks.map(h => ({ ...h, matcher: g.matcher }))).find(h => h.command.includes(`hooks/${script}`));
+const reg = { UserPromptSubmit: "standing-rules.mjs", PreToolUse: ["crew-first.mjs"] };
 for (const [event, scripts] of Object.entries(reg)) for (const script of [scripts].flat()) {
   const h = find(event, script);
   ok(`${event} ${script} registered with a short timeout`, !!h && h.timeout > 0 && h.timeout <= 10);

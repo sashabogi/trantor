@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
 import { spawnRunner, killRunner } from "../lib/runner-process.mjs";
 import { whileRunning, morePolls } from "../lib/drill-waits.mjs";
+import { owes } from "../lib/seat-file.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
@@ -59,7 +60,7 @@ P="$HOME/.agent-bus/turn-codex-${PROJ}.txt"
 { echo "===TURN==="; cat "$P"; } >> "${LOGF}"
 if grep -q "NEW BUS MESSAGE" "$P"; then
   n=$(cat "${CNTF}" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "${CNTF}"
-  if [ "$n" -gt 1 ] && [ -f "${PENDF}" ]; then : > "${OWEDF}"; fi
+  if [ "$n" -gt 1 ] && grep -qF '"wake":[{' "${BUS}/seat-state-codex-${PROJ}.json" 2>/dev/null; then : > "${OWEDF}"; fi
   if [ "$n" -le ${failTurns} ]; then echo "API Error: 529 overloaded" >&2; exit 1; fi
 fi
 # #5481: a turn with NO output and exit 0 is now the Inception/Mercury failure shape — a real
@@ -84,14 +85,14 @@ exit 0
     env: runnerEnv,
   });
   const wakes = () => read(LOGF).split("===TURN===").filter(t => t.includes("NEW BUS MESSAGE"));
-  await whileRunning(runner, () => until({ wakes: wakes().length, owed: existsSync(PENDF), said: text => sends.some(s => text.test(s.text || "")) }),
+  await whileRunning(runner, () => until({ wakes: wakes().length, owed: owes(PENDF), said: text => sends.some(s => text.test(s.text || "")) }),
     "the outcome of the wake");
   // Each poll is held 250 ms, so six of them outlast the 1200 ms retry of a batch that is still owed.
   await morePolls(runner, () => served, polls);
   await killRunner(runner);
   const turns = read(LOGF).split("===TURN===").filter(t => t.trim());
   return { turns, wakeTurns: wakes(),
-    sends: [...sends], sawPendingOnDisk: existsSync(OWEDF), pendingLeft: existsSync(PENDF), PENDF };
+    sends: [...sends], sawPendingOnDisk: existsSync(OWEDF), pendingLeft: owes(PENDF), PENDF };
 }
 
 // ---- drill 1: one failed turn, then a good one. The message must survive the crash --------

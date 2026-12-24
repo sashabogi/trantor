@@ -804,10 +804,14 @@ server.registerTool("relay_peers", {
 server.registerTool("relay_send", {
   description: "Send a live message to another agent session (or 'all'). Message the agent yourself; never ask the human to relay. Ids: relay_peers. Cross-project sends are a breach unless the operator linked the projects (`trantor policy link <a> <b> --reason \"<why>\"`); the hub answers 403 for an unlinked project.",
   inputSchema: { to: z.string(), text: z.string(),
-    wake: z.boolean().optional().describe("false = context: pure acknowledgements, progress FYIs and queue notes batch into the next turn. Final card outcomes and questions to your assigner are deliveries: leave wake unset so they earn a turn. A reply that only acknowledges the seat's own report does not wake it, unless its text carries Contract #<id> or contract:."),
-    re: z.number().optional().describe("message id you are answering; set it on every reply. Without it the hub matches your reply to the peer's OLDEST outstanding contract, closing the wrong one.") },
+    wake: z.boolean().optional().describe("false = context: pure acknowledgements, progress FYIs and queue notes batch into the next turn. Final card outcomes and questions to your assigner are deliveries: leave wake unset so they earn a turn. Every message without it earns a turn, a plain thanks too, so set false on a reply that only acknowledges."),
+    re: z.number().optional().describe("message id you are answering; set it on every reply. Without it the hub matches your reply to the peer's OLDEST outstanding contract, closing the wrong one."),
+    cancel: z.boolean().optional().describe("true = withdraw the contract named in re before the seat starts it; text is the reason. Only its sender or the lead can. Without this the message is an ordinary reply, whatever it says.") },
   outputSchema: { id: z.number(), to: z.string(), delivery: z.string() },
-}, async ({ to, text, wake, re }) => {
+}, async ({ to, text, wake, re, cancel }) => {
+    if (cancel && !(Number(re) > 0)) throw new Error("A cancel needs re, the id of the contract it withdraws.");
+    // A runner from before this field looks for the word at the start.
+    if (cancel && !/^\s*cancel\b/i.test(text)) text = `cancel: ${text}`;
     // The event log is append-only — a secret in it is unrecoverable, so refuse BEFORE
     // anything reaches the hub. Returns the offending kinds so the caller can fix it.
     const scrub = assertNoSecrets(text);
@@ -817,7 +821,7 @@ server.registerTool("relay_send", {
     }
     let sent;
     try {
-      sent = await sendMessage({ from: SESSION, to, text, ...(wake === false ? { wake: false } : {}), ...(Number.isFinite(re) ? { re: Number(re) } : {}) });
+      sent = await sendMessage({ from: SESSION, to, text, ...(wake === false ? { wake: false } : {}), ...(Number.isFinite(re) ? { re: Number(re) } : {}), ...(cancel ? { kind: "cancel" } : {}) });
     } catch (error) {
       // A duty relay refusal is itself a fleet incident. Record it on the target lane before the
       // tool returns the 403; the model must not interpret a failed report as permission to skip
@@ -831,8 +835,9 @@ server.registerTool("relay_send", {
     const localDown = sent.runnerMachine && missingLocalRunners([{ session: to, machine: sent.runnerMachine }], localMachine(), busDir()).has(to);
     const delivery = sent.seatDown || localDown ? " (seat is down — recorded on the bus, delivery unconfirmed. Start the seat and verify receipt.)"
       : sent.delivery ? " (contract outcome — wakes the assigner)" : wake === false ? " (batched — no turn)"
+      : cancel ? " (cancel — the seat drops the contract if it has not started it)"
       : Number(re) > 0 && to !== "all"
-        ? hasContractText(text) ? " (contract reply — will wake the seat)" : " (reply — wakes the seat unless it only acknowledges the seat's own report)"
+        ? hasContractText(text) ? " (contract reply — will wake the seat)" : " (reply — wakes the seat)"
         : "";
     return { content: [{ type: "text", text: `sent #${id} to ${to}${delivery}${unsavedNote(sent)}` }],
       structuredContent: { id, to, delivery } };

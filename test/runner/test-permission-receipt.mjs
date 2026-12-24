@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { drillEnv } from "../drill-env.mjs";
 import { whileRunning, morePolls, stopRunner } from "../lib/drill-waits.mjs";
+import { owes } from "../lib/seat-file.mjs";
 
 const CARD = 13942;
 const PROJ = "tt-permission-receipt";
@@ -120,7 +121,7 @@ ok("telemetry records rejected, never completed", row?.outcome === "rejected"
   && String(row.verdict || "").startsWith("classified permission-rejected"), JSON.stringify(row || {}));
 ok("the card is blocked with the same evidence", card.status === "blocked"
   && card.log.some(note => /external_directory/.test(note.text) && /#13942/.test(note.text)), JSON.stringify(card));
-ok("the denied wake stays owed", existsSync(join(BUS, `pending-opencode-${PROJ}.json`)));
+ok("the denied wake stays owed", owes(join(BUS, `pending-opencode-${PROJ}.json`)));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

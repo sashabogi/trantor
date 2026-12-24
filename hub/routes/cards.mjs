@@ -56,7 +56,7 @@ function slimCard(t) {
 function isSeatMover(state, auth, mover) {
   if (auth?.identity?.kind === "human") return false;
   const peerKind = String(state.peers?.[mover]?.kind || "");
-  if (peerKind === "orch" || peerKind === "human") return false;
+  if (peerKind === "orch" || (peerKind === "human" && !auth?.identity)) return false;
   if (auth?.identity?.kind === "orch") return false;
   return true;
 }

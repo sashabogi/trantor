@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { execSync } from "node:child_process";
 import { drillEnv } from "../drill-env.mjs";
 import { whileRunning, morePolls, stopRunner } from "../lib/drill-waits.mjs";
+import { owes } from "../lib/seat-file.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
@@ -130,7 +131,7 @@ exit 0
   try { state = JSON.parse(read(TURNSTATE)); } catch {}
   return {
     turns, wakeTurns: turns.filter(t => t.includes("NEW BUS MESSAGE")), rows, handed, state,
-    sends: [...sends], pendingLeft: existsSync(PENDF),
+    sends: [...sends], pendingLeft: owes(PENDF),
   };
 }
 

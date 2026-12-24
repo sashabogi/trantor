@@ -10,6 +10,9 @@ const body = seatRules({ session: "codex-2:demo", turnDir: "/srv/seats/demo/code
 ok("the default RULES text is found", body.length > 500);
 const ids = body.match(/#\d{3,}/g) || [];
 ok(`the RULES text names no card (found: ${ids.join(", ") || "none"})`, ids.length === 0);
+// HOLLOW is the mark the board puts on a note; the others are abbreviations. Nothing else is shouted (#15781).
+const shouted = (body.match(/\b[A-Z]{3,}\b/g) || []).filter(word => !["HOLLOW", "HEAD", "WIP"].includes(word));
+ok(`no shouted words (found: ${shouted.join(", ") || "none"})`, shouted.length === 0);
 ok("it still tells a seat to work its newest assigned card", /work your newest one\./.test(body));
 
 // #17855: the rules ride on every turn, so they stay under half of the 3,945 characters they once were,
@@ -17,7 +20,7 @@ ok("it still tells a seat to work its newest assigned card", /work your newest o
 ok(`the rules stay under 1,973 characters (${body.length})`, body.length < 1973);
 for (const [what, re] of [
   ["evidence: the note names the sha it was verified at", /`verified at <sha>`/],
-  ["the seat never closes its own card", /then STOP: you never close your own card to done/],
+  ["the seat never closes its own card", /then stop: you never close your own card to done/],
   ["only the orchestrator merges", /never create branches, merge or push to main/],
   ["no live surfaces", /Leave the installed app, production, provider logins and `trantor up\/down\/open\/swap` alone/],
   ["no unbounded processes", /with a timeout[\s\S]*If you start containers or servers, stop them before moving your card to testing and name them in the note/],

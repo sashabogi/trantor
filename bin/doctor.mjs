@@ -29,6 +29,7 @@ import { relayDoctorRow, relayStatus } from "../lib/relay-service.mjs";
 import { collectorDoctorRow } from "../lib/collector-health.mjs";
 import { guardianStatus } from "../lib/guardian/service.mjs";
 import { seatRetirementPolicy, seatRetirementDescription } from "../lib/seat-retirement.mjs";
+import { heldMail, listSeatStates } from "../lib/seat-state.mjs";
 import { readConfig } from "../lib/project.mjs";
 import { rebootRestoreStatus, RESTORE_FIX } from "../lib/restore-status.mjs";
 import { claudeContextWarnings } from "../lib/claude-context-window.mjs";
@@ -646,30 +647,26 @@ note(seatRetirementDescription(seatRetirementPolicy(readConfig(), resolveProject
       return { ...q, end: seatEnd({ ledger, retired }).end, alive: table ? runnerAlive(table, { persona, label: record?.label }) : null };
     });
   };
-  // 1. Undelivered queues. crew-runner persists pending-<agent>-<project>.json on every failed
-  //    delivery and unlinks it when the queue drains, so a file with an old head means mail is
+  // 1. Undelivered queues. A seat's record keeps what it still owes, so an old head means mail is
   //    stuck for that seat — whatever its process table says.
-  let stuck = 0;
+  let stuck = 0, seatStates = [];
   const abandonedSeats = [];
   const goneSeats = [];
   try {
     // Every queue is read before a line prints: whether a seat is gone needs the hub rosters, and
     // that read must not move a line's place in the report.
+    seatStates = listSeatStates(busDir);
     const found = [];
-    for (const f of readdirSync(busDir).filter(n => n.startsWith("pending-") && n.endsWith(".json"))) {
-      const j = read(join(busDir, f));
-      const held = [...(j?.wake || []), ...(j?.bcast || [])];
-      if (!held.length) continue;
-      const stamps = held.map(m => m?.ts).filter(Number.isFinite);
-      const oldest = stamps.length ? Math.min(...stamps) : j?.ts;
+    for (const { seat, files, state } of seatStates) {
+      const { held, oldest } = heldMail(state);
+      if (!held) continue;
       const hours = (Date.now() - oldest) / 3.6e6;
-      const seat = f.replace(/^pending-|\.json$/g, "");
       // Three bands, because one flat warning per stuck queue is its own failure: leftovers from
       // projects that ended weeks ago would drown the one that matters. Under an hour is the retry
       // ladder doing its job; over a week is an abandoned seat, worth tidying, not alarming about;
       // the band between is the live stall.
       const abandoned = hours >= 24 * 7;
-      found.push({ seat, held: held.length, hours, snapshot: j, band: !abandoned && hours >= 1 ? "stuck" : abandoned ? "abandoned" : "queued" });
+      found.push({ seat, files, held, hours, snapshot: state, band: !abandoned && hours >= 1 ? "stuck" : abandoned ? "abandoned" : "queued" });
     }
     const queues = endedSeats(found);
     // A stuck-looking queue whose seat is gone — stopped or retired, or no worktree here and no hub
@@ -695,11 +692,8 @@ note(seatRetirementDescription(seatRetirementPolicy(readConfig(), resolveProject
     if (!stuck) ok("no live seat is sitting on undelivered mail");
   } catch { note(`no bus directory at ${busDir} yet — nothing has run`); }
 
-  for (const file of (existsSync(busDir) ? readdirSync(busDir) : []).filter(name => /^park-.*\.json$/.test(name))) {
-    try {
-      const park = JSON.parse(readFileSync(join(busDir, file), "utf8"));
-      if (park.reason === "exhausted" && park.continuation?.summary) note(park.continuation.summary);
-    } catch {}
+  for (const { state } of seatStates) {
+    if (state.park?.reason === "exhausted" && state.park.continuation?.summary) note(state.park.continuation.summary);
   }
   // 2. Park alerts. notifyOperator appends one line per park, so a park that happened while nobody
   //    was at the machine is still visible here afterwards — the point of writing it to disk.

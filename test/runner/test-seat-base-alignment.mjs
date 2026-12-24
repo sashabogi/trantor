@@ -67,6 +67,7 @@ async function alignmentGuardScenarios() {
       savePending: wake => saved.push(wake),
       startTurn: () => { turns++; },
     };
+    context.settle = () => { context.pendingWake = []; };
     await runInNewContext(`(async () => {
 ${block}
 startTurn();

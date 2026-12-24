@@ -8,6 +8,7 @@ import { spawn, execSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { drillEnv } from "../drill-env.mjs";
+import { owes, parkOf } from "../lib/seat-file.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
@@ -110,7 +111,7 @@ const runner = spawn("node", ["bin/crew-runner.mjs", "codex", REPO], {
   },
 });
 const delivered = () => sends.some(s => s.to === "owner@laptop" && /✅ done on/.test(s.text || ""));
-const settled = () => delivered() && !existsSync(PENDF) && !existsSync(PARKF)
+const settled = () => delivered() && !owes(PENDF) && !parkOf(PARKF)
   && sends.filter(s => /recovered/.test(s.text || "")).length >= 2;
 const deadline = Date.now() + 90_000;
 let terminal = false, attemptsAtDelivery = 0;
@@ -141,7 +142,7 @@ console.log("\n## the seat parked and rode several redelivery cycles");
 const firstPark = sends.findIndex(s => /PARKED/.test(s.text || ""));
 const deliveryAt = sends.findIndex(s => s.to === "owner@laptop" && /✅ done on/.test(s.text || ""));
 ok("#14829: delivery and cleared pending/park state reached before the deadline", terminal,
-  `attempts=${attemptsAtDelivery}, pending=${existsSync(PENDF)}, parked=${existsSync(PARKF)}, delivered=${delivered()}`);
+  `attempts=${attemptsAtDelivery}, pending=${owes(PENDF)}, parked=${!!parkOf(PARKF)}, delivered=${delivered()}`);
 ok("#13949: at least two attempts, then a park, then a later attempt delivered",
   wakeTurns.length >= 2 && firstPark >= 0 && sends[firstPark].attempts >= 2
     && deliveryAt > firstPark && sends[deliveryAt].attempts > sends[firstPark].attempts,
@@ -152,7 +153,7 @@ ok("#14829: no redelivery during two more park windows after delivery",
 ok("#13949: the seat PARKED (the notices exist)", parked.length > 0,
   `${sends.length} send(s): ${sends.map(s => `${s.to}: ${String(s.text).slice(0, 60)}`).join(" | ")}`);
 ok("#13949: delivery cleared the queue and the assigner heard done",
-  !existsSync(PENDF) && sends.some(s => s.to === "owner@laptop" && /✅ done on/.test(s.text || "")));
+  !owes(PENDF) && sends.some(s => s.to === "owner@laptop" && /✅ done on/.test(s.text || "")));
 
 console.log("\n## one notice when the park starts, one when it ends, nothing between");
 ok("#13949: the assigner hears PARKED once — not one DM per redelivery cycle (the incident's 10)",

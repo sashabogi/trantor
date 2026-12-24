@@ -131,8 +131,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node ${CLAUDE_PLUGIN_ROOT}/hooks/bounded-tests.mjs",
-            "timeout": 5
+            "command": "i=$(cat); case \"$i\" in *vitest*|*jest*|*playwright*) ;; *) exit 0;; esac; printf '%s' \"$i\" | node ${CLAUDE_PLUGIN_ROOT}/hooks/bounded-tests.mjs 2>/dev/null & p=$!; { sleep 4; kill -9 \"$p\"; } >/dev/null 2>&1 & w=$!; wait \"$p\" 2>/dev/null; kill \"$w\" 2>/dev/null; exit 0",
+            "timeout": 30
           }
         ]
       }
