@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { busDir } from "../../lib/project.mjs";
 import { hostHere, keepWatcher, listHosts } from "../../lib/helper-host.mjs";
-import { recordProcessSession, transcriptsOf } from "../../lib/own-process.mjs";
+import { recordProcessSession, shellCommands, transcriptsOf } from "../../lib/own-process.mjs";
 import { cutOff, helperReader, holdsSession } from "../../lib/helper-watch.mjs";
 
 export const HOST_NOTICE = "This session handed the project over and is now only a helper host. The session that took over leads. "
@@ -24,7 +24,7 @@ const short = path => (path.startsWith(homedir()) ? join("~", path.slice(homedir
 
 function linesFor(host) {
   let now = [];
-  try { now = helperReader(transcriptsOf(host))(); } catch { now = host.helpers; }
+  try { now = helperReader(transcriptsOf(host), () => shellCommands(host))(); } catch { now = host.helpers; }
   const works = helper => holdsSession(helper) && !cutOff(helper, host.bornAt);
   const tracked = now.filter(helper => !helper.nested && (works(helper) || host.helpers.some(one => one.agentId === helper.agentId)));
   return tracked.map(helper => {
