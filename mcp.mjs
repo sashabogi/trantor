@@ -804,7 +804,7 @@ server.registerTool("relay_peers", {
 server.registerTool("relay_send", {
   description: "Send a live message to another agent session (or 'all'). Message the agent yourself; never ask the human to relay. Ids: relay_peers. Cross-project sends are a breach unless the operator linked the projects (`trantor policy link <a> <b> --reason \"<why>\"`); the hub answers 403 for an unlinked project.",
   inputSchema: { to: z.string(), text: z.string(),
-    wake: z.boolean().optional().describe("false = context: pure acknowledgements, progress FYIs and queue notes batch into the next turn. Final card outcomes and questions to your assigner are deliveries: leave wake unset so they earn a turn. A reply that only acknowledges the seat's own report does not wake it, unless its text carries Contract #<id> or contract:."),
+    wake: z.boolean().optional().describe("false = context: pure acknowledgements, progress FYIs and queue notes batch into the next turn. Final card outcomes and questions to your assigner are deliveries: leave wake unset so they earn a turn. Every message without it earns a turn, a plain thanks too, so set false on a reply that only acknowledges."),
     re: z.number().optional().describe("message id you are answering; set it on every reply. Without it the hub matches your reply to the peer's OLDEST outstanding contract, closing the wrong one."),
     cancel: z.boolean().optional().describe("true = withdraw the contract named in re before the seat starts it; text is the reason. Only its sender or the lead can. Without this the message is an ordinary reply, whatever it says.") },
   outputSchema: { id: z.number(), to: z.string(), delivery: z.string() },
