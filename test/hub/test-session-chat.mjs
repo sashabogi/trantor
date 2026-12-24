@@ -351,8 +351,9 @@ try {
   const ownerStream = await openStream(base, owner, "owner");
   const readerStream = await openStream(base, reader, "readerA");
   ok("streams open", ownerStream.status === 200 && readerStream.status === 200);
-  await sFetch(base, owner, "POST", "/session/chat", { project: "projA", session: "s9", total: 1, turns: [turn(0, "stream probe A")] });
-  await sFetch(base, owner, "POST", "/session/chat", { project: "projB", session: "s9", total: 1, turns: [turn(0, "stream probe B")] });
+  // Keep projA blocked until the release step below: an unblocked post releases held rows past their 1s backoff.
+  await sFetch(base, owner, "POST", "/session/chat", { project: "projA", session: "s9", total: 1, turns: [turn(0, "stream probe A")], meta: { blocked: true } });
+  await sFetch(base, owner, "POST", "/session/chat", { project: "projB", session: "s9", total: 1, turns: [turn(0, "stream probe B")], meta: { blocked: true } });
   const streamPrompt = await sFetch(base, phone, "POST", "/session/prompt", { project: "projA", text: "stream prompt", _op: "op-stream-prompt" });
   // Frames arrive in order: a projB frame would be there before this last one.
   await eventually(() => [ownerStream, readerStream].every(s => s.buf.includes('"chat.prompt"')), "the last frame on both streams");
@@ -389,7 +390,8 @@ try {
   ok("offline message queued", r.status === 200 && expId > 0, JSON.stringify(r.json));
   await hub.tick("promptSweep", { later: 1300 });   // past the 800ms TTL
   await hub.tick("persist");
-  await eventually(() => phoneStream.buf.includes('"chat.prompt.held"') && phoneStream.buf.includes(`"promptId":${expId},`), "the held signal");
+  const hasHeldFrame = () => phoneStream.buf.split("\n").some(line => line.includes('"chat.prompt.held"') && line.includes(`"promptId":${expId},`));
+  await eventually(hasHeldFrame, "the held frame for the expired prompt");
   phoneStream.close();
   ok("the phone stream gets the held signal before any receipt poll",
     phoneStream.buf.split("\n").some(line => line.includes('"chat.prompt.held"') && line.includes(`"promptId":${expId},`)));
