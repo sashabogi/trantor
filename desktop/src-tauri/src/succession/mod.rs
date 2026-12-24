@@ -33,6 +33,16 @@ pub(crate) fn trantor_takeover_args(project: &str) -> [&str; 3] {
     ["takeover", project, "--json"]
 }
 
+/// Whether the CLI kept the old session for its helpers. A CLI without the flag has no helper host;
+/// any other failure must stop the chain, because the next step ends the session.
+pub(crate) fn helpers_hosted(ran: Result<(String, String), String>) -> Result<bool, String> {
+    match ran {
+        Ok((stdout, _)) => Ok(stdout.contains("helpers hosted")),
+        Err(error) if error.contains("unsupported handoff argument") => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 pub(crate) fn write_only_flag_rejected(stderr: &str) -> bool {
     stderr.contains("--write-only")
 }
@@ -400,6 +410,7 @@ async fn run_handoff(project: String, reason: Option<String>) -> Result<String, 
     let mut handoff = trantor_cli::async_command();
     handoff
         .args(trantor_handoff_args(Some(&reason)))
+        .env("TRANTOR_HELPERS_KEPT", "1")
         .current_dir(&dir);
     let (handoff_stdout, handoff_stderr) = run_command_output(handoff, "trantor handoff --write-only").await?;
     if write_only_flag_rejected(&handoff_stderr) {
@@ -458,6 +469,16 @@ async fn run_handoff(project: String, reason: Option<String>) -> Result<String, 
     };
     let gate_secs = gate_started.elapsed().as_secs();
     app_trace(&format!("handoff[{project}]: idle gate {} after {gate_secs}s", match gate_outcome { IdleGateOutcome::Idle => "passed", IdleGateOutcome::Deadline => "deadline" }));
+
+    // #17989: helpers run inside the old session. With any at work the CLI opens the successor
+    // beside it and prompts it; nothing is ended here.
+    let mut beside = trantor_cli::async_command();
+    beside.args(["handoff", "--beside-helpers"]).current_dir(&dir);
+    if helpers_hosted(run_command_output(beside, "trantor handoff --beside-helpers").await)? {
+        app_trace(&format!("handoff[{project}]: helpers at work, successor opened beside the old session"));
+        crate::handoff_state::chain_stage(&project, "OPENED", None);
+        return Ok("helpers still work: the old session stays open for them, the new one opened beside it".into());
+    }
 
     let mut info = identity_env::async_command("herdr");
     info.args(["pane", "process-info", "--pane", &pane])
