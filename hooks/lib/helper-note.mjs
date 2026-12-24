@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { busDir } from "../../lib/project.mjs";
 import { handedOver, isHelperHost, keepWatcher, listHosts, readHost, saveHost } from "../../lib/helper-host.mjs";
-import { helperReader, holdsSession } from "../../lib/helper-watch.mjs";
+import { cutOff, helperReader, holdsSession } from "../../lib/helper-watch.mjs";
 import { processFamily } from "../../lib/session-instances.mjs";
 
 export const HOST_NOTICE = "This session handed the project over and is now only a helper host. The session that took over leads. "
@@ -33,7 +33,7 @@ export function helperHostStart(sid, project, { orchPane, bus = busDir(), ancest
   const running = ancestor();
   if (running) {
     const { watcher, endedAt, ...host } = readHost(sid, bus);
-    keepWatcher(saveHost({ ...host, ...running, state: "hosting", bornAt: now, pane: process.env.HERDR_PANE_ID || host.pane }, bus), bus);
+    keepWatcher(saveHost({ ...host, ...running, state: "hosting", bornAt: now, restored: true, pane: process.env.HERDR_PANE_ID || host.pane }, bus), bus);
   }
   return hostContext(project);
 }
@@ -43,9 +43,10 @@ const short = path => (path.startsWith(homedir()) ? join("~", path.slice(homedir
 function linesFor(host) {
   let now = [];
   try { now = helperReader(host.transcript)(); } catch { now = host.helpers; }
-  const tracked = now.filter(helper => !helper.nested && (holdsSession(helper) || host.helpers.some(one => one.agentId === helper.agentId)));
+  const works = helper => holdsSession(helper) && !cutOff(helper, host.bornAt);
+  const tracked = now.filter(helper => !helper.nested && (works(helper) || host.helpers.some(one => one.agentId === helper.agentId)));
   return tracked.map(helper => {
-    const state = holdsSession(helper) ? "STILL WORKING" : "finished, its report is on the bus or at the end of its transcript";
+    const state = works(helper) ? "STILL WORKING" : `${helper.state === "completed" ? "finished" : "stopped"}, see the bus or the end of its transcript`;
     return `- ${helper.name}${helper.task ? ` (${helper.task})` : ""}: ${state}\n    worktree: ${short(helper.worktree || host.projectDir)}\n    transcript: ${short(helper.transcript)}`;
   });
 }

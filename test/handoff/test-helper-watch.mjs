@@ -136,7 +136,7 @@ test("helpers of helpers hold the session but report to their own parent", async
 
 test("a session herdr started again: a helper last heard from before that is gone", async () => {
   const at = desk();
-  at.host.bornAt = 5000;
+  Object.assign(at.host, { bornAt: 5000, restored: true });
   await at.look(20);
   assert.match(at.sent[0], /process is gone[\s\S]*alpha/);
   assert.equal(at.ended, 1);

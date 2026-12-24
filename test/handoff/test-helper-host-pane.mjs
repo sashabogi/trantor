@@ -17,13 +17,13 @@ const mail = async () => (await (await fetch(`${hub.base}/inbox?session=${encode
   .filter(message => message.from === `testbox-helpers:${PROJECT}`);
 const longAgo = () => Date.now() - 20 * 60_000;
 
-// One helper sits in a tool call that began 20 minutes ago and has written nothing since.
+// One helper sits in a tool call and its file has not changed for 20 minutes.
 async function handedOver() {
   hub = await startTestHub();
   world = await helperWorld({ hub: hub.base });
-  const alpha = world.old.helper("alpha", [asks("go", longAgo()), calls("Bash", "t1", { command: "make" }, longAgo())], { worktreePath: "/work/alpha" });
+  const alpha = world.old.helper("alpha", [asks("go"), calls("Bash", "t1", { command: "make" })], { worktreePath: "/work/alpha" });
   alpha.age(20 * 60_000);
-  world.old.parent([launched("tool-alpha", "alpha", longAgo()), turnEnded()]);
+  world.old.parent([launched("tool-alpha", "alpha"), turnEnded()]);
   const ran = await world.baton();
   return { alpha, ran };
 }
@@ -103,6 +103,15 @@ test("with every helper done the pane is replaced in place as before", async () 
   assert.equal(await ended(world.claude), 0);
   assert.equal(world.orchPane(), "W1:p1");
   assert.deepEqual(Object.keys(world.herdr()), ["W1:p1"]);
+});
+
+test("a helper cut off by an earlier restart of the session is not at work", async () => {
+  world = await helperWorld();
+  world.old.helper("alpha", [asks("go", longAgo()), calls("Bash", "t1", {}, longAgo())]);
+  world.old.parent([launched("tool-alpha", "alpha", longAgo()), turnEnded()]);
+  assert.equal((await world.baton()).code, 0, world.log());
+  assert.equal(await ended(world.claude), 0);
+  assert.equal(world.orchPane(), "W1:p1");
 });
 
 test("when nothing on disk says whether helpers work, nothing is ended", async () => {
