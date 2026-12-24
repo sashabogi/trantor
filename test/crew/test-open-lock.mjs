@@ -3,13 +3,14 @@
 import { scrubIdentityEnv } from "../drill-env.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { ended, eventually } from "../lib/waits.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
 import { asks, calls, helperWorld, launched, NEW, OLD, PROJECT, turnEnded } from "../lib/helper-world.mjs";
 import { readMarker } from "../../lib/helper-host.mjs";
+import { paneOfProcess, recordLeader } from "../../lib/leader.mjs";
 import { processFamily } from "../../lib/session-instances.mjs";
 
 scrubIdentityEnv();
@@ -28,6 +29,7 @@ const marker = () => readMarker(world.claude.pid, world.bus);
 const guarded = async () => /deny/.test((await world.hook("helper-host", OLD, { tool_name: "Bash" })).stdout);
 const lockFile = () => join(world.bus, "open-locks", `${PROJECT}.lock`);
 const emptyPane = () => world.changeHerdr(state => { state.panes = { "W1:p5": { cwd: world.project, agent: false } }; });
+const renumber = (from, to) => world.changeHerdr(state => { state.panes[to] = state.panes[from]; delete state.panes[from]; });
 const noLeader = async () => { world.claude.kill("SIGKILL"); await ended(world.claude); emptyPane(); };
 
 test("two opens at once start one session, and both name its pane", async () => {
@@ -87,7 +89,7 @@ test("an agent that was quit or crashed, of any vendor, is started again without
   mkdirSync(brief);
   writeFileSync(join(brief, "claude"), `#!/bin/sh\ncp "${note}" "${world.home}/seen"\nexit 3\n`, { mode: 0o755 });
   process.kill(world.herdr()[pane].pid, "SIGKILL");
-  const shell = spawn("/bin/sh", ["-c", world.herdr()[pane].command], { env: { ...world.env, PATH: `${brief}:${world.env.PATH}` }, stdio: "ignore" });
+  const shell = spawn("bash", ["-c", world.herdr()[pane].command], { env: { ...world.env, PATH: `${brief}:${world.env.PATH}` }, stdio: "ignore" });
   await new Promise(resolve => shell.once("exit", resolve));
   assert.ok(existsSync(join(world.home, "seen")), "the note stands while the agent runs");
   const ran = await open({ TRANTOR_OPEN_LAUNCH_MS: "300", TRANTOR_OPEN_LOOK_MS: "300" });
@@ -95,6 +97,94 @@ test("an agent that was quit or crashed, of any vendor, is started again without
   assert.doesNotMatch(ran.stderr, /does not show yet/);
   assert.equal(started(), 2);
 });
+
+test("a launch broken off with Ctrl+C is not waited for once the pane's shell has read it", async () => {
+  await begin({ helpers: false });
+  await noLeader();
+  await open();
+  process.kill(world.herdr()[world.orchPane()].pid, "SIGKILL");
+  assert.ok(existsSync(join(world.bus, "open-locks", `${PROJECT}.launch`)), "nothing cleared the note");
+  const began = Date.now();
+  const ran = await open({ TRANTOR_OPEN_LAUNCH_MS: "25000", TRANTOR_OPEN_LOOK_MS: "1000" });
+  assert.equal(ran.code, 0, ran.stderr);
+  assert.equal(started(), 2);
+  assert.ok(Date.now() - began < 20_000, "long before the limit");
+});
+
+test("the typed line stays short, its file is private and is gone once a shell read it", async () => {
+  await begin({ helpers: false });
+  await noLeader();
+  world.changeHerdr(state => { state.loading = true; });
+  await open();
+  const typed = JSON.parse(world.read("herdr.log").split("\n").findLast(line => line.includes('"run"')))[3];
+  assert.ok(typed.length < 500, `${typed.length} characters`);
+  const script = typed.slice(2);
+  assert.equal(statSync(script).mode & 0o777, 0o600);
+  assert.match(readFileSync(script, "utf8"), /claude --permission-mode/);
+  const { typedCommand } = await import("../../lib/typed-command.mjs");
+  const deep = join(world.home, "h".repeat(110), "o".repeat(110), ".agent-bus"), out = join(world.home, "out");
+  const line = typedCommand("p".repeat(200), deep, `echo ran >> ${out}`);
+  assert.ok(line.length < 500, `${line.length} characters`);
+  const shell = spawn("bash", ["-c", `${line}; ${line}`], { stdio: "ignore" });
+  await new Promise(resolve => shell.once("exit", resolve));
+  assert.equal(readFileSync(out, "utf8"), "ran\n", "a line typed twice runs once");
+  assert.deepEqual(readdirSync(join(deep, "typed")), []);
+});
+
+test("a living parent of a leader nobody could name does not stop an open, and nobody is told to end it", async () => {
+  await begin({ helpers: false });
+  await noLeader();
+  const server = { pid: process.pid, start: processFamily(process.pid).start };
+  recordLeader(PROJECT, world.bus, { own: null, parents: () => [{ pid: 999999, start: "Mon Jan  1 00:00:00 2024" }, server] });
+  const ran = await open();
+  assert.equal(ran.code, 0, ran.stderr);
+  assert.equal(started(), 1);
+  assert.doesNotMatch(ran.stderr, /End that process/);
+});
+
+test("a leader Trantor named itself still stops an open when no pane shows it", async () => {
+  await begin({ helpers: false });
+  await world.hook("sessionstart", OLD, { source: "startup" });
+  emptyPane();
+  const ran = await open();
+  assert.equal(ran.code, 1);
+  assert.match(ran.stderr, new RegExp(`process ${world.claude.pid}.*End that process`));
+  assert.equal(started(), 0);
+});
+
+test("beside a parent that lives on, a leader is still found by its session", async () => {
+  await begin({ helpers: false });
+  recordLeader(PROJECT, world.bus, { own: null, parents: () => [{ pid: process.pid, start: processFamily(process.pid).start }] });
+  renumber("W1:p1", "W1:p9");
+  world.changeHerdr(state => { state.panes["W1:p5"] = { cwd: world.project, agent: false }; });
+  await open();
+  assert.equal(started(), 0);
+  assert.equal(world.orchPane(), "W1:p9");
+});
+
+test("a login shell among the parents is not taken for the leader, whatever its name", () => {
+  const herdr = rows => args => args[1] === "list" ? { result: { panes: [{ pane_id: "W1:p1" }] } } : { result: { process_info: { shell_pid: 40, foreground_processes: rows } } };
+  assert.equal(paneOfProcess([{ pid: 40 }], herdr([{ name: "xonsh", pid: 40 }])), "");
+  assert.equal(paneOfProcess([{ pid: 40 }, { pid: 50 }], herdr([{ name: "codex", pid: 50 }])), "W1:p1");
+  assert.equal(paneOfProcess([{ pid: 40, named: true }], herdr([{ name: "claude", pid: 40 }])), "W1:p1", "an agent herdr started without a shell");
+});
+
+for (const [name, procStart, extra] of [["whose file is older than the process", "Mon Jan  1 00:00:00 2024", {}], ["that is a crew seat", "", { TRANTOR_SEAT: PROJECT, RELAY_AGENT: "glm" }]]) {
+  test(`a session file does not make a process the leader ${name}`, async () => {
+    await begin({ helpers: false });
+    await noLeader();
+    const seat = spawn(join(world.home, "bin", "claude"), [], { env: { ...world.env, ...extra }, cwd: world.project, stdio: ["ignore", "pipe", "ignore"] });
+    try {
+      await new Promise(resolve => seat.stdout.once("data", resolve));
+      world.changeHerdr(state => { state.panes["W1:p8"] = { cwd: world.project, name: "glm", agent: true, pid: seat.pid }; });
+      writeFileSync(join(world.home, ".claude", "sessions", `${seat.pid}.json`), JSON.stringify({ pid: seat.pid, sessionId: OLD, procStart: procStart || processFamily(seat.pid).start }));
+      const ran = await open();
+      assert.equal(ran.code, 0, ran.stderr);
+      assert.equal(started(), 1);
+      assert.notEqual(world.orchPane(), "W1:p8");
+    } finally { seat.kill("SIGKILL"); await ended(seat); }
+  });
+}
 
 test("a dead holder is taken over, a living one is waited for up to a limit and nothing is started", async () => {
   await begin({ helpers: false });
@@ -158,8 +248,6 @@ for (const [name, content] of [["held by a stopped process", () => JSON.stringif
     await eventually(() => marker()?.state === "hosting", "the successor to lead");
   });
 }
-
-const renumber = (from, to) => world.changeHerdr(state => { state.panes[to] = state.panes[from]; delete state.panes[from]; });
 
 test("a leader whose pane got another id is found by its process, and no second one starts", async () => {
   await begin({ helpers: false });

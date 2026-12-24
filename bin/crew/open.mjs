@@ -13,10 +13,11 @@ import { resolveOrchestratorDir } from "./worktrees.mjs";
 import { herdrBin } from "../herdr-agent.mjs";
 import { ensureHerdrSigned, HERDR_SIGN_IDENTIFIER } from "../../lib/herdr-signing.mjs";
 import { readConfig, resolveHubInfo } from "../../lib/project.mjs";
-import { hostingPane, hostsSession } from "../../lib/helper-host.mjs";
+import { hostingPane, hostsSession, provenProcess } from "../../lib/helper-host.mjs";
 import { forgetCommand, launchAge, launchArrived, noteLaunch, withOpenLock } from "../../lib/open-lock.mjs";
 import { leadingPane } from "./living.mjs";
-import { namedLeader } from "../../lib/leader.mjs";
+import { namedLeader, onlyItsShell } from "../../lib/leader.mjs";
+import { typedCommand, unreadCommand } from "../../lib/typed-command.mjs";
 import { orchestratorAdapter, orchestratorIdentityEnv, orchestratorReadiness, orchestratorSessionsPath, processHasOrchestrator,
   readOrchestratorSession, resolveOrchestratorChoice, writeOrchestratorSession } from "../../lib/orchestrator-agents.mjs";
 
@@ -237,7 +238,7 @@ function tracked(ctx, live) {
 function findLeader(ctx, pane) {
   if (ctx.dry || (pane && paneAgent(ctx, pane))) return pane;
   const found = leadingPane(ctx), leader = !found && namedLeader(ctx.project, busOf(ctx));
-  if (leader) throw new Error(`trantor open: the orchestrator of ${ctx.project} still runs as process ${leader.pid}, but herdr shows no pane with it. Nothing was started. End that process, or bring its pane back, then try again.`);
+  if (leader) throw new Error(`trantor open: the orchestrator of ${ctx.project} still runs as process ${leader.pid}, but herdr shows no pane with it. Nothing was started. ${provenProcess(leader) ? "End that process, or bring its pane back" : "Look for its pane"}, then try again.`);
   if (!found || found === pane) return pane;
   replaceState(ctx, ctx.project, "orch", "__orch__", found);
   console.error(`— the running orchestrator is in pane ${found} now: its row is written again —`);
@@ -251,17 +252,24 @@ async function launchShows(ctx, pane) {
   const began = Date.now(), limit = Number(ctx.env.TRANTOR_OPEN_LAUNCH_MS) || 60_000, look = Number(ctx.env.TRANTOR_OPEN_LOOK_MS) || 15_000;
   console.error(`— the orchestrator was started in ${pane} ${Math.round(typed / 1000)} s ago and does not show yet: waiting for it —`);
   // After a sleep of the Mac the launch is old but its shell has not moved on, so it also gets a look of its own.
+  let ended = 0;
   while (typed + Date.now() - began < limit || Date.now() - began < look) {
     if (paneAgent(ctx, pane)) return true;
+    // The shell has read the launch and yet nothing runs in front of it: the agent has ended, by Ctrl+C for one.
+    const idle = !unreadCommand(launchName(ctx), busOf(ctx)) && onlyItsShell(parseJsonOutput(herdrCall(ctx, ["pane", "process-info", "--pane", pane]).stdout)?.result?.process_info);
+    ended = idle ? ended || Date.now() : 0;
+    if (ended && Date.now() - ended >= Math.min(look, LAUNCH_SETTLED_MS)) return false;
     await new Promise(resolve => setTimeout(resolve, 300));
   }
   return !!paneAgent(ctx, pane);
 }
-const LAUNCH_FORGOTTEN_MS = 10 * 60_000;
+const LAUNCH_FORGOTTEN_MS = 10 * 60_000, LAUNCH_SETTLED_MS = 5_000;
+const launchName = ctx => `open ${ctx.project}`;
 
 function typeLaunch(ctx, pane, id) {
   noteLaunch(ctx.project, busOf(ctx), pane);
-  return herdrCall(ctx, ["pane", "run", pane, `${orchestratorCommand(ctx, id)}; ${forgetCommand(ctx.project, busOf(ctx), pane)}`]);
+  const command = `${orchestratorCommand(ctx, id)}\n${forgetCommand(ctx.project, busOf(ctx), pane)}`;
+  return herdrCall(ctx, ["pane", "run", pane, typedCommand(launchName(ctx), busOf(ctx), command)]);
 }
 
 async function reattach(ctx, workspace, pane, id) {

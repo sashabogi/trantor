@@ -61,7 +61,10 @@ mkdir -p "$TMP/.token-scrooge"
 echo '{"glm-5.3-flash":{"coding":60,"cost_in":0.1,"cost_out":0.2},"qwen3.8-max":{"coding":76,"cost_in":2,"cost_out":6},"catalog-head":{"coding":60,"cost_in":0.1,"cost_out":0.2}}' > "$TMP/.token-scrooge/capabilities.json"
 cat > "$TMP/fakebin/herdr" <<EOF
 #!/bin/bash
-echo "herdr \$*" >> "$TMP/herdr.log"
+typed=""   # the pane's shell reads the file the typed line names, and the file is gone
+case "\$1 \$2 \$4" in "pane run . "*) typed="\${4#. }" ;; esac
+if [ -n "\$typed" ]; then echo "herdr pane run \$3 \$(tail -n +2 "\$typed" | tr '\n' ';')" >> "$TMP/herdr.log"; rm -f "\$typed"
+else echo "herdr \$*" >> "$TMP/herdr.log"; fi
 case "\$1" in
   workspace) case "\$2" in
     create) N=\$(( \$(cat "$TMP/herdr.n" 2>/dev/null || echo 0) + 1 )); echo "\$N" > "$TMP/herdr.n"

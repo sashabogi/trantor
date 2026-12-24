@@ -2,6 +2,8 @@ import { call, formatCommand, gridColumns, parseJsonOutput, runnerCommand } from
 import { herdrReleaseArgs, herdrReportArgs, herdrSessionArgs } from "../../lib/herdr-integration.mjs";
 import { dropState, readRows, recordState } from "./state.mjs";
 import { livingPanes } from "./living.mjs";
+import { dirname } from "node:path";
+import { typedCommand } from "../../lib/typed-command.mjs";
 
 export function herdrCall(ctx, args) {
   return call("herdr", args, { env: ctx.env });
@@ -133,7 +135,7 @@ function runSeat(ctx, pane, agent, command) {
   if (ctx.dry) return;
   if (!pane) throw new Error(`herdr created no pane for ${agent}; the seat runner was not started`);
   requireHerdr(ctx, ["pane", "rename", pane, `${agent} · ${ctx.project}`]);
-  requireHerdr(ctx, ["pane", "run", pane, command]);
+  requireHerdr(ctx, ["pane", "run", pane, typedCommand(`seat ${ctx.project} ${agent}`, dirname(ctx.statePath), command)]);
 }
 
 function trackedWorkspace(ctx) {

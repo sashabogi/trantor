@@ -57,6 +57,8 @@ if (verb === "pane rename") { pane.name = args[3]; save(); }
 // A shell that still loads takes what is typed and shows nothing yet.
 if (verb === "pane run" && state.loading) { state.typed = [...(state.typed || []), id]; save(); out({}); }
 if (verb === "pane run") {
+  const script = /^\. '?([^']+)'?$/.exec(args[3])?.[1];
+  if (script) { args[3] = fs.readFileSync(script, "utf8"); fs.rmSync(script); }
   const child = require("node:child_process").spawn("claude", [], { detached: true, stdio: "ignore", env: { ...process.env, FAKE_QUIET: "1" } });
   child.unref();
   Object.assign(pane, { command: args[3], agent: true, pid: child.pid });
