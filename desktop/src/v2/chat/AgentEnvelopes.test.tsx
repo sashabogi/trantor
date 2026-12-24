@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Turn } from "../../features/chat/streaming";
 import { saveSystemMessageMode } from "../../features/chat/prefs";
 import { Transcript } from "./Transcript";
+import samples from "../../features/chat/agentEnvelopesFixture.json";
 
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -93,5 +94,19 @@ describe("helper and agent envelopes in the transcript", () => {
     await act(async () => saveSystemMessageMode("hide"));
     expect(host.querySelector("[data-system-message]")).toBeNull();
     expect(host.querySelector("[data-prompt-id]")).toBeNull();
+  });
+
+  it("renders every real-sample fixture block as system rows with no bubbles or leaked boilerplate", async () => {
+    await show(<Transcript turns={samples.map((sample, i) => user(sample.text, 1700000000000 + i))} results={{}} />);
+    const expected = samples.reduce((n, s) => n + s.rows.length, 0);
+    const rows = [...host.querySelectorAll<HTMLElement>("[data-system-message]")];
+    expect(rows).toHaveLength(expected);
+    expect(host.querySelectorAll("[data-prompt-id]")).toHaveLength(0);
+    const text = host.textContent ?? "";
+    expect(text).not.toContain("artifact-content-authored-by-others");
+    expect(text).not.toContain("This agent read Artifact content");
+    expect(text).not.toContain("[harness:");
+    expect(text).not.toContain("This came from another Claude session");
+    expect(text).not.toContain('That "other Claude session"');
   });
 });
