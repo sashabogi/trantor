@@ -863,12 +863,24 @@ async function crewQuestionTarget(task, card) {
   return { to, re };
 }
 
-server.tool("relay_ask", "Ask a blocking question without forfeiting the contract. Seats ask the contract sender privately, falling back to the project orchestrator. Only the orchestrator can ask the recorder of a Capture ticket. The answer resumes this session. End your turn after sending.",
-  { card: z.number(),
-    question: z.string().describe("the one missing fact, stated precisely"),
+async function withdrawAsk(ask) {
+  try {
+    const { request } = await api("POST", "/person-requests/answer", { ask, state: "withdrawn", by: SESSION });
+    return { content: [{ type: "text", text: `ask #${ask} withdrawn; it no longer waits in the Inbox.${request.card ? ` If card #${request.card} is still blocked by it, move it on.` : ""}` }] };
+  } catch (error) {
+    return { content: [{ type: "text", text: `ask #${ask} was not withdrawn: ${error.hubError || error.message}` }], isError: true };
+  }
+}
+
+server.tool("relay_ask", "Ask a blocking question without forfeiting the contract. Seats ask the contract sender privately, falling back to the project orchestrator. Only the orchestrator can ask the recorder of a Capture ticket. The answer resumes this session. End your turn after sending. To take back your own question to the owner or a person, pass only withdraw.",
+  { card: z.number().optional(),
+    question: z.string().optional().describe("the one missing fact, stated precisely"),
+    withdraw: z.number().optional().describe("id of an ask this session sent to the owner or a person and no longer needs answered"),
     options: z.array(z.string().trim().min(1).max(500)).min(2).max(4).optional().describe("Two to four answer choices written for this question. Omit for free text only."),
     to: z.union([z.enum(["crew", "recorder", "owner"]), z.string().regex(/^person:.+/)]).optional().describe("Defaults to crew. Use owner for the operator mailbox, or person:<name> or person:<id> for a roster person. Only an orchestrator may select recorder on a Capture card.") },
-  async ({ card, question, options, to = "crew" }) => {
+  async ({ card, question, options, to = "crew", withdraw }) => {
+    if (withdraw !== undefined) return withdrawAsk(withdraw);
+    if (card === undefined || !question) return { content: [{ type: "text", text: "REFUSED: relay_ask needs a card and a question, or withdraw with the id of your own ask." }], isError: true };
     // Append-only log rule, same as relay_send: a secret is refused BEFORE anything reaches the hub.
     const scrub = assertNoSecrets([question, ...(options ?? [])].join("\n"));
     if (!scrub.ok) return { content: [{ type: "text", text: `REFUSED — not sent. Credential-shaped string(s) detected: ${scrub.kinds.join(", ")}. Remove them and resend.` }], isError: true };

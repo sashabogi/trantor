@@ -4,6 +4,7 @@ import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { useEffect, useLayoutEffect, useSyncExternalStore, type RefObject } from "react";
 import { receiptFor, type PromptVerdict } from "./streaming";
 import { makeChip, type AttachmentChip } from "./attachments";
+import { unsavedDraft } from "./unsavedDraft";
 
 export type ChatBinding = {
   project: string; machine: string; seat: string; pane: string; sessionId: string; worktree: string;
@@ -254,13 +255,16 @@ export function fromStored(project: string, raw: JsonValue): ComposerDraft | nul
 export const composerDraftApi = {
   get: async (project: string, invokeFn: InvokeFn = invoke): Promise<ComposerDraft | null> => {
     try {
+      const stored = unsavedDraft.read(project) ?? await invokeFn<string>("composer_draft_get", { project });
       // SAFETY: JSON.parse yields a JsonValue by construction; fromStored checks every field it reads.
-      return fromStored(project, JSON.parse(await invokeFn<string>("composer_draft_get", { project })) as JsonValue);
+      return fromStored(project, JSON.parse(stored) as JsonValue);
     } catch { return null; }
   },
   set: async (draft: ComposerDraft, invokeFn: InvokeFn = invoke): Promise<void> => {
     try {
-      await invokeFn("composer_draft_set", { project: draft.project, draft: JSON.stringify(toStored(draft)) });
+      const stored = JSON.stringify(toStored(draft));
+      await invokeFn("composer_draft_set", { project: draft.project, draft: stored });
+      unsavedDraft.saved(draft.project, stored);
     } catch { /* a refusing store keeps the draft in memory for this session only */ }
   },
 };
@@ -271,6 +275,7 @@ const SAVE_DELAY_MS = 400;
 const pending = new Map<string, { draft: ComposerDraft; timer: ReturnType<typeof setTimeout> }>();
 
 export function scheduleSave(draft: ComposerDraft, invokeFn: InvokeFn = invoke, delayMs = SAVE_DELAY_MS): void {
+  unsavedDraft.keep(draft.project, JSON.stringify(toStored(draft)));
   const prior = pending.get(draft.project);
   if (prior) clearTimeout(prior.timer);
   const timer = setTimeout(() => {

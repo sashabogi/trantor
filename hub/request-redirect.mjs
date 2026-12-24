@@ -1,5 +1,6 @@
 import { captureMessageInput, sendMessage } from "./send-message.mjs";
 import { captureThread, openQuestion } from "./capture-thread.mjs";
+import { requestFor } from "./requests.mjs";
 import { recordPersonQuestion, requestView, resolvePerson } from "./people.mjs";
 
 export function redirectRequest(ctx, auth, b) {
@@ -47,6 +48,8 @@ export function redirectRequest(ctx, auth, b) {
     entry.text = `passed to ${person.name}: ${text}`;
   } else {
     task.to = entry.to;
+    const waiting = requestFor(state, "question", question.id);
+    if (waiting) waiting.to = `person:${person.id}`;
     task.assignee = `person:${person.id}`;
   }
   task.captureThread = [...thread, entry];

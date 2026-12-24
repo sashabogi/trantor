@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { askCard, captureThread, openQuestion } from "./capture-thread.mjs";
 import { fileCard } from "./routes/cards.mjs";
+import { openQuestionRequest } from "./requests.mjs";
 
 const personSchema = z.object({ id: z.string().trim().min(1), name: z.string().trim().min(1),
   roles: z.array(z.string()), about: z.string(), projects: z.array(z.string()),
@@ -47,6 +48,7 @@ export function recordPersonQuestion(ctx, msg, person) {
   task.status = "todo";
   delete task.doneAt;
   task.updated = msg.ts;
+  openQuestionRequest(ctx.state, { ...msg, to: `person:${person.id}` }, { card: parent.id, request: task.id });
   ctx.markDirty();
   return task.id;
 }

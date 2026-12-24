@@ -36,10 +36,12 @@ let created: string[];
 let host: HTMLDivElement;
 let root: Root;
 let panelFails = false;
+let listingFails = false;
 beforeEach(() => {
   calls = [];
   created = [];
   panelFails = false;
+  listingFails = false;
   const mem = new Map<string, string>();
   vi.stubGlobal("localStorage", {
     getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); },
@@ -49,6 +51,7 @@ beforeEach(() => {
     // SAFETY: mockIPC types payload as unknown; these commands are invoked with an object of named args.
     const args = (payload ?? {}) as Args;
     calls.push({ command, args });
+    if (command === "project_files" && listingFails) throw new Error("Could not read the changes in trantor: no answer within 30 seconds");
     if (command === "project_files")
       return JSON.stringify(args.sub === "src"
         // #14633: a created file joins the listing, so open-after-create can see its row.
@@ -115,6 +118,18 @@ describe("decorations", () => {
     await mount();
     expect(item("README.md")?.querySelector("[data-letter]")?.textContent).toBe("M");
     expect(item("fresh.ts")?.querySelector("[data-letter]")?.textContent).toBe("U");
+  });
+
+  it("keeps the files on screen and says so when git answers too late", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      await mount();
+      listingFails = true;
+      await act(async () => { vi.advanceTimersByTime(10_000); });
+      await flush();
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain("no answer within 30 seconds");
+      expect(item("README.md")).not.toBeNull();
+    } finally { vi.useRealTimers(); }
   });
 
   it("asks for the seat's own worktree when a seat is chosen", async () => {

@@ -1,4 +1,5 @@
 import { nextMessageId } from "../message-ids.mjs";
+import { moveAsker } from "../requests.mjs";
 import { isOrchestrator } from "../project-lead.mjs";
 
 function heldMessages(ctx, source, project, pendingIds) {
@@ -58,6 +59,7 @@ export async function routeContractTransfer({ req, res, q, P, auth, ctx }) {
     if (message.kind === "ask" && message.from === from && (ids.has(message.re) || message.id === b.heldAsk)) {
       mutate();
       message.from = to;
+      moveAsker(ctx.state, message.id, to);
       for (const answer of ctx.state.messages) {
         if (answer.re !== message.id || answer.to !== from) continue;
         const answerIndex = ctx.state.messages.indexOf(answer);

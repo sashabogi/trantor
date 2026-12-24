@@ -135,14 +135,10 @@ async fn run_action(kind: String, args: ActionArgs) -> Result<serde_json::Value,
     let argv = action_args(&kind, &args, dir_text.as_deref())?;
     let mut cmd = crate::trantor_cli::async_command();
     if let Some(dir) = dir { cmd.current_dir(dir); }
-    cmd.args(argv).kill_on_drop(true);
-    // Login also rechecks health (20 seconds); leave time for the CLI to return its error.
-    let timeout = Duration::from_secs(if args.operation == "login" { 150 } else { 130 });
-    let out = match tokio::time::timeout(timeout, cmd.output()).await {
-        Err(_) => return Err(ExtensionsError::Timeout { seconds: timeout.as_secs() }),
-        Ok(Err(error)) => return Err(ExtensionsError::Failed { message: format!("Extension action could not start: {error}") }),
-        Ok(Ok(out)) => out,
-    };
+    // The CLI has its own limits; one stopped from here leaves half an install behind.
+    let _work = crate::slow_work::begin(&format!("changing the extension {}", args.name));
+    let out = cmd.args(argv).output().await
+        .map_err(|error| ExtensionsError::Failed { message: format!("Extension action could not start: {error}") })?;
     if !out.status.success() {
         return Err(ExtensionsError::Failed { message: String::from_utf8_lossy(&out.stderr).chars().take(600).collect() });
     }
