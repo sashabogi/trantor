@@ -147,7 +147,7 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       state.handoffLog.push({ project: proj, session, ts, trigger: String(b.trigger || "").slice(0, 20), id: String(b.id || "").slice(0, 80), forced: !!b.force });
       if (state.handoffLog.length > 500) state.handoffLog.splice(0, state.handoffLog.length - 500);
       markDirty();
-      appendEvent("handoff.written", proj, session, { handoffId: String(b.id || "").slice(0, 80), trigger: String(b.trigger || "").slice(0, 20), forced: !!b.force });
+      appendEvent("handoff.written", proj, auth?.identity?.name || session, { handoffId: String(b.id || "").slice(0, 80), trigger: String(b.trigger || "").slice(0, 20), forced: !!b.force });
       return json(res, 200, { ok: true, allow: true });
     }
     if (req.method === "GET" && P === "/handoffs") {
@@ -445,6 +445,8 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       const session = String(b.session || "").slice(0, 120);
       const seat = String(b.seat || "").slice(0, 120);
       if (!proj || !file || !session) return json(res, 400, { error: "project, file and session required" });
+      // a person's app reads under an id of its own, an agent only as itself
+      if (auth?.identity && auth.identity.kind !== "human" && session !== auth.identity.name) return json(res, 403, { error: "session must match signer" });
       const cut = now() - CLAIM_TTL_MS;
       for (const [k, r] of fileReads) if (r.ts < cut) fileReads.delete(k);
       const key = `${proj} ${file} ${session}`;

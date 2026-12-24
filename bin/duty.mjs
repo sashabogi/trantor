@@ -19,7 +19,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, openSync, rmSync, u
 import { join, dirname } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { loadOrCreate } from "../lib/identity.mjs";
+import { loadOrCreate, ownerKey } from "../lib/identity.mjs";
 import { sfetchJson } from "../lib/signed-fetch.mjs";
 import { nodeResolverSnippet } from "../lib/launch-node.mjs";
 import { programArgumentsXml, serviceLauncherPath, writeServiceLauncher } from "../lib/launchd.mjs";
@@ -87,10 +87,10 @@ async function ensureFleetIdentity(hub) {
   const probe = await sfetchJson(`${hub}/peers`, { method: "GET", identity: id, signal: AbortSignal.timeout(5000) }).catch(() => null);
   if (probe && probe.status !== 401) return true;          // enrolled (or hub not enforcing)
   // Not enrolled: mint an owner invite with FLEET-WIDE write (write ⊇ read) and enroll with it.
-  const owner = loadOrCreate(config.ownerIdentity || "admin", "human");
-  const inv = await sfetchJson(`${hub}/invite`, { identity: owner, payload: { scopes: [{ project: "*", role: "write" }], ttlSec: 3600 }, signal: AbortSignal.timeout(5000) });
+  const owner = await ownerKey(hub);
+  const inv = await sfetchJson(`${hub}/invite`, { identity: owner, payload: { scopes: [{ project: "*", role: "write" }], ttlSec: 3600, name: SESSION, replace: true }, signal: AbortSignal.timeout(5000) });
   const invJson = await inv.json().catch(() => ({}));
-  if (!inv.ok || !invJson.token) { console.error(`could not mint duty invite on ${hub}: ${invJson.error || inv.status} — is ${config.ownerIdentity || "admin"} the owner there?`); return false; }
+  if (!inv.ok || !invJson.token) { console.error(`could not mint duty invite on ${hub}: ${invJson.error || inv.status} — is ${owner?.name} the owner there?`); return false; }
   const enr = await sfetchJson(`${hub}/enroll`, { identity: id, payload: { token: invJson.token, pubkey: id.pubkey, name: SESSION, kind: "agent" }, signal: AbortSignal.timeout(5000) });
   const enrJson = await enr.json().catch(() => ({}));
   if (!enr.ok) { console.error(`duty enroll failed: ${enrJson.error || enr.status}`); return false; }
@@ -104,7 +104,7 @@ async function ensureFleetIdentity(hub) {
 export async function registerDutySeat(hub, session) {
   // Appointing or clearing a fleet watcher requires the operator, not the seat's write scope.
   const r = await sfetchJson(`${hub}/overseer/duty`, {
-    identity: loadOrCreate(config.ownerIdentity || "admin", "human"), payload: { session }, signal: AbortSignal.timeout(5000),
+    identity: await ownerKey(hub), payload: { session }, signal: AbortSignal.timeout(5000),
   }).catch((e) => ({ ok: false, status: 0, _err: e?.message || String(e) }));
   if (r?.ok) return true;
   const why = r?.status === 404

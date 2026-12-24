@@ -7,15 +7,12 @@
 //   trantor sweep --yes           # actually move them to Stale
 //   trantor sweep --older 2h      # widen/narrow the idle threshold (ms|s|m|h|d, default 30m)
 //   trantor sweep --all-projects  # every board, not just this one
-import { readFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
-import { homedir } from "node:os";
 import { resolveProject } from "../lib/project.mjs";
 
 // Signed as the OWNER (2026-07-31, agent-UX audit): /sweep is an owner endpoint — an unsigned
 // POST is rejected under enforce. Sign with config.ownerIdentity, same pattern as bin/policy.mjs.
 import { relayUrl } from "../hooks/lib/api.mjs";
-import { loadOrCreate } from "../lib/identity.mjs";
+import { ownerKey } from "../lib/identity.mjs";
 import { sfetchJson } from "../lib/signed-fetch.mjs";
 function parseDur(s, def) {
   if (!s) return def;
@@ -34,9 +31,7 @@ const doIt = has("--yes", "-y");
 const allProjects = has("--all-projects", "--all");
 const project = allProjects ? null : resolveProject(process.cwd());
 const url = relayUrl(project || undefined);
-let ownerName = "admin";
-try { ownerName = JSON.parse(readFileSync(join(homedir(), ".agent-bus", "config.json"), "utf8")).ownerIdentity || "admin"; } catch {}
-const ownerId = loadOrCreate(ownerName, "human");
+const ownerId = await ownerKey(url);
 
 async function sweep(dryRun) {
   const body = { olderMs, dryRun, by: "cli-sweep" };

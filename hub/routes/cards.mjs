@@ -6,7 +6,7 @@ import { captureWaiting } from "../capture-waiting.mjs";
 /* oxlint-disable anti-slop/no-runtime-typeof, anti-slop/no-conditional-empty-object-spread -- SAFETY: Card wire envelopes and omission semantics are a compatibility contract; this module is a mechanical extraction with unchanged suites. */
 import { captureProgress } from "../capture-progress.mjs";
 import { captureKey, findCapture, rememberCapture } from "../capture-keys.mjs";
-import { recorder } from "../../lib/capture/intake-state.mjs";
+import { fromAgent, recorder } from "../../lib/capture/intake-state.mjs";
 import { captureThread, openQuestion } from "../capture-thread.mjs";
 import { cardRow } from "../../lib/capture/status.mjs";
 import { approvalRefusal, captureNeedsApproval, startsWork } from "../capture-approval.mjs";
@@ -110,7 +110,7 @@ export function fileCard(ctx, b, { project, status, ts, capture, signer = b.by }
     t.machine = String(b.machine || "").slice(0, 64);
   }
   // A Capture ticket in an ASK project waits for the owner; whoever filed it cannot pre-assign it.
-  const waits = isCapture && captureNeedsApproval(state, project, t.recorded_by, ctx.leases);
+  const waits = isCapture && captureNeedsApproval(state, project, b.hearsay ? null : t.recorded_by, ctx.leases);
   if (waits) { t.needsApproval = true; t.assignee = ""; }
   appendTaskNote(t, b, ts);
   rememberCapture(state, project, "card", capture, t.id, now());
@@ -135,7 +135,8 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       const b = await body(req);
       const cpg = crossProjectGuard(auth, P, b);
       if (!cpg.ok) return json(res, cpg.code, { error: cpg.error });
-      touch(b.by, undefined, b.project, undefined, auth);
+      if (!auth?.nameless) touch(b.by, undefined, b.project, undefined, auth);
+      b.hearsay = fromAgent(auth);
       if (b.title !== undefined) b.title = stripNulText(b.title);
       if (b.note !== undefined) b.note = stripNulText(b.note);
       const st0 = ["todo","doing","testing","failed","done","blocked"].includes(b.status) ? b.status : "todo";
@@ -897,7 +898,8 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
     // handoffs and surface PROMINENTLY to whoever takes over (so a safety-critical check can't be
     // skimmed past in narrative prose — the "verify Gail coefficients" intent that got lost). ---
     if (req.method === "POST" && P === "/verify-gate") {
-      const b = await body(req); touch(b.by, undefined, b.project, undefined, auth);
+      const b = await body(req);
+      if (!auth?.nameless) touch(b.by, undefined, b.project, undefined, auth);
       const project = canon(String(b.project || "").slice(0, 80));
       if (b.resolve) {
         const g = state.verifyGates.find(x => x.id === Number(b.id) && x.project === project);

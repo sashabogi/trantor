@@ -41,8 +41,12 @@ const owner = generate(), reader = generate(), other = generate();
 const tokenA = "a".repeat(64), tokenB = "b".repeat(64);
 try {
   const own = await signed(hub.base, owner, "POST", "/enroll", { name: "operator", kind: "human", scopes: [{ project: "*", role: "owner" }] });
-  const read = await signed(hub.base, reader, "POST", "/enroll", { name: "reader", kind: "human", scopes: [{ project: "projA", role: "read" }] });
-  const otherEnrollment = await signed(hub.base, other, "POST", "/enroll", { name: "other", kind: "human", scopes: [{ project: "*", role: "owner" }] });
+  const invited = async (identity, name, scope) => {
+    const invite = await signed(hub.base, owner, "POST", "/invite", { scopes: [scope], kind: "human" });
+    return signed(hub.base, identity, "POST", "/enroll", { name, kind: "human", token: invite.json.token });
+  };
+  const read = await invited(reader, "reader", { project: "projA", role: "read" });
+  const otherEnrollment = await invited(other, "other", { project: "*", role: "owner" });
   ok("three identities enrolled", [own, read, otherEnrollment].every(r => r.status === 200));
 
   const registered = await signed(hub.base, owner, "POST", "/device/register", {

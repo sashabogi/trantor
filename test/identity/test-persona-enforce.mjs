@@ -8,7 +8,8 @@ import { loadOrCreate, signRequest } from "../../lib/identity.mjs";
 import { ensureEnrolled } from "../../lib/enroll.mjs";
 import { performSwap } from "../../bin/crew/swap.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
-import { eventually } from "../lib/waits.mjs";
+import { ended } from "../lib/waits.mjs";
+import { whileRunning } from "../lib/drill-waits.mjs";
 import { endProcessesNaming } from "../lib/end-named.mjs";
 
 mkdirSync(resolve(".agent-bus-out"), { recursive: true });
@@ -47,10 +48,11 @@ try {
     });
     runners.push(runner);
   }
-  await eventually(async () => {
+  const registered = async () => {
     const live = (await request(owner, `/peers?project=${project}`)).peers;
     return identities.every(id => live.some(peer => peer.session === id.name && peer.model === "zai/test"));
-  }, "both actual glm runners to register their persona");
+  };
+  await Promise.all(runners.map(runner => whileRunning(runner, registered, "both actual glm runners to register their persona")));
   const peers = (await request(owner, `/peers?project=${project}`)).peers;
   assert.equal(peers.filter(peer => identities.some(id => id.name === peer.session)).length, 2);
   assert.notEqual(identities[0].pubkey, identities[1].pubkey);
@@ -89,8 +91,8 @@ try {
   console.log("enforce persona drill passed: distinct signed seats, swap gets its own signed name and retains contract ids, legacy enrollment retained");
 } finally {
   for (const runner of runners) {
-    runner.kill("SIGTERM");
-    if (runner.exitCode === null && runner.signalCode === null) await new Promise(resolveExit => runner.once("exit", resolveExit));
+    if (runner.exitCode === null && runner.signalCode === null) runner.kill("SIGTERM");
+    await ended(runner);
   }
   endProcessesNaming(home);   // each runner's turn watchdog outlives it
   await hub.stop();

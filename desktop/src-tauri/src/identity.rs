@@ -92,6 +92,19 @@ fn create_local_owner(dir: &Path) -> Result<String, String> {
     Ok(name.into())
 }
 
+/// A key rotation the CLI did not finish (lib/key-rotation.mjs): the hub ended the old key when it took the new one,
+/// and that one waits in `<name>.json.next`. Only a hub that no longer knows the old key gets here.
+pub fn finish_rotation(name: &str, base: &str) -> bool { finish_rotation_in(&bus_dir(), name, base) }
+
+fn finish_rotation_in(dir: &Path, name: &str, base: &str) -> bool {
+    let next = dir.join("keys").join(format!("{}.json.next", safe_name(name)));
+    let Ok(raw) = fs::read_to_string(&next) else { return false };
+    let hub = serde_json::from_str::<serde_json::Value>(&raw).ok()
+        .and_then(|v| v.get("hub").and_then(|h| h.as_str()).map(|h| h.trim_end_matches('/').to_string()));
+    if hub.as_deref() != Some(base.trim_end_matches('/')) || key_pair(&raw).is_err() { return false; }
+    fs::rename(&next, dir.join("keys").join(format!("{}.json", safe_name(name)))).is_ok()
+}
+
 pub async fn resolve_owner(base: &str) -> Result<String, String> {
     let base = base.trim_end_matches('/');
     if let Some(name) = crate::lock_or_recover(&OWNERS).as_ref().and_then(|m| m.get(base)).cloned() {
@@ -106,13 +119,16 @@ pub async fn resolve_owner(base: &str) -> Result<String, String> {
             continue;
         }
         let mut response = request(&name, base, "GET", "/keys/usage", None).await?;
-        let unknown = serde_json::from_str::<serde_json::Value>(&response.1).ok()
-            .is_some_and(|v| v.get("error").and_then(|e| e.as_str()) == Some("unknown identity"));
-        if response.0 == 401 && unknown && crate::hub::loopback_hub(base) {
+        if response.0 == 401 && crate::hub::unknown_identity(&response.1) && finish_rotation(&name, base) {
+            response = request(&name, base, "GET", "/keys/usage", None).await?;
+        }
+        if response.0 == 401 && crate::hub::unknown_identity(&response.1) && crate::hub::loopback_hub(base) {
             let body = serde_json::json!({ "name": name, "kind": "human" }).to_string();
             let enrolled = request(&name, base, "POST", "/enroll", Some(body)).await?;
+            // A hub with an owner lets no second person in, and another key here may be that owner's.
             if !(200..300).contains(&enrolled.0) {
-                return Err("The local hub refused owner enrollment. Ask its owner for an invite or configure the existing owner identity.".into());
+                unavailable = Some("The local hub refused owner enrollment. Ask its owner for an invite or configure the existing owner identity.".into());
+                continue;
             }
             response = request(&name, base, "GET", "/keys/usage", None).await?;
         }
@@ -140,6 +156,28 @@ mod owner_tests {
         assert_eq!(owner_candidates(&dir, None), vec![name.clone()]);
         assert_eq!(create_local_owner(&dir).unwrap(), name);
         assert_eq!(fs::read_to_string(path).unwrap(), raw);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_unfinished_rotation_moves_into_place_on_its_own_hub_only() {
+        let dir = std::env::temp_dir().join(format!("trantor-owner-rotation-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let name = create_local_owner(&dir).unwrap();
+        let path = dir.join("keys/human.json");
+        let old = fs::read_to_string(&path).unwrap();
+        let next = dir.join("keys/human.json.next");
+        assert!(!finish_rotation_in(&dir, &name, "http://127.0.0.1:4477"));
+        let key = SigningKey::from_bytes(&[9; 32]);
+        let fresh = serde_json::json!({ "name": name, "kind": "human", "hub": "http://127.0.0.1:4477",
+            "privkey": hex(&[9; 32]), "pubkey": hex(&key.verifying_key().to_bytes()) }).to_string();
+        fs::write(&next, &fresh).unwrap();
+        assert_eq!(owner_candidates(&dir, None), vec![name.clone()]);
+        assert!(!finish_rotation_in(&dir, &name, "https://hub.example"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), old);
+        assert!(finish_rotation_in(&dir, &name, "http://127.0.0.1:4477/"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), fresh);
+        assert!(!next.exists());
         fs::remove_dir_all(dir).unwrap();
     }
 

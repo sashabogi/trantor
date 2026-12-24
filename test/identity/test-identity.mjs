@@ -272,8 +272,9 @@ try {
     ok("privkeys distinct", a.privkey !== b.privkey);
     const hub = await startHub({ RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu" });
     const ra = await sFetch(hub.base, a, "POST", "/enroll", { name: "kimi:trantor", kind: "agent", project: "trantor" });
-    const rb = await sFetch(hub.base, b, "POST", "/enroll", { name: "kimi:trantor", kind: "agent", project: "trantor" });
-    ok("both enroll 2xx same label", ra.status < 400 && rb.status < 400, `A ${ra.status} B ${rb.status}`);
+    const taken = await sFetch(hub.base, b, "POST", "/enroll", { name: "kimi:trantor", kind: "agent", project: "trantor" });
+    const rb = await sFetch(hub.base, b, "POST", "/enroll", { name: "kimi-2:trantor", kind: "agent", project: "trantor" });
+    ok("one name, one key: the second seat enrolls under its own", ra.status < 400 && taken.status === 409 && rb.status < 400, `A ${ra.status} taken ${taken.status} B ${rb.status}`);
     stopOne(hub);
   }
 
