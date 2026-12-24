@@ -1,4 +1,4 @@
-// #17933: who may end a stored question. The measure is PERSON_ENDPOINTS in auth.mjs: an agent never speaks for
+// #17933: who may end a stored question. The measure is `person` in access-table.mjs: an agent never speaks for
 // the person, whatever its role.
 import { isOrchestrator } from "./project-lead.mjs";
 
