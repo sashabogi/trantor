@@ -60,7 +60,7 @@ export async function createWakeHarness() {
 
   // The fake CLI logs one record per turn: how it was invoked (`exec` = a fresh session, `resume` =
   // continuing one) and the prompt it was handed. That is exactly what both rules are about.
-  async function spawnDrill(until) {
+  async function spawnDrill(until, settle = true) {
     quietPolls = 0;
     const work = mkdtempSync(join(tmpdir(), "tt-wake-"));
     const HOME = join(work, "home");
@@ -89,8 +89,8 @@ exit 0
     runner.stdout.on("data", chunk => { output += chunk; });
     runner.stderr.on("data", chunk => { output += chunk; });
     const turns = () => read(LOGF).split("===TURN===").filter(t => t.trim());
-    // A runner asks the bus again only after it has dealt with everything it was handed, turn included.
-    await whileRunning(runner, () => (!until || until({ sent, turns: turns() })) && quietPolls >= 4,
+    // Quiet polls prove a negative drill stays quiet; a positive drill can stop at its named result.
+    await whileRunning(runner, () => (!until || until({ sent, turns: turns() })) && (!settle || quietPolls >= 4),
       "the runner to be done with its messages", () => output.slice(-4000));
     await stopRunner(runner);
 
@@ -106,12 +106,12 @@ exit 0
       sent,
     };
   }
-  async function drill(messages, { projectLinks = [], cards, tasks, policyReadFails = false, until } = {}) {
+  async function drill(messages, { projectLinks = [], cards, tasks, policyReadFails = false, until, settle = true } = {}) {
     policyError = policyReadFails;
     queued = messages; served = 0; links = projectLinks; sent = []; batchQueue = [];
     // #7763: the mock BOARD for this drill — the cards whose ids the wake cites, and what the seat owns.
     cardStore = cards || {}; tasksList = tasks || [];
-    return spawnDrill(until);
+    return spawnDrill(until, settle);
   }
   // #7288: several batches handed out one per poll, so a message can REPLY to something the seat
   // said in an earlier batch (re:"@receipt" resolves to the receipt the runner last sent).
