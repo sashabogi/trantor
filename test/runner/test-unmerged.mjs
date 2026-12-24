@@ -185,7 +185,7 @@ test("the CLI and successful maintenance paths run fleet scans, and orchestrator
   assert.match(runner, /ROLE === "orchestrator"[\s\S]*?unmerged\.mjs[\s\S]*?timeout: 30_000[\s\S]*?\.unref\(\)/);
 });
 
-test("a branch containing swarm/merge counts only this seat's commits and skips work on swarm/merge", async t => {
+test("a branch containing another integration branch counts only this seat's own commits", async t => {
   const { scanSeatBranches, unmergedCommits } = await import("../../lib/unmerged.mjs");
   const cwd = fs.mkdtempSync(join(outputDir, "unmerged-own-"));
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
@@ -196,29 +196,31 @@ test("a branch containing swarm/merge counts only this seat's commits and skips 
   git(cwd, "update-ref", "refs/remotes/origin/main", base);
 
   git(cwd, "checkout", "-b", "seat/other-1");
-  commit(cwd, "other.txt", "other\n", "feat: other lane work #16846");
+  const foreignPlain = commit(cwd, "other.txt", "other\n", "feat: other lane work #16846");
   git(cwd, "checkout", "main");
   git(cwd, "checkout", "-b", "seat/glm-5");
   commit(cwd, "glm.txt", "glm\n", "feat: glm lane work #17933\n\nTrantor-Seat: glm-5:trantor");
   git(cwd, "checkout", "main");
   git(cwd, "checkout", "-b", "swarm/merge");
   git(cwd, "merge", "--no-ff", "seat/other-1", "-m", "merge other lane");
-  commit(cwd, "integrated.txt", "integrated\n", "feat: already integrating #18001\n\nTrantor-Seat: kimi-9:trantor");
+  const integratedOwn = commit(cwd, "integrated.txt", "integrated\n", "feat: own commit on another branch #18001\n\nTrantor-Seat: kimi-9:trantor");
 
   git(cwd, "checkout", "-b", "seat/kimi-9", "main");
-  git(cwd, "merge", "--no-ff", "swarm/merge", "-m", "merge swarm/merge into seat");
+  git(cwd, "merge", "--no-ff", "swarm/merge", "-m", "merge integration branch into seat");
   git(cwd, "merge", "--no-ff", "seat/glm-5", "-m", "merge glm lane into seat");
   const ownPlain = commit(cwd, "own.txt", "own\n", "feat: own untrailered fix #18033");
   const ownTrailer = commit(cwd, "own2.txt", "own2\n", "feat: own trailer fix #18033\n\nTrantor-Seat: kimi-9:trantor");
 
   const result = await unmergedCommits({ cwd, branch: "seat/kimi-9", main: "origin/main" });
-  assert.deepEqual(result.commits.map(c => c.sha), [ownPlain, ownTrailer]);
+  assert(result.commits.some(c => c.sha === integratedOwn), "an own commit merged into another branch but not main is named");
+  assert.deepEqual(new Set(result.commits.map(c => c.sha)), new Set([integratedOwn, ownPlain, ownTrailer]));
+  assert.equal(result.commits.length, 3);
 
   const reports = await scanSeatBranches({ cwd, project: "trantor", fetch: async () => {} });
   const kimi = reports.find(report => report.seat === "kimi-9");
-  assert.deepEqual(kimi.commits.map(c => c.sha), [ownPlain, ownTrailer]);
+  assert.equal(kimi.commits.length, 3);
   const other = reports.find(report => report.seat === "other-1");
-  assert.deepEqual(other.commits, [], "work already sitting on swarm/merge is not reported as forgotten");
+  assert.deepEqual(other.commits.map(c => c.sha), [foreignPlain], "another seat still sees its own commit that never reached main");
 
   git(cwd, "checkout", "main");
   git(cwd, "branch", "-D", "seat/glm-5");

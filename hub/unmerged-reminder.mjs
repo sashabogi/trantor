@@ -1,6 +1,7 @@
 import { projectOrchestrator } from "./project-lead.mjs";
 
 const STALE_MS = 3 * 60 * 60_000;
+const DAY_MS = 24 * 60 * 60_000;
 
 function sameSha(a, b) {
   return a.length >= 7 && b.length >= 7 && (a.startsWith(b) || b.startsWith(a));
@@ -44,14 +45,19 @@ function alertSeat(ctx, session, peer) {
     current.alerted = [];
     return true;
   }
-  if (current.episode?.notifiedAt) return false;
+  const episode = current.episode;
+  const lastAlertAt = episode?.lastAlertAt || episode?.notifiedAt || 0;
+  if (lastAlertAt) {
+    const named = new Set(episode.namedShas || current.alerted || []);
+    if (!eligible.some(commit => !named.has(commit.sha)) || now - lastAlertAt < DAY_MS) return false;
+  }
   const to = projectOrchestrator(ctx, current.project, { except: session }).session;
   if (!to) return false;
   const oldestAt = Math.min(...eligible.map(commit => commit.committedAt));
   const duration = formatDuration(now - oldestAt);
-  const work = eligible.slice(0, 8).map(commit => `${commit.sha.slice(0, 7)}${commit.cards.length ? ` (${commit.cards.map(id => `#${id}`).join(", ")})` : ""}`).join(", ");
+  const work = eligible.map(commit => `${commit.sha.slice(0, 7)}${commit.cards.length ? ` (${commit.cards.map(id => `#${id}`).join(", ")})` : ""}`).join(", ");
   ctx.hubSend(to, `Finished commits on ${session} are older than 3 hours and not on main yet (waiting ${duration}): ${work}. Merge or harvest them.`, current.project);
-  current.episode = { startedAt: now, oldestAt, notifiedAt: now };
+  current.episode = { startedAt: episode?.startedAt || now, oldestAt, lastAlertAt: now, namedShas: eligible.map(commit => commit.sha) };
   current.alerted = [...new Set([...(current.alerted || []), ...eligible.map(commit => commit.sha)])].slice(-500);
   return true;
 }

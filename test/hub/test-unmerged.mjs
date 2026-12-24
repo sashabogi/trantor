@@ -242,16 +242,24 @@ test("an own forgotten commit is named once per episode with its duration, never
   assert.match(alerts[0].text, /17952/);
   assert.match(alerts[0].text, /5h\b/, `the reminder names how long it has lasted: ${alerts[0].text}`);
 
+  clock += 25 * 60 * 60_000;
+  remindUnmerged(ctx);
+  assert.equal(alerts.length, 1, "an unchanged own forgotten commit is named once and not repeated at 24 hours");
+
   const second = "d".repeat(40);
-  const both = [{ ...commit(SHA), committedAt: clock - 5 * 60 * 60_000 }, { ...commit(second), committedAt: clock - 4 * 60 * 60_000 }];
+  const both = [{ ...commit(SHA), committedAt: clock - 30 * 60 * 60_000 }, { ...commit(second), committedAt: clock - 4 * 60 * 60_000 }];
   assert.equal((await call({ identity: identity("codex-19:trantor") }, { ...report(), commits: both })).code, 200);
   remindUnmerged(ctx);
-  assert.equal(alerts.length, 1, "a new batch inside the same episode does not send another message");
+  assert.equal(alerts.length, 2, "a second stale commit after 25 hours brings one new message");
+  assert.match(alerts[1].text, new RegExp(SHA.slice(0, 7)));
+  assert.match(alerts[1].text, new RegExp(second.slice(0, 7)));
+  assert.match(alerts[1].text, /1d 6h/, `the whole list carries its duration: ${alerts[1].text}`);
 
-  clock += 21 * 60 * 60_000;
+  const extra = "f".repeat(40);
+  both.push({ ...commit(extra), committedAt: clock - 3 * 60 * 60_000 });
+  assert.equal((await call({ identity: identity("codex-19:trantor") }, { ...report(), commits: both })).code, 200);
   remindUnmerged(ctx);
-  assert.equal(alerts.length, 1, "an own forgotten commit is named once in 24 hours");
-  assert.ok(state.peers["codex-19:trantor"].unmerged.episode, "the open episode is tracked");
+  assert.equal(alerts.length, 2, "at most one message per seat in 24 hours even when another batch arrives");
 
   assert.equal((await call({ identity: identity("codex-19:trantor") }, { ...report(), commits: [] })).code, 200);
   assert.equal(remindUnmerged(ctx), true);
@@ -261,7 +269,7 @@ test("an own forgotten commit is named once per episode with its duration, never
   const laterReport = { ...report(third), commits: [{ ...commit(third), committedAt: clock - 4 * 60 * 60_000 }] };
   assert.equal((await call({ identity: identity("codex-19:trantor") }, laterReport)).code, 200);
   remindUnmerged(ctx);
-  assert.equal(alerts.length, 2, "a later episode after clearing alerts once again");
+  assert.equal(alerts.length, 3, "a later episode after clearing alerts once again");
 });
 
 test("drill: on an isolated hub a seat branch with swarm/merge stays quiet and an own commit alerts once", async t => {
@@ -340,8 +348,10 @@ test("drill: on an isolated hub a seat branch with swarm/merge stays quiet and a
   sh("add", "own2.txt");
   sh("commit", "-m", "feat: second own fix\n\nTrantor-Seat: kimi-9:trantor");
   await reportFor();
-  await hub.tick("reapStaleCards", { later: 24 * 60 * 60_000 });
-  assert.equal(await inboxCount(), 1, "a second batch within 24 hours is still the same episode");
+  await hub.tick("reapStaleCards", { later: 23 * 60 * 60_000 });
+  assert.equal(await inboxCount(), 1, "a second batch inside 24 hours sends nothing yet");
+  await hub.tick("reapStaleCards", { later: 2 * 60 * 60_000 });
+  assert.equal(await inboxCount(), 2, "after 25 hours the new stale commit is named in one new message");
 });
 
 test("Postgres persists and reloads the same peer-row report on every write path", async () => {
