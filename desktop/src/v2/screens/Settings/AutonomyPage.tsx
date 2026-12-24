@@ -23,6 +23,11 @@ type Scope = "me" | "project";
 const ONOFF = [{ value: "off", label: "Off" }, { value: "on", label: "On" }] as const;
 const HANDOFF = [{ value: "ask", label: "Ask" }, { value: "auto", label: "Automatic" }] as const;
 const HARNESS = [{ value: "prompt", label: "Ask me" }, { value: "bypass", label: "Skip prompts" }] as const;
+const DIRECT_AGENTS = [
+  { value: "block", label: "Block", title: "The CLI stops a coding agent the orchestrator starts outside Trantor's seats" },
+  { value: "warn", label: "Warn", title: "The agent runs; the CLI says so and the Workspace lists it" },
+  { value: "allow", label: "Allow", title: "The agent runs; the Workspace lists it quietly" },
+] as const;
 const LADDER = [
   { value: "1", label: "1 observe", title: "The overseer only watches and records" },
   { value: "2", label: "2 warn", title: "The overseer tells you when something looks wrong" },
@@ -113,6 +118,8 @@ function Dials({ state, target, query, busy, onWrite, onReset }: DialsProps) {
   const rows = DIALS.filter(d => rowMatches(query, d.label, d.why, "dials"));
   const showHarness = !target && rowMatches(query, "your session", "ask me", "skip permission prompts", "harness");
   const showHandoff = rowMatches(query, "handoff mode", "baton", "ask", "automatic", "dials");
+  // #18107: an ordinary autonomy dial like the others on this page — the CLI owns the values.
+  const showDirectAgents = rowMatches(query, "direct agents", "outside trantor", "block", "warn", "allow");
   const dirty = resetPlan(state).length > 0;
   return (
     <Section title="Autonomy dials" flush
@@ -132,13 +139,19 @@ function Dials({ state, target, query, busy, onWrite, onReset }: DialsProps) {
           choices={HANDOFF} value={r.baton} changed={r.baton !== state.defaults.baton}
           busy={busy} provenance={provenance("baton")} onPick={v => onWrite("baton", v)} />
       )}
+      {showDirectAgents && (
+        <DialRow label="Direct agents" why="What an orchestrator may do with a coding agent it starts outside Trantor's seats."
+          choices={DIRECT_AGENTS} value={r.directAgents ?? "block"}
+          changed={(r.directAgents ?? "block") !== (state.defaults.directAgents ?? "block")}
+          busy={busy} provenance={provenance("directAgents")} onPick={v => onWrite("directAgents", v)} />
+      )}
       {showHarness && (
         <DialRow label="Your session" why="Whether your own claude asks before it acts." choices={HARNESS} value={r.harness}
           changed={r.harness !== state.defaults.harness} busy={busy} provenance={provenance("harness")}
           note={r.harness === "bypass" ? "Your session will act without asking. It takes effect the next time the session starts." : null}
           onPick={v => onWrite("harness", v)} />
       )}
-      {!rows.length && !showHarness && !showHandoff && <div className="px-[14px] py-3 text-v2-body text-[var(--v2-muted)]">No dial matches that search.</div>}
+      {!rows.length && !showHarness && !showHandoff && !showDirectAgents && <div className="px-[14px] py-3 text-v2-body text-[var(--v2-muted)]">No dial matches that search.</div>}
     </Section>
   );
 }

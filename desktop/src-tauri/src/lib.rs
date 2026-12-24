@@ -64,6 +64,7 @@ mod local_servers;
 mod preview_probe;
 mod watchers;
 mod panes;
+mod direct_agents;
 mod turn_state;
 mod pane_mode;
 mod agent_cli;
@@ -102,6 +103,7 @@ use chat::*;
 use watchers::*;
 #[allow(unused_imports)]
 use panes::*;
+use direct_agents::*;
 #[allow(unused_imports)]
 use file_ops::*;
 #[allow(unused_imports)]

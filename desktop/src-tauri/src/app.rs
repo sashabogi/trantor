@@ -299,6 +299,7 @@ pub fn run() {
             local_sessions,
             project_sessions,
             herdr_seats,
+            direct_agents,
             seat_diff,
             git_panel,
             crate::ci_status::ci_status,

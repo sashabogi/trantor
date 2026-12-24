@@ -118,6 +118,24 @@ describe("changing a dial", () => {
     expect(calls.filter(c => c.cmd === "autonomy_set")).toHaveLength(3);
   });
 
+  it("reads and writes the direct agents dial like any other (#18107)", async () => {
+    const calls: Array<{ cmd: string; args: unknown }> = [];
+    let directAgents: Resolved["directAgents"] = "block";
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args });
+      if (cmd === "autonomy_set" && args && "value" in args
+        && (args.value === "block" || args.value === "warn" || args.value === "allow")) directAgents = args.value;
+      return JSON.stringify(stateOf({ directAgents }, directAgents !== "block" ? ["directAgents"] : []));
+    });
+    await act(async () => root.render(<AutonomyPage client={fakeClient} project="trantor" query="" />));
+    const row = () => host.querySelector('[data-dial="Direct agents"]')!;
+    expect(row().querySelector('[aria-checked="true"]')?.textContent).toBe("Block");
+    await act(async () => { [...row().querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(b => b.textContent === "Warn")!.click(); });
+    expect(row().querySelector('[aria-checked="true"]')?.textContent).toBe("Warn");
+    expect(calls).toContainEqual({ cmd: "autonomy_set", args: { project: null, dial: "directAgents", value: "warn" } });
+    expect(row().textContent).toContain("changed");
+  });
+
   it("does not display or reset retired dials returned by the CLI", async () => {
     const state = stateOf({});
     Object.assign(state.resolved, { deploy: true, swapDeadSeat: false, retryFailedTurn: false });

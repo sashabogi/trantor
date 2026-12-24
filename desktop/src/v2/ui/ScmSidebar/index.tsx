@@ -41,6 +41,7 @@ import { landOffered, pendingFirst, sidebarLayout, type SidebarLayout } from "./
 import { usePendingHunks, type ReviewReader } from "./usePendingHunks";
 import type { LandClient } from "./landSeat";
 import type { GitAiClient } from "./GitAiAction";
+import type { DirectAgent } from "./useDirectAgents";
 
 export type ScmSidebarProps = {
   onReviewMessage?: (message: ReviewMessage) => void;
@@ -52,6 +53,8 @@ export type ScmSidebarProps = {
   state: ScopeState;
   /** the project's seats, as screens/Code/useSeats reads them */
   seats: SeatInfo[];
+  /** #18107: agents the orchestrator runs outside Trantor, shown under Branches and seats */
+  directAgents?: DirectAgent[];
   /** a Branches and seats row click: null is the main checkout */
   onPickScope: (seat: string | null) => void;
   /** #13938: a remote seat's changed-file row opens its diff vs base, read over ssh */
@@ -347,6 +350,7 @@ function HistorySections(p: ViewProps & { snap: ScopeSnapshot | null; contained?
       </CollapsibleSection>}
       <CollapsibleSection section="branches" title="Branches and seats" count={1 + p.seats.length} defaultOpen={false} contained={contained}>
         <BranchesSection project={p.project} scope={p.scope} seats={p.seats} onPickScope={p.onPickScope} onOpenRemoteFile={p.onOpenRemoteFile}
+          directAgents={p.directAgents}
           land={canLand && p.landClient ? { client: p.landClient, onLanded: p.onMutated } : undefined} />
       </CollapsibleSection>
     </>

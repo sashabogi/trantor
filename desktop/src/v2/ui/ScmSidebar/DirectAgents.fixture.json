@@ -1,0 +1,11 @@
+{
+  "agents": [
+    {
+      "project": "demo",
+      "agent": "codex",
+      "pid": 104,
+      "folder": "/Users/alice/development/side-quest/3d/codex-yeva",
+      "started_ms": 1770000000000
+    }
+  ]
+}
