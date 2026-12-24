@@ -30,6 +30,7 @@ import { reserveNudgeIds, releaseNudgeIds } from "../lib/nudge-ledger.mjs";
 import { recipientPanes } from "../lib/duty-recipient.mjs";
 import { wakeRetiredPane, retiredLedgerPath } from "../lib/retire-panes.mjs";
 import { reloadLaunchAgent, programArgumentsXml, serviceLauncherPath, writeServiceLauncher } from "../lib/launchd.mjs";
+import { hostingPane, hostsSession } from "../lib/helper-host.mjs";
 import { guardianService } from "../lib/guardian/service.mjs";
 import { createReleaseWatch } from "../lib/release-restart.mjs";
 
@@ -107,9 +108,11 @@ export function resolveRecipientDetailed(recipient, { bus = busDir(), localHost 
   const unreachable = reason => ({ ok: false, quiet: false, reason });
   if (!recipient.startsWith(`${localHost}:`)) return skip("not a local recipient");
   const project = recipient.slice(localHost.length + 1);
-  const mapped = read(join(bus, "orch-sessions.txt")).split("\n").find(line => line.split("\t")[0] === project)?.split("\t")[1]?.trim();
+  const recorded = read(join(bus, "orch-sessions.txt")).split("\n").find(line => line.split("\t")[0] === project)?.split("\t")[1]?.trim();
+  // #17989: a session that only hosts helpers is never woken for the project.
+  const mapped = hostsSession(recorded, bus) ? "" : recorded;
   let agents = [], discovered = false;
-  try { agents = JSON.parse(command("herdr", ["agent", "list"])).result.agents; discovered = Array.isArray(agents); } catch { /* #7429: map remains available without herdr. */ }
+  try { agents = JSON.parse(command("herdr", ["agent", "list"])).result.agents; discovered = Array.isArray(agents); agents = agents.filter(agent => !hostingPane(agent?.pane_id, bus)); } catch { /* #7429: map remains available without herdr. */ }
   const panes = recipientPanes(project, mapped, agents);
   if (panes.length > 1) return skip("more than one candidate pane");
   const pane = panes[0];

@@ -12,6 +12,8 @@ import { sameSessionInstances } from "../lib/session-instances.mjs";
 import { updateAvailable, maybeNotifyDesktop, readConfig } from "./lib/update-check.mjs";
 import { renderHandoffContext } from "./lib/handoff-context.mjs";
 import { loadPendingHandoff } from "./lib/handoff-claims.mjs";
+import { recordArrival } from "../lib/helper-host.mjs";
+import { helperHostStart, keepProjectWatchers, runningHelpersBlock } from "./lib/helper-note.mjs";
 import { maybeCheckBalances } from "./lib/balance-check.mjs";
 import { getJSON, signedGet, signedPost, loadIdentity } from "./lib/api.mjs";
 import { ledgerPaths, ensureStart, anchorCursor, readCursor, writeCursor } from "./lib/inbox-ledger.mjs";
@@ -154,6 +156,15 @@ try {
   const memoryLine = await memoryStartLine(projectDir);
   if (memoryLine) additionalContext += `${memoryLine}\n`;
   const project = resolveProject(projectDir);
+  const badged = !!project && process.env.TRANTOR_ORCH === project;
+  // #17989: a session that hosts helpers does not register, claim or lead.
+  const hostNote = helperHostStart(String(stdinObj.session_id || ""), project,
+    { transcript: String(stdinObj.transcript_path || ""), leading: badged && !isPrintRun });
+  if (hostNote) {
+    process.stdout.write(emit(hostNote, "", `helper host · ${project}`));
+    process.exit(0);
+  }
+  if (badged) keepProjectWatchers(project);
   sessionTitle = project;   // baseline — enriched with the current work item after the catch-up fetch below
   const session = process.env.RELAY_SESSION
     || (process.env.RELAY_AGENT ? `${process.env.RELAY_AGENT}:${project}` : `${hostId()}:${project}`);
@@ -493,6 +504,7 @@ try {
   if (stdinObj.transcript_path) orchMetadata.transcriptPath = String(stdinObj.transcript_path);
   if (claimed && orchOrigin && stdinObj.session_id) writeOrchSession(project, String(stdinObj.session_id), "sessionstart-claim", orchMetadata);
   if (isOrchPane && !isCompact && !isPrintRun && stdinObj.session_id) writeOrchSession(project, String(stdinObj.session_id), "orch-pane-start", orchMetadata);
+  if (isOrchPane && !isPrintRun) recordArrival(project, { source });   // #17989: only now, its inbox is anchored and the map names it
   if (handoff && held) {
     process.stderr.write(`[trantor] pending handoff ${handoff.id} HELD for the orch pane (${Math.round(ageMs / 60000)}m old)\n`);
     const mins = Math.max(1, Math.round((holdMs - ageMs) / 60000));
@@ -518,7 +530,7 @@ try {
     const rendered = renderHandoffContext(handoff, { claimed });
     handoffChars = { raw: rendered.raw, injected: rendered.injected };
     additionalContext += rendered.text;
-  }
+  } else if (isOrchPane && !isPrintRun) additionalContext += runningHelpersBlock(project);
   // #15450: the standing rules ride LAST, after any handoff, so they are the freshest thing in the
   // context on every start, compaction included; the prompt counter restarts from here.
   if (wantsStandingRules(project)) {

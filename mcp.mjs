@@ -16,6 +16,7 @@ import { adviseCards, buildAdviceRequest, dispatchDecision, packagesToDrafts, pa
 import { loadRegistry } from "./lib/canary/registry.mjs";
 import { loadSeatRecord } from "./lib/seat-record.mjs";
 import { resolveProject, hostId, resolveHubInfo, nonSeatReason, orchWriterSid, readOrchSessionRecord, busDir } from "./lib/project.mjs";
+import { processYieldsLease } from "./lib/helper-host.mjs";
 import { writeHandoff } from "./hooks/lib/handoff.mjs";
 import { signedPost, signedGet } from "./hooks/lib/api.mjs";
 import { ledgerPaths, anchorCursor, readCursor, writeCursor } from "./hooks/lib/inbox-ledger.mjs";
@@ -1042,7 +1043,8 @@ if (!isHomeDirSession) {
       directory: projectDir, machine: localMachine(), hub: URL_BASE });
     if (primary) {
       leadership = leaseClient(primary, hubPost);
-      const renew = () => leadership.beat().catch(error => process.stderr.write(`[trantor-mcp] ${error.message}\n`));
+      // #17989: a session that only hosts helpers gives the lease up and never asks for it again.
+      const renew = () => (processYieldsLease() ? leadership.release() : leadership.beat()).catch(error => process.stderr.write(`[trantor-mcp] ${error.message}\n`));
       await renew();
       const timer = setInterval(renew, ORCHESTRATOR_RENEW_MS);
       timer.unref();
@@ -1055,7 +1057,10 @@ if (!isHomeDirSession) {
   // (and every agent after laptop sleep) fall off the board while their process is alive. This is
   // the universal counterpart to the Claude-only PostToolUse hook, running in the relay every
   // agent loads. NO status on the POST (lastSeen refreshes, status preserved); .unref() keeps exit clean.
-  setInterval(() => { api("POST", "/register", { session: SESSION, project: PROJECT, hookVersion: MCP_VERSION, ...KIND }).catch(() => {}); }, HEARTBEAT_MS).unref?.();
+  setInterval(() => {
+    if (processYieldsLease()) { leadership?.release().catch(() => {}); return; }
+    api("POST", "/register", { session: SESSION, project: PROJECT, hookVersion: MCP_VERSION, ...KIND }).catch(() => {});
+  }, HEARTBEAT_MS).unref?.();
 } else {
   process.stderr.write(`[trantor-mcp] ${nonProjectReason} — not auto-registering on the bus (set RELAY_SESSION or RELAY_PROJECT to opt in)\n`);
 }

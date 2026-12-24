@@ -6,15 +6,14 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { loadOrCreate } from "../lib/identity.mjs";
+import { ownerKey } from "../lib/identity.mjs";
 import { sfetchJson } from "../lib/signed-fetch.mjs";
 
 const BUS_DIR = process.env.AGENT_BUS_DIR || join(homedir(), ".agent-bus");
 let config;
 try { config = JSON.parse(readFileSync(join(BUS_DIR, "config.json"), "utf8")); } catch { config = {}; }
 
-const OWNER = config.ownerIdentity || "admin";
-const ownerId = loadOrCreate(OWNER, "human");
+const ownerId = await ownerKey(config.url || "http://127.0.0.1:4477");
 const hubs = new Set([config.url || "http://127.0.0.1:4477", ...Object.values(config.hubs || {})]);
 
 const get = async (hub) => {

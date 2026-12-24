@@ -25,12 +25,19 @@ const phone = loadOrCreate("phone", "human");
 const writer = loadOrCreate("phone-writer", "human");
 const victim = loadOrCreate("seat:project-b", "agent");
 
+// Only the first person enrolls without an invite.
+const invited = async (identity, scopes) => {
+  const { token } = (await post(owner, "/invite", { scopes, kind: "human" })).body;
+  return (await post(identity, "/enroll", { name: identity.name, kind: "human", token })).status;
+};
 try {
   for (const [identity, kind, project, role] of [
     [owner, "human", "*", "owner"], [phone, "human", "project-a", "owner"],
     [writer, "human", "project-a", "write"], [victim, "agent", "project-b", "write"],
   ]) {
-    assert.equal((await post(identity, "/enroll", { name: identity.name, kind, scopes: [{ project, role }] })).status, 200);
+    const scopes = [{ project, role }];
+    const status = kind === "human" && identity !== owner ? await invited(identity, scopes) : (await post(identity, "/enroll", { name: identity.name, kind, scopes })).status;
+    assert.equal(status, 200);
   }
   assert.equal((await post(victim, "/register", { session: victim.name, project: "project-b" })).status, 200);
   const instance = loadOrCreateInstance(victim, "old-instance");
@@ -116,7 +123,8 @@ try {
   });
   await check("wildcard agent owner retains its home-project fence", async () => {
     const service = loadOrCreate("service:project-a", "agent");
-    assert.equal((await post(service, "/enroll", { name: service.name, kind: "agent", scopes: [{ project: "*", role: "owner" }] })).status, 200);
+    const { token } = (await post(owner, "/invite", { scopes: [{ project: "*", role: "owner" }], kind: "agent" })).body;
+    assert.equal((await post(service, "/enroll", { name: service.name, kind: "agent", token })).status, 200);
     assert.equal((await post(service, "/overseer/duty", { session: "" })).status, 200);
     assert.equal((await post(service, "/send", { from: service.name, to: victim.name, project: "project-a", text: "owner service DM" })).status, 403);
     assert.equal((await post(service, "/task", { project: "project-b", title: "cross-project probe" })).status, 403);
@@ -128,7 +136,7 @@ try {
   await check("multiple project scopes cannot use an empty home to send outside their scopes", async () => {
     const multi = loadOrCreate("multi-phone", "human");
     const scopes = ["project-a", "project-c"].map(project => ({ project, role: "owner" }));
-    assert.equal((await post(multi, "/enroll", { name: multi.name, kind: "human", scopes })).status, 200);
+    assert.equal(await invited(multi, scopes), 200);
     assert.equal((await post(multi, "/send", { from: multi.name, to: victim.name, project: "project-a", text: "multi-scope probe" })).status, 403);
     assert.equal((await post(multi, "/send", { from: multi.name, to: "seat:project-c", project: "project-c", text: "authorized scope" })).status, 200);
   });
@@ -175,7 +183,8 @@ try {
     assert.equal((await post(person, "/session/prompt/cancel", { id: queued.body.id })).status, 200);
     assert.equal((await post(writer, "/session/prompt", { project: "project-a", text: "a person with write" })).status, 200);
     const agentOwner = loadOrCreate("codex:project-b", "agent");
-    assert.equal((await post(agentOwner, "/enroll", { name: agentOwner.name, kind: "agent", scopes: [{ project, role: "owner" }] })).status, 200);
+    const { token } = (await post(owner, "/invite", { scopes: [{ project, role: "owner" }], kind: "agent" })).body;
+    assert.equal((await post(agentOwner, "/enroll", { name: agentOwner.name, kind: "agent", token })).status, 200);
     for (const path of ["/session/prompt", "/session/control"]) assert.equal((await post(agentOwner, path, { project, text: "x" })).status, 403);
   });
   await check("an invite made for an agent cannot enroll a person (#17873)", async () => {
@@ -199,8 +208,7 @@ try {
     assert.deepEqual((await get(phone, "/policy")).body.links.map(link => link.projects), [pairs[0]]);
     assert.deepEqual((await get(owner, "/policy")).body.links.map(link => link.projects), pairs);
     const wildcard = loadOrCreate("policy-reader", "human");
-    assert.equal((await post(wildcard, "/enroll", { name: wildcard.name, kind: "human",
-      scopes: [{ project: "*", role: "read" }] })).status, 200);
+    assert.equal(await invited(wildcard, [{ project: "*", role: "read" }]), 200);
     assert.deepEqual((await get(wildcard, "/policy")).body.links.map(link => link.projects), pairs);
     assert.equal((await post(victim, "/policy", { unlink: { projects: pairs[0] } })).status, 403);
     assert.equal((await post(wildcard, "/policy", { unlink: { projects: pairs[0] } })).status, 403);

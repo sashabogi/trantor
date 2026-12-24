@@ -8,9 +8,12 @@ import { IDENTITY_KINDS } from "../lib/store-contract.mjs";
 import { hasContractText } from "../lib/turn-policy.mjs";
 import { ACCESS, accessTo, decide, grantsAllow } from "./access-table.mjs";
 import { createProjectSources } from "./access-projects.mjs";
+import { KEY_BUSY, createKeyChanges } from "./key-changes.mjs";
+import { claimName, handOver, hasOwner, invitesPerson, otherHolders } from "./key-names.mjs";
 
-export function createAuthRuntime({ state, markDirty, AUTH_MODE, SUPERSEDE_GRACE_MS, LOOPBACK_BIND, ENROLL_MODE, seenNonces = new Map(), diagnostics = null }) {
+export function createAuthRuntime({ state, markDirty, AUTH_MODE, SUPERSEDE_GRACE_MS, LOOPBACK_BIND, ENROLL_MODE, seenNonces = new Map(), diagnostics = null, stored = async () => {}, saving = () => true }) {
 const now = () => Date.now();
+const keyChanges = createKeyChanges({ state, markDirty, stored });
 // Request-body limits depend on the supported route envelope.
 const BODY_CAP_DEFAULT = 4 * 1024 * 1024;
 const BODY_CAP_PROMPT = 16 * 1024 * 1024;
@@ -58,8 +61,13 @@ async function body(req, maxBytes = BODY_CAP_DEFAULT) {
   try { req._jsonBody = d ? JSON.parse(d) : {}; } catch { req._jsonBody = {}; }
   return req._jsonBody;
 }
+// Work people and agents rely on. It is saved a moment after the answer, so while saving is broken or nobody knows
+// whether it works, the answer says that it is not saved yet.
+const WORK = new Set(["/send", "/task", "/task/update", "/task/checklist-toggle", "/task/try-answer", "/person-requests/answer",
+  "/requests/answer", "/requests/redirect", "/capture/ask", "/capture/reply", "/capture/approve", "/propose", "/proposal/decide", "/verify-gate"]);
 function json(res, code, obj) {
   if (res.headersSent || res.writableEnded || res.destroyed) return false;
+  if (code === 200 && res.req?.method === "POST" && WORK.has(res.req.url.split("?")[0]) && !saving()) obj = { ...obj, saved: false };
   res.writeHead(code, { "content-type": "application/json", "access-control-allow-origin": "*" });
   const payload = JSON.stringify(obj);
   diagnostics?.recordStep("response.serialize", Buffer.byteLength(payload));
@@ -105,12 +113,15 @@ function cleanScope(s) {
   return { project, role };
 }
 function defaultScopesFor(identity, b) {
-  const explicit = Array.isArray(b.scopes) ? b.scopes.map(cleanScope).filter(Boolean) : [];
+  // A session names its own scopes only on a loopback hub, and never more than write: owner rights come from an owner.
+  const person = identity.kind === "human";
+  const own = scope => person || scope.role === "read" ? scope : { ...scope, role: "write" };
+  const explicit = Array.isArray(b.scopes) ? b.scopes.map(cleanScope).filter(Boolean).map(own) : [];
   if (explicit.length) return explicit.slice(0, 20);
   const name = String(b.name || identity.name || "");
   const project = canon(String(b.project || (name.includes(":") ? name.split(":").pop() : "*")).slice(0, 80)) || "*";
-  const role = ["read", "write", "approver", "owner"].includes(b.role) ? b.role : (String(b.kind || identity.kind || "") === "agent" ? "write" : "owner");
-  return [{ project, role }];
+  const role = ["read", "write", "approver", "owner"].includes(b.role) ? b.role : person ? "owner" : "write";
+  return [own({ project, role })];
 }
 function findIdentity(pubkey) {
   const id = state.identities?.[pubkey];
@@ -202,6 +213,13 @@ function supersessionActive(rec) {
   }
   return insts.some(i => i !== rec && i.name === rec.name && !i.superseded && (i.lastSeen || 0) > cut);
 }
+// A key somebody uses is one that arrived, so the invite it came with is spent for good.
+function heard(identity) {
+  if (!identity.lastSeen) for (const invite of Object.values(state.inviteTokens || {})) {
+    if (invite.pubkey === identity.pubkey && invite.unheard !== undefined) { delete invite.unheard; markDirty(); }
+  }
+  identity.lastSeen = now();
+}
 async function authenticate(req, path, strict = false) {
   if (["/notification/resolve", "/device/live-activity/register", "/device/live-activity/unregister"].includes(path.split("?")[0])) strict = true;
   if (AUTH_MODE === "off" && !strict) return { ok: true, mode: AUTH_MODE, trusted: true };
@@ -231,6 +249,7 @@ async function authenticate(req, path, strict = false) {
   // no authority of its own; it is the durable identity, time-boxed to one session.
   const h = (k) => req.headers[k] ?? "";
   const durableHdr = h("x-trantor-durable"), instId = h("x-trantor-inst");
+  if (!await keyChanges.settled(durableHdr && instId ? durableHdr : verified.pubkey)) return { ok: false, code: 503, error: KEY_BUSY };
   if (durableHdr && instId) {
     const endorsed = verifyEndorsement({
       durablePubkey: durableHdr, instancePubkey: verified.pubkey, instanceId: instId,
@@ -245,7 +264,7 @@ async function authenticate(req, path, strict = false) {
       { durable: durableHdr, instanceId: instId, name: identity.name || "", firstSeen: now(),
         createdAt: Number(h("x-trantor-inst-ts")) || now(), superseded: false };
     rec.lastSeen = now();
-    identity.lastSeen = now();
+    heard(identity);
     state.instances[verified.pubkey] = rec; markDirty();
     return { ok: true, mode: AUTH_MODE, trusted: true, pubkey: durableHdr, identity,
              instanceId: instId, instancePubkey: verified.pubkey,
@@ -254,7 +273,7 @@ async function authenticate(req, path, strict = false) {
   }
   const identity = findIdentity(verified.pubkey);
   if (!identity) return soft("unknown identity");
-  identity.lastSeen = now();
+  heard(identity);
   markDirty();
   return { ok: true, mode: AUTH_MODE, trusted: true, pubkey: verified.pubkey, identity };
 }
@@ -263,6 +282,14 @@ function authorize(auth, method, P, project) {
     retired: auth?.retired, warning: auth?.warning, identity: auth?.identity,
     duty: isDutyIdentity(auth), home: callerProject(auth), grants: grantsOf(auth?.identity),
   } });
+}
+// Who did it is stored from `by` all over the hub, so a signed request says it with its key and not with its body.
+function signBody(auth, P, b) {
+  const by = accessTo("POST", P)?.by;
+  if (!auth?.identity || !b || by === "speaker" || by === "route") return;
+  // A write that names nobody is no sign of life: the app's owner is not a session in the project it writes to.
+  auth.nameless = b.by === undefined;
+  if (!auth.nameless || by === "stored") b.by = auth.identity.name;
 }
 function filterReadable(auth, rows, projectOf) {
   if (AUTH_MODE !== "enforce" && !auth?.identity) return rows;
@@ -293,7 +320,66 @@ function canUseInboxSession(auth, session) {
   return !auth?.identity || String(auth.identity.name || "") === String(session || "");
 }
 
-  function handleEnrollment({ req, res, P, u, b0, inviteOnly = false }) {
+  const refused = (code, error) => ({ code, payload: { error } });
+  const enrolled = identity => ({ code: 200, payload: { ok: true, identity: publicView(identity), scopes: identity.scopes || [] } });
+
+  // Who lets this key in, and with which rights: { enrolledBy, scopes, invite } or { error, code }.
+  function admit(b0, kind, inviteOnly) {
+    const token = String(b0.token || "");
+    const bootstrap = String(process.env.RELAY_BOOTSTRAP_TOKEN || "");
+    const noIdentitiesYet = Object.keys(state.identities || {}).length === 0;
+    const tokenMatchesBootstrap = !inviteOnly && !!bootstrap && !!token && token.length === bootstrap.length &&
+      timingSafeEqual(Buffer.from(token), Buffer.from(bootstrap));
+    if (bootstrap && noIdentitiesYet && tokenMatchesBootstrap) return { enrolledBy: "bootstrap", scopes: [cleanScope({ project: "*", role: "owner" })] };
+    if (token) {
+      const invite = state.inviteTokens?.[token];
+      if (!invite || (invite.used && !unheardKey(invite, b0, kind)) || (invite.expiresAt && invite.expiresAt < now())) return { code: 403, error: "invalid invite" };
+      // #17873: an invite made for an agent must not become a person's key.
+      if (kind === "human" && !invitesPerson(state, invite)) return { code: 403, error: "this invite is not for a person" };
+      return { enrolledBy: "invite", invite, scopes: Array.isArray(invite.scopes) ? invite.scopes.map(cleanScope).filter(Boolean) : [] };
+    }
+    if (!LOOPBACK_BIND || ENROLL_MODE !== "tofu") return { code: 403, error: "tofu enrollment refused" };
+    if (kind === "human" && hasOwner(state)) {
+      return { code: 403, error: "this hub has an owner already, so another person needs an invite: trantor invite --name <name> --scope <project>:<role>" };
+    }
+    return { enrolledBy: "tofu", scopes: [] };
+  }
+
+  // The phone app makes a new key for every try. When its first one was saved only after it had heard 503, nobody has
+  // that key, so the invite is good for another under the same name until the first is used or a yes is heard.
+  function unheardKey(invite, b0, kind) {
+    const pairing = kind === "human" && invite.kind === "human" && !invite.name;
+    return pairing && invite.unheard !== undefined && invite.unheard === String(b0.name || "") ? findIdentity(invite.pubkey) : null;
+  }
+
+  function enroll(pubkey, b0, kind, inviteOnly) {
+    const existing = findIdentity(pubkey);
+    if (existing) { heard(existing); return enrolled(existing); }
+    const { error, code, enrolledBy, scopes, invite } = admit(b0, kind, inviteOnly);
+    if (error) return refused(code, error);
+    const unheard = invite?.used ? unheardKey(invite, b0, kind) : null;
+    const claim = claimName(state, { wanted: String(b0.name || "").slice(0, 120) || pubkey.slice(0, 16), pubkey, invite, person: kind === "human", unheard });
+    if (claim.error) return refused(409, claim.error);
+    const replaced = [...new Set([...claim.replaced, ...(unheard ? [unheard] : [])])];
+    const before = structuredClone({ own: state.identities[pubkey], replaced, invite });
+    if (invite) Object.assign(invite, { used: true, usedAt: now(), pubkey, unheard: undefined });
+    handOver(replaced, { pubkey, at: now() });
+    const identity = { name: claim.name, kind, pubkey, createdAt: now(), enrolledBy, scopes };
+    identity.scopes = scopes.length ? scopes : defaultScopesFor(identity, b0);
+    state.identities[pubkey] = identity;
+    return { ...enrolled(identity), keys: [pubkey, ...before.replaced.map(old => old.pubkey)],
+      holds: () => !!findIdentity(pubkey),
+      unheard() {
+        if (invite) { state.inviteTokens[b0.token].unheard = String(b0.name || ""); markDirty(); }
+      },
+      undo() {
+        if (before.own) state.identities[pubkey] = before.own; else delete state.identities[pubkey];
+        for (const old of before.replaced) state.identities[old.pubkey] = old;
+        if (invite) state.inviteTokens[b0.token] = before.invite;
+      } };
+  }
+
+  async function handleEnrollment({ req, res, P, u, b0, inviteOnly = false }) {
     if (req.method !== "POST" || P !== "/enroll") return false;
     const raw = req._rawBody || "";
     const verified = verifyRequest({ headers: req.headers, method: req.method, path: authPath(u), body: raw });
@@ -303,40 +389,22 @@ function canUseInboxSession(auth, session) {
     if (!IDENTITY_KINDS.includes(requestedKind)) {
       return json(res, 400, { error: `kind must be one of: ${IDENTITY_KINDS.join(", ")}`, allowedKinds: IDENTITY_KINDS });
     }
-    const existing = findIdentity(verified.pubkey);
-    if (existing) return json(res, 200, { ok: true, identity: publicView(existing), scopes: existing.scopes || [] });
-    let enrolledBy = "";
-    let scopes = [];
-    const token = String(b0.token || "");
-    const bootstrap = String(process.env.RELAY_BOOTSTRAP_TOKEN || "");
-    const noIdentitiesYet = Object.keys(state.identities || {}).length === 0;
-    const tokenMatchesBootstrap = !inviteOnly && !!bootstrap && !!token && token.length === bootstrap.length &&
-      timingSafeEqual(Buffer.from(token), Buffer.from(bootstrap));
-    if (!inviteOnly && bootstrap && noIdentitiesYet && tokenMatchesBootstrap) {
-      scopes = [cleanScope({ project: "*", role: "owner" })].filter(Boolean);
-      enrolledBy = "bootstrap";
-    } else if (token) {
-      const invite = state.inviteTokens?.[token];
-      if (!invite || invite.used || (invite.expiresAt && invite.expiresAt < now())) return json(res, 403, { error: "invalid invite" });
-      // #17873: an invite made for an agent must not become a person's key.
-      if (invite.kind && invite.kind !== "human" && requestedKind === "human") return json(res, 403, { error: "this invite is not for a person" });
-      scopes = Array.isArray(invite.scopes) ? invite.scopes.map(cleanScope).filter(Boolean) : [];
-      invite.used = true; invite.usedAt = now(); invite.pubkey = verified.pubkey; enrolledBy = "invite";
-    } else {
-      if (!LOOPBACK_BIND || ENROLL_MODE !== "tofu") return json(res, 403, { error: "tofu enrollment refused" });
-      enrolledBy = "tofu";
-    }
-    const identity = {
-      name: String(b0.name || "").slice(0, 120) || verified.pubkey.slice(0, 16),
-      kind: requestedKind, pubkey: verified.pubkey, createdAt: now(), enrolledBy, scopes,
-    };
-    identity.scopes = scopes.length ? scopes : defaultScopesFor(identity, b0);
-    state.identities[verified.pubkey] = identity;
-    markDirty();
-    return json(res, 200, { ok: true, identity: publicView(identity), scopes: identity.scopes });
+    const { code, payload } = await keyChanges.change(() => enroll(verified.pubkey, b0, requestedKind, inviteOnly));
+    return json(res, code, payload);
   }
 
-  function handleInvite({ req, res, P, auth, b0 }) {
+  function makeInvite(auth, b0, scopes, kind) {
+    if (auth.pubkey && !findIdentity(auth.pubkey)) return refused(401, "unknown identity");   // ended while this waited
+    const ttlSec = Math.min(Math.max(Number(b0.ttlSec) || 86400, 1), 30 * 86400);
+    const token = randomBytes(32).toString("hex"), expiresAt = now() + ttlSec * 1000;
+    const name = String(b0.name || "").slice(0, 120), replace = !!name && b0.replace === true;
+    state.inviteTokens[token] = { scopes, name, replace, kind, expiresAt, used: false, createdBy: auth.identity?.pubkey || "", createdAt: now() };
+    const payload = { ok: true, token, scopes, expiresAt };
+    if (replace) payload.holders = otherHolders(state, name, auth.identity?.pubkey);
+    return { code: 200, payload, keys: [], holds: () => !!state.inviteTokens[token], undo() { delete state.inviteTokens[token]; } };
+  }
+
+  async function handleInvite({ req, res, P, auth, b0 }) {
     if (req.method !== "POST" || P !== "/invite") return false;
     if (!auth.ok) return json(res, auth.code || 401, { error: auth.error || "unauthorized" });
     const az = authorize(auth, req.method, P, "*");
@@ -345,20 +413,17 @@ function canUseInboxSession(auth, session) {
     if (!IDENTITY_KINDS.includes(invitedKind)) {
       return json(res, 400, { error: `kind must be one of: ${IDENTITY_KINDS.join(", ")}`, allowedKinds: IDENTITY_KINDS });
     }
+    if (auth.identity && auth.identity.kind !== "human" && b0.kind === "human") return json(res, 403, { error: "only a person can invite a person" });
     const scopes = (Array.isArray(b0.scopes) ? b0.scopes : []).map(cleanScope).filter(Boolean).slice(0, 20);
     if (!scopes.length) return json(res, 400, { error: "scopes required" });
     const guard = crossProjectGuard(auth, P, { scopes });
     if (!guard.ok) return json(res, guard.code, { error: guard.error });
-    const ttlSec = Math.min(Math.max(Number(b0.ttlSec) || 86400, 1), 30 * 86400);
-    const token = randomBytes(32).toString("hex");
-    state.inviteTokens[token] = { scopes, kind: b0.kind === undefined ? "" : invitedKind, expiresAt: now() + ttlSec * 1000, used: false,
-      createdBy: auth.identity?.pubkey || "", createdAt: now() };
-    markDirty();
-    return json(res, 200, { ok: true, token, scopes, expiresAt: state.inviteTokens[token].expiresAt });
+    const { code, payload } = await keyChanges.change(() => makeInvite(auth, b0, scopes, b0.kind === undefined ? "" : invitedKind));
+    return json(res, code, payload);
   }
 
   return {
-    PUBLIC_ENDPOINTS, authPath, authenticate, authorize, body, bodyCap, ownerBodyCap, rawBody, json,
+    PUBLIC_ENDPOINTS, authPath, authenticate, authorize, signBody, body, bodyCap, ownerBodyCap, rawBody, json,
     canon, cleanScope, defaultScopesFor, findIdentity, scopeAllows, canRead, isDutyIdentity,
     projectFromRequest, callerProject, crossProjectGuard, filterReadable, filterDiscoverable,
     inboxReadable, canUseInboxSession, overseerPolicy, subFp, PROPOSAL_CAP,

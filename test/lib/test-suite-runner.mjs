@@ -139,6 +139,29 @@ test("--stress stops at its time limit and wants exactly one suite", async t => 
   assert.match(two.out, /needs one suite/);
 });
 
+test("red TAP output names failing top-level and indented subtest checks, not quoted not ok lines", async t => {
+  const dir = tree(t, {});
+  writeFileSync(join(dir, "tap-case.mjs"), `import test from "node:test";
+import assert from "node:assert/strict";
+test("green prints quoted not ok", () => { console.log("not ok 77 - printed by a green check"); });
+test("outer check", async (t) => {
+  await t.test("failing inner check", () => { assert.ok(false, "boom\\nnot ok 88 - quoted in error yaml"); });
+});
+`);
+  const tapFile = JSON.stringify(join(dir, "tap-case.mjs"));
+  writeFileSync(join(dir, "test/fix/test-tap.mjs"), `import { spawnSync } from "node:child_process";
+const r = spawnSync(process.execPath, [${tapFile}], { encoding: "utf8" });
+process.stdout.write(r.stdout);
+process.exit(r.status || 1);
+`);
+  const { code, out } = await runner(dir, "--only", "test/fix/");
+  assert.equal(code, 1, out);
+  const flagged = out.split("\n").filter(l => l.startsWith("    | ")).map(l => l.slice(6));
+  assert.ok(flagged.some(l => /^\s+not ok 1 - failing inner check$/.test(l)), out);
+  assert.ok(flagged.some(l => /^not ok \d+ - outer check$/.test(l)), out);
+  assert.ok(!flagged.some(l => l.includes("77 - printed by a green check") || l.includes("88 - quoted in error yaml")), out);
+});
+
 test("a desktop suite without its packages says so in one sentence", async t => {
   const dir = tree(t, {});
   const { code, out } = await runner(dir, "--only", "desktop-vitest");

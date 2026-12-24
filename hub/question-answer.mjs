@@ -1,9 +1,9 @@
 // #17933: what a message or an answer does to a stored question.
+import { answersNothing } from "./capture-thread.mjs";
 import { alreadySettled, requestFor, settleRequest } from "./requests.mjs";
 import { addToThread, closeRequestCard } from "./request-cards.mjs";
 import { maySettle, mayWithdraw } from "./question-rights.mjs";
 
-const NO_ANSWER = new Set(["ask", "receipt", "status"]);
 const ADDED_MAX = 20;
 
 function recorderQuestion(state, id) {
@@ -25,11 +25,12 @@ function ownReply(ctx, row, { from, to }) {
 /// What a message with `re` does to the question it names: { row, does: "answer" | "withdraw" | "add" | "nothing" },
 /// or null when it names no question put to a person.
 export function replyTo(ctx, auth, { re, kind, from, to }) {
-  if (!re || NO_ANSWER.has(kind)) return null;
+  if (!re || kind === "ask") return null;
   const row = requestFor(ctx.state, "question", re);
+  if (answersNothing(kind)) return row || recorderQuestion(ctx.state, re) ? { row, does: "nothing" } : null;
   if (!row) {
     const asked = recorderQuestion(ctx.state, re);
-    return asked && from !== asked.asker && !maySettle(ctx, auth, asked, from) ? { row: null, does: "nothing" } : null;
+    return asked && !maySettle(ctx, auth, asked, from) ? { row: null, does: "nothing" } : null;
   }
   if (from === row.asker) return { row, does: ownReply(ctx, row, { from, to }) };
   const addressed = to === row.asker || !!row.former?.includes(to);

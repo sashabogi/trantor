@@ -8,12 +8,13 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { spawn, execSync, execFileSync } from "node:child_process";
 import { call, formatCommand, parseJsonOutput, shellQuote } from "./core.mjs";
 import { createWorkspace, herdrCall, paneAlive, reportOrchestratorSession, splitPane, workspaceGone, workspaceList, workspacePane } from "./herdr.mjs";
-import { dropState, readRows, recordState } from "./state.mjs";
+import { dropState, readRows, replaceState } from "./state.mjs";
 import { resolveOrchestratorDir } from "./worktrees.mjs";
 import { herdrBin } from "../herdr-agent.mjs";
 import { ensureHerdrSigned, HERDR_SIGN_IDENTIFIER } from "../../lib/herdr-signing.mjs";
 import { readConfig, resolveHubInfo } from "../../lib/project.mjs";
-import { orchestratorAdapter, orchestratorIdentityEnv, orchestratorReadiness, processHasOrchestrator,
+import { hostingPane, hostsSession } from "../../lib/helper-host.mjs";
+import { orchestratorAdapter, orchestratorIdentityEnv, orchestratorReadiness, orchestratorSessionsPath, processHasOrchestrator,
   readOrchestratorSession, resolveOrchestratorChoice, writeOrchestratorSession } from "../../lib/orchestrator-agents.mjs";
 
 const STRIP = [
@@ -55,7 +56,7 @@ function parseArgs(args) {
 function sessionId(ctx) {
   if (ctx.env.TRANTOR_SWITCH_FRESH === "1") return ctx.agent === "claude" ? randomUUID() : "";
   const previous = readOrchestratorSession(ctx);
-  if (previous?.agent === ctx.agent) return previous.id;
+  if (previous?.agent === ctx.agent && !hostsSession(previous.id, dirname(orchestratorSessionsPath(ctx)))) return previous.id;
   return ctx.agent === "claude" ? randomUUID() : "";
 }
 
@@ -221,7 +222,8 @@ function tracked(ctx, live) {
       if (!ctx.dry && live.proven && !live.ids.has(row.handle)) dropState(ctx, ctx.project, "herdrws", "", row.handle);
       else workspace = row.handle;
     }
-    if (row.kind === "orch") pane = row.handle;
+    // #17989: a session that only hosts helpers is no orchestrator; the next one opens beside it.
+    if (row.kind === "orch" && !hostingPane(row.handle, dirname(orchestratorSessionsPath(ctx)))) pane = row.handle;
   }
   return { workspace, pane };
 }
@@ -294,8 +296,7 @@ function hostPane(ctx, chosen, id) {
   }
   if (!pane) throw new Error("trantor open: could not create the orchestrator pane");
   // Before the agent starts: an open cut off from here on is found by the next one (#16846).
-  dropState(ctx, ctx.project, "orch");
-  recordState(ctx, ctx.project, "orch", "__orch__", pane);
+  replaceState(ctx, ctx.project, "orch", "__orch__", pane);
   herdrCall(ctx, ["pane", "rename", pane, `orchestrator · ${ctx.project}`]);
   const started = herdrCall(ctx, ["pane", "run", pane, orchestratorCommand(ctx, id)]);
   if (!started.ok) throw new Error(`trantor open: could not start the orchestrator in pane ${pane}`);
@@ -390,8 +391,7 @@ export async function openOrchestrator(ctx, args) {
     const chosen = chooseWorkspace(ctx, live, prior.workspace);
     // #7285: ONE herdrws row per project — re-record exactly like the orch row below, never append.
     // The appended duplicate made the next `up` close the "stale" copy of the live workspace.
-    dropState(ctx, ctx.project, "herdrws");
-    recordState(ctx, ctx.project, "herdrws", "__ws__", chosen.workspace);
+    replaceState(ctx, ctx.project, "herdrws", "__ws__", chosen.workspace);
     const pane = hostPane(ctx, chosen, id);
     await offerRestore(ctx);
     console.log(`herdr:${chosen.workspace}/${pane}`);

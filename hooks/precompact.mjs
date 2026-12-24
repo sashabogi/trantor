@@ -5,6 +5,7 @@
 import { readConfig, writeHandoff, pingBus, maybeSpawn, armBatonClose, autoHandoffEnabled, manualContinueLine,
          contextUsage, alreadyHandedOff, markHandedOff, controllingTty, terminalWindowForTty } from "./lib/handoff.mjs";
 import { resolveProject } from "../lib/project.mjs";
+import { hostHere } from "../lib/helper-host.mjs";
 
 function readStdin() {
   return new Promise(res => { let d = ""; process.stdin.setEncoding("utf8");
@@ -15,6 +16,7 @@ function readStdin() {
 let noteLine = "";
 try {
   const input = JSON.parse((await readStdin()) || "{}");
+  if (hostHere()) { process.stdout.write("{}"); process.exit(0); }   // #17989: it handed over already
   // input.cwd FIRST — every hook must derive the project the SAME way, or two hooks in one
   // session resolve two projects, two hubs, and half the work records where nobody reads.
   const projectDir = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();

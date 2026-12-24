@@ -561,3 +561,12 @@ async fn a_failed_reopen_is_tried_again_and_the_last_error_is_kept() {
     }).await;
     assert_eq!((failed, calls.get()), (Err("open 3".into()), 3));
 }
+
+#[test]
+fn the_chain_ends_a_session_only_when_the_cli_says_no_helpers_work() {
+    let said = |text: &str| Ok((text.to_string(), String::new()));
+    assert_eq!(helpers_hosted(said("helpers hosted")), Ok(true));
+    assert_eq!(helpers_hosted(said("helpers none")), Ok(false));
+    assert_eq!(helpers_hosted(Err("trantor handoff failed: unsupported handoff argument: --beside-helpers".into())), Ok(false));
+    assert!(helpers_hosted(Err("trantor handoff failed: helpers unknown".into())).is_err());
+}

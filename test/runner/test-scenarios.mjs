@@ -437,15 +437,18 @@ try {
     ok("target-project identity enrolls", (await sApi(other, "POST", "/enroll", { name: "codex:example-project-a", kind: "agent" })).status < 400);
     await sApi(other, "POST", "/register", { session: "codex:example-project-a", project: "example-project-a", status: "seat" });
     // Explicit global scope must not bypass the project boundary of an agent identity (#6228).
+    const owner = generate();
+    await sApi(owner, "POST", "/enroll", { name: "admin", kind: "human" });
+    const { token } = (await sApi(owner, "POST", "/invite", { scopes: [{ project: "*", role: "owner" }], kind: "agent" })).json;
     const globalOrch = generate();
-    ok("globally-scoped orchestrator identity enrolls", (await sApi(globalOrch, "POST", "/enroll", { name: "claude:pros", kind: "agent", scopes: [{ project: "*", role: "owner" }] })).status < 400);
+    ok("globally-scoped orchestrator identity enrolls", (await sApi(globalOrch, "POST", "/enroll", { name: "claude-2:pros", kind: "agent", token })).status < 400);
 
     const sendCross = await sApi(orch, "POST", "/send", { from: "claude:pros", to: "codex:example-project-a", text: "contract: build it now" });
     ok("cross-project /send is refused, naming the rule", sendCross.status === 403 && /cross-project/.test(sendCross.json.error || ""), JSON.stringify(sendCross));
     const sendSame = await sApi(orch, "POST", "/send", { from: "claude:pros", to: "all", text: "status update, my own project" });
     ok("same-project /send still works", sendSame.status === 200, JSON.stringify(sendSame));
 
-    const taskCross = await sApi(globalOrch, "POST", "/task", { project: "example-project-a", title: "build the thing", by: "claude:pros" });
+    const taskCross = await sApi(globalOrch, "POST", "/task", { project: "example-project-a", title: "build the thing", by: "claude-2:pros" });
     ok("cross-project /task create is refused even with a global scope", taskCross.status === 403 && /cross-project/.test(taskCross.json.error || ""), JSON.stringify(taskCross));
     const taskSame = await sApi(orch, "POST", "/task", { project: "pros", title: "build the thing", by: "claude:pros" });
     ok("same-project /task create still works", taskSame.status === 200 && taskSame.json.task?.id > 0, JSON.stringify(taskSame));
@@ -460,8 +463,6 @@ try {
     const inviteCross = await sApi(globalOrch, "POST", "/invite", { kind: "agent", scopes: [{ project: "example-project-a", role: "write" }] });
     ok("cross-project /invite (minting access) is refused even with a global scope", inviteCross.status === 403 && /cross-project/.test(inviteCross.json.error || ""), JSON.stringify(inviteCross));
 
-    const owner = generate();
-    await sApi(owner, "POST", "/enroll", { name: "admin", kind: "human" });
     const ownerCross = await sApi(owner, "POST", "/task", { project: "example-project-a", title: "operator override", by: "admin" });
     ok("the operator's own (kind:human) identity is exempt from the guard", ownerCross.status === 200, JSON.stringify(ownerCross));
 

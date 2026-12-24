@@ -3,7 +3,7 @@
 // transcripts, and use the disk-reconcile to flag files an agent finished that were later
 // clobbered by a kill (a completed 30KB lib once survived only as a 17-byte stub). Hermetic:
 // builds a synthetic ~/.claude/projects-style tree in a temp dir, no network, no real sessions.
-import { writeFileSync, mkdirSync, rmSync } from "node:fs";
+import { appendFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { deriveSubagentManifest, formatSubagentManifest, resolveTranscriptForSid } from "../../lib/subagent-manifest.mjs";
@@ -63,7 +63,7 @@ ok("counts: 3 completed (A,B,W returned a result)", m.counts.completed === 3);
 ok("counts: 1 in-flight (C never returned)", m.counts.inFlight === 1);
 ok("counts: 2 suspect files (clobbered + missing)", m.counts.suspectFiles === 2);
 ok("status: completed agent detected via parent tool_result", byName.alpha?.status === "completed");
-ok("status: in-flight agent detected (no tool_result)", byName.gamma?.status === "in-flight");
+ok("status: in-flight agent detected (no tool_result)", byName.gamma?.status === "working");
 ok("files: intact file is NOT suspect", byName.alpha.wrote.some((w) => /intact\.ts$/.test(w.path) && !w.suspect));
 ok("reconcile: clobbered file flagged SUSPECT (disk << written)", byName.beta.wrote.some((w) => /clobbered\.ts$/.test(w.path) && w.suspect));
 ok("reconcile: missing file flagged SUSPECT (onDiskNow 0)", byName.beta.wrote.some((w) => /gone\.ts$/.test(w.path) && w.suspect && w.onDiskNow === 0));
@@ -74,7 +74,7 @@ ok("pointer: per-agent transcript path present", /agent-aaa\.jsonl$/.test(byName
 
 const text = formatSubagentManifest(m);
 ok("format: surfaces the SUSPECT/CLOBBERED warning", /SUSPECT/.test(text) && /CLOBBERED/.test(text));
-ok("format: surfaces the IN-FLIGHT badge", /IN-FLIGHT/.test(text));
+ok("format: surfaces the WORKING badge", /WORKING/.test(text));
 
 ok("resolveTranscriptForSid: empty for an unknown sid", resolveTranscriptForSid("definitely-not-real-xyz") === "");
 ok("safety: missing transcript → empty manifest, no throw", deriveSubagentManifest(join(root, "nope.jsonl")).counts.total === 0);
@@ -124,6 +124,29 @@ const cliFuture = JSON.parse(execFileSync(process.execPath, [join(repoRoot, "bin
   { cwd: repoRoot, env: { ...process.env, HOME: root, RELAY_DATA_DIR: root }, encoding: "utf8" }));
 ok("cli: future --since → the live launch goes stale, 0 in flight, done stays done",
   cliFuture.counts.inFlight === 0 && cliFuture.counts.stale === 1 && cliFuture.counts.completed === 1);
+
+// #17989: a background launch answers at once, and a finished helper can get a new message. Its own rows decide.
+const { asks, answers, calls, launched, notified, says, sessionFiles } = await import("../lib/helper-world.mjs");
+const files = sessionFiles(join(root, "projects", "-enc-states"), "STATES");
+const statusOf = (name) => deriveSubagentManifest(files.transcript).subagents.find((s) => s.name === name);
+files.parent([launched("tool-running", "running", 1000), launched("tool-resumed", "resumed", 1000), launched("tool-finished", "finished", 1000),
+  notified("resumed", "completed", 3000), notified("finished", "completed", 3000), notified("killed", "stopped", 3000), answers("tool-inline", "the whole answer", 5000)]);
+files.helper("running", [asks("go", 1000), calls("Bash", "t1", {}, 2000)]);
+files.helper("resumed", [asks("go", 1000), says("first answer", 2000), asks("one more thing", 4000)]);
+files.helper("finished", [asks("go", 1000), says("the answer", 2000)]);
+files.helper("killed", [asks("go", 1000), calls("Bash", "t1", {}, 2000)]);
+files.helper("inline", [asks("go", 1000), calls("Bash", "t1", {}, 2000)]);
+files.helper("server", [asks("go", 1000), calls("Bash", "t1", { run_in_background: true }, 1100),
+  answers("t1", "Command running in background with ID: b123. Output is being written to: /x", 1200), says("waiting for the build", 2000)]);
+files.helper("teammate", [asks("go", 1000), says("first", 2000), asks("<teammate-message>more</teammate-message>", 4000)], { toolUseId: undefined, taskKind: "in_process_teammate" });
+for (const [name, want] of Object.entries({ running: "working", resumed: "working", teammate: "working", finished: "completed", inline: "completed", server: "waiting", killed: "stopped" })) {
+  ok(`status: ${name} reads ${want}`, statusOf(name)?.status === want);
+}
+const torn = files.helper("torn", [asks("go", 1000), says("old answer", 2000)]);
+appendFileSync(torn.file, '{"type":"user","mess');
+ok("status: a half-written last row is not a finished helper", statusOf("torn")?.status === "working");
+const mStates = deriveSubagentManifest(files.transcript);
+ok("counts: working, waiting and completed add up", mStates.counts.inFlight === 4 && mStates.counts.waiting === 1 && mStates.counts.completed === 2);
 
 rmSync(root, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);

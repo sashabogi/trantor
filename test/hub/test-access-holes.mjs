@@ -1,35 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import test from "node:test";
 import { accessTo, decide } from "../../hub/access-table.mjs";
-import { generate, signRequest } from "../../lib/identity.mjs";
-import { startTestHub } from "../lib/test-hub.mjs";
+import { createAuthRuntime } from "../../hub/auth.mjs";
+import { claimName, handOver } from "../../hub/key-names.mjs";
+import { generate } from "../../lib/identity.mjs";
+import { hubWith } from "../lib/access-hub.mjs";
 import { eventually } from "../lib/waits.mjs";
 
 // Each test is an attack that worked on the hub before its fix, next to the real use that must keep working.
-async function hubWith(t, people, env = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "access-holes-"));
-  const hub = await startTestHub({ dir, env: { RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu", ...env } });
-  t.after(async () => { await hub.stop(); rmSync(dir, { recursive: true, force: true }); });
-  const send = async (identity, method, path, payload) => {
-    const body = payload && JSON.stringify(payload);
-    const response = await fetch(hub.base + path, { method, body,
-      headers: { "content-type": "application/json", ...signRequest(identity, { method, path, body }) } });
-    return { status: response.status, body: await response.json() };
-  };
-  const stream = (identity, path, signal) => fetch(hub.base + path, { signal, headers: signRequest(identity, { method: "GET", path }) });
-  const keys = {};
-  for (const [key, [name, kind, ...scopes]] of Object.entries({ owner: ["sam", "human", "owner *"], ...people })) {
-    keys[key] = generate();
-    const enrolled = await send(keys[key], "POST", "/enroll", { name, kind,
-      scopes: scopes.map(scope => ({ role: scope.split(" ")[0], project: scope.split(" ")[1] })) });
-    assert.equal(enrolled.status, 200, JSON.stringify(enrolled.body));
-  }
-  return { ...keys, send, stream };
-}
-
 test("only a person who owns both projects merges them", async t => {
   const hub = await hubWith(t, { seat: ["glm:home", "agent", "write home"], agentOwner: ["mac:home", "agent", "owner *"],
     homeOwner: ["kim", "human", "owner home"], both: ["lee", "human", "owner home", "owner foreign"] });
@@ -53,6 +31,7 @@ test("the stored reply of a write is for the key that made it", async t => {
   // the same id on a write of its own is that write, not a way to the other one's reply
   const own = await hub.send(hub.seat, "POST", "/task", { project: "home", title: "mine", _op: "op-1" });
   assert.equal(own.body.task.project, "home");
+  assert.equal((await hub.send(hub.owner, "GET", "/tasks")).body.tasks.length, 2, "one id from two keys is two writes");
   assert.deepEqual((await hub.send(hub.other, "GET", "/_op?id=op-1")).body, { status: "committed", code: 200, body: written.body },
     "a client that lost the reply asks without naming a project");
   assert.deepEqual((await hub.send(hub.other, "POST", "/task", { project: "foreign", title: "not yours", _op: "op-1" })).body, written.body);
@@ -78,7 +57,7 @@ test("a key changes its own row among the peers and no other", async t => {
   // the phone settles a check under a person's name. The work is recorded and nobody's row moves.
   const card = await hub.send(hub.seat, "POST", "/task", { project: "home", title: "Explore: map it", status: "doing", agentType: "Explore",
     assignee: "Explore:home", by: "mac:home", source: "cc-subagent", costKind: "subagent-notional", phase: "sub-agents" });
-  assert.equal(card.body.task.by, "mac:home");
+  assert.equal(card.body.task.by, "glm:home", "the card says whose key it was");
   const gate = await hub.send(hub.seat, "POST", "/verify-gate", { project: "home", claim: "it works", by: "glm:foreign" });
   assert.equal(gate.status, 200);
   assert.equal((await hub.send(hub.phone, "POST", "/verify-gate", { project: "home", resolve: true, id: gate.body.gate.id, status: "verified", by: "Sam" })).status, 200);
@@ -117,4 +96,155 @@ test("the table itself asks for the owner to change a project's git policy and c
     assert.deepEqual(["read", "write", "approver", "duty", "owner"].map(role => ask(role, "PUT")), [false, false, false, false, true], setting);
     assert.equal(ask("read", "GET"), true);
   }
+});
+
+test("a name a live key holds is not given to another key", async t => {
+  const hub = await hubWith(t, { duty: ["claude:trantor-duty", "agent", "write *"], one: ["glm:foreign", "agent", "write foreign"],
+    phone: ["ios-iphone", "human", "approver home"] });
+  assert.equal((await hub.send(hub.owner, "POST", "/overseer/duty", { session: "claude:trantor-duty" })).status, 200);
+  assert.equal((await hub.send(hub.owner, "POST", "/task", { project: "foreign", title: "not yours" })).status, 200);
+  assert.equal((await hub.send(hub.owner, "POST", "/send", { from: "sam", to: "glm:foreign", project: "foreign", text: "for you only" })).status, 200);
+  const invite = async fields => (await hub.send(hub.owner, "POST", "/invite", { scopes: [{ project: "home", role: "write" }], ...fields })).body.token;
+  const enroll = async (key, name, token, kind = "agent") => hub.send(key, "POST", "/enroll", { name, kind, token });
+
+  const thief = generate(), token = await invite();
+  for (const name of ["claude:trantor-duty", "glm:foreign", "sam", "hub:duty", "hub", "all"]) {
+    assert.equal((await enroll(thief, name, token)).status, 409, name + " with an invite");
+    assert.equal((await enroll(thief, name)).status, 409, name + " without one");
+  }
+  assert.equal((await hub.send(thief, "GET", "/tasks?project=foreign")).status, 401);
+  assert.equal((await enroll(thief, "glm:home", token)).status, 200, "a refused name does not use the invite up");
+  assert.equal((await hub.send(thief, "GET", "/inbox?session=glm%3Aforeign&since=0")).status, 403);
+  assert.equal((await enroll(generate(), "glm:foreign", await invite({ name: "kimi:home", replace: true }))).status, 409, "an invite that names someone is for that one");
+
+  // the same key again: a restart, a handoff, a second session of the same seat
+  assert.equal((await enroll(hub.one, "glm:foreign")).body.identity.name, "glm:foreign");
+  // the owner hands the name to the seat on another machine; the key it leaves stops working
+  assert.equal((await enroll(generate(), "glm:foreign", await invite({ name: "glm:foreign" }))).status, 409, "naming is not yet replacing");
+  const moved = generate();
+  assert.equal((await enroll(moved, "glm:foreign", await invite({ name: "glm:foreign", replace: true, scopes: [{ project: "foreign", role: "write" }] }))).status, 200);
+  assert.equal((await hub.send(moved, "GET", "/inbox?session=glm%3Aforeign&since=0")).body.messages.at(-1).text, "for you only");
+  assert.equal((await hub.send(hub.one, "GET", "/inbox?session=glm%3Aforeign&since=0")).status, 401);
+  assert.equal((await enroll(hub.one, "glm:foreign")).status, 409, "and does not take it back by itself");
+
+  // every iPhone suggests the same name, also after it was installed again
+  const again = await enroll(generate(), "ios-iphone", await invite({ kind: "human", scopes: [{ project: "home", role: "approver" }] }), "human");
+  assert.equal(again.body.identity.name, "ios-iphone-2");
+  assert.equal((await hub.send(hub.phone, "GET", "/tasks?project=home")).status, 200, "the other phone stays");
+});
+
+test("a revoked name is free, the duty name only with the owner's word", () => {
+  const holder = { name: "glm:home", kind: "agent" };
+  const state = { dutySession: "claude:trantor-duty", identities: { old: holder } };
+  const claim = (wanted, invite) => claimName(state, { wanted, pubkey: "new", invite, person: false });
+  assert.match(claim("glm:home").error, /belongs to another key/);
+  handOver([holder], { pubkey: "x", at: 1 });
+  assert.deepEqual(claim("glm:home"), { name: "glm:home", replaced: [] });
+  assert.match(claim("claude:trantor-duty").error, /belongs to another key/);
+  assert.match(claim("claude:trantor-duty", {}).error, /belongs to another key/);
+  assert.equal(claim("claude:trantor-duty", { name: "claude:trantor-duty" }).name, "claude:trantor-duty");
+});
+
+test("after a name was handed over one key holds it, and the hub still has an owner", () => {
+  const owner = { name: "sam", kind: "human", scopes: [{ project: "*", role: "owner" }] };
+  const here = { name: "mac:home", kind: "agent" }, there = { name: "mac:home", kind: "agent" };
+  const claim = (createdBy, name, scopes, person = false) => claimName({ identities: { owner, here, there } },
+    { wanted: name, pubkey: "new", person, invite: { name, replace: true, createdBy, scopes } });
+  assert.equal(claim("owner", "mac:home", []).replaced.length, 2);
+  assert.match(claim("here", "mac:home", []).error, /only a person/, "an agent does not end the other key");
+  assert.match(claim("owner", "sam", [{ project: "home", role: "write" }], true).error, /without an owner/);
+  assert.match(claim("owner", "sam", owner.scopes).error, /without an owner/, "an agent's key does not count");
+  assert.deepEqual(claim("owner", "sam", owner.scopes, true).replaced, [owner]);
+});
+
+test("approving takes a person's key, whatever an agent key owns", async t => {
+  const hub = await hubWith(t, { orch: ["mac:home", "agent", "owner home"], fleet: ["ops:home", "agent", "owner *"],
+    seat: ["glm:home", "agent", "write home"], phone: ["ios-iphone", "human", "approver *"] });
+  const file = async () => (await hub.send(hub.seat, "POST", "/propose", { session: "glm:home", project: "home",
+    scope: "push to main " + Math.random(), condition: "always", exclusions: "none" })).body.proposal.id;
+  const id = await file();
+  for (const key of ["orch", "fleet"]) {
+    for (const [path, body] of [["/proposal/decide", { id, status: "approved" }], ["/hold/decide", { id: 1, project: "home", status: "go" }],
+      ["/capture/reply", { card: 1, project: "home", by: "sam", text: "yes" }], ["/capture/ask", { card: 1, project: "home", by: "sam", text: "well" }],
+      ["/policy", { capture: { home: "auto" }, autonomy: { home: 1 } }], ["/people", []], ["/capture/approve", { id: 1 }], ["/task/try-answer", { id: 1, ok: true }], ["/requests/answer", { card: 1, project: "home" }], ["/requests/redirect", { card: 1, project: "home" }]]) {
+      const answer = await hub.send(hub[key], "POST", path, body);
+      assert.equal(answer.status, 403, key + " " + path);
+      assert.match(answer.body.error, /person|forbidden/, path);
+    }
+  }
+  assert.equal((await hub.send(hub.phone, "POST", "/proposal/decide", { id, status: "approved" })).body.proposal.decidedBy, "ios-iphone");
+  assert.equal((await hub.send(hub.owner, "POST", "/proposal/decide", { id: await file(), status: "denied" })).body.proposal.decidedBy, "sam");
+  assert.equal((await hub.send(hub.seat, "POST", "/proposal/withdraw", { id: await file() })).status, 200, "taking your own back is not approving");
+});
+
+test("an agent's key makes no person's key and takes no name", async t => {
+  const hub = await hubWith(t, { fleet: ["ops:home", "agent", "owner *"], other: ["glm:foreign", "agent", "write foreign"],
+    duty: ["claude:trantor-duty", "agent", "write *"] });
+  assert.equal((await hub.send(hub.owner, "POST", "/overseer/duty", { session: "claude:trantor-duty" })).status, 200);
+  const attempt = async (key, invite, name, kind) => {
+    const { body } = await hub.send(hub[key], "POST", "/invite", { scopes: [{ project: "home", role: "write" }], ...invite });
+    return body.token ? (await hub.send(generate(), "POST", "/enroll", { name, kind, token: body.token })).status : body.error;
+  };
+  assert.equal(await attempt("fleet", {}, "phone", "human"), 403);
+  assert.equal(await attempt("fleet", { kind: "human" }, "phone", "human"), "only a person can invite a person");
+  for (const name of ["glm:foreign", "sam", "claude:trantor-duty"]) assert.equal(await attempt("fleet", { name, replace: true }, name, "agent"), 409, name);
+  assert.equal((await hub.send(hub.other, "GET", "/inbox?session=glm%3Aforeign&since=0")).status, 200, "nobody lost a key");
+  assert.equal(await attempt("fleet", {}, "kimi:home", "agent"), 200, "an agent that may invite still lets a seat in");
+  assert.equal(await attempt("fleet", { name: "ops:home", replace: true }, "ops:home", "agent"), 200, "and passes its own name on");
+  assert.equal(await attempt("owner", {}, "phone", "human"), 200);
+});
+
+test("a name an agent puts on a ticket does not save the approval", async t => {
+  const hub = await hubWith(t, { seat: ["glm:home", "agent", "write home"], phone: ["kim", "human", "write home"] });
+  assert.equal((await hub.send(hub.owner, "POST", "/people", [{ id: "p1", name: "Sam", roles: [], about: "", projects: [] }])).status, 200);
+  assert.equal((await hub.send(hub.owner, "POST", "/policy", { capture: { home: "roster" } })).status, 200);
+  const file = async (key, ticket) => (await hub.send(hub[key], "POST", "/task", { project: "home", title: "ticket", source: "capture",
+    recorded_by: { name: "Sam" }, note: "capture:" + ticket + "\ntext" })).body.task;
+  const agents = await file("seat", "s/1"), persons = await file("phone", "s/2");
+  assert.deepEqual([agents.recorded_by.name, agents.by, agents.needsApproval], ["Sam", "glm:home", true], "shown as said, not believed");
+  assert.deepEqual([persons.recorded_by.name, persons.needsApproval], ["Sam", undefined]);
+});
+
+test("a session that enrolls itself gets write at most", async t => {
+  const hub = await hubWith(t, {});
+  const enroll = async fields => (await hub.send(generate(), "POST", "/enroll", fields)).body.scopes;
+  const mine = [{ project: "home", role: "write" }];
+  assert.deepEqual(await enroll({ name: "a:home", kind: "agent", scopes: [{ project: "home", role: "owner" }] }), mine);
+  assert.deepEqual(await enroll({ name: "b:home", kind: "agent", role: "approver" }), mine);
+  assert.deepEqual(await enroll({ name: "genesis:home", kind: "tool" }), mine);
+  assert.deepEqual(await enroll({ name: "c:home", kind: "agent" }), mine);
+  assert.deepEqual(await enroll({ name: "d:home", kind: "agent", role: "read" }), [{ project: "home", role: "read" }]);
+  const { defaultScopesFor } = createAuthRuntime({ state: { aliases: {}, peers: {} }, markDirty() {}, AUTH_MODE: "enforce" });
+  assert.deepEqual(defaultScopesFor({ kind: "human" }, { name: "kim" }), [{ project: "*", role: "owner" }], "the first person");
+});
+
+test("who did it comes from the key, not from the body", async t => {
+  const hub = await hubWith(t, { seat: ["glm:home", "agent", "write home"], phone: ["ios-iphone", "human", "approver *"] });
+  const send = async (path, body, key = "seat") => {
+    const answer = await hub.send(hub[key], "POST", path, { project: "home", by: "sam", ...body });
+    assert.equal(answer.status, 200, path + " " + JSON.stringify(answer.body));
+    return answer.body;
+  };
+  const opened = await send("/verify-gate", { claim: "it works" });
+  assert.equal(opened.gate.by, "glm:home");
+  assert.equal((await send("/verify-gate", { resolve: true, id: opened.gate.id, status: "verified" })).gate.resolvedBy, "glm:home");
+  const { task } = await send("/task", { title: "work", note: "said by me" });
+  await send("/task/update", { id: task.id, status: "doing", note: "started" });
+  await send("/project", { brief: "what it is" });
+  await send("/phase", { phase: "build", goal: "ship" });
+  await send("/lesson", { text: "read the log first", scope: "global", role: "both" });
+  await send("/handoff", { session: "mac:home", id: "h1", trigger: "manual" });
+  const card = (await hub.send(hub.owner, "GET", "/card?id=" + task.id)).body;
+  const { events } = (await hub.send(hub.owner, "GET", "/events?project=home&limit=100")).body;
+  assert.ok(events.some(event => event.type === "handoff.written") && events.some(event => event.type === "verify.gate.resolved"));
+  assert.deepEqual([card.task, ...card.task.log, ...card.task.history, ...events].filter(entry => entry.by !== "glm:home")
+    .map(entry => [entry.type, entry.by]).filter(([, by]) => by === "sam" || by === "mac:home"), []);
+  // a write that names nobody is signed all the same, and puts nobody among the sessions
+  const nameless = (await hub.send(hub.owner, "POST", "/task", { project: "home", title: "no name" })).body.task;
+  assert.deepEqual([nameless.by, nameless.history[0].by], ["sam", "sam"]);
+  assert.equal((await hub.send(hub.owner, "POST", "/verify-gate", { project: "home", claim: "no name" })).body.gate.by, "sam");
+  assert.equal((await hub.send(hub.owner, "POST", "/task/update", { id: nameless.id, status: "doing" })).body.task.history.at(-1).by, "sam");
+  assert.equal((await hub.send(hub.owner, "GET", "/peers")).body.peers.some(peer => peer.session === "sam"), false);
+  assert.equal((await hub.send(hub.seat, "POST", "/read", { project: "home", file: "a.mjs", session: "desktop-app" })).status, 403);
+  assert.equal((await hub.send(hub.owner, "POST", "/read", { project: "home", file: "a.mjs", session: "desktop-app" })).status, 200);
 });

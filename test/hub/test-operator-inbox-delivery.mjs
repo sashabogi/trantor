@@ -26,7 +26,9 @@ const person = (id, roles, extra = {}) => ({ id, name: id, roles, about: "", pro
 try {
   for (const [who, project, role] of [[desktop, "*", "owner"], [phone, "*", "owner"],
     [scoped, "demo", "owner"], [specialist, "demo", "write"], [sender, "demo", "write"]]) {
-    await request(who, "/enroll", { name: who.name, kind: who.kind, scopes: [{ project, role }] });
+    const scopes = [{ project, role }];
+    const token = who === desktop || who.kind !== "human" ? undefined : (await request(desktop, "/invite", { scopes, kind: "human" })).token;
+    await request(who, "/enroll", { name: who.name, kind: who.kind, scopes, token });
   }
   await request(desktop, "/register", { session: desktop.name, kind: "", project: "demo" });
   const roster = [person("operator", ["owner"]),
