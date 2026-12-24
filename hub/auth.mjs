@@ -378,7 +378,9 @@ function canUseInboxSession(auth, session) {
       createdBy: auth.identity?.pubkey || "", createdAt: now() };
     markDirty();
     const { name, replace, expiresAt } = state.inviteTokens[token];
-    return json(res, 200, { ok: true, token, scopes, expiresAt, ...(replace ? { holders: otherHolders(state, name, auth.identity?.pubkey) } : {}) });
+    const invited = { ok: true, token, scopes, expiresAt };
+    if (replace) invited.holders = otherHolders(state, name, auth.identity?.pubkey);
+    return json(res, 200, invited);
   }
 
   return {

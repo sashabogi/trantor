@@ -112,7 +112,7 @@ export async function routeIntake({ req, res, q, P, auth, ctx }) {
     if (!title || !text) return json(res, 400, { error: "title and text required" });
     if (text.length > INTAKE_TEXT_MAX) return json(res, 400, { error: `ticket text over the ${INTAKE_TEXT_MAX} character intake limit` });
     const added = addIntakeTicket(state.captureIntake, {
-      ticket, title, text, session, by, recorded_by: recorder(b.recorded_by, by), ...(fromAgent(auth) ? { hearsay: true } : {}),
+      ticket, title, text, session, by, recorded_by: recorder(b.recorded_by, by), hearsay: fromAgent(auth),
       revision: String(b.revision || "").slice(0, 128),
       machine: String(b.machine || "").slice(0, 64),
       bundle: String(b.bundle || "").slice(0, 1024),

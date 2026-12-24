@@ -154,7 +154,8 @@ try {
     process.env.AGENT_BUS_DIR = join(operatorHome, ".agent-bus");
     const operator = loadOrCreate("owner@laptop", "human");
     delete process.env.AGENT_BUS_DIR;
-    const enrolled = await sFetch(operator, "POST", "/enroll", { name: operator.name, kind: "human" });
+    const invited = await sFetch(admin, "POST", "/invite", { scopes: [{ project: "*", role: "owner" }], kind: "human", name: operator.name });
+    const enrolled = await sFetch(operator, "POST", "/enroll", { name: operator.name, kind: "human", token: invited.json.token });
     ok("existing operator enrolled on remotehost fixture", enrolled.status === 200);
     const r = runPair(["--json"], operatorHome, "");
     const result = JSON.parse(r.stdout);

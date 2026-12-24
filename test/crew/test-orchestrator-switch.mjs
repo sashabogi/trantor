@@ -613,7 +613,10 @@ test("unretire uses supersede authorization and restores signed predecessor writ
   const outsider = loadOrCreate("phone", "human"), active = loadOrCreateInstance(self, "active");
   const predecessor = loadOrCreateInstance(self, "predecessor");
   for (const [identity, project, role] of [[self, "demo", "write"], [owner, "*", "owner"], [outsider, "demo", "owner"]]) {
-    assert.equal((await request(identity, "/enroll", { name: identity.name, kind: identity.kind, scopes: [{ project, role }] })).status, 200);
+    const scopes = [{ project, role }], kind = identity.kind;
+    // the hub has an owner by then, so the second person comes with an invite
+    const token = identity === outsider ? (await request(owner, "/invite", { scopes, kind })).body.token : undefined;
+    assert.equal((await request(identity, "/enroll", { name: identity.name, kind, scopes, token })).status, 200);
   }
   const inbox = `/inbox?session=${self.name}&peek=1`;
   assert.equal((await request(predecessor, inbox, null, "GET")).status, 200);
