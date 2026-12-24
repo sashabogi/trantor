@@ -3,7 +3,7 @@
 //
 // The app will grow a settings pane for this, but the CLI has to work on its own: crew.mjs asks
 // this for the harness dial every time it starts your session, and a headless machine has no app.
-import { resolveAutonomy as resolveWithMode, setAutonomy as setWithMode, loadAutonomy, AUTONOMY_PATH } from "../lib/autonomy.mjs";
+import { resolveAutonomy as resolveWithMode, setAutonomy as setWithMode, loadAutonomy, AUTONOMY_PATH, DIRECT_AGENTS } from "../lib/autonomy.mjs";
 import { signedGet } from "../hooks/lib/api.mjs";
 import { resolveHub, resolveProject } from "../lib/project.mjs";
 import { ownerIdentity } from "../lib/enroll.mjs";
@@ -29,7 +29,7 @@ const resolveAutonomy = (project, cfg = loadAutonomy()) => resolveWithMode(proje
 const setAutonomy = (project, patch) => setWithMode(project, patch, { mode });
 
 const BOOLS = ["commit", "push", "deploy", "swapDeadSeat", "retryFailedTurn", "autoSwap"];
-const ENUMS = { harness: ["prompt", "bypass"], baton: ["ask", "auto"] };
+const ENUMS = { harness: ["prompt", "bypass"], baton: ["ask", "auto"], directAgents: DIRECT_AGENTS };
 
 // #17851: this one lives on the hub, so one switch covers every machine and a seat cannot turn it.
 async function checks(value) {
@@ -106,10 +106,11 @@ if (cmd === "checks") {
   console.log(`${B}autonomy${R}${project ? ` · ${project}` : " · defaults"}`);
   console.log(`\n  ${B}harness${R}    ${a.harness}${mark("harness")}    ${D}whether YOUR claude asks before acting${R}`);
   console.log(`  ${D}what a crew AGENT may do unattended is the overseer's level, per project, on the hub${R}`);
+  console.log(`  ${B}directAgents${R} ${a.directAgents}${mark("directAgents")}    ${D}a coding agent your session starts outside Trantor, as with codex exec${R}`);
   console.log(`\n  ${D}what Trantor does on your behalf:${R}`);
   for (const k of BOOLS) console.log(`  ${B}${k}${R}${" ".repeat(Math.max(1, 11 - k.length))}${a[k] ? "on" : "off"}${mark(k)}`);
   console.log(`\n${D}${AUTONOMY_PATH()}${R}`);
-  console.log(`${D}trantor autonomy set commit on   ·   set harness bypass --global${R}`);
+  console.log(`${D}trantor autonomy set commit on   ·   set harness bypass --global   ·   set directAgents block|warn|allow${R}`);
 } else {
   console.log("usage: trantor autonomy [show] | get <dial> | set <dial> <value> [--project P | --global] | checks [on|off] [--project P]");
   process.exit(1);

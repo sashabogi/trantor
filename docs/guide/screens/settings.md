@@ -70,6 +70,7 @@ Choose what runs without asking. **Showing** switches between **Me, all projects
 | **Commit landed work** (`commit`) | Each seat's finished work is committed as that seat. | On |
 | **Push after verifying** (`push`) | Integrated work pushes to the remote once tests pass (requires Commit). | On |
 | **Handoff mode** (`baton`) | **Ask** before handing off at the context limit, or **Automatic** at the end of the turn. | Ask |
+| **Agents started directly** (`directAgents`) | Your orchestrator starting a coding agent outside Trantor, as with `codex exec` or `claude -p`, also through a script. **block** refuses it and says how to start a seat, **warn** lets it run with that text, **allow** says nothing. Set it with `trantor autonomy set directAgents warn`. | block |
 
 - **Your session** *(under Me, all projects)*: default permission mode (**Ask me** or **Skip prompts**) for your orchestrator Claude session.
 - **Reset to defaults** restores the dials for the current scope. Each row shows where its effective value comes from.

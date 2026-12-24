@@ -2,9 +2,11 @@
 // Autonomy drills. These matter more than most: the file decides whether Trantor is allowed to
 // push to a remote on its own, so every safe default and every dependency between dials is
 // asserted rather than assumed.
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const dir = mkdtempSync(join(tmpdir(), "trantor-autonomy-"));
 mkdirSync(join(dir, "bus"), { recursive: true });
@@ -58,12 +60,31 @@ console.log("\nmayAct is the single gate every autonomous action asks:");
   ok("an unknown action is refused rather than allowed", mayAct("rm -rf", "trantor") === false);
 }
 
+console.log("\nAn agent started outside Trantor is refused unless the dial says otherwise (#18106):");
+{
+  writeFileSync(AUTONOMY_PATH(), JSON.stringify({ defaults: {}, projects: { trantor: { directAgents: "warn" } } }));
+  ok("the default is block", resolveAutonomy("example-project-a").directAgents === "block");
+  ok("a project can say warn", resolveAutonomy("trantor").directAgents === "warn");
+  setAutonomy(null, { directAgents: "allow" });
+  ok("the defaults can say allow, and a project still wins", resolveAutonomy("example-project-a").directAgents === "allow"
+    && resolveAutonomy("trantor").directAgents === "warn");
+  setAutonomy("trantor", { directAgents: "off" });
+  ok("any other value means block", resolveAutonomy("trantor").directAgents === "block");
+
+  const cli = (...args) => spawnSync(process.execPath, [fileURLToPath(new URL("../../bin/autonomy.mjs", import.meta.url)), ...args, "--global"],
+    { encoding: "utf8", env: process.env, timeout: 20000 });
+  ok("set and get from the CLI", cli("set", "directAgents", "warn").status === 0 && cli("get", "directAgents").stdout.trim() === "warn");
+  const bad = cli("set", "directAgents", "off");
+  ok("the CLI refuses another value", bad.status === 1 && bad.stderr.includes("block|warn|allow"), bad.stderr);
+  ok("show lists it", /directAgents\s+warn/.test(cli("show").stdout.replace(/\x1b\[[0-9;]*m/g, "")));
+}
+
 console.log("\nA corrupt file grants nothing:");
 {
   writeFileSync(AUTONOMY_PATH(), "{ this is not json");
   const a = resolveAutonomy("trantor");
   ok("it falls back to the safe defaults instead of throwing", a.commit === false && a.push === false);
-  ok("…and loading it still returns a usable shape", typeof loadAutonomy().defaults === "object");
+  ok("…and loading it still returns a usable shape", loadAutonomy().defaults.commit === false);
 }
 
 console.log(`\n${fail === 0 ? "✅" : "❌"} autonomy: ${pass} passed, ${fail} failed`);

@@ -72,7 +72,7 @@ test("the orchestrator and its helpers are refused, with the way to start a seat
   for (const extra of [{}, { agent_id: "helper-1", agent_type: "general-purpose" }]) {
     const out = decision(run("codex exec 'build it'", { extra }));
     assert.equal(out.permissionDecision, "deny");
-    assert.match(out.permissionDecisionReason, /starts codex directly\./);
+    assert.match(out.permissionDecisionReason, /^Trantor refused this: the command starts codex directly\./);
     assert.match(out.permissionDecisionReason, /no branch, no usage, no card/);
     assert.match(out.permissionDecisionReason, /`trantor up codex`.*relay_send.*starts fresh.*stand alone/);
   }
@@ -95,6 +95,22 @@ test("seats, other sessions and harmless commands are never refused", () => {
 test("a folder outside the project does not lift the guard", () => {
   const out = decision(run("codex exec x", { extra: { cwd: process.env.TMPDIR } }));
   assert.equal(out.permissionDecision, "deny");
+});
+
+test("the directAgents dial warns or allows, per project", t => {
+  const bus = process.env.AGENT_BUS_DIR;
+  const file = join(bus, "autonomy.json");
+  mkdirSync(bus, { recursive: true });
+  t.after(() => rmSync(file, { force: true }));
+  const set = (defaults, demo) => writeFileSync(file, JSON.stringify({ defaults, projects: demo ? { demo } : {} }));
+  set({}, { directAgents: "warn" });
+  const warned = decision(run("codex exec x"));
+  assert.equal(warned.permissionDecision, undefined);
+  assert.match(warned.additionalContext, /^Trantor warning: the command starts codex directly\./);
+  set({ directAgents: "allow" });
+  assert.equal(decision(run("codex exec x")), null);
+  set({ directAgents: "allow" }, { directAgents: "nonsense" });
+  assert.equal(decision(run("codex exec x")).permissionDecision, "deny");
 });
 
 test("a broken or stuck guard lets the command run", t => {
