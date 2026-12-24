@@ -180,6 +180,7 @@ if (STORE_KIND === "pg" || STORE_KIND === "postgres") {
     durableStore.onDroppedEvent = ({ id, type }) => {
       process.stderr.write(`[trantor] EVENT DROPPED: id ${id} (${type}) already exists — the append-only log is not appending. This is a bug, not routine.\n`);
     };
+    durableStore.onOpenCommit = error => persistHealth.unknown(`the connection broke at COMMIT (${error.message}), waiting to hear from the database whether that save went through`);
     await durableStore.init();
     if (ORG_ID !== DEFAULT_ORG && !readOnly) await durableStore.createOrg({ id: ORG_ID, name: ORG_ID, ownerPubkey: "local-owner" });
     const saved = await loadOr(() => durableStore.loadSnapshot(ORG_ID), {});

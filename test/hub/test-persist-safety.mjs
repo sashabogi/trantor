@@ -170,6 +170,11 @@ try {
   // so the honest guard is that a REFUSED restart never says "restart".
   const stubLog = () => { try { return readFileSync(serviceLog, "utf8"); } catch { return ""; } };
   ok(!/restart/.test(stubLog()), "refused restart never restarts the service (the unit-env read is fine)", stubLog());
+  const waiting = createPersistHealth();
+  waiting.started(Date.now() - 3000);
+  waiting.unknown("the connection broke at COMMIT");
+  const open = spawnSync("bash", [join(ROOT, "deploy/restart-hub.sh")], { cwd: ROOT, env: { ...guardEnv, MOCK_HEALTH: JSON.stringify({ ok: true, persist: waiting.view() }) }, encoding: "utf8" });
+  ok(open.status === 1 && /for [3-9]s/.test(open.stderr) && /broke at COMMIT/.test(open.stderr) && !/restart/.test(stubLog()), "a commit nobody knows the end of refuses the restart too", open.stderr.trim());
   const forced = spawnSync("bash", [join(ROOT, "deploy/restart-hub.sh"), "--force"], { cwd: ROOT, env: guardEnv, encoding: "utf8" });
   ok(forced.status === 0 && stubLog().includes("restart trantor-hub"), "--force explicitly permits the restart", forced.stderr.trim());
 } finally {

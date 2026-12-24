@@ -11,7 +11,7 @@ import { createProjectSources } from "./access-projects.mjs";
 import { KEY_BUSY, createKeyChanges } from "./key-changes.mjs";
 import { claimName, handOver, hasOwner, invitesPerson, otherHolders } from "./key-names.mjs";
 
-export function createAuthRuntime({ state, markDirty, AUTH_MODE, SUPERSEDE_GRACE_MS, LOOPBACK_BIND, ENROLL_MODE, seenNonces = new Map(), diagnostics = null, stored = async () => {} }) {
+export function createAuthRuntime({ state, markDirty, AUTH_MODE, SUPERSEDE_GRACE_MS, LOOPBACK_BIND, ENROLL_MODE, seenNonces = new Map(), diagnostics = null, stored = async () => {}, saving = () => true }) {
 const now = () => Date.now();
 const keyChanges = createKeyChanges({ state, markDirty, stored });
 // Request-body limits depend on the supported route envelope.
@@ -61,8 +61,13 @@ async function body(req, maxBytes = BODY_CAP_DEFAULT) {
   try { req._jsonBody = d ? JSON.parse(d) : {}; } catch { req._jsonBody = {}; }
   return req._jsonBody;
 }
+// Work people and agents rely on. It is saved a moment after the answer, so while saving is broken or nobody knows
+// whether it works, the answer says that it is not saved yet.
+const WORK = new Set(["/send", "/task", "/task/update", "/task/checklist-toggle", "/task/try-answer", "/person-requests/answer",
+  "/requests/answer", "/requests/redirect", "/capture/ask", "/capture/reply", "/capture/approve", "/propose", "/proposal/decide", "/verify-gate"]);
 function json(res, code, obj) {
   if (res.headersSent || res.writableEnded || res.destroyed) return false;
+  if (code === 200 && res.req?.method === "POST" && WORK.has(res.req.url.split("?")[0]) && !saving()) obj = { ...obj, saved: false };
   res.writeHead(code, { "content-type": "application/json", "access-control-allow-origin": "*" });
   const payload = JSON.stringify(obj);
   diagnostics?.recordStep("response.serialize", Buffer.byteLength(payload));

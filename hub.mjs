@@ -111,7 +111,7 @@ if (policies.size) {
 const seenNonces = new Map();
 const authRuntime = createAuthRuntime({
   state: store.state, markDirty: store.markDirty, AUTH_MODE, SUPERSEDE_GRACE_MS,
-  LOOPBACK_BIND, ENROLL_MODE, seenNonces, diagnostics, stored: store.stored,
+  LOOPBACK_BIND, ENROLL_MODE, seenNonces, diagnostics, stored: store.stored, saving: () => store.persistHealth.view().ok,
 });
 const notifier = createNotifier({ state: store.state, markDirty: store.markDirty, canRead: authRuntime.canRead });
 const events = createEventRuntime({ state: store.state, markDirty: store.markDirty, AUTH_MODE, ONLINE_MS, canon: authRuntime.canon, scopeAllows: authRuntime.scopeAllows, notifier, leases });
@@ -228,7 +228,7 @@ const routes = [phonePreview.route, routeLease, routeLiveActivities, routeNotifi
 
 const publicAuth = createAuthRuntime({
   state: store.state, markDirty: store.markDirty, AUTH_MODE: "enforce", SUPERSEDE_GRACE_MS,
-  LOOPBACK_BIND: true, ENROLL_MODE: "invite", seenNonces, diagnostics, stored: store.stored,
+  LOOPBACK_BIND: true, ENROLL_MODE: "invite", seenNonces, diagnostics, stored: store.stored, saving: () => store.persistHealth.view().ok,
 });
 const publicContext = { ...context, ...publicAuth, AUTH_MODE: "enforce" };
 
