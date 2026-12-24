@@ -81,12 +81,7 @@ fn read_config() -> Value {
 }
 
 fn write_config(v: &Value) -> Result<(), String> {
-    let path = config_path();
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    let text = serde_json::to_string_pretty(v).map_err(|e| e.to_string())?;
-    fs::write(&path, text).map_err(|e| e.to_string())
+    crate::config_file::write(&config_path(), v)
 }
 
 /// Reads the onboarding state, migrating it into existence on first call.

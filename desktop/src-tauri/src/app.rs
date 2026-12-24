@@ -64,6 +64,63 @@ pub(crate) fn install_panic_hook() {
     }));
 }
 
+type Invoke = tauri::ipc::Invoke<tauri::Wry>;
+type Handler = fn(Invoke) -> bool;
+
+/// #5917 guard: tauri has no catch_unwind, so a panic in any command would unwind through
+/// the AppKit extern "C" callback and abort. Catch: log it, drop the invoke, the app lives.
+fn guarded(handler: Handler, invoke: Invoke) -> bool {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || handler(invoke))) {
+        Ok(handled) => handled,
+        Err(payload) => {
+            // Log and report the invoke as unhandled; JS sees a rejected command instead
+            // of the process it was talking to dying mid-keystroke.
+            append_panic_log(
+                &format!("invoke handler: {}", panic_payload_message(&*payload)),
+                "desktop_lib invoke_handler guard",
+                "",
+            );
+            false
+        }
+    }
+}
+
+fn invoke_arg(invoke: &Invoke, name: &str) -> Option<String> {
+    let tauri::ipc::InvokeBody::Json(args) = invoke.message.payload() else { return None };
+    argument(name, args.get(name)?)
+}
+
+/// A pane has one line whatever it is called by: `chat:7` counts as the pane behind it.
+fn argument(name: &str, value: &serde_json::Value) -> Option<String> {
+    let text = match value {
+        serde_json::Value::Null => return None,
+        serde_json::Value::String(text) => text.clone(),
+        other => other.to_string(),
+    };
+    Some(if name == "target" { crate::watchers::pane_behind(&text) } else { text })
+}
+
+/// Keeps blocking commands off the main thread (command_lanes.rs).
+fn dispatch(handler: Handler, invoke: Invoke) -> bool {
+    use crate::command_lanes::{lane, run, timed, Lane};
+    let lane = lane(invoke.message.command(), |name| invoke_arg(&invoke, name));
+    if lane == Lane::Main {
+        return guarded(handler, invoke);
+    }
+    let resolver = invoke.resolver.clone();
+    let name = match &lane {
+        Lane::Ordered(key) => format!("{} in {key}", invoke.message.command()),
+        _ => invoke.message.command().to_string(),
+    };
+    let job = Box::new(move || {
+        if !guarded(handler, invoke) {
+            resolver.reject("The command failed. The crash log has the reason.");
+        }
+    });
+    run(lane, |job| drop(tauri::async_runtime::spawn_blocking(job)), timed(name, job));
+    true
+}
+
 /// #6317 acceptance drill: TRANTOR_PANIC_DRILL=1 reproduces the tao crash shape, a panic unwinding
 /// through a plain `extern "C" fn` boundary, headless before tauri::Builder. Proves the hook sees
 /// the ORIGINAL panic as well as the compiler's "cannot unwind" one.
@@ -215,10 +272,8 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(|invoke: tauri::ipc::Invoke<tauri::Wry>| {
-            // #5917 guard: tauri has no catch_unwind, so a panic in any command would unwind through
-            // the AppKit extern "C" callback and abort. Catch: log it, drop the invoke, the app lives.
-            let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+        .invoke_handler(|invoke: Invoke| {
+            let handler: Handler = tauri::generate_handler![
             hang_watchdog::hang_timeout,
             hang_watchdog::hang_checkpoint,
             hang_watchdog::hang_restore,
@@ -477,19 +532,7 @@ pub fn run() {
             native_notify::notify_permission,
             native_notify::notify_send
             ];
-            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || handler(invoke))) {
-                Ok(handled) => handled,
-                Err(payload) => {
-                    // Log and report the invoke as unhandled; JS sees a rejected command instead
-                    // of the process it was talking to dying mid-keystroke.
-                    append_panic_log(
-                        &format!("invoke handler: {}", panic_payload_message(&*payload)),
-                        "desktop_lib invoke_handler guard",
-                        "",
-                    );
-                    false
-                }
-            }
+            dispatch(handler, invoke)
         })
         .build(context)
         .unwrap_or_else(|err| {
@@ -539,6 +582,17 @@ pub fn run() {
 #[cfg(test)]
 mod panic_guard_tests {
     use super::*;
+
+    #[test]
+    fn a_missing_seat_and_a_null_seat_are_the_same_lane() {
+        let lane_of = |args: serde_json::Value| {
+            crate::command_lanes::lane("rename_file", |name| argument(name, args.get(name)?))
+        };
+        assert_eq!(
+            lane_of(serde_json::json!({"project": "a", "seat": null})),
+            lane_of(serde_json::json!({"project": "a"}))
+        );
+    }
 
     #[test]
     fn payload_message_reads_both_string_shapes_and_survives_anything_else() {

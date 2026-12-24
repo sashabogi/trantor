@@ -18,6 +18,14 @@ describe("apply — seq order decides, arrival order does not", () => {
     expect(s.seq).toBe(1);
   });
 
+  it("a slow herdr is shown only while nothing is known, and is asked again", () => {
+    const slow = apply(initialArbiterState, { source: "seed", seq: 0, value: "slow" });
+    expect(slow.value).toBe("slow");
+    expect(needsReseed(slow.value)).toBe(true);
+    const working = apply(slow, { source: "push", seq: 1, value: "working" });
+    expect(apply(working, { source: "seed", seq: 2, value: "slow" })).toBe(working);
+  });
+
   it("late seed does not overwrite a newer push (in dispatch order too)", () => {
     let s: ArbiterState = initialArbiterState;
     s = apply(s, { source: "seed", seq: 0, value: "none" });

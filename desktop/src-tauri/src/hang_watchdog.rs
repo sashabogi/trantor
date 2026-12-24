@@ -1,15 +1,21 @@
 //! Keep recovery independent of AppKit. Even Tauri's normal restart and geometry
 //! save need a working event loop, so the watchdog uses the last healthy snapshot.
+use crate::hang_decision::{Action, Probe, Reading, TICK};
+use crate::hang_stack::Recording;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager};
+use std::time::{Duration, Instant, SystemTime};
+use tauri::{AppHandle, Emitter, Manager};
 
 const DEFAULT_SECONDS: u64 = 20;
-const TICK: Duration = Duration::from_millis(500);
+/// How long a relaunch may wait for the recorded stack.
+const STACK_WAIT: Duration = Duration::from_secs(20);
+/// A replacement counts as fresh this long.
+const FRESH: Duration = Duration::from_secs(300);
+const BUSY_LANE: Duration = Duration::from_secs(30);
 const SETTING: &str = "desktop-hang-timeout";
 const RECOVERY: &str = "TRANTOR_HANG_RECOVERY_PID";
 const DRILL: &str = "TRANTOR_HANG_DRILL_SECONDS";
@@ -28,44 +34,6 @@ struct Watchdog {
     stopped: AtomicBool,
     windows: Mutex<Windows>,
     restore: Mutex<Windows>,
-}
-
-#[derive(Default)]
-struct Probe {
-    pending: Option<Instant>,
-    last_tick: Option<Instant>,
-}
-
-#[derive(Debug, PartialEq)]
-enum Action {
-    Ping,
-    Wait,
-    Recover,
-}
-
-impl Probe {
-    fn tick(&mut self, now: Instant, answered: bool, timeout: Duration) -> Action {
-        let gap = self
-            .last_tick
-            .replace(now)
-            .is_some_and(|last| now.duration_since(last) > TICK * 4);
-        if answered {
-            self.pending = None;
-        }
-        match self.pending {
-            None => {
-                self.pending = Some(now);
-                Action::Ping
-            }
-            // Sleep or process suspension is not evidence of an unresponsive UI.
-            Some(_) if gap => {
-                self.pending = Some(now);
-                Action::Wait
-            }
-            Some(start) if now.duration_since(start) >= timeout => Action::Recover,
-            Some(_) => Action::Wait,
-        }
-    }
 }
 
 fn timeout_seconds(value: &str) -> Option<u64> {
@@ -139,59 +107,135 @@ fn save_windows(dir: &Path, pid: u32, windows: &Windows) -> std::io::Result<()> 
     std::fs::rename(tmp, path)
 }
 
-fn recover(guard: &Watchdog, seconds: u64) -> std::io::Result<()> {
+fn log(message: &str, stack: &str) {
+    crate::app::append_panic_log(message, "hang watchdog", stack);
+}
+
+/// What the windows showed, for the log.
+fn showing(windows: &Windows) -> String {
+    let shown: Vec<_> = windows
+        .iter()
+        .map(|(label, w)| {
+            let layout = w.layout.as_deref().unwrap_or("no layout");
+            format!("{label}: {} {} ({layout})", w.project, w.screen)
+        })
+        .collect();
+    if shown.is_empty() { "nothing saved".into() } else { shown.join(", ") }
+}
+
+fn recover(app: &AppHandle, guard: &Watchdog, after: Duration, load: f64, stack: &str) -> std::io::Result<()> {
     let pid = std::process::id();
-    let log = |message: &str| crate::app::append_panic_log(message, "hang watchdog", "");
-    log(&format!(
-        "main thread unresponsive for {seconds}s, relaunching pid={pid}"
-    ));
-    if let Ok(windows) = guard.windows.try_lock() {
-        if let Err(error) = save_windows(&crate::desktop_bus_dir(), pid, &windows) {
-            log(&format!("could not save workspace: {error}"));
-        }
+    // The main thread may hold this lock for ever.
+    let windows = guard.windows.try_lock().map(|w| w.clone()).unwrap_or_default();
+    log(
+        &format!(
+            "main thread unresponsive for {}s, relaunching pid={pid} load={load:.1} per core showing {}",
+            after.as_secs(),
+            showing(&windows)
+        ),
+        stack,
+    );
+    if let Err(error) = save_windows(&crate::desktop_bus_dir(), pid, &windows) {
+        log(&format!("could not save workspace: {error}"), "");
     }
     crate::identity_env::command(std::env::current_exe()?)
         .env(RECOVERY, pid.to_string())
         .env_remove(DRILL)
         .spawn()?;
+    // A terminal client left behind would keep its pane from the replacement.
+    if let Some(terminals) = app.try_state::<crate::terminal::TerminalManager>() {
+        terminals.kill_now();
+    }
     // SAFETY: the replacement has started. Exit handlers may wait forever on WebKit.
     unsafe { libc::_exit(0) }
+}
+
+fn load_per_core() -> f64 {
+    let mut load = [0f64; 1];
+    // SAFETY: the buffer holds the one value asked for.
+    if unsafe { libc::getloadavg(load.as_mut_ptr(), 1) } != 1 {
+        return 0.0;
+    }
+    load[0] / std::thread::available_parallelism().map_or(1, |n| n.get()) as f64
+}
+
+fn record() -> Option<Recording> {
+    let pid = std::process::id();
+    let file = crate::desktop_bus_dir().join(format!("hang-{pid}.sample"));
+    Recording::start(pid, file)
+        .map_err(|error| log(&format!("could not record the main thread: {error}"), ""))
+        .ok()
+}
+
+fn stack_of(recording: Option<Recording>) -> String {
+    match recording.map(|r| r.finish(STACK_WAIT)) {
+        Some(Ok(stack)) => stack,
+        Some(Err(why)) => format!("    no stack: {why}"),
+        None => "    no stack: it was not recorded".into(),
+    }
+}
+
+fn ping(app: &AppHandle, answered: &Arc<AtomicBool>) -> bool {
+    let ack = answered.clone();
+    app.run_on_main_thread(move || ack.store(true, Ordering::Release)).is_ok()
 }
 
 fn monitor(app: AppHandle, guard: Arc<Watchdog>, recovering: bool) {
     let answered = Arc::new(AtomicBool::new(false));
     let mut probe = Probe::default();
     let mut armed = !recovering;
+    let mut recording = None;
+    // On macOS an Instant stands still while the Mac sleeps; the system time does not.
+    let started = Instant::now();
     while !guard.stopped.load(Ordering::Acquire) {
         let reply = answered.swap(false, Ordering::AcqRel);
         // Do not loop on a replacement that cannot even process its first event.
         armed |= reply;
-        let seconds = guard.timeout.load(Ordering::Acquire);
-        match probe.tick(Instant::now(), reply, Duration::from_secs(seconds)) {
+        let timeout = Duration::from_secs(guard.timeout.load(Ordering::Acquire));
+        let now = Reading {
+            awake: started.elapsed(),
+            wall: SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default(),
+            load: load_per_core(),
+            answered: reply,
+            fresh: recovering && started.elapsed() < FRESH,
+        };
+        match probe.tick(now, timeout) {
             Action::Ping => {
-                let ack = answered.clone();
-                if app
-                    .run_on_main_thread(move || ack.store(true, Ordering::Release))
-                    .is_err()
-                {
+                if !ping(&app, &answered) {
                     break;
                 }
             }
-            Action::Recover
-                if armed
-                    && !answered.load(Ordering::Acquire)
-                    && !guard.stopped.load(Ordering::Acquire) =>
-            {
-                if let Err(error) = recover(&guard, seconds) {
-                    crate::app::append_panic_log(
-                        &format!("relaunch failed: {error}"),
-                        "hang watchdog",
-                        "",
-                    );
-                    probe.pending = Some(Instant::now());
+            Action::Record => recording = record(),
+            Action::WaitLonger { until } => log(
+                &format!(
+                    "main thread silent for {}s while the Mac is busy, waiting up to {}s load={:.1} per core",
+                    timeout.as_secs(), until.as_secs(), now.load
+                ),
+                "",
+            ),
+            Action::CameBack { after } => {
+                log(
+                    &format!("main thread was silent for {}s and came back", after.as_secs()),
+                    &stack_of(recording.take()),
+                );
+            }
+            Action::Recover { after } if armed => {
+                let stack = stack_of(recording.take());
+                // It may have answered, or the app may have quit, while the stack was read.
+                if !answered.load(Ordering::Acquire) && !guard.stopped.load(Ordering::Acquire) {
+                    if let Err(error) = recover(&app, &guard, after, now.load, &stack) {
+                        log(&format!("relaunch failed: {error}"), "");
+                        probe.restart();
+                    }
                 }
             }
-            _ => {}
+            Action::Wait | Action::Recover { .. } => {}
+        }
+        for news in crate::slow_work::news(crate::slow_work::PATIENCE) {
+            let _ = app.emit("slow-work", news);
+        }
+        for name in crate::command_lanes::overdue(BUSY_LANE) {
+            log(&format!("still running after {}s: {name}", BUSY_LANE.as_secs()), "");
         }
         std::thread::sleep(TICK);
     }
@@ -252,41 +296,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_one_ping_until_the_full_timeout() {
-        let mut p = Probe::default();
-        let now = Instant::now();
-        let timeout = Duration::from_secs(DEFAULT_SECONDS);
-        assert_eq!(p.tick(now, false, timeout), Action::Ping);
-        for step in 1..40 {
-            assert_eq!(p.tick(now + step * TICK, false, timeout), Action::Wait);
-        }
-        assert_eq!(p.tick(now + timeout, false, timeout), Action::Recover);
-    }
-
-    #[test]
-    fn a_reply_at_the_deadline_resets_the_entire_window() {
-        let mut p = Probe::default();
-        let now = Instant::now();
-        for step in 0..100 {
-            let answered = step % 20 == 0;
-            let action = p.tick(now + step * TICK, answered, Duration::from_secs(10));
-            assert_eq!(action, if answered { Action::Ping } else { Action::Wait });
-        }
-    }
-
-    #[test]
-    fn suspension_restarts_the_clock_and_settings_apply_live() {
-        let mut p = Probe::default();
-        let now = Instant::now();
-        let wake = now + Duration::from_secs(600);
-        p.tick(now, false, TICK * 40);
-        for step in 0..20 {
-            assert_eq!(p.tick(wake + step * TICK, false, TICK * 40), Action::Wait);
-        }
-        assert_eq!(
-            p.tick(wake + TICK * 20, false, Duration::from_secs(10)),
-            Action::Recover
-        );
+    fn only_the_offered_timeouts_are_accepted() {
         assert_eq!(timeout_seconds("0"), None);
         assert_eq!(timeout_seconds("60\n"), Some(60));
         assert_eq!(timeout_seconds("bad").unwrap_or(DEFAULT_SECONDS), 20);
@@ -309,6 +319,7 @@ mod tests {
         let saved = load_windows(&dir, 42);
         assert_eq!(saved["main"].project, "one");
         assert_eq!(saved["main"].layout.as_deref(), Some("grid"));
+        assert_eq!(showing(&saved), "main: one workspace (grid)");
         assert!(load_windows(&dir, 42).is_empty());
         std::fs::remove_dir(dir).unwrap();
     }

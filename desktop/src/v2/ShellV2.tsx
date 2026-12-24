@@ -31,6 +31,7 @@ import { ShortcutLayer } from "./shell/ShortcutLayer";
 import { keepInputsPlain } from "./shell/plainInputs";
 import { AgentCliBanner } from "./shell/AgentCliBanner";
 import { AppUpdateBanner, updatePending } from "./shell/AppUpdateBanner";
+import { SlowWork } from "./shell/SlowWork";
 import { WhatsNewOnUpdate } from "./shell/WhatsNew";
 import { Rail } from "./shell/Rail";
 import { HubClient, hubForProject } from "../shared/api/client";
@@ -276,6 +277,7 @@ export function ShellV2({ startDeps, recovery }: {
         notice={<WakeNotice wakes={start.wakes} wakeStarts={start.wakeStarts} activeProject={data.active} />}
         updateVersion={updatePending(data.update) ? data.update.latest : null} />
       {windowError && <p role="alert" className="m-0 px-4 py-2 text-v2-body">{windowError}</p>}
+      <SlowWork />
       <AppUpdateBanner update={data.update} />
       <WhatsNewOnUpdate />
       <TrantorCliBanner />

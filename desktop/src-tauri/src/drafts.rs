@@ -33,12 +33,15 @@ pub(crate) fn save_attachment_bytes(bytes: &[u8], ext: &str) -> Result<String, S
     }
     let dir = desktop_bus_dir().join("attachments");
     std::fs::create_dir_all(&dir).map_err(|e| format!("attachments dir: {e}"))?;
+    // Two images can arrive in one millisecond, each on its own worker.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let name = format!(
-        "pasted-{}.{ext}",
+        "pasted-{}-{}.{ext}",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis())
-            .unwrap_or(0)
+            .unwrap_or(0),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     );
     let path = dir.join(name);
     std::fs::write(&path, bytes).map_err(|e| format!("write: {e}"))?;
@@ -120,6 +123,15 @@ pub(crate) fn draft_forget(project: String, path: String, seat: Option<String>) 
 #[cfg(test)]
 mod draft_tests {
     use super::{draft_file_name, drafts_dir};
+
+    #[test]
+    fn images_saved_at_the_same_moment_keep_their_own_files() {
+        let _bus = crate::test_support::Bus::new("images");
+        let saved: std::collections::HashSet<_> = (0..200u8)
+            .map(|n| super::save_attachment_bytes(&[n], "png").unwrap())
+            .collect();
+        assert_eq!(saved.len(), 200);
+    }
 
     #[test]
     fn draft_names_are_stable_and_scope_aware() {

@@ -81,6 +81,19 @@ async fn run_gh(gh: &Path, dir: &Path, args: &[&str]) -> Result<String, String> 
         .current_dir(dir).args(args).env("GH_PROMPT_DISABLED", "1").kill_on_drop(true).output()).await
         .map_err(|_| format!("gh {joined} timed out after 30 seconds"))?
         .map_err(|e| format!("gh could not start: {e}"))?;
+    gh_answer(&joined, output)
+}
+
+/// For gh calls that change something: never stopped, the window says that it still runs.
+async fn run_gh_change(gh: &Path, dir: &Path, args: &[&str], doing: &str) -> Result<String, String> {
+    let _work = crate::slow_work::begin(doing);
+    let output = tokio::process::Command::new(gh)
+        .current_dir(dir).args(args).env("GH_PROMPT_DISABLED", "1").output().await
+        .map_err(|e| format!("gh could not start: {e}"))?;
+    gh_answer(&args.join(" "), output)
+}
+
+fn gh_answer(joined: &str, output: std::process::Output) -> Result<String, String> {
     if !output.status.success() {
         let err = String::from_utf8_lossy(if output.stderr.is_empty() { &output.stdout } else { &output.stderr }).trim().to_string();
         return Err(if err.is_empty() { format!("gh {joined} failed") } else { err });
@@ -183,7 +196,7 @@ async fn create_pr_at(dir: &Path, gh: &Path, repo: &str, title: &str, body: Opti
     }
     args.push("--repo");
     args.push(repo);
-    let made = run_gh(gh, dir, &args).await?;
+    let made = run_gh_change(gh, dir, &args, "creating the pull request").await?;
     let pr = list_prs(gh, dir, repo, &branch).await?.into_iter().next().map(|r| GhPullRequest {
         number: r.number, title: r.title, state: r.state, is_draft: r.is_draft, url: r.url,
     }).or_else(|| {

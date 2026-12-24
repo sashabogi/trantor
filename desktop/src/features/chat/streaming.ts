@@ -172,6 +172,9 @@ export function sessionLiveness(status: string, target: string | null): Liveness
   if (status === "none") {
     return { live: false, why: "no orchestrator session is behind this pane — open one from the Workspace lens" };
   }
+  if (status === "slow") {
+    return { live: false, why: "herdr is slow to answer, so it is not known yet whether a session is behind this pane" };
+  }
   if (status === "unknown") {
     return { live: false, why: "the pane is not running an agent right now" };
   }
