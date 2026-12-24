@@ -2,6 +2,7 @@
 //! Shift+Tab, which CYCLES, so setting one is a closed loop: read the footer, press once, read back.
 //! Indicator strings were captured from claude 2.1.326 (fixtures/pane-mode) and re-measured on 2.1.331 in
 //! a throwaway PTY: the five footer forms are unchanged, only the text after them differs (#15039).
+use crate::bounded::Bounded as _;
 use serde::Serialize;
 use std::process::Stdio;
 use std::time::Duration;
@@ -210,7 +211,7 @@ impl ModePane for HerdrPane {
             .args(["pane", "read", &self.pane, "--source", "visible"])
             .env("PATH", crate::hub::terminal_path())
             .stdin(Stdio::null())
-            .output()
+            .output_within(crate::bounded::HERDR)
             .map_err(|e| format!("herdr pane read could not start: {e}"))?;
         if !out.status.success() {
             return Err(format!("herdr pane read failed: {}", String::from_utf8_lossy(&out.stderr).trim()));

@@ -180,7 +180,13 @@ try {
   r = await sFetch(base, phone, "POST", "/project/start", { project: "projA", machine: "remotehost", permissions: "ask", existing: "yes" });
   ok("existing must be boolean", r.status === 400, `status ${r.status}`);
 
-  r = await sFetch(base, owner, "POST", "/register", { session: "old-seat:projA", project: "projA", kind: "agent", machine: "remotehost" });
+  const enrollSession = async name => {
+    const id = generate();
+    await sFetch(base, id, "POST", "/enroll", { name, kind: "agent" });
+    return id;
+  };
+  const oldSeat = await enrollSession("old-seat:projA"), orch = await enrollSession("orch:projA");
+  r = await sFetch(base, oldSeat, "POST", "/register", { session: "old-seat:projA", project: "projA", kind: "agent", machine: "remotehost" });
   ok("a registered project can be targeted without a live orchestrator", r.status === 200, `status ${r.status}`);
   r = await sFetch(base, phone, "GET", "/projects");
   const absentProject = (r.json.projects || []).find(p => p.project === "projA");
@@ -203,7 +209,7 @@ try {
   r = await sFetch(base, phone, "GET", `/session/prompt?id=${queuedChatId}`);
   ok("starting the command does not consume the queued chat", r.json.status === "queued", JSON.stringify(r.json));
 
-  r = await sFetch(base, owner, "POST", "/register", { session: "orch:projA", project: "projA", kind: "orch", machine: "remotehost", phase: "working", status: "working" });
+  r = await sFetch(base, orch, "POST", "/register", { session: "orch:projA", project: "projA", kind: "orch", machine: "remotehost", phase: "working", status: "working" });
   ok("orchestrator presence registers on its machine", r.status === 200, `status ${r.status}`);
   r = await sFetch(base, phone, "GET", "/projects");
   const runningProject = (r.json.projects || []).find(p => p.project === "projA");
@@ -221,7 +227,7 @@ try {
   ok("live orchestrator returns completed already-running without queueing", r.status === 200 && r.json.id === 0
     && r.json.status === "done" && r.json.outcome === "done" && r.json.output === "already running"
     && r.json.session === "orch:projA" && r.json.machine === "remotehost" && r.json.lastSeen > 0, JSON.stringify(r));
-  r = await sFetch(base, owner, "POST", "/register", { session: "orch:projA", project: "projA", kind: "orch", machine: "remotehost", phase: "idle", status: "idle" });
+  r = await sFetch(base, orch, "POST", "/register", { session: "orch:projA", project: "projA", kind: "orch", machine: "remotehost", phase: "idle", status: "idle" });
   r = await sFetch(base, phone, "GET", "/projects");
   const idleProject = (r.json.projects || []).find(p => p.project === "projA");
   ok("a live idle orchestrator is distinct from running", idleProject?.orchestrator?.state === "idle", JSON.stringify(idleProject?.orchestrator));

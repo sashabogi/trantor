@@ -1,7 +1,9 @@
+import { nextMessageId } from "./message-ids.mjs";
 import { readConfig } from "../lib/project.mjs";
 import { machinesSeen, startMachine } from "./capture-machine.mjs";
-import { openQuestion } from "./capture-thread.mjs";
 import { recordPersonQuestion } from "./people.mjs";
+import { closeRequestCard } from "./request-cards.mjs";
+import { trackProposal } from "./requests.mjs";
 import { projectOrchestrator } from "./project-lead.mjs";
 import { rememberCaptureWaiting } from "./capture-waiting.mjs";
 import { wakeApprovedCapture } from "./capture-handoff.mjs";
@@ -10,7 +12,7 @@ const BY = "hub:capture";
 const OPEN = new Set(["todo", "doing", "testing", "blocked", "failed", "stale"]);
 const IN_FLIGHT = new Set(["queued", "claimed"]);
 export const CAPTURE_STATE_WRITES = new Set(["/task", "/task/update", "/task/try-answer", "/capture/approve", "/policy", "/intake/file",
-  "/register", "/unregister", "/status", "/send", "/capture/reply", "/requests/answer", "/requests/redirect",
+  "/register", "/unregister", "/status", "/send", "/capture/reply", "/requests/answer", "/requests/redirect", "/person-requests/answer",
   "/session/prompt/ack", "/session/prompt/cancel", "/crew/roster", "/project/delete", "/project/merge"]);
 
 const MINUTE = 60_000;
@@ -23,21 +25,11 @@ const backoff = (count, first, max) => Math.min(first * 2 ** (count - 1), max);
 const ticketList = cards => cards.map(id => `#${id}`).join(", ");
 const startRow = (ctx, episode) => ctx.state.sessionPrompts.find(row => row.id === episode.start?.id);
 
-function closeRequest(ctx, id) {
-  const request = ctx.state.tasks.find(task => task.id === id);
-  if (!request || request.status === "done") return;
-  const task = ctx.copyTask(request);
-  const question = openQuestion(task.captureThread);
-  task.status = "done"; task.doneAt = ctx.now(); task.updated = ctx.now(); task.open_question = null;
-  if (question) task.captureThread.push({ id: ++ctx.state.seq, from: "operator", by: BY, kind: "answer",
-    text: "The project no longer needs a session for these tickets.", re: question.id,
-    at: new Date(ctx.now()).toISOString() });
-  ctx.appendCardEvent("moved", task, BY, request.status, "done");
-  ctx.markDirty();
-}
+const closeRequest = (ctx, id) => closeRequestCard(ctx, id, BY, "The project no longer needs a session for these tickets.");
 
 function withdrawProposal(ctx, proposal) {
   proposal.status = "withdrawn"; proposal.decidedTs = ctx.now();
+  trackProposal(ctx.state, proposal);
   ctx.appendEvent("proposal.withdrawn", proposal.project, BY, { proposalId: proposal.id });
   ctx.markDirty();
 }
@@ -72,7 +64,7 @@ function fileRequest(ctx, project, episode, owner, text) {
   }
   const same = current && episode.asked?.length === episode.cards.length && episode.asked.every(id => episode.cards.includes(id));
   const from = current?.status;
-  const msg = { id: ++state.seq, ts: ctx.now(), from: BY, to: `person:${owner.id}`,
+  const msg = { id: nextMessageId(state), ts: ctx.now(), from: BY, to: `person:${owner.id}`,
     project, kind: "ask", text: `❓ ask on #${same ? current.id : episode.cards[0]}: ${text}` };
   state.messages.push(msg);
   episode.request = recordPersonQuestion(ctx, msg, owner);
@@ -86,7 +78,7 @@ function fileRequest(ctx, project, episode, owner, text) {
 function fileProposal(ctx, project, episode, text) {
   const { state } = ctx;
   let proposal = state.proposals.find(row => row.id === episode.proposal);
-  if (proposal?.status === "pending") { proposal.scope = text; return; }
+  if (proposal?.status === "pending") { proposal.scope = text; trackProposal(state, proposal); return; }
   if (proposal && proposal.status !== "withdrawn") return;
   if (!proposal) {
     proposal = { id: ++state.proposalSeq, project, session: BY, ts: ctx.now(),
@@ -97,6 +89,7 @@ function fileProposal(ctx, project, episode, text) {
     episode.proposal = proposal.id;
   }
   Object.assign(proposal, { status: "pending", scope: text, decidedTs: 0, decidedBy: "" });
+  trackProposal(state, proposal);
   ctx.appendEvent("proposal.filed", project, BY, { proposalId: proposal.id, scope: text, captureNotice: true });
 }
 

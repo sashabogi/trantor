@@ -1,4 +1,6 @@
 // Where a request's project comes from, by the names the access table uses.
+import { namedRequest } from "./requests.mjs";
+
 const suffix = session => session.includes(":") ? session.slice(session.lastIndexOf(":") + 1) : "";
 
 export function createProjectSources({ state, canon }) {
@@ -15,6 +17,7 @@ export function createProjectSources({ state, canon }) {
     // A missing card has no project to authorize; admit its declared project only to return 404.
     "card or declared": request => { const found = card(request); return found ? found.project || "" : canon(request.b?.project || ""); },
     proposal: request => byId(state.proposals, request)?.project || "",
+    "stored request": ({ b }) => namedRequest(state, b ?? {})?.project || "",
     prompt: request => prompt(request)?.project || "",
     "prompt or declared": request => { const found = prompt(request); return found ? found.project || "" : declared(request); },
     sender: ({ b }) => {

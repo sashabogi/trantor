@@ -80,7 +80,8 @@ fn snapshot(sha: Option<String>, release: Option<Release>, ci: Option<Value>, ha
 
 async fn run_text(program: &Path, dir: &Path, args: &[&str]) -> Option<String> {
     let output = tokio::time::timeout(Duration::from_secs(15), tokio::process::Command::new(program)
-        .current_dir(dir).args(args).env("GH_PROMPT_DISABLED", "1").kill_on_drop(true).output()).await.ok()?.ok()?;
+        .current_dir(dir).args(args).env("GH_PROMPT_DISABLED", "1")
+        .env(crate::git_call::NO_LOCKS.0, crate::git_call::NO_LOCKS.1).kill_on_drop(true).output()).await.ok()?.ok()?;
     if !output.status.success() { return None; }
     let text = String::from_utf8(output.stdout).ok()?.trim().to_string();
     if text.is_empty() { None } else { Some(text) }

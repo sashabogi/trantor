@@ -22,6 +22,24 @@ test("untrusted and superseded duty credentials stay fenced; system authority is
   }
 });
 
+test("the phone's approver key answers a question without the lease, a write key and an agent do not", async () => {
+  const rank = { write: 2, approver: 3, owner: 4 };
+  const ctx = { state: { peers: {}, tasks: [], projectMeta: {}, messages: [
+    { id: 7, kind: "ask", project: "demo", from: "seat:demo", to: "owner", text: "May I go on?" }] },
+    leases: { policies: new Map([["demo", []]]), store: { locked: (_, run) => run(null) } },
+    scopeAllows: (identity, project, need) => project === "demo" && rank[identity.role] >= rank[need],
+    json: (_, status, body) => ({ status, body }) };
+  const answer = (kind, role, extra = {}) => withLease({ ctx, path: "/send", project: "demo",
+    auth: { trusted: true, pubkey: "enrolled", identity: { name: "phone", kind, role } },
+    input: { to: "seat:demo", kind: "delivery", text: "Yes", re: 7, ...extra } }, () => "ok");
+  for (const role of ["approver", "owner"]) assert.equal(await answer("human", role), "ok", role);
+  assert.equal((await answer("human", "write")).status, 409);
+  assert.equal((await answer("agent", "approver")).status, 409);
+  for (const extra of [{ to: "other:demo" }, { re: 8 }, { re: undefined }, { kind: "contract" }]) {
+    assert.equal((await answer("human", "approver", extra)).status, 409, JSON.stringify(extra));
+  }
+});
+
 // Exercise real enrollment and the request handler: a claimed sender name is not authority.
 test("system sends on an orchestrated project require the enrolled duty or owner canary", async t => {
   mkdirSync(".agent-bus-out", { recursive: true });

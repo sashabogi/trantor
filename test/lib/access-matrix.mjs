@@ -12,7 +12,7 @@ const GET = ["/", "/ui", "/health", "/_op", "/balances", "/capacity", "/capture/
   "/crew/roster", "/devices", "/dispatch/a1", "/dispatch/a1/top-up", "/dispatcher/account-binding-repairs/r1", "/dispatcher/pacing",
   "/dispatcher/policy", "/dispatcher/rollout", "/economics", "/events", "/focus", "/grants", "/handoffs", "/history", "/holds",
   "/inbox", "/intake", "/keys/usage", "/learning", "/lessons", "/machines/health", "/notification/resolve", "/orchestrator/lease",
-  "/overseer/context", "/overseer/status", "/peer", "/peers", "/people", "/phases", "/phone/changes", "/phone/changes/diff",
+  "/overseer/context", "/overseer/status", "/peer", "/peers", "/people", "/person-requests", "/phases", "/phone/changes", "/phone/changes/diff",
   "/phone/preview/snapshot", "/phone/preview/targets", "/policy", "/poll", "/projects", "/projects/:project/checks",
   "/projects/:project/git-policy", "/proposals", "/recent", "/requests", "/review", "/session/attachment", "/session/chat",
   "/session/prompt", "/session/prompts", "/session/prompts/status", "/stream", "/tasks", "/telemetry/attempts", "/telemetry/turns",
@@ -29,12 +29,12 @@ const POST = ["/enroll", "/invite", "/advise", "/balances", "/capture/approve", 
   "/dispatcher/verification-jobs/j1/heartbeat", "/dispatcher/verifiers", "/duty/failure", "/focus", "/handoff", "/hold/check",
   "/hold/decide", "/instance/supersede", "/instance/unretire", "/intake", "/intake/announce", "/intake/file", "/lesson",
   "/lesson/update", "/machines/health", "/orchestrator/lease", "/orchestrator/switch-progress", "/overseer/duty",
-  "/overseer/narrate", "/people", "/phase", "/phone/changes", "/phone/preview/snapshot", "/phone/preview/stop",
+  "/overseer/narrate", "/people", "/person-requests/answer", "/phase", "/phone/changes", "/phone/preview/snapshot", "/phone/preview/stop",
   "/phone/preview/target", "/policy", "/project", "/project/delete", "/project/merge", "/project/start",
   "/projects/:project/checks", "/proposal/decide", "/proposal/withdraw", "/propose", "/read", "/register", "/requests/answer",
   "/requests/redirect", "/review/decision", "/review/snapshot", "/send", "/session/answer", "/session/chat", "/session/control",
   "/session/prompt", "/session/prompt/ack", "/session/prompt/cancel", "/session/prompt/claim", "/status", "/subagent-recost",
-  "/sweep", "/task", "/task/checklist-toggle", "/task/try-answer", "/task/update", "/telemetry/turns", "/todos", "/unregister",
+  "/sweep", "/task", "/task/checklist-toggle", "/task/try-answer", "/task/update", "/telemetry/turns", "/todos", "/unmerged", "/unregister",
   "/usage/claude", "/verify-gate", "/worktree-status"];
 export const ROUTES = [["GET", GET], ["PUT", PUT], ["POST", POST]].flatMap(([method, paths]) => paths.map(path => ({ method, path })));
 
@@ -45,7 +45,7 @@ function hubState() {
   const rows = extra => PROJECTS.map(project => ({ id: idOf(project), project, ...extra }));
   return {
     aliases: { "home-old": "home" }, projectMeta: {}, identities: {}, instances: {}, dutySession: "duty:desk",
-    tasks: rows({ status: "doing" }), proposals: rows({ status: "pending" }), sessionPrompts: rows({ status: "queued" }),
+    tasks: rows({ status: "doing" }), proposals: rows({ status: "pending" }), requests: rows({ type: "hold", state: "open" }), sessionPrompts: rows({ status: "queued" }),
     events: rows({ type: "overseer.warn" }),
     peers: Object.fromEntries(PROJECTS.map(project => ["orch:" + project, { project, kind: "orch" }])),
     orgPolicy: { links: [{ projects: ["home", "linked"], reason: "test" }], open: ["open"] },

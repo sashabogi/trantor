@@ -18,6 +18,7 @@ import { useSavedPrompts } from "../../../features/chat/savedPrompts";
 import { takeSavedPrompt, watchSavedPrompt } from "../../shell/savedPromptIntent";
 import { prepareChatText, composerSlot, type PromptVerdict } from "../../../features/chat/streaming";
 import { parseAutonomy } from "./useWorkspaceData";
+import { savePermission } from "../../../features/settings/savePermission";
 import { useAttachments } from "../../ui/useAttachments";
 import { Composer2, type Choice } from "../../ui/Composer2";
 import { fullAutoMode, useAgentMode } from "./useAgentMode";
@@ -98,11 +99,14 @@ function useHarness(project: string) {
   const set = (value: string) => {
     const version = ++generation.current;
     setError(null);
-    invoke<string>("autonomy_set", { project, dial: "harness", value: value === "auto" ? "bypass" : value })
-      .then(() => invoke<string>("autonomy_set", { project, dial: "baton", value: value === "auto" ? "auto" : "ask" }))
+    savePermission(project, value === "auto" ? "bypass" : value, value === "auto" ? "auto" : "ask")
       .then(raw => { if (version === generation.current) accept(raw); })
       .catch(e => {
-        if (version === generation.current) setError(`Permission not changed: ${String(e)}`);
+        if (version !== generation.current) return;
+        setError(e instanceof Error ? e.message : String(e));
+        // One of the two settings may have been saved: show what is true now.
+        invoke<string>("autonomy_get", { project })
+          .then(raw => { if (version === generation.current) accept(raw); }).catch(() => {});
       });
   };
   return { permission: state?.project === project ? state.permission : undefined, auto: state?.project === project && state.auto, set, error };

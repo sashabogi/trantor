@@ -48,7 +48,7 @@ const first=requests[0];
 check('APNs activity headers and sandbox host',first.headers['apns-push-type']==='liveactivity'&&first.headers['apns-topic']==='ai.trantor.companion.push-type.liveactivity'&&first.headers['apns-priority']==='5'&&first.host==='api.sandbox.push.apple.com');
 check('activity update has no duplicate alert',!payload().alert&&!payload().sound&&payload().event==='update');
 const heartbeat={session:'codex:proj',project:'proj',kind:'agent',phase:'working',phaseSince:time-10000,status:'SECRET_STATUS',llm:'codex'};
-async function beat(data=heartbeat) {return routeAdmin({req:{method:'POST',data},P:'/register',q:{},auth,ctx});}
+async function beat(data=heartbeat) {return routeAdmin({req:{method:'POST',data},P:'/register',q:{},auth:{...auth,identity:{...auth.identity,name:data.session}},ctx});}
 const beforeHuman=requests.length;
 await beat({...heartbeat,session:'human:proj',kind:'human',phase:'idle'});
 check('human presence cannot turn no fleet data into confirmed zero',requests.length===beforeHuman&&payload()['content-state'].state==='unavailable');
@@ -169,7 +169,7 @@ check('PG delta persists activity registry',queries.some(q=>q.sql.includes('INSE
 queries.length=0;await pg.saveSnapshot('local',state);
 check('PG snapshot persists activity registry',queries.some(q=>q.sql.includes('INSERT INTO kv')&&q.values.includes('liveActivities')));
 const readClient={query:async sql=>({rows:String(sql).includes('MAX(id)')?[{max_id:0}]:String(sql).includes('FROM kv')?[{key:'liveActivities',value:liveRows}]:[]})};
-const restored=await new PgStore({pool:readClient}).loadSnapshot('local');
+const restored=await new PgStore({pool:{connect:async()=>({...readClient,release(){}})}}).loadSnapshot('local');
 check('PG reload restores tokens and accepted state',restored.liveActivities?.[0]?.pushToken===token1&&restored.liveActivities[0].fingerprint===liveRows[0].fingerprint);
 
 const raceDevices=[device,{...device,pubkey:other.pubkey,apns_token:'f'.repeat(64)}];

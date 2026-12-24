@@ -7,11 +7,8 @@ export function stalenessOf(
   msg: Message,
   all: readonly Message[],
   _peers: readonly Peer[],
-  cards: readonly Card[],
-  now = Date.now(),
+  _cards: readonly Card[],
 ): Staleness {
-  const local = inboxQuestionState(msg, all, cards, now);
-  // The hub sees replies and full movement history even when the desktop has a slim board.
-  const state = msg.inboxQuestion && msg.inboxQuestion.state !== "open" ? msg.inboxQuestion : local;
+  const state = inboxQuestionState(msg, all);
   return state.state === "open" ? { stale: false } : { stale: true, reason: state.reason ?? "No longer waiting" };
 }

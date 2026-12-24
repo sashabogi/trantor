@@ -8,6 +8,7 @@ import { Seg } from "../../ui/Seg";
 import { ProjectPermissions } from "./ProjectPermissions";
 import { SeatChecks } from "./SeatChecks";
 import { DialRow } from "./DialRow";
+import { wasSaved } from "../../../features/settings/savePermission";
 import { DIALS, autonomyApi, dialBlockedBy, resetPlan, type AutonomyApi, type AutonomyState } from "./autonomyModel";
 import { rowMatches } from "./sections";
 
@@ -58,7 +59,7 @@ export function AutonomyPage({ client, project, query, api = autonomyApi }: Auto
       return true;
     } catch (e) {
       if (currentTarget.current === target) setError(String(e));
-      return false;
+      return wasSaved(String(e));
     } finally { if (currentTarget.current === target) setBusy(false); }
   };
   const reset = async () => {

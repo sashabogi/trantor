@@ -79,6 +79,7 @@ function harness({ allowed = true, rows = [quota('linuxbox')], fail = false } = 
       if (path.startsWith('/card?')) return { task: { id: 42, assignee: 'kimi-1:drill', difficulty: 'medium' } };
       return { ok: true, attempts: [] };
     },
+    outbox: { post: async body => { calls.push({ path: '/send', body }); } },
     mayAct: (action, project, opts) => { assert.equal(action, 'auto-swap'); assert.equal(opts.mode, 'orchestrator'); return allowed; },
     persistPark: () => writes.push(JSON.parse(JSON.stringify(context.parkState))),
     runCrewCommand: async args => { commands.push(args); if (fail) throw new Error('unavailable'); return { ok: true, to: 'kimi-2', moved: [10] }; },
