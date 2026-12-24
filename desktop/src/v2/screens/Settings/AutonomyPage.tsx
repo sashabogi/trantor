@@ -10,6 +10,7 @@ import { SeatChecks } from "./SeatChecks";
 import { DialRow } from "./DialRow";
 import { wasSaved } from "../../../features/settings/savePermission";
 import { DIALS, autonomyApi, dialBlockedBy, resetPlan, type AutonomyApi, type AutonomyState } from "./autonomyModel";
+import { DirectAgentsPolicy } from "./DirectAgentsPolicy";
 import { rowMatches } from "./sections";
 
 export type AutonomyPageProps = {
@@ -83,6 +84,7 @@ export function AutonomyPage({ client, project, query, api = autonomyApi }: Auto
       {state && target && rowMatches(query, "agent permissions", "ask before acting", "act without asking", "harness") &&
         <ProjectPermissions key={target} project={target} value={state.resolved.harness} busy={busy} onWrite={write} />}
       {state && <Dials state={state} target={target} query={query} busy={busy} onWrite={write} onReset={reset} />}
+      <DirectAgentsPolicy project={project} target={target} query={query} />
       {project && <SeatChecks client={client} project={project} query={query} />}
       <OverseerLadder client={client} project={project} target={target} query={query} />
       <p className="m-0 text-v2-body text-[var(--v2-muted)]">

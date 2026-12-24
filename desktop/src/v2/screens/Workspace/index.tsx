@@ -41,6 +41,7 @@ import { revealFolder } from "../Code/revealFolder";
 import { useCodeCommands } from "../Code/useCodeCommands";
 import { usePanes } from "./panes";
 import { useSeats } from "../Code/useSeats";
+import { useDirectAgents } from "../../ui/ScmSidebar/useDirectAgents";
 import { CenterTabs } from "./CenterTabs";
 import { CrewNotice, SeatBar } from "./SeatBar";
 import { DocumentArea } from "./DocumentArea";
@@ -196,6 +197,8 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
   const scope = dev ? devScope : seatScope;
   // #14047 drill: the seat rows under Branches and seats, branch and ahead count included.
   const { seats: seatInfos } = useSeats(client, project);
+  // #18107: agents the orchestrator runs outside Trantor surface under Branches and seats.
+  const { agents: directAgents, policy: directAgentsPolicy } = useDirectAgents(project);
   // A row click in the sidebar's Branches and seats section: that seat in the strip, the main checkout row the orchestrator.
   const pickScope = useCallback((seat: string | null) => {
     if (dev) { setDevScope(seat); return; }
@@ -418,7 +421,7 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
   const askSeats = useMemo(() => seatInfos.filter(s => s.presence !== "offline").map(s => ({ seat: s.seat })), [seatInfos]);
 
   return { ...s, diff, filesCol, chatCol, sessionCenter, changesShown, setFront, revealCenter, showSession, preview, peek, setPeek, selectView, focusSeat, focusOrchestratorChat, scmView, setScmView, pickBranch,
-    explorerKey, scope, seatInfos, pickScope, bench, showSearch, setShownScope, openedPath,
+    explorerKey, scope, seatInfos, directAgents, directAgentsPolicy, pickScope, bench, showSearch, setShownScope, openedPath,
     openFile, openChange, openChangeAt, openConflict, openCommit, openCommitAt, openRemoteFile, browserFull, browserShown, browserFocus, closeBrowser, toggleBrowser, docsShown, reviewShown, askSeats };
 }
 
@@ -663,7 +666,7 @@ function ProjectWorkspace(props: ScreenProps) {
   useBrowserMotion(s);
   const { RightPanel: SessionChat } = usePanes();
   const { project, onNavigate, workspaceRef, dev, orchestrator, browserFull, filesCol, scope, reviewMessage, seats,
-    seatInfos, pickScope, openFile, openChange, openCommit, openRemoteFile, setShownScope, openedPath, openConflict, scmView, setScmView,
+    seatInfos, directAgents, directAgentsPolicy, pickScope, openFile, openChange, openCommit, openRemoteFile, setShownScope, openedPath, openConflict, scmView, setScmView,
     explorerKey, client, selected, messageRef, messageDraft, bench, chatCol, reviewDraft, pickBranch, wake } = s;
   const sessionVisible = browserFull || (s.sessionCenter ? !s.browserFull && !s.changesShown : chatCol.shown && !browserFull);
   const orchestratorShown = s.tiles ? s.tiles.some(seat => seat.isOrchestrator) : selected?.isOrchestrator;
@@ -682,7 +685,8 @@ function ProjectWorkspace(props: ScreenProps) {
       className="relative flex min-h-0 min-w-0 flex-1 gap-[6px] bg-transparent p-[6px]">
       {!browserFull && <FilesColumn frame={filesCol.frame} project={project} scope={scope}
         onReviewMessage={reviewMessage} canAskOrchestrator={seats.some(s => s.isOrchestrator)}
-        scopeName={scope ?? "project checkout"} seats={seatInfos} onPickScope={pickScope}
+        scopeName={scope ?? "project checkout"} seats={seatInfos} directAgents={directAgents} directAgentsPolicy={directAgentsPolicy}
+        onPickScope={pickScope}
         onOpenRemoteFile={openRemoteFile}
         onOpenFile={openFile} onOpenChange={openChange} onOpenCommit={openCommit} onShownScope={setShownScope}
         selectedPath={openedPath} onOpenConflict={openConflict} onNavigate={onNavigate}

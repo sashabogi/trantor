@@ -38,6 +38,8 @@ type RowMainProps = Omit<ComponentPropsWithoutRef<"button">, "className" | "chil
 type RowShellProps = Omit<ComponentPropsWithoutRef<"div">, "className" | "children"> & {
   "data-change"?: string;
   "data-stash"?: string;
+  /** #18107: a direct agent row under Branches and seats */
+  "data-direct-agent"?: string;
 };
 
 export type ListRowProps = {

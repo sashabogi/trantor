@@ -347,6 +347,9 @@ describe("appearance and save feedback", () => {
 
   it("keeps a failed autonomy save visible and confirms only a successful retry", async () => {
     const api = { get: vi.fn(async () => stateOf({})), set: vi.fn().mockRejectedValueOnce(new Error("CLI offline")).mockResolvedValue(stateOf({ push: true })) };
+    // #18107: the page also reads the direct agents policy over IPC; keep that answer out of
+    // this autonomy-save drill.
+    mockIPC(cmd => cmd === "direct_agents_policy_get" ? JSON.stringify({ default: "block", projects: {} }) : undefined);
     act(() => root.render(<AutonomyPage client={fakeClient} project="trantor" query="" api={api} />));
     await flush();
     const toggle = host.querySelector<HTMLButtonElement>('[data-dial="Push after verifying"] [role="switch"]')!;

@@ -13,6 +13,8 @@ import { ListRow } from "../ListRow";
 import { useWorktreeStatuses, worktreeStatusFor, type WorktreeStatusClient } from "./useWorktreeStatuses";
 import { seenOf } from "./GitBar";
 import { landSeat, type LandClient } from "./landSeat";
+import { DirectAgentRow } from "./DirectAgentRow";
+import type { DirectAgent, DirectAgentsLevel } from "./useDirectAgents";
 
 /** The main checkout's read (#14344): its branch names the row, and #14730's Land checks it is still what was seen. */
 function useMainCheckout(project: string) {
@@ -28,6 +30,10 @@ export type BranchesSectionProps = {
   onPickScope: (seat: string | null) => void;
   /** #13938: a remote seat's changed-file row opens its diff vs base, read over ssh */
   onOpenRemoteFile?: (seat: string, machine: string, path: string) => void;
+  /** #18107: agents the orchestrator runs outside Trantor, shown as rows under the seats */
+  directAgents?: DirectAgent[];
+  /** the project's resolved directAgents policy: block, warn or allow (missing means block) */
+  directAgentsPolicy?: DirectAgentsLevel;
   client?: WorktreeStatusClient;
   /** #14730 Step 4: Developer mode lands a seat from its row; absent, no Land button shows */
   land?: { client: LandClient; onLanded: () => void };
@@ -126,9 +132,10 @@ export function BranchesSection(p: BranchesSectionProps) {
           onLand={land && main && s.hasWorktree && s.ahead !== 0 ? () => startLand(s) : undefined}
           onToggleRemote={() => setOpenRemote(open => open === s.seat ? null : s.seat)} />
       </Fragment>)}
+      {p.directAgents?.map(a => <DirectAgentRow key={a.pid} agent={a} policy={p.directAgentsPolicy ?? "block"} />)}
       {outcome && <div role={outcome.ok ? "status" : "alert"} data-land-outcome
         className={`px-3 py-1 text-v2-body ${outcome.ok ? "text-[var(--v2-text-2)]" : "text-[var(--v2-bad)]"}`}>{outcome.text}</div>}
-      {p.seats.length === 0 && <div className="px-3 py-1 text-v2-body text-[var(--v2-muted)]">No seat sessions for this project.</div>}
+      {p.seats.length === 0 && !(p.directAgents?.length) && <div className="px-3 py-1 text-v2-body text-[var(--v2-muted)]">No seat sessions for this project.</div>}
     </div>
   );
 }
