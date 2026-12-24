@@ -78,7 +78,20 @@ Status failures wait 60, 120, 240, 480, then 600 seconds; other failures start a
 `hub/store.mjs` supplies the persistence barrier. `lib/capture/status.mjs` and
 `hub/capture-thread.mjs` retain the existing public conversation filtering.
 
-Validation: `node test/capture/test-capture-relay.mjs` and
+A failed call is reported by its name and its kind, never by a message or a body
+(`hub/capture-relay-failures.mjs`). The name is the method and the route as a
+template, with `{id}`, `{key}` or `{file}` standing where an identifier was; the
+kind is `HTTP <status>`, a network error with its code, how long the relay
+waited for no answer, or, for a failure that is not an answer at all, the pass
+and the error class. The first failure of a name and kind says how many tries
+failed, since when and when the next try comes. While it keeps failing that is
+said again at most once an hour, and one line says when the call works again
+and for how long it had been failing. A try that comes more than a quarter of
+an hour after it was due starts a new count, because whether the call worked in
+between is not known. Stopping the hub says nothing.
+
+Validation: `node test/capture/test-capture-relay.mjs`,
+`node test/capture/test-capture-relay-log.mjs` and
 `node bin/slop-gate.mjs`. The dedicated suite exercises every pass against HTTP
 mocks, including a real hub child process, concurrent relays, restart dedupe,
 five refusals, lost result responses, empty redirects, inbox filing, metadata

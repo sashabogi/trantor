@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { callWith, createRelayLog, describeFailure } from "./capture-relay-failures.mjs";
 
 const TICK_MS = 30_000;
 const OPEN_MS = 60_000;
@@ -28,15 +29,22 @@ export function createCaptureRelay({ service, intake, readStatuses, deliverTicke
   let roster;
   let rosterAt = -Infinity;
   let statusAt = -Infinity;
+  const relayLog = createRelayLog({ log, now });
+  // The signal of the newest call of the failing step, which names the call that has no error of its own.
+  let calling;
 
   async function bounded(action) {
     const controller = new AbortController();
+    calling = controller.signal;
     controllers.add(controller);
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {
       return await Promise.race([action(controller.signal), new Promise((_, reject) => {
         controller.signal.addEventListener("abort", () => reject(new Error("relay call stopped")), { once: true });
       })]);
+    } catch (error) {
+      if (controller.signal.aborted) throw Object.assign(new Error("relay call stopped"), { relayGaveUp: true });
+      throw error;
     } finally {
       clearTimeout(timeout);
       controllers.delete(controller);
@@ -45,16 +53,20 @@ export function createCaptureRelay({ service, intake, readStatuses, deliverTicke
 
   async function attempt(key, action) {
     if (stopped || now() < (failures.get(key)?.until ?? 0)) return;
+    calling = undefined;
     try {
       const result = await action();
       failures.delete(key);
+      // A pass held back by its own gate returns false: that is a recovery for nobody.
+      if (result !== false && !stopped) relayLog.recovered(key);
       return result;
-    } catch {
+    } catch (error) {
       const count = (failures.get(key)?.count ?? 0) + 1;
       const base = key.startsWith("status:") ? OPEN_MS : TICK_MS;
-      failures.set(key, { count, until: now() + Math.min(DONE_MS, base * 2 ** Math.min(count - 1, 5)) });
-      // Service errors can echo authentication headers; never print their bodies or messages.
-      log("[trantor] Capture relay call failed; backing off before retry");
+      const until = now() + Math.min(DONE_MS, base * 2 ** Math.min(count - 1, 5));
+      failures.set(key, { count, until });
+      // Service errors can echo authentication headers; the line takes a name and a reason, never a message.
+      if (!stopped) relayLog.failed(key, describeFailure(error, { key, timeoutMs, call: callWith(calling) }), until - now());
     }
   }
 
@@ -78,7 +90,8 @@ export function createCaptureRelay({ service, intake, readStatuses, deliverTicke
   }
 
   async function statuses() {
-    if (now() - statusAt < OPEN_MS) return;
+    // Held by its own one-minute gate: neither a failure nor a recovery.
+    if (now() - statusAt < OPEN_MS) return false;
     statusAt = now();
     const sessions = await bounded(signal => service.sessions(signal));
     const ids = new Set(sessions.map(session => session.id));
@@ -170,8 +183,8 @@ export function createCaptureRelay({ service, intake, readStatuses, deliverTicke
     running = true;
     try {
       // A heartbeat is attempted on every pass, including passes with failed work.
-      try { await bounded(signal => service.heartbeat(signal)); }
-      catch { log("[trantor] Capture relay heartbeat failed"); }
+      try { await bounded(signal => service.heartbeat(signal)); if (!stopped) relayLog.recovered("heartbeat"); }
+      catch (error) { if (!stopped) relayLog.failed("heartbeat", describeFailure(error, { key: "heartbeat", timeoutMs, call: callWith(calling) }), TICK_MS); }
       await attempt("handoffs", handoffs);
       if (deliverTicket) await attempt("ticketReplies", () => deliverReplies("ticket"));
       await attempt("statuses", statuses);
