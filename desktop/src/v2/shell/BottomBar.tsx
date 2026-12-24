@@ -259,7 +259,7 @@ export function PlansBar({
                         data-stale={seg.stale || undefined}
                         style={seg.stale ? { color: "var(--v2-faint)", opacity: 0.55 } : undefined}
                       >
-                        {compactText(seg.text)}
+                        {compactText(seg.text)}{seg.stale && seg.age ? ` · ${seg.age}` : ""}
                       </span>
                     </span>
                   ))}

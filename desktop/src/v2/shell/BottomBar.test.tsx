@@ -345,7 +345,7 @@ describe("PlansBar", () => {
     expect(why?.getAttribute("title")).toContain("xxx");
   });
 
-  it("greys only windows older than 30 minutes on Claude (#15114)", () => {
+  it("greys windows older than 30 minutes on Claude and says how old they are (#15114)", () => {
     const now = Date.now();
     const claudeReport = {
       ts: now,
@@ -372,7 +372,7 @@ describe("PlansBar", () => {
     const fable = claudeChip?.querySelector<HTMLElement>('[data-window="Fable"]');
     expect(weekly?.textContent).toBe("49% 5d");
     expect(weekly?.hasAttribute("data-stale")).toBe(false);
-    expect(fable?.textContent).toBe("40% Fable");
+    expect(fable?.textContent).toBe("40% Fable · 45m ago");
     expect(fable?.getAttribute("data-stale")).toBe("true");
     expect(fable?.style.opacity).toBe("0.55");
     expect(claudeChip?.getAttribute("title")).toContain("45m ago, stale");
