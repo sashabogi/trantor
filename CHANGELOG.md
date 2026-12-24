@@ -12,7 +12,7 @@ The desktop app shows its own section in "What's new" after an update, and every
 - The usage bar no longer gets stuck on old or missing numbers after a start.
 - Search in Settings finds every setting by its name and its page.
 
-## CLI 0.18.256 (2026-12-23)
+## CLI 0.18.257 (2026-12-23)
 
 - An agent's result reaches the orchestrator again when it quotes the contract. The server took the quote for a new order and refused it, so the orchestrator only read "please look at the card".
 - When a provider refuses one request, the agent ends that turn and takes the next card. Before this it looked like a lost login and the agent stopped until a restart.
