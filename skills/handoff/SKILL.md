@@ -67,6 +67,10 @@ it forwards to the same package's `write-handoff.mjs`.
    pass, one session at a time. (Omit `--baton` to only write the handoff without spawning/closing.)
    It's safe: the original window is closed ONLY after the fresh session confirms it took over, and
    never if the fresh session fails to start.
+   Helpers, workflows or background commands still running? This session then stays open beside the new
+   one, muted, until the last of them ends, and their reports go to the new session. Name them in the
+   handoff so the new session expects them.
 
 3. Tell the user briefly: "Handoff written — a fresh session is opening and will recap it; this
-   window closes once it takes over." Then stop (the baton will close this session shortly).
+   window closes once it takes over." With helpers still running, say it closes when they're done.
+   Then stop (the baton will close this session).
