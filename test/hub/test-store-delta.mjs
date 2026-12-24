@@ -222,7 +222,8 @@ console.log("sessionPrompts: a held phone message survives a hub restart on Post
     "loadSnapshot rehydrates the held row, its count and its attachment list");
   ok(snap.chatHosts?.demo?.session === "s", "loadSnapshot restores chat destinations");
   ok(snap.sessionPromptSeq === 9, "loadSnapshot rehydrates the prompt id counter");
-  const empty = await new PgStore({ pool: { query: async () => ({ rows: [], rowCount: 0 }), connect: async () => client } }).loadSnapshot("local");
+  const nothing = { query: async () => ({ rows: [], rowCount: 0 }), release: () => {} };
+  const empty = await new PgStore({ pool: { connect: async () => nothing } }).loadSnapshot("local");
   ok(Array.isArray(empty.sessionPrompts) && empty.sessionPrompts.length === 0, "a store with no row yet loads an empty queue");
 }
 

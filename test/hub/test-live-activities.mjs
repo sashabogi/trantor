@@ -169,7 +169,7 @@ check('PG delta persists activity registry',queries.some(q=>q.sql.includes('INSE
 queries.length=0;await pg.saveSnapshot('local',state);
 check('PG snapshot persists activity registry',queries.some(q=>q.sql.includes('INSERT INTO kv')&&q.values.includes('liveActivities')));
 const readClient={query:async sql=>({rows:String(sql).includes('MAX(id)')?[{max_id:0}]:String(sql).includes('FROM kv')?[{key:'liveActivities',value:liveRows}]:[]})};
-const restored=await new PgStore({pool:readClient}).loadSnapshot('local');
+const restored=await new PgStore({pool:{connect:async()=>({...readClient,release(){}})}}).loadSnapshot('local');
 check('PG reload restores tokens and accepted state',restored.liveActivities?.[0]?.pushToken===token1&&restored.liveActivities[0].fingerprint===liveRows[0].fingerprint);
 
 const raceDevices=[device,{...device,pubkey:other.pubkey,apns_token:'f'.repeat(64)}];
