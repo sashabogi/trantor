@@ -18,7 +18,7 @@ import { redactKeys } from "../lib/redact.mjs";
 import { reapSeat, down, prune, readRows } from "./crew/state.mjs";
 import { spawnTerminal, spawnTmux } from "./crew/tmux.mjs";
 import { epochMs, failedAgents, verifyCrew } from "./crew/verify.mjs";
-import { guardCrossProjectUp } from "./crew/worktrees.mjs";
+import { guardCrossProjectUp, noProjectLine } from "./crew/worktrees.mjs";
 import { preflightFirstSeat } from "./crew/preflight.mjs";
 import { resolveAgentLaunchSpecs, seatCliProblem } from "../lib/agent-preferences.mjs";
 import { machineSelf } from "../lib/machines.mjs";
@@ -158,6 +158,8 @@ async function runUp(options, verify = true) {
   connect();
   console.log(`[crew] hub for ${ctx.project}: ${ctx.hub} (baked into every seat; CREW_HUB=<url> overrides)`);
   console.log(`— bringing up crew for ${ctx.project} (${ctx.mux === "terminal" ? "Terminal windows" : ctx.mux}) —`);
+  const noProject = noProjectLine(ctx.dir);
+  if (noProject) console.log(noProject);
   // #7760: build once in the first seat's worktree before any seat gets a contract.
   const skipped = [];
   const occupied = readRows(ctx).filter(row => row.project === ctx.project).map(row => row.persona);
