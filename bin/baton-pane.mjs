@@ -1,13 +1,16 @@
 #!/usr/bin/env node
 // The detached baton helper replaces the hosted agent and prompts its successor in the same pane.
 // Overrides for the reopen command and deadlines keep drills inside their stubbed herdr world.
-import { readFileSync, existsSync, mkdirSync, appendFileSync, openSync, fstatSync, readSync, closeSync } from "node:fs";
+import { readFileSync, existsSync, mkdirSync, appendFileSync } from "node:fs";
 import { join, basename } from "node:path";
 import { homedir } from "node:os";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createConnection } from "node:net";
 import { readOrchSessionRecord } from "../lib/project.mjs";
-import { asString } from "../lib/decode.mjs";
+import { transcriptTurn } from "../lib/transcript-turn.mjs";
+import { dropHost, readMarker, sameProcess, saveHost, startWatcher } from "../lib/helper-host.mjs";
+import { busSender, nobodyReport } from "../lib/helper-reports.mjs";
+import { abandonHosting, beginHosting, helperVerdict } from "../lib/helper-handoff.mjs";
 import { readOrchestratorChoice } from "../lib/orchestrator-agents.mjs";
 
 const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : ""; };
@@ -127,74 +130,47 @@ export function kickoffVerdict(raw) {
 }
 
 // #17367: use the current session, not an older handoff's completed transcript.
-function batonTranscript() {
+function batonSession() {
   const current = readOrchSessionRecord(projectName);
   let handoff;
-  try { handoff = JSON.parse(readFileSync(handoffFile, "utf8")); } catch { return ""; }
+  try { handoff = JSON.parse(readFileSync(handoffFile, "utf8")); } catch { return { id: "", agent: "", transcript: "" }; }
   const session = current || { id: handoff.session_id, agent: handoff.agent || "claude", transcriptPath: handoff.transcript_path };
-  if (session.agent !== "claude") return "";
-  if (session.transcriptPath) return session.transcriptPath;
-  return session.id ? join(homedir(), ".claude", "projects", projectDir.replace(/[/.]/g, "-"), `${session.id}.jsonl`) : "";
+  const { id = "", agent } = session;
+  if (agent !== "claude") return { id, agent, transcript: "" };
+  const transcript = session.transcriptPath || (id ? join(homedir(), ".claude", "projects", projectDir.replace(/[/.]/g, "-"), `${id}.jsonl`) : "");
+  return { id, agent, transcript };
 }
 
-function transcriptTurn(path) {
-  let fd;
-  try {
-    fd = openSync(path, "r");
-    const size = fstatSync(fd).size;
-    const buffer = Buffer.alloc(Math.min(size, 64 * 1024));
-    const bytes = readSync(fd, buffer, 0, buffer.length, size - buffer.length);
-    const lines = buffer.subarray(0, bytes).toString("utf8").split("\n");
-    // A torn last row could be a new prompt; do not reuse an older boundary in that case.
-    if (lines.at(-1).trim()) return "working";
-    if (size > buffer.length) lines.shift();
-    for (const line of lines.reverse()) {
-      if (!line.trim()) continue;
-      let row;
-      try { row = JSON.parse(line); } catch { return "working"; }
-      if (row?.isSidechain) continue;
-      if (row?.type === "system" && row.subtype === "turn_duration") return "ended";
-      // Stop-hook summaries can precede a blocked Stop and are not final turn boundaries.
-      if (row?.type !== "user" && row?.type !== "assistant") continue;
-      const blocks = Array.isArray(row.message?.content) ? row.message.content : [];
-      const content = asString(row.message?.content) ?? asString(blocks[0]?.text);
-      if (row.type === "user" && (row.isMeta || (content !== null && /<command-name>|<local-command-stdout>/.test(content)))) continue;
-      // Claude Code leaves some finished or interrupted turns without a boundary row. Herdr decides those.
-      if (row.type === "assistant" && ["end_turn", "stop_sequence"].includes(row.message?.stop_reason)) return null;
-      if (row.type === "user" && content?.startsWith("[Request interrupted by user")) return null;
-      return "working";
-    }
-  } catch { return null; }
-  finally { if (fd !== undefined) closeSync(fd); }
-  return null;
-}
+const crewRows = () => { try { return readFileSync(join(busDir, "crew-windows.txt"), "utf8"); } catch { return ""; } };
 
-async function main() {
-  if (!handoffFile || !existsSync(handoffFile)) { log(`no handoff file (${handoffFile}) — abort`); process.exit(1); }
-  const pane = arg("--pane") || orchPane((() => { try { return readFileSync(join(busDir, "crew-windows.txt"), "utf8"); } catch { return ""; } })(), projectName);
-  if (!pane) { log(`no orch pane row for ${projectName} — abort (the window path should have run instead)`); process.exit(1); }
-  log(`armed: pane=${pane} handoff=${basename(handoffFile)}`);
+export const onlyShell = (info) => {
+  const procs = Array.isArray(info?.foreground_processes) ? info.foreground_processes : [];
+  return procs.length > 0 && procs.every(isShellProcess);
+};
 
-  // 1. Idle gate. The dying session invoked us MID-TURN (the skill's Bash call); ending it now
-  //    would kill in-flight work — the exact failure #5645 exists to prevent. Wait for the turn
-  //    boundary, with a deadline so a hung session doesn't pin this process forever.
+// Idle gate. The dying session invoked us MID-TURN (the skill's Bash call); ending it now
+// would kill in-flight work, the exact failure #5645 exists to prevent. Wait for the turn
+// boundary, with a deadline so a hung session doesn't pin this process forever.
+async function waitForBoundary(pane) {
   const deadline = Date.now() + (Number(process.env.TRANTOR_BATON_IDLE_DEADLINE_S) || 600) * 1000;
-  let st, info;
   while (true) {
-    st = agentStatus(pane);
-    const turn = transcriptTurn(batonTranscript());
-    if (turn === "ended" || (turn === null && st !== "working")) {
-      info = herdrJson(["pane", "process-info", "--pane", pane])?.result?.process_info;
+    const status = agentStatus(pane);
+    const turn = transcriptTurn(batonSession().transcript);
+    if (turn === "ended" || (turn === null && status !== "working")) {
+      const info = processInfo(pane);
       // The process-info request can take seconds; check for a new turn before signaling.
-      if (transcriptTurn(batonTranscript()) !== "working") break;
+      if (transcriptTurn(batonSession().transcript) !== "working") {
+        log(`idle gate passed (status=${status ?? "no agent"})`);
+        return info;
+      }
     }
-    if (Date.now() > deadline) { log(`idle deadline passed (still ${st}) — giving up, handoff waits on disk`); process.exit(1); }
+    if (Date.now() > deadline) { log(`idle deadline passed (still ${status}) — giving up, handoff waits on disk`); process.exit(1); }
     await sleep(3000);
   }
-  log(`idle gate passed (status=${st ?? "no agent"})`);
+}
 
-  // 2. Graceful end, mirroring end_process_gracefully: TERM, short wait, KILL.
-  const pid = foregroundPid(info) || 0;
+// Graceful end, mirroring end_process_gracefully: TERM, short wait, KILL.
+async function endPredecessor(pane, pid) {
   if (pid > 0 && alive(pid)) {
     try { process.kill(pid, "SIGTERM"); } catch {}
     const killAt = Date.now() + 10_000;
@@ -204,7 +180,6 @@ async function main() {
   } else {
     log("no foreground process to end (already gone, or only the pane's shell is in the foreground)");
   }
-
   const dropStarted = Date.now();
   const dropDeadline = Number(process.env.TRANTOR_BATON_AGENT_DROP_MS) || 10_000;
   let dropOutcome;
@@ -212,20 +187,24 @@ async function main() {
     await sleep(200);
   }
   log(`agent drop ${dropOutcome} after ${Date.now() - dropStarted}ms`);
+}
 
-  // 3. Reopen. `trantor open` rebinds orch-sessions.txt and restarts the pane's session — the
-  //    bookkeeping the classic seam regression comes from skipping. The drill overrides this to
-  //    stay inside its own herdr world.
-  const reopen = process.env.TRANTOR_BATON_REOPEN || "trantor open";
-  log(`reopen starting via: ${reopen}`);
-  const reopened = spawnSync(reopen, { cwd: projectDir, encoding: "utf8", timeout: 120_000, stdio: "pipe", shell: true });
+// `trantor open` rebinds orch-sessions.txt and starts the successor — the bookkeeping the
+// classic seam regression comes from skipping. The drill overrides this to stay inside its own herdr world.
+function reopen() {
+  const command = process.env.TRANTOR_BATON_REOPEN || "trantor open";
+  log(`reopen starting via: ${command}`);
+  const reopened = spawnSync(command, { cwd: projectDir, encoding: "utf8", timeout: Number(process.env.TRANTOR_BATON_OPEN_LIMIT_MS) || 120_000, stdio: "pipe", shell: true });
   log(`reopen result: status=${reopened.status ?? "none"} stdout=${summary(reopened.stdout)} stderr=${summary(reopened.stderr)}`);
-  if (reopened.error || reopened.status !== 0) {
-    log(`reopen FAILED (${summary(reopened.error?.message || reopened.signal || `exit ${reopened.status}`)}) — handoff waits on disk`);
-    process.exit(1);
-  }
+  // ended: the command came to its own end. One that was cut off can still go on and open the pane.
+  const ended = reopened.status !== null && !reopened.error;
+  if (ended && reopened.status === 0) return { ok: true, ended };
+  log(`reopen FAILED (${summary(reopened.error?.message || reopened.signal || `exit ${reopened.status}`)}) — handoff waits on disk`);
+  return { ok: false, ended };
+}
 
-  // 4. Kickoff — retry while the successor boots; a NotReady prompt would land on nobody.
+// Retry while the successor boots; a NotReady prompt would land on nobody.
+async function kickoff(pane) {
   for (let i = 0; i < 20; i++) {
     if (agentStatus(pane) === "idle") break;
     await sleep(3000);
@@ -242,6 +221,109 @@ async function main() {
   } catch (e) {
     log(`kickoff FAILED (${String(e?.message).slice(0, 120)}) — successor may sit idle until spoken to`);
   }
+}
+
+const nameOrchestrator = pane => herdrJson(["pane", "rename", pane, `orchestrator · ${projectName}`]);
+
+// #17989: helpers run inside the old process, so it stays, and the successor gets a pane beside it.
+async function handOverBeside(pane, pid, session, info) {
+  const host = beginHosting({ project: projectName, projectDir, pane, pid, session, handoff: handoffFile, bus: busDir });
+  host.shellPid = Number(info?.shell_pid) || 0;
+  log(`${host.helpers.length} helper(s) at work: session ${session.id} (pid ${pid}) stays as their host`);
+  // The successor is told at its start whether reports can come at all, so that is settled before it opens.
+  const sender = busSender(host);
+  const { ok, reason } = await sender.join();
+  host.reports = { ok: ok || reason === "hub-unreachable", reason };
+  saveHost(host, busDir);
+  if (!ok) log(`the helpers' bus name is not enrolled: ${reason}`);
+  herdrJson(["pane", "rename", pane, `helper host · ${projectName}`]);
+  // First somebody who can undo it, then the muting: this script can be killed at any line below.
+  if (!await watcherStands(pid)) {
+    dropHost(pid, busDir);
+    nameOrchestrator(pane);
+    log("the watcher of the helpers did not start — nothing ended, handoff waits on disk");
+    return false;
+  }
+  // Only an open that ended by itself and left no new pane proves that nobody comes. In every other case
+  // the state stays "opening" and the watcher decides: the successor may start in spite of the error.
+  const { ended } = reopen();
+  const next = await openedPane(pane, pid, ended ? 0 : LATE_PANE_MS);
+  if (!next && ended) {
+    await takeBack(host, orchPane(crewRows(), projectName));
+    return false;
+  }
+  log(`${next ? `successor expected in pane ${next}` : "opening was cut off and no pane shows yet"}, helper host in pane ${pane}; the watcher decides who leads`);
+  if (next) await kickoff(next);
+  return true;
+}
+
+const LATE_PANE_MS = 60_000;
+
+// `trantor open` records its pane before it starts anything in it. The watcher keeps the name of that pane,
+// also after it took the row back because opening lasted longer than its limit.
+async function openedPane(pane, pid, wait) {
+  for (const until = Date.now() + wait; ; await sleep(500)) {
+    const row = orchPane(crewRows(), projectName);
+    const next = row && row !== pane ? row : readMarker(pid, busDir)?.nextPane;
+    if (next || Date.now() >= until) return next || null;
+  }
+}
+
+async function watcherStands(pid) {
+  startWatcher(pid, busDir);
+  for (let i = 0; i < 100; i++) {
+    const { watcher } = readMarker(pid, busDir) || {};
+    if (watcher && sameProcess(watcher)) return true;
+    await sleep(100);
+  }
+  return false;
+}
+
+async function takeBack(host, openedPane) {
+  abandonHosting(host, openedPane, busDir);
+  nameOrchestrator(host.pane);
+  log(`no successor pane beside ${host.pane} — the old session leads again, handoff waits on disk`);
+  const sender = busSender(host), report = nobodyReport(host, "Opening its pane failed; see baton-pane in the bus logs.");
+  await sender.send(report);
+  await sender.tellOperator(report);
+  await sender.leave();
+}
+
+const processInfo = pane => herdrJson(["pane", "process-info", "--pane", pane])?.result?.process_info;
+
+function helpersIn(info) {
+  const pid = foregroundPid(info) || 0;
+  if (!(pid > 0 && alive(pid))) return { pid, verdict: "none" };
+  return { pid, ...helperVerdict({ info, pid, session: batonSession(), bus: busDir }) };
+}
+
+async function main() {
+  if (!handoffFile || !existsSync(handoffFile)) { log(`no handoff file (${handoffFile}) — abort`); process.exit(1); }
+  const pane = arg("--pane") || orchPane(crewRows(), projectName);
+  if (!pane) { log(`no orch pane row for ${projectName} — abort (the window path should have run instead)`); process.exit(1); }
+  log(`armed: pane=${pane} handoff=${basename(handoffFile)}`);
+
+  // The app ends and reopens the pane itself; it only asks whether helpers are in the way.
+  if (process.argv.includes("--only-with-helpers") && helpersIn(processInfo(pane)).verdict === "none") { console.log("helpers none"); return; }
+
+  const info = await waitForBoundary(pane);
+  const { pid, verdict, session } = helpersIn(info);
+  if (verdict === "unknown") {
+    log(`cannot tell whether helpers work in pid ${pid} — nothing ended, handoff waits on disk`);
+    console.log("helpers unknown");
+    process.exit(1);
+  }
+  if (verdict === "working") {
+    if (!await handOverBeside(pane, pid, session, info)) process.exit(1);
+    console.log("helpers hosted");
+    return;
+  }
+  if (process.argv.includes("--only-with-helpers")) { console.log("helpers none"); return; }
+
+  if (pid > 0) dropHost(pid, busDir);   // a host that got its lead back ends here like any other session
+  await endPredecessor(pane, pid);
+  if (!reopen().ok) process.exit(1);
+  await kickoff(pane);
 }
 
 // Import-safe (the drill imports orchPane): only run as a script.
