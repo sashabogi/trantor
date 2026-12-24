@@ -114,8 +114,9 @@ await check("a runner killed at its start still knows that an older one finished
   seat.hold("finish kickoff");
   seat.start();
   await seat.until(() => seat.turns().length === 3, "the kickoff turn to be under way");
-  await seat.stop();
-  seat.letGo();
+  const stopped = seat.stop();
+  seat.letGo();   // the CLI outlives its runner and keeps the output open
+  await stopped;
   await comesBack(seat, "after-3");
   assert.deepEqual([seat.saw("old-1"), seat.saw("old-2")], [0, 0]);
 });
