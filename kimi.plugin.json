@@ -27,6 +27,12 @@
       "timeout": 10
     },
     {
+      "event": "PreToolUse",
+      "matcher": "Bash",
+      "command": "[ -n \"$TRANTOR_ORCH\" ] && [ -z \"$TRANTOR_SEAT\" ] || exit 0; i=$(cat); c=${i#*\\\"command\\\":}; w=${c#*\\\"}; case ${w%%[ \\\"]*} in */*) ;; *) case $c in *codex*|*claude*|*kimi*|*qwen*|*gemini*|*opencode*|*dsh*|*sh\\ *|*sh\\\\*|*source\\ *|*.\\ *|*./*|*.sh*|*.bash*|*.zsh*) ;; *) exit 0;; esac;; esac; printf '%s' \"$i\" | RELAY_AGENT=kimi-orch node ./kimi/bridge.mjs PreToolUse ../hooks/direct-agent.mjs",
+      "timeout": 10
+    },
+    {
       "event": "SubagentStart",
       "command": "RELAY_AGENT=kimi-orch node ./kimi/bridge.mjs SubagentStart ../hooks/subagent-start.mjs",
       "timeout": 10
