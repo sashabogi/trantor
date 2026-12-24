@@ -194,6 +194,14 @@ test("a dead process: finished helpers are reported, the others are named as sto
   assert.doesNotMatch(at.sent[1], /beta/);
 });
 
+test("a dead process whose reports nobody takes is given up at the bound", async () => {
+  const at = desk({ maxMs: HOURS });
+  Object.assign(at, { alive: false, hubUp: false });
+  assert.equal(await at.look(100), "wait");
+  await at.look(1, 2 * HOURS);
+  assert.equal(at.host.state, "ended");
+});
+
 test("a dead process with unreadable transcripts still names the helpers it had", async () => {
   const at = desk();
   at.alive = false;
