@@ -15,9 +15,9 @@ it("counts questions, proposals and held edits per project, one source for rail,
   expect(decisionsByProject(items)).toEqual({ trantor: 3, "example-project-e": 2 });
 });
 
-it("leaves stale questions out: an asked-again question is safe to clear, not a decision", () => {
+it("leaves stale questions out: one the hub has settled is safe to clear, not a decision", () => {
   const items = makeInboxItems({
-    messages: [question(1, "a:trantor", "trantor"), question(2, "a:trantor", "trantor")],
+    messages: [{ ...question(1, "a:trantor", "trantor"), inboxQuestion: { state: "resolved", reason: "Withdrawn" } }, question(2, "a:trantor", "trantor")],
     proposals: [], holds: [], peers: [], cards: [],
   });
   expect(decisionsByProject(items)).toEqual({ trantor: 1 });

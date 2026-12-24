@@ -4,9 +4,26 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
-## CLI 0.18.254 (2026-12-23)
+## Trantor 2.1.149 (2026-12-23)
+
+- Letters no longer go missing in the terminal. If it ever happens again, "Redraw terminal" in the menu brings them back.
+- The browser keeps your page, and what you typed into it, when you leave the Workspace and come back.
+- Design Mode waits until the page has loaded, so it no longer stops with "no page in this project's browser".
+- The usage bar no longer gets stuck on old or missing numbers after a start.
+- Search in Settings finds every setting by its name and its page.
+
+## CLI 0.18.256 (2026-12-23)
 
 - An agent's result reaches the orchestrator again when it quotes the contract. The server took the quote for a new order and refused it, so the orchestrator only read "please look at the card".
+- When a provider refuses one request, the agent ends that turn and takes the next card. Before this it looked like a lost login and the agent stopped until a restart.
+- `trantor down --all` only stops the agents of the project you're in. To stop every project's agents, use `trantor down --fleet`, which asks you to type a yes.
+- `trantor project remove` takes a project off this machine. It makes a backup first, moves the files to the Trash, and refuses while an agent is still working there.
+- An agent keeps going when `main` moves while it works on a card, and new agents start again after the last one on a machine was stopped.
+- Trantor tells the orchestrator about finished work that never made it to `main`.
+- An orchestrator that lost its place to another machine gets it back by itself, and a one-off `claude -p` run can't take it.
+- You can answer questions from your phone in projects where more than one machine can lead.
+- Only the owner of both projects can merge them, and an agent's key can only change its own entry on the server.
+- The rules agents read at the start are about half as long.
 
 ## CLI 0.18.253 (2026-12-23)
 

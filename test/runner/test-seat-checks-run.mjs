@@ -274,20 +274,20 @@ test("a machine that slept: a living holder keeps the lock and its folder, howev
 
 test("removing a big copy does not hold up the runner", async () => {
   const f = fixture();
-  let worst = 0, last = Date.now();
-  const beat = setInterval(() => { worst = Math.max(worst, Date.now() - last); last = Date.now(); }, 10);
+  let turns = 0, beat;
+  const count = () => { turns++; beat = setImmediate(count); };
   await remove(join(f.root, "none"));
   const big = join(f.root, "big");
   for (let i = 0; i < 40; i++) {
     mkdirSync(join(big, String(i)), { recursive: true });
     for (let j = 0; j < 100; j++) writeFileSync(join(big, String(i), String(j)), "");
   }
-  await sleep(20); worst = 0;
-  const started = Date.now();
+  count();
   await remove(big);
-  clearInterval(beat);
+  clearImmediate(beat);
   assert.equal(existsSync(big), false);
-  assert.ok(worst < Math.max(100, (Date.now() - started) / 2), `blocked for ${worst} ms`);
+  // removed in one go, nothing else gets a turn
+  assert.ok(turns > 20, `other work got ${turns} turns`);
 });
 
 test("packages are linked when the lockfile matches, and a new lockfile is not the seat's failure", async () => {

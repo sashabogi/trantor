@@ -25,7 +25,8 @@ const person = { person: "write to a session as the operator" };
 // from old invites, and that must not let them say yes to themselves (#17969).
 const approves = { person: "approve or decide this" };
 const rules = { person: "set the rules" };
-// An answer on a ticket counts as the operator's.
+// An agent never answers a question that was put to a person (#17933).
+const answers = { person: "answer a question put to a person" };
 const recorder = { person: "speak for who recorded a ticket" };
 
 export const ACCESS = Object.freeze([
@@ -92,6 +93,10 @@ export const ACCESS = Object.freeze([
   get("/lessons", "read", "declared"),
   post("/lesson", "write", "declared", { unnamed: "home", crosses: "declared", ...stored }),
   post("/lesson/update", "owner", "none", stored),
+
+  // what waits on a person
+  get("/person-requests", "read", "declared", byRoute),
+  post("/person-requests/answer", "write", "stored request"), // the route asks what the older route of its kind asks
 
   // rules, claims and what an agent asks to be allowed
   get("/policy", "signed", "none"), // the route shows a signer only its own links
@@ -160,12 +165,12 @@ export const ACCESS = Object.freeze([
   get("/people", "owner", "none"),
   post("/people", "owner", "none", rules), // whose tickets need no yes
   get("/requests", "read", "declared", byRoute),
-  post("/requests/answer", "owner", "none", { ...approves, ...speaker }),
+  post("/requests/answer", "owner", "none", { ...answers, ...speaker }),
   post("/requests/redirect", "owner", "none", { ...approves, ...speaker }),
   get("/capture/status", "read", "declared"),
   post("/capture/approve", "approver", "card", approves),
   post("/capture/ask", "write", "declared", { ...recorder, ...speaker }),
-  post("/capture/reply", "write", "declared", { ...recorder, ...speaker }),
+  post("/capture/reply", "write", "declared", { ...answers, ...speaker }),
 
   // phones
   get("/devices", "signed", "declared"),
