@@ -4,6 +4,10 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.151 (2026-12-24)
+
+- Dropping an image into the chat or the terminal works again after you've used the browser. A browser page you had closed was still there, invisible, and took the drop.
+
 ## Trantor 2.1.150 (2026-12-24)
 
 - On a busy Mac, Trantor no longer says your sessions are gone and offers to start them again. It keeps showing what it last knew until it gets a real answer.

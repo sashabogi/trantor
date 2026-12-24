@@ -68,6 +68,16 @@ impl PageWv {
         Ok(())
     }
 
+    /// The new window puts the page on top, also a hidden one.
+    fn reparent(&self, window: &Window<Wry>) -> BrowserResult<()> {
+        self.webview.reparent(window).map_err(tauri_err)?;
+        self.webview.with_webview(|pw| {
+            // SAFETY: Tauri supplies the live WKWebView on the AppKit main thread.
+            let web: &WKWebView = unsafe { &*pw.inner().cast() };
+            page_visibility::restack(web);
+        }).map_err(tauri_err)
+    }
+
     fn set_visible(&self, visible: bool) -> BrowserResult<()> {
         let visibility = self.visibility.clone();
         self.webview.with_webview(move |pw| {
@@ -613,7 +623,7 @@ impl Backend for MacBackend {
         let owner = crate::project_window::owner(&self.app, project).ok_or_else(|| BrowserError::new("not_found", "the workspace window is not open"))?;
         for page in pages {
             page.set_visible(false)?;
-            page.webview.reparent(&owner).map_err(tauri_err)?;
+            page.reparent(&owner)?;
         }
         Ok(())
     }
@@ -632,7 +642,7 @@ impl Backend for MacBackend {
         };
         for page in pages {
             page.set_visible(false)?;
-            page.webview.reparent(&main).map_err(tauri_err)?;
+            page.reparent(&main)?;
         }
         Ok(false)
     }
@@ -734,7 +744,7 @@ impl Backend for MacBackend {
         let child = self.page(project, page)?;
         let main = crate::project_window::owner(&self.app, project).ok_or_else(|| BrowserError::new("not_found", "the workspace window is not open"))?;
         if child.webview.window().label() != main.label() {
-            child.webview.reparent(&main).map_err(tauri_err)?;
+            child.reparent(&main)?;
         }
         place(&child.webview, child.adopted, below_title(rect, title_inset(&main)));
         Ok(())
@@ -907,10 +917,10 @@ impl Backend for MacBackend {
 
     fn pop_out(&self, project: &str, frame: Option<Rect>) -> BrowserResult<()> {
         // The lock is not held across window calls: those wait on the main thread.
-        let (webviews, existing) = {
+        let (pages, existing) = {
             let g = lock(&self.projects);
             let pp = g.get(project).ok_or_else(|| BrowserError::new("not_found", "no page is open in this project's browser"))?;
-            (pp.pages.iter().map(|p| (p.webview.clone(), p.adopted)).collect::<Vec<_>>(), pp.popout.clone())
+            (pp.pages.clone(), pp.popout.clone())
         };
         if let Some(win) = existing {
             let _ = win.show();
@@ -922,9 +932,9 @@ impl Backend for MacBackend {
         let mut wb = WindowBuilder::new(&self.app, &label).title(format!("Browser - {project}")).inner_size(f.w, f.h);
         wb = if frame.is_some() { wb.position(f.x, f.y) } else { wb.center() };
         let win = wb.build().map_err(tauri_err)?;
-        for (wv, _) in &webviews {
-            wv.reparent(&win).map_err(tauri_err)?;
-            fit_to_window(wv, true);
+        for page in &pages {
+            page.reparent(&win)?;
+            fit_to_window(&page.webview, true);
         }
         // #14561: the window's own page strip and toolbar, built from the app's UI
         let bar = win
@@ -955,11 +965,11 @@ impl Backend for MacBackend {
 
     fn put_back(&self, project: &str, rect: Rect) -> BrowserResult<Option<Rect>> {
         let main = crate::project_window::owner(&self.app, project).ok_or_else(|| BrowserError::new("not_found", "the workspace window is not open"))?;
-        let (webviews, win) = {
+        let (pages, win) = {
             let mut g = lock(&self.projects);
             let pp = g.get_mut(project).ok_or_else(|| BrowserError::new("not_found", "no page is open in this project's browser"))?;
             let bar = pp.bar.take();
-            (pp.pages.iter().map(|p| (p.webview.clone(), p.adopted)).collect::<Vec<_>>(), pp.popout.take().map(|w| (w, bar)))
+            (pp.pages.clone(), pp.popout.take().map(|w| (w, bar)))
         };
         let Some((win, bar)) = win else { return Ok(None) };
         if let Some(bar) = bar {
@@ -967,10 +977,10 @@ impl Backend for MacBackend {
         }
         let frame = frame_of(&win);
         let inset = title_inset(&main);
-        for (wv, adopted) in &webviews {
-            wv.reparent(&main).map_err(tauri_err)?;
-            fit_to_window(wv, false);
-            place(wv, *adopted, below_title(rect.sane(), inset));
+        for page in &pages {
+            page.reparent(&main)?;
+            fit_to_window(&page.webview, false);
+            place(&page.webview, page.adopted, below_title(rect.sane(), inset));
         }
         let _ = win.destroy();
         Ok(frame)

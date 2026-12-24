@@ -5,9 +5,10 @@ mod page_visibility;
 
 #[cfg(target_os = "macos")]
 fn main() {
-    use objc2::{MainThreadMarker, MainThreadOnly};
+    use objc2::{msg_send, rc::Retained, MainThreadMarker, MainThreadOnly};
     use objc2_app_kit::{NSApplication, NSView};
     use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+    use objc2_foundation::{NSSet, NSString};
     use objc2_web_kit::WKWebView;
     use page_visibility::PageVisibility;
 
@@ -37,6 +38,15 @@ fn main() {
             .unwrap()
             .isDescendantOf(view)
     };
+    // AppKit's own search for a drop target. WebKit answers it for its whole frame, also for a page
+    // that is hidden and registered for nothing, so only the order of the views decides (#18075).
+    let drop_lands_on = |x: f64, y: f64, view: &NSView| {
+        let mut point = CGPoint::new(x, y);
+        let files = NSSet::from_retained_slice(&[NSString::from_str("NSFilenamesPboardType")]);
+        // SAFETY: a private AppKit method, used by this test only, with the types it expects.
+        let target: Option<Retained<NSView>> = unsafe { msg_send![&*parent, _hitTest: &mut point, dragTypes: &*files] };
+        target.is_some_and(|target| target.isDescendantOf(view))
+    };
     let mut visibility = PageVisibility::default();
     for _ in 0..2 {
         visibility.apply(&page, false);
@@ -48,14 +58,36 @@ fn main() {
         );
         assert_eq!(registered(&chat), types);
         assert!(hits(1218., 157., &chat));
+        assert!(drop_lands_on(1218., 157., &chat), "a hidden page takes the drop meant for the chat");
+        assert_eq!(page.frame(), frame, "a hidden page keeps its place and size");
         visibility.apply(&page, false);
         visibility.apply(&page, true);
+        assert!(drop_lands_on(1218., 157., &page) && drop_lands_on(1600., 157., &chat));
         assert!(!page.isHidden());
         assert_eq!(registered(&page), types);
         assert!(hits(1218., 157., &page));
         assert!(hits(1600., 157., &chat));
         assert_eq!(page.frame(), frame);
     }
+    // Moved to another window, a hidden page is on top again until it is restacked.
+    visibility.apply(&page, false);
+    parent.addSubview(&page);
+    assert!(!drop_lands_on(1218., 157., &chat));
+    page_visibility::restack(&page);
+    assert!(drop_lands_on(1218., 157., &chat));
+    // A popped out browser: a second tab, and a toolbar whose menu hangs over the page.
+    let other = unsafe { WKWebView::new(mtm) };
+    let bar = unsafe { WKWebView::new(mtm) };
+    other.setFrame(frame);
+    bar.setFrame(CGRect::new(CGPoint::new(0., 900.), CGSize::new(1800., 400.)));
+    parent.addSubview(&other);
+    parent.addSubview(&bar);
+    PageVisibility::default().apply(&other, false);
+    visibility.apply(&page, true);
+    assert!(drop_lands_on(1218., 157., &page), "a hidden tab takes the drop meant for the shown one");
+    assert!(hits(1218., 940., &bar), "a shown page covers the toolbar");
+    other.removeFromSuperview();
+    bar.removeFromSuperview();
     parent.setFrameSize(CGSize::new(1800., 1100.));
     assert_eq!(page.frame().origin.y, frame.origin.y - 200.);
     assert_eq!(page.frame().size, frame.size);
