@@ -8,6 +8,8 @@ import { createServer } from 'node:http';
 import { removalPlan } from '../../lib/project-remove.mjs';
 
 const root = resolve('.');
+const mac = process.platform === 'darwin';
+const trashOf = home => join(home, mac ? '.Trash' : '.local/share/Trash/files');
 mkdirSync(join(root, '.agent-bus-out'), { recursive: true });
 async function fixture(run) {
   const dir = mkdtempSync(join(root, '.agent-bus-out/remove-'));
@@ -43,7 +45,7 @@ async function fixture(run) {
   finally { await new Promise(r => server.close(r)); rmSync(dir, { recursive: true, force: true }); }
 }
 
-test('remove previews, backs up rows, preserves neighbors and moves content into Linux Trash', () => fixture(async f => {
+test('remove previews, backs up rows, preserves neighbors and moves content into the Trash', () => fixture(async f => {
   const result = await f.cli(); assert.equal(result.code, 0, result.output);
   assert.match(result.output, /Trash/); assert.equal(existsSync(f.folder), false);
   const cfg = JSON.parse(readFileSync(join(f.bus, 'config.json')));
@@ -55,10 +57,9 @@ test('remove previews, backs up rows, preserves neighbors and moves content into
   for (const name of ['crew-windows.txt', 'orch-sessions.txt']) {
     const value = readFileSync(join(f.bus, name), 'utf8'); assert.doesNotMatch(value, /drill-remove/); assert.match(value, /keep/);
   }
-  const trash = join(f.home, '.local/share/Trash');
-  const entries = readdirSync(join(trash, 'files')); assert.equal(entries.length, 1);
-  assert.equal(readFileSync(join(trash, 'files', entries[0], 'valuable.txt'), 'utf8'), 'keep this content');
-  assert.match(readFileSync(join(trash, 'info', `${entries[0]}.trashinfo`), 'utf8'), /Path=.*drill-remove/);
+  const entries = readdirSync(trashOf(f.home)); assert.equal(entries.length, 1);
+  assert.equal(readFileSync(join(trashOf(f.home), entries[0], 'valuable.txt'), 'utf8'), 'keep this content');
+  if (!mac) assert.match(readFileSync(join(f.home, '.local/share/Trash/info', `${entries[0]}.trashinfo`), 'utf8'), /Path=.*drill-remove/);
   assert.match(readFileSync(join(f.dir, 'herdr.log'), 'utf8'), /workspace close w7/);
   assert.doesNotMatch(readFileSync(join(f.dir, 'herdr.log'), 'utf8'), /workspace close w8/);
   const backup = readdirSync(f.bus).find(n => n.startsWith('project-remove-backup-'));
@@ -118,11 +119,11 @@ test('a configured home folder is never trashed', () => fixture(async f => {
 }));
 
 test('Trash keeps an existing item of the same project name', () => fixture(async f => {
-  const prior = join(f.home, '.local/share/Trash/files/drill-remove');
+  const prior = join(trashOf(f.home), 'drill-remove');
   mkdirSync(prior, { recursive: true }); writeFileSync(join(prior, 'old.txt'), 'previous removal');
   const result = await f.cli(); assert.equal(result.code, 0, result.output);
   assert.equal(readFileSync(join(prior, 'old.txt'), 'utf8'), 'previous removal');
-  assert.equal(readdirSync(join(f.home, '.local/share/Trash/files')).length, 2);
+  assert.equal(readdirSync(trashOf(f.home)).length, 2);
 }));
 
 test('an agent working in the folder from another workspace blocks removal', () => fixture(async f => {
