@@ -41,6 +41,8 @@ const run = (j) => spawnSync("node", ["hooks/statusline.mjs"], {
   input: JSON.stringify(j), encoding: "utf8", timeout: 20000, cwd: process.cwd(),
   env: drillEnv({ HOME: W, RELAY_URL: hub.base, RELAY_SESSION: "sl:probe" }),
 });
+// A session draws its line once before its first answer, without limits.
+for (const id of ["s1", "s3"]) run({ session_id: id });
 const claude = async () => (await (await fetch(hub.base + "/balances")).json()).entries?.find(e => e.provider === "claude");
 try {
   const both = run({ session_id: "s1", rate_limits: { five_hour: { used_percentage: 30, resets_at: 1788200000 } }, prompt_cache: pcIn });
