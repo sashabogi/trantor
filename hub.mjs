@@ -111,7 +111,7 @@ if (policies.size) {
 const seenNonces = new Map();
 const authRuntime = createAuthRuntime({
   state: store.state, markDirty: store.markDirty, AUTH_MODE, SUPERSEDE_GRACE_MS,
-  LOOPBACK_BIND, ENROLL_MODE, seenNonces, diagnostics,
+  LOOPBACK_BIND, ENROLL_MODE, seenNonces, diagnostics, stored: store.stored,
 });
 const notifier = createNotifier({ state: store.state, markDirty: store.markDirty, canRead: authRuntime.canRead });
 const events = createEventRuntime({ state: store.state, markDirty: store.markDirty, AUTH_MODE, ONLINE_MS, canon: authRuntime.canon, scopeAllows: authRuntime.scopeAllows, notifier, leases });
@@ -228,7 +228,7 @@ const routes = [phonePreview.route, routeLease, routeLiveActivities, routeNotifi
 
 const publicAuth = createAuthRuntime({
   state: store.state, markDirty: store.markDirty, AUTH_MODE: "enforce", SUPERSEDE_GRACE_MS,
-  LOOPBACK_BIND: true, ENROLL_MODE: "invite", seenNonces, diagnostics,
+  LOOPBACK_BIND: true, ENROLL_MODE: "invite", seenNonces, diagnostics, stored: store.stored,
 });
 const publicContext = { ...context, ...publicAuth, AUTH_MODE: "enforce" };
 
@@ -258,11 +258,11 @@ function requestHandler(runtime, ctx, gate = null) {
       if (ownerAuth && !runtime.scopeAllows(ownerAuth.identity, runtime.projectFromRequest(P, q, b0, req.method), "owner")) {
         return runtime.json(res, 403, { error: "large request body requires a project owner" });
       }
-      if (runtime.handleEnrollment({ req, res, P, u, b0, inviteOnly: !!gate })) return;
+      if (await runtime.handleEnrollment({ req, res, P, u, b0, inviteOnly: !!gate })) return;
       const auth = ownerAuth || (runtime.PUBLIC_ENDPOINTS.has(P)
         ? { ok: true, mode: ctx.AUTH_MODE, trusted: false }
         : await runtime.authenticate(req, runtime.authPath(u)));
-      if (runtime.handleInvite({ req, res, P, auth, b0 })) return;
+      if (await runtime.handleInvite({ req, res, P, auth, b0 })) return;
       if (!auth.ok) return runtime.json(res, auth.code || 401, { error: auth.error || "unauthorized" });
       // #15466: a code-mode seat can fire many relay calls in one turn; the hub meters + records
       // each one here (the main listener only — the phone's public gate has its own limits).

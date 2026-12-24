@@ -342,6 +342,9 @@ let dirty = false;
 let persisting = false;
 let persistPending = null;
 let persistError = null;
+let snapshots = 0;   // how many were taken, and the newest one that is saved
+let saved = 0;
+let joining = null;
 const persistHealth = createPersistHealth({
   baseMs: process.env.RELAY_PERSIST_RETRY_BASE_MS,
   maxMs: process.env.RELAY_PERSIST_RETRY_MAX_MS,
@@ -398,9 +401,11 @@ const persist = () => {
   if (!dirty || !persistHealth.canAttempt()) return;
   if (durableStore) {
     const snapshot = snapshotState();
+    const number = ++snapshots;
     dirty = false; persisting = true;
     persistPending = durableStore.saveDelta(ORG_ID, lastPersisted, snapshot, { src: HUB_SRC }).then(() => {
       lastPersisted = snapshot;
+      saved = number;
       persistError = null;
       persistHealth.succeeded();
     }).catch(e => {
@@ -418,6 +423,7 @@ const persist = () => {
     const temporary = `${DATA}.${process.pid}.tmp`;
     writeFileSync(temporary, serialized);
     renameSync(temporary, DATA);
+    saved = ++snapshots;
     dirty = false;
     persistError = null;
     persistHealth.succeeded();
@@ -433,10 +439,28 @@ const flush = async ({ signal } = {}) => {
     if (persistError) throw persistError;
   } while (dirty || persisting);
 };
+// Resolves once every change made before this call is saved. Unlike flush it does not wait for later
+// changes, so a busy hub still answers, and calls that come together share one save. It gives up before
+// clients do (8 s), so they hear "not saved yet" instead of nothing.
+const stored = async ({ limitMs = 5000 } = {}) => {
+  const wanted = dirty ? snapshots + 1 : snapshots;
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("the save is still running")), limitMs);
+  });
+  try {
+    while (saved < wanted) {
+      joining ||= new Promise(resolve => setImmediate(resolve)).then(() => { joining = null; return persist(); });
+      await Promise.race([joining, late]);
+      if (saved < wanted && persistError) throw persistError;
+    }
+  } finally { clearTimeout(timer); }
+};
 const persistTickMs = Math.min(1000, Math.max(10, Number(process.env.RELAY_PERSIST_RETRY_BASE_MS) || 1000));
 setInterval(persist, persistTickMs).unref?.();
 
-  const markDirty = () => { dirty = true; };
+  let changes = 0;
+  const markDirty = () => { dirty = true; changes++; };
   const replaceState = loaded => {
     for (const key of Object.keys(state)) delete state[key];
     Object.assign(state, normalizeState(loaded));
@@ -461,10 +485,16 @@ setInterval(persist, persistTickMs).unref?.();
       if (dirty || persisting) {
         reloadAgain = true;
       } else {
-        replaceState(await durableStore.loadSnapshot(ORG_ID));
-        lastPersisted = snapshotState();
-        loaded = true;
-        onReload();
+        const before = changes;
+        const fresh = await durableStore.loadSnapshot(ORG_ID);
+        // Anything accepted while it loaded is not in it.
+        if (changes !== before || dirty || persisting) reloadAgain = true;
+        else {
+          replaceState(fresh);
+          lastPersisted = snapshotState();
+          loaded = true;
+          onReload();
+        }
       }
     } catch (error) {
       process.stderr.write(`[trantor] store reload failed: ${error.message || error}\n`);
@@ -533,7 +563,7 @@ setInterval(persist, persistTickMs).unref?.();
       if (previous !== -1) lastPersisted.tasks[previous] = task;
       return task;
     },
-    state, durableStore, persist, flush, persistHealth, markDirty, copyTask, copyMessage, reload, startChangeSubscription,
+    state, durableStore, persist, flush, stored, persistHealth, markDirty, copyTask, copyMessage, reload, startChangeSubscription,
     turnTelemetry, HUB_SRC, appendTaskLog, appendTaskNote, cleanChecklist, cleanChecklistNote, cleanDrill, hasDrillLine, stripNulText,
   };
 }

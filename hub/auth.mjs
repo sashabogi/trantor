@@ -8,10 +8,12 @@ import { IDENTITY_KINDS } from "../lib/store-contract.mjs";
 import { hasContractText } from "../lib/turn-policy.mjs";
 import { ACCESS, accessTo, decide, grantsAllow } from "./access-table.mjs";
 import { createProjectSources } from "./access-projects.mjs";
+import { KEY_BUSY, createKeyChanges } from "./key-changes.mjs";
 import { claimName, handOver, hasOwner, invitesPerson, otherHolders } from "./key-names.mjs";
 
-export function createAuthRuntime({ state, markDirty, AUTH_MODE, SUPERSEDE_GRACE_MS, LOOPBACK_BIND, ENROLL_MODE, seenNonces = new Map(), diagnostics = null }) {
+export function createAuthRuntime({ state, markDirty, AUTH_MODE, SUPERSEDE_GRACE_MS, LOOPBACK_BIND, ENROLL_MODE, seenNonces = new Map(), diagnostics = null, stored = async () => {} }) {
 const now = () => Date.now();
+const keyChanges = createKeyChanges({ state, markDirty, stored });
 // Request-body limits depend on the supported route envelope.
 const BODY_CAP_DEFAULT = 4 * 1024 * 1024;
 const BODY_CAP_PROMPT = 16 * 1024 * 1024;
@@ -235,6 +237,7 @@ async function authenticate(req, path, strict = false) {
   // no authority of its own; it is the durable identity, time-boxed to one session.
   const h = (k) => req.headers[k] ?? "";
   const durableHdr = h("x-trantor-durable"), instId = h("x-trantor-inst");
+  if (!await keyChanges.settled(durableHdr && instId ? durableHdr : verified.pubkey)) return { ok: false, code: 503, error: KEY_BUSY };
   if (durableHdr && instId) {
     const endorsed = verifyEndorsement({
       durablePubkey: durableHdr, instancePubkey: verified.pubkey, instanceId: instId,
@@ -305,7 +308,54 @@ function canUseInboxSession(auth, session) {
   return !auth?.identity || String(auth.identity.name || "") === String(session || "");
 }
 
-  function handleEnrollment({ req, res, P, u, b0, inviteOnly = false }) {
+  const refused = (code, error) => ({ code, payload: { error } });
+  const enrolled = identity => ({ code: 200, payload: { ok: true, identity: publicView(identity), scopes: identity.scopes || [] } });
+
+  // Who lets this key in, and with which rights: { enrolledBy, scopes, invite } or { error, code }.
+  function admit(b0, kind, inviteOnly) {
+    const token = String(b0.token || "");
+    const bootstrap = String(process.env.RELAY_BOOTSTRAP_TOKEN || "");
+    const noIdentitiesYet = Object.keys(state.identities || {}).length === 0;
+    const tokenMatchesBootstrap = !inviteOnly && !!bootstrap && !!token && token.length === bootstrap.length &&
+      timingSafeEqual(Buffer.from(token), Buffer.from(bootstrap));
+    if (bootstrap && noIdentitiesYet && tokenMatchesBootstrap) return { enrolledBy: "bootstrap", scopes: [cleanScope({ project: "*", role: "owner" })] };
+    if (token) {
+      const invite = state.inviteTokens?.[token];
+      if (!invite || invite.used || (invite.expiresAt && invite.expiresAt < now())) return { code: 403, error: "invalid invite" };
+      // #17873: an invite made for an agent must not become a person's key.
+      if (kind === "human" && !invitesPerson(state, invite)) return { code: 403, error: "this invite is not for a person" };
+      return { enrolledBy: "invite", invite, scopes: Array.isArray(invite.scopes) ? invite.scopes.map(cleanScope).filter(Boolean) : [] };
+    }
+    if (!LOOPBACK_BIND || ENROLL_MODE !== "tofu") return { code: 403, error: "tofu enrollment refused" };
+    if (kind === "human" && hasOwner(state)) {
+      return { code: 403, error: "this hub has an owner already, so another person needs an invite: trantor invite --name <name> --scope <project>:<role>" };
+    }
+    return { enrolledBy: "tofu", scopes: [] };
+  }
+
+  function enroll(pubkey, b0, kind, inviteOnly) {
+    const existing = findIdentity(pubkey);
+    if (existing) return enrolled(existing);
+    const { error, code, enrolledBy, scopes, invite } = admit(b0, kind, inviteOnly);
+    if (error) return refused(code, error);
+    const claim = claimName(state, { wanted: String(b0.name || "").slice(0, 120) || pubkey.slice(0, 16), pubkey, invite, person: kind === "human" });
+    if (claim.error) return refused(409, claim.error);
+    const before = structuredClone({ own: state.identities[pubkey], replaced: claim.replaced, invite });
+    if (invite) Object.assign(invite, { used: true, usedAt: now(), pubkey });
+    handOver(claim.replaced, { pubkey, at: now() });
+    const identity = { name: claim.name, kind, pubkey, createdAt: now(), enrolledBy, scopes };
+    identity.scopes = scopes.length ? scopes : defaultScopesFor(identity, b0);
+    state.identities[pubkey] = identity;
+    return { ...enrolled(identity), keys: [pubkey, ...before.replaced.map(old => old.pubkey)],
+      holds: () => !!findIdentity(pubkey),
+      undo() {
+        if (before.own) state.identities[pubkey] = before.own; else delete state.identities[pubkey];
+        for (const old of before.replaced) state.identities[old.pubkey] = old;
+        if (invite) state.inviteTokens[b0.token] = before.invite;
+      } };
+  }
+
+  async function handleEnrollment({ req, res, P, u, b0, inviteOnly = false }) {
     if (req.method !== "POST" || P !== "/enroll") return false;
     const raw = req._rawBody || "";
     const verified = verifyRequest({ headers: req.headers, method: req.method, path: authPath(u), body: raw });
@@ -315,49 +365,22 @@ function canUseInboxSession(auth, session) {
     if (!IDENTITY_KINDS.includes(requestedKind)) {
       return json(res, 400, { error: `kind must be one of: ${IDENTITY_KINDS.join(", ")}`, allowedKinds: IDENTITY_KINDS });
     }
-    const existing = findIdentity(verified.pubkey);
-    if (existing) return json(res, 200, { ok: true, identity: publicView(existing), scopes: existing.scopes || [] });
-    let enrolledBy = "";
-    let scopes = [];
-    let invite;
-    const token = String(b0.token || "");
-    const bootstrap = String(process.env.RELAY_BOOTSTRAP_TOKEN || "");
-    const noIdentitiesYet = Object.keys(state.identities || {}).length === 0;
-    const tokenMatchesBootstrap = !inviteOnly && !!bootstrap && !!token && token.length === bootstrap.length &&
-      timingSafeEqual(Buffer.from(token), Buffer.from(bootstrap));
-    if (!inviteOnly && bootstrap && noIdentitiesYet && tokenMatchesBootstrap) {
-      scopes = [cleanScope({ project: "*", role: "owner" })].filter(Boolean);
-      enrolledBy = "bootstrap";
-    } else if (token) {
-      invite = state.inviteTokens?.[token];
-      if (!invite || invite.used || (invite.expiresAt && invite.expiresAt < now())) return json(res, 403, { error: "invalid invite" });
-      // #17873: an invite made for an agent must not become a person's key.
-      if (requestedKind === "human" && !invitesPerson(state, invite)) return json(res, 403, { error: "this invite is not for a person" });
-      scopes = Array.isArray(invite.scopes) ? invite.scopes.map(cleanScope).filter(Boolean) : [];
-      enrolledBy = "invite";
-    } else {
-      if (!LOOPBACK_BIND || ENROLL_MODE !== "tofu") return json(res, 403, { error: "tofu enrollment refused" });
-      if (requestedKind === "human" && hasOwner(state)) {
-        return json(res, 403, { error: "this hub has an owner already, so another person needs an invite: trantor invite --name <name> --scope <project>:<role>" });
-      }
-      enrolledBy = "tofu";
-    }
-    const claim = claimName(state, { wanted: String(b0.name || "").slice(0, 120) || verified.pubkey.slice(0, 16),
-      pubkey: verified.pubkey, invite, person: requestedKind === "human" });
-    if (claim.error) return json(res, 409, { error: claim.error });
-    if (invite) Object.assign(invite, { used: true, usedAt: now(), pubkey: verified.pubkey });
-    handOver(claim.replaced, { pubkey: verified.pubkey, at: now() });
-    const identity = {
-      name: claim.name,
-      kind: requestedKind, pubkey: verified.pubkey, createdAt: now(), enrolledBy, scopes,
-    };
-    identity.scopes = scopes.length ? scopes : defaultScopesFor(identity, b0);
-    state.identities[verified.pubkey] = identity;
-    markDirty();
-    return json(res, 200, { ok: true, identity: publicView(identity), scopes: identity.scopes });
+    const { code, payload } = await keyChanges.change(() => enroll(verified.pubkey, b0, requestedKind, inviteOnly));
+    return json(res, code, payload);
   }
 
-  function handleInvite({ req, res, P, auth, b0 }) {
+  function makeInvite(auth, b0, scopes, kind) {
+    if (auth.pubkey && !findIdentity(auth.pubkey)) return refused(401, "unknown identity");   // ended while this waited
+    const ttlSec = Math.min(Math.max(Number(b0.ttlSec) || 86400, 1), 30 * 86400);
+    const token = randomBytes(32).toString("hex"), expiresAt = now() + ttlSec * 1000;
+    const name = String(b0.name || "").slice(0, 120), replace = !!name && b0.replace === true;
+    state.inviteTokens[token] = { scopes, name, replace, kind, expiresAt, used: false, createdBy: auth.identity?.pubkey || "", createdAt: now() };
+    const payload = { ok: true, token, scopes, expiresAt };
+    if (replace) payload.holders = otherHolders(state, name, auth.identity?.pubkey);
+    return { code: 200, payload, keys: [], holds: () => !!state.inviteTokens[token], undo() { delete state.inviteTokens[token]; } };
+  }
+
+  async function handleInvite({ req, res, P, auth, b0 }) {
     if (req.method !== "POST" || P !== "/invite") return false;
     if (!auth.ok) return json(res, auth.code || 401, { error: auth.error || "unauthorized" });
     const az = authorize(auth, req.method, P, "*");
@@ -371,16 +394,8 @@ function canUseInboxSession(auth, session) {
     if (!scopes.length) return json(res, 400, { error: "scopes required" });
     const guard = crossProjectGuard(auth, P, { scopes });
     if (!guard.ok) return json(res, guard.code, { error: guard.error });
-    const ttlSec = Math.min(Math.max(Number(b0.ttlSec) || 86400, 1), 30 * 86400);
-    const token = randomBytes(32).toString("hex");
-    state.inviteTokens[token] = { scopes, name: String(b0.name || "").slice(0, 120), replace: !!b0.name && b0.replace === true,
-      kind: b0.kind === undefined ? "" : invitedKind, expiresAt: now() + ttlSec * 1000, used: false,
-      createdBy: auth.identity?.pubkey || "", createdAt: now() };
-    markDirty();
-    const { name, replace, expiresAt } = state.inviteTokens[token];
-    const invited = { ok: true, token, scopes, expiresAt };
-    if (replace) invited.holders = otherHolders(state, name, auth.identity?.pubkey);
-    return json(res, 200, invited);
+    const { code, payload } = await keyChanges.change(() => makeInvite(auth, b0, scopes, b0.kind === undefined ? "" : invitedKind));
+    return json(res, code, payload);
   }
 
   return {
