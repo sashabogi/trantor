@@ -1997,12 +1997,12 @@ async function resolveWakeCard(messages, { session }) {
   let handedBefore = 0, catchUpTries = 0;
   let caughtUp = !positioned || !!releaseState || !!process.env.CREW_SWAP_STAGE;
   // What the catch-up found lives here only until a poll has moved the position past it.
-  let polled = caughtUp, emptied = restored.emptied;
+  let polled = caughtUp, emptied = restored.emptied, startId = restored.startId;
   async function catchUp() {
     if (!positioned) { cursor = await firstPosition({ api, session: SESSION, lost: !!seatState.damaged }); positioned = true; }
     if (!caughtUp) {
       let found;
-      try { found = await finishedSince({ api, session: SESSION, cursor, queue: restored.wake, emptied }); }
+      try { found = await finishedSince({ api, session: SESSION, cursor, queue: restored.wake, emptied, startId: restored.startId }); }
       catch (error) {
         // Without a hub the seat waits. One that is up and still fails here must not leave it deaf: rather a repeat.
         if (await api("/health").then(health => health?.ok === true, () => false)) catchUpTries++;
@@ -2042,11 +2042,12 @@ async function resolveWakeCard(messages, { session }) {
   try {
     const { sfetchJson } = await import("../lib/signed-fetch.mjs");
     const { loadOrCreate } = await import("../lib/identity.mjs");
-    await sfetchJson(`${HUB}/send`, {
+    const said = await sfetchJson(`${HUB}/send`, {
       identity: loadOrCreate(SESSION, "agent"),
       payload: { from: SESSION, to: "all", project: PROJ, kind: "status", text: startLine(AGENT, seatState.state, { model: MODEL, revive: REVIVE_COMMAND, damaged: seatState.damaged }) },
       signal: AbortSignal.timeout(2500),
     });
+    if (said.ok) startId = Number((await said.json()).id) || startId;
   } catch {}
   if (ROLE === "orchestrator") {
     const fleetScan = spawn(process.execPath, [join(import.meta.dirname, "unmerged.mjs"), "--project", PROJ, "--json"], {
@@ -2279,7 +2280,7 @@ async function resolveWakeCard(messages, { session }) {
     // Everything the last poll handed over is queued or answered by now, so its position may be kept.
     if (positioned) pendingCursor = cursor;
     savePending(pendingWake, pendingBcast);
-    saveSeat({ card: sessionCard, sid: sid || "", attempts: { fails: deliveryFails, retryAt, noDelivery: noDeliveryRetry }, emptied });
+    saveSeat({ card: sessionCard, sid: sid || "", attempts: { fails: deliveryFails, retryAt, noDelivery: noDeliveryRetry }, emptied, startId: emptied ? restored.startId : startId });
     if (output.gone) {
       const text = goneText({ session: SESSION, owed: pendingWake.length, revive: REVIVE_COMMAND });
       telemetry({ ts: Date.now(), persona: PERSONA, project: PROJ, text });

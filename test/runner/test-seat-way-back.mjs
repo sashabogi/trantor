@@ -165,6 +165,23 @@ await check("a cancel sent during a turn reaches the messages queued behind it",
   assert.deepEqual([seat.saw("queued-20"), seat.saw("queued-21")], [1, 0]);
 });
 
+await check("a contract that waits is not hidden by later work of a machine that began after it", async seat => {
+  await workedOnce(seat);
+  const { cursor } = read(seat.file("seat-state"));
+  await otherStarts(seat);
+  const old = await seat.send("old-1");
+  await otherFinishes(seat, cursor, [old.id]);
+  rmSync(seat.file("pending"));
+  await seat.send("waits-2");
+  await seat.get(`/inbox?session=${seat.session}&since=0`);
+  await otherStarts(seat);
+  const start = (await seat.get(`/peer?session=${seat.session}`)).deliveredUpTo;
+  const { id } = await seat.send("there-3");
+  await otherFinishes(seat, start, [id]);
+  await comesBack(seat, "after-4");
+  assert.deepEqual(["old-1", "waits-2", "there-3"].map(seat.saw), [0, 1, 0]);
+});
+
 await check("a parked answer from elsewhere is not taken for finished work", async seat => {
   await workedOnce(seat);
   const { cursor } = read(seat.file("seat-state"));
