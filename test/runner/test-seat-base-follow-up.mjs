@@ -147,3 +147,38 @@ echo "The change is made and checked."
   assert.match(blocked()[0], /conflicts with the work on seat\/codex in mine\.txt/);
   assert.equal(git(seat, "rev-parse", "HEAD"), tip);
 });
+
+test("alignment parks only this seat's own commits that the new base does not contain", t => {
+  const { main, seat, publish, work, align } = repositories(t);
+  const landed = work("landed.txt", "landed\n");
+  git(main, "merge", "--no-ff", "seat/codex", "-m", "land own work");
+
+  git(main, "checkout", "-q", "-b", "lane/foreign", "main");
+  writeFileSync(join(main, "foreign.txt"), "foreign\n");
+  git(main, "add", "foreign.txt");
+  git(main, "commit", "-qm", "feat: foreign lane commit #16846");
+  const foreignPlain = git(main, "rev-parse", "HEAD");
+  writeFileSync(join(main, "foreign2.txt"), "foreign2\n");
+  git(main, "add", "foreign2.txt");
+  git(main, "commit", "-qm", "feat: foreign trailer commit #17933\n\nTrantor-Seat: glm-5:tt-follow");
+  const foreignTrailer = git(main, "rev-parse", "HEAD");
+  git(main, "checkout", "-q", "main");
+
+  git(seat, "merge", "--no-ff", "lane/foreign", "-m", "merge foreign lane into seat");
+  const ownPlain = work("own-plain.txt", "own plain\n");
+  writeFileSync(join(seat, "own-trailer.txt"), "own trailer\n");
+  git(seat, "add", "own-trailer.txt");
+  git(seat, "commit", "-qm", "feat: own trailer work #7101\n\nTrantor-Seat: codex:tt-follow");
+  const ownTrailer = git(seat, "rev-parse", "HEAD");
+
+  const nextBase = publish("more-main.txt", "more\n");
+  const result = align(nextBase, { followUp: false, originDefaultHead: "" });
+  assert.equal(result.ok, true, result.reason);
+  assert.equal(result.to, nextBase);
+  assert.equal(git(seat, "rev-parse", "HEAD"), nextBase);
+  const parkedShas = git(seat, "for-each-ref", "--format=%(objectname)", "refs/heads/harvest").split("\n").filter(Boolean).sort();
+  assert.deepEqual(parkedShas, [ownPlain, ownTrailer].sort());
+  assert(!parkedShas.includes(landed));
+  assert(!parkedShas.includes(foreignPlain));
+  assert(!parkedShas.includes(foreignTrailer));
+});

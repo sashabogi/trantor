@@ -1,6 +1,7 @@
 import { projectOrchestrator } from "./project-lead.mjs";
 
 const STALE_MS = 3 * 60 * 60_000;
+const DAY_MS = 24 * 60 * 60_000;
 
 function sameSha(a, b) {
   return a.length >= 7 && b.length >= 7 && (a.startsWith(b) || b.startsWith(a));
@@ -21,21 +22,43 @@ function checkFailing(task, commitSha) {
   return false;
 }
 
+function formatDuration(ms) {
+  const totalMinutes = Math.max(0, Math.floor(ms / 60_000));
+  const days = Math.floor(totalMinutes / (24 * 60));
+  const hours = Math.floor((totalMinutes % (24 * 60)) / 60);
+  const minutes = totalMinutes % 60;
+  return days > 0 ? `${days}d ${hours}h` : `${hours}h ${minutes}m`;
+}
+
 function alertSeat(ctx, session, peer) {
   const current = peer.unmerged;
-  const stale = current.commits.filter(commit => commit.finished && !commit.wip && ctx.now() - commit.committedAt >= STALE_MS);
-  const alerted = new Set(current.alerted || []);
+  const now = ctx.now();
+  const stale = current.commits.filter(commit => commit.finished && !commit.wip && now - commit.committedAt >= STALE_MS);
   const eligible = [];
   for (const commit of stale) {
-    if (alerted.has(commit.sha)) continue;
     const failing = ctx.state.tasks.some(task => task.project === current.project && namesCommit(task, commit) && checkFailing(task, commit.sha));
     if (!failing) eligible.push(commit);
   }
+  if (!eligible.length) {
+    if (!current.episode) return false;
+    delete current.episode;
+    current.alerted = [];
+    return true;
+  }
+  const episode = current.episode;
+  const lastAlertAt = episode?.lastAlertAt || episode?.notifiedAt || 0;
+  if (lastAlertAt) {
+    const named = new Set(episode.namedShas || current.alerted || []);
+    if (!eligible.some(commit => !named.has(commit.sha)) || now - lastAlertAt < DAY_MS) return false;
+  }
   const to = projectOrchestrator(ctx, current.project, { except: session }).session;
-  if (!to || !eligible.length) return false;
-  const work = eligible.slice(0, 8).map(commit => `${commit.sha.slice(0, 7)}${commit.cards.length ? ` (${commit.cards.map(id => `#${id}`).join(", ")})` : ""}`).join(", ");
-  ctx.hubSend(to, `Finished commits on ${session} are older than 3 hours and not on main yet: ${work}. Merge or harvest them.`, current.project);
-  current.alerted = [...alerted, ...eligible.map(commit => commit.sha)].slice(-500);
+  if (!to) return false;
+  const oldestAt = Math.min(...eligible.map(commit => commit.committedAt));
+  const duration = formatDuration(now - oldestAt);
+  const work = eligible.map(commit => `${commit.sha.slice(0, 7)}${commit.cards.length ? ` (${commit.cards.map(id => `#${id}`).join(", ")})` : ""}`).join(", ");
+  ctx.hubSend(to, `Finished commits on ${session} are older than 3 hours and not on main yet (waiting ${duration}): ${work}. Merge or harvest them.`, current.project);
+  current.episode = { startedAt: episode?.startedAt || now, oldestAt, lastAlertAt: now, namedShas: eligible.map(commit => commit.sha) };
+  current.alerted = [...new Set([...(current.alerted || []), ...eligible.map(commit => commit.sha)])].slice(-500);
   return true;
 }
 
