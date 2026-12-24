@@ -67,6 +67,12 @@ try {
     rmSync(join(bus, "pending-codex-demo.json"));
     const seat = openSeatState(bus, "codex", "demo");
     assert.deepEqual([seat.state.emptied, seat.state.cursor, seat.state.wake, seat.state.ask], [true, 30, [], null]);
+    // Writing over a folder fails: the disk takes everything but the record.
+    const blocked = join(bus, `.seat-state-codex-demo.json.${process.pid}.tmp`);
+    mkdirSync(blocked);
+    assert.throws(() => seat.update());
+    rmSync(blocked, { recursive: true });
+    assert.equal(openSeatState(bus, "codex", "demo").state.emptied, true, "no copy may hide what the record does not say yet");
     seat.update();
     assert.equal(openSeatState(bus, "codex", "demo").state.emptied, true, "a kill before the first poll keeps it");
     seat.update({ emptied: false });

@@ -270,10 +270,12 @@ async function refusingHub() {
       if (req.url.startsWith("/poll")) state.polls++;
       if (!state.open && !state.status) return res.destroy();
       if (!state.open || state.closed.test(req.url)) { res.writeHead(state.status || 403, { "content-type": "application/json" }); return res.end('{"error":"forbidden"}'); }
-      const answer = await fetch(real.base + req.url, { method: req.method, headers: { "content-type": "application/json" }, body: req.method === "POST" ? Buffer.concat(parts) : undefined }).catch(() => null);
+      const gone = new AbortController();
+      res.on("close", () => gone.abort());   // a poll must not live on behind a runner that is dead
+      const answer = await fetch(real.base + req.url, { signal: gone.signal, method: req.method, headers: { "content-type": "application/json" }, body: req.method === "POST" ? Buffer.concat(parts) : undefined }).catch(() => null);
       if (!answer) return res.destroy();
       res.writeHead(answer.status, { "content-type": "application/json" });
-      res.end(await answer.text());
+      res.end(await answer.text().catch(() => ""));
     });
   });
   await new Promise(listening => front.listen(0, "127.0.0.1", listening));
