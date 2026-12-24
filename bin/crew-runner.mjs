@@ -1986,11 +1986,13 @@ async function resolveWakeCard(messages, { session }) {
   let positioned = Number.isFinite(known), cursor = positioned ? known : 0;
   // What this seat finished without this record. A restart in place and a swap come straight from the runner before.
   const finished = new Set();
-  let handedBefore = 0;
+  let handedBefore = 0, catchUpTries = 0;
   let caughtUp = !positioned || !!releaseState || !!process.env.CREW_SWAP_STAGE;
   async function catchUp() {
     if (!positioned) { cursor = await firstPosition({ api, session: SESSION, lost: !!seatState.damaged }); positioned = true; }
     if (!caughtUp) {
+      // The hub polls but keeps failing here: a repeated message beats a seat that hears nothing.
+      if (++catchUpTries > 3) { caughtUp = true; return log("the hub does not say what this seat finished elsewhere, going on without it"); }
       const found = await finishedSince({ api, session: SESSION, cursor, queue: restored.wake, emptied: seatState.emptied });
       handedBefore = found.upTo;
       for (const id of found.ids) finished.add(id);
@@ -2342,7 +2344,7 @@ async function resolveWakeCard(messages, { session }) {
         }
       }
       log(expired ? `long-poll hold expired with no hub response — reconnecting`
-        : `${e instanceof HubRefusal ? e.message : `hub unreachable (${e.message})`} — retrying in 5s`);
+        : `${e instanceof HubRefusal && e.status < 500 ? e.message : `hub unreachable (${e.message})`} — retrying in 5s`);
       await new Promise(s => setTimeout(s, expired ? 250 : 5000)); continue;
     }
     hubUnreachableSince = 0;

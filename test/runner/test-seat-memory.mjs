@@ -107,7 +107,7 @@ for (const scenario of ["kickoff-oom", "message-oom", "scope-refused"]) {
         const body = raw ? JSON.parse(raw) : {};
         if (path === "/send") sends.push(body);
         if (path === "/register") registrations.push(body);
-        const reply = () => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ ok: true, messages: [], peers: [], lessons: [], id: sends.length })); };
+        const reply = () => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ ok: true, messages: [], cursor: 0, peers: [], lessons: [], id: sends.length })); };
         if (path === "/poll") { polls++; setTimeout(reply, 100); } else reply();
       });
     });

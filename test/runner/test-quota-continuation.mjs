@@ -118,7 +118,7 @@ test('moved queue is removed and reset resumes idle without replaying the contra
   let unparks = 0;
   Object.assign(h.context, { parkState: { reason: 'exhausted', until: 1 }, unpark: async () => { unparks++; h.context.parkState = null; },
     reviewQuotaPark, balanceRows: async () => [], unansweredContracts: [], lastTurnAt: 0 });
-  const refresh = RUNNER_SOURCE.slice(RUNNER_SOURCE.indexOf('async function refreshQuotaPark('), RUNNER_SOURCE.indexOf('// Receipts the hub refused'));
+  const refresh = RUNNER_SOURCE.slice(RUNNER_SOURCE.indexOf('const quotaSeat ='), RUNNER_SOURCE.indexOf('// Receipts the hub refused'));
   const reset = refresh + RUNNER_SOURCE.slice(RUNNER_SOURCE.indexOf('    if (await refreshQuotaPark(pendingWake.length > 0'), RUNNER_SOURCE.indexOf('    // pulse first:'));
   await runInContext(`(async () => { ${reset} })()`, h.context);
   assert.equal(unparks, 1);

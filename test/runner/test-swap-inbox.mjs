@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { drillEnv } from "../drill-env.mjs";
 import { killRunner, spawnRunner } from "../lib/runner-process.mjs";
+import { owed, owes } from "../lib/seat-file.mjs";
 import { whileRunning } from "../lib/drill-waits.mjs";
 
 const root = resolve(".agent-bus-out");
@@ -51,7 +52,6 @@ async function drill(wake, failPoll = false) {
   await new Promise(resolveListen => hub.listen(0, "127.0.0.1", resolveListen));
   writeFileSync(join(bin, "codex"), `#!${process.execPath}
 import * as fs from 'node:fs';
-import { owed, owes } from "../lib/seat-file.mjs";
 const prompt = fs.readFileSync(${JSON.stringify(join(bus, `turn-codex-20-${project}.txt`))}, 'utf8');
 fs.appendFileSync(${JSON.stringify(turns)}, JSON.stringify(prompt) + '\\n');
 console.log('The isolated replacement read the complete handoff and recorded its result for the runner regression. No further action remains in this turn.');

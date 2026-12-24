@@ -57,7 +57,7 @@ function runnerContext(configuredLabel) {
     AbortSignal,
     fetch: async (url, options) => {
       calls.push({ url, payload: JSON.parse(options.body) });
-      return { json: async () => ({}) };
+      return { ok: true, json: async () => ({}) };
     },
     SESSION: "claude-3:trantor",
     PROJ: "trantor",
