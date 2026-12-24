@@ -30,6 +30,7 @@ import { appClick, appControlTool, appNavigate, appRead, appScreenshotTool, appW
 import { readFile } from "node:fs/promises";
 
 import { dep } from "./lib/dep.mjs";
+import { createSender, unsavedNote } from "./lib/send-once.mjs";
 
 const { McpServer } = await dep("@modelcontextprotocol/sdk/server/mcp.js");
 const { StdioServerTransport } = await dep("@modelcontextprotocol/sdk/server/stdio.js");
@@ -145,10 +146,12 @@ async function api(method, path, payload, { timeoutMs } = {}) {
     error.status = r.status;
     error.timedOut = r.timedOut;
     error.hubError = r.json?.error || "";
+    error.body = r.json;
     throw error;
   }
   return r.json;
 }
+const sendMessage = createSender({ post: payload => api("POST", "/send", payload), knowsIds: async () => (await api("GET", "/health")).sendIds === true });
 const fmt = fmtMessage;
 
 const server = new McpServer({ name: "trantor", version: "0.1.0" });
@@ -813,7 +816,7 @@ server.registerTool("relay_send", {
     }
     let sent;
     try {
-      sent = await api("POST", "/send", { from: SESSION, to, text, ...(wake === false ? { wake: false } : {}), ...(Number.isFinite(re) ? { re: Number(re) } : {}) });
+      sent = await sendMessage({ from: SESSION, to, text, ...(wake === false ? { wake: false } : {}), ...(Number.isFinite(re) ? { re: Number(re) } : {}) });
     } catch (error) {
       // A duty relay refusal is itself a fleet incident. Record it on the target lane before the
       // tool returns the 403; the model must not interpret a failed report as permission to skip
@@ -830,7 +833,7 @@ server.registerTool("relay_send", {
       : Number(re) > 0 && to !== "all"
         ? hasContractText(text) ? " (contract reply — will wake the seat)" : " (reply — wakes the seat unless it only acknowledges the seat's own report)"
         : "";
-    return { content: [{ type: "text", text: `sent #${id} to ${to}${delivery}` }],
+    return { content: [{ type: "text", text: `sent #${id} to ${to}${delivery}${unsavedNote(sent)}` }],
       structuredContent: { id, to, delivery } };
   });
 
@@ -885,20 +888,20 @@ server.tool("relay_ask", "Ask a blocking question without forfeiting the contrac
     if (!task) return { content: [{ type: "text", text: `${PROJECT}: no card #${card}` }], isError: true };
     const payload = { from: SESSION, project: PROJECT, kind: "ask", text: `❓ ask on #${card}: ${question}`, ...(options ? { options } : {}) };
     if (to === "owner" || to.startsWith("person:")) {
-      const sent = await api("POST", "/send", { ...payload, to });
-      return { content: [{ type: "text", text: `ask #${sent.id} sent to ${to}${sent.request ? ` on request #${sent.request}` : ""}. It waits in the operator's Inbox: tell them "in your Inbox" and name the ask id, never "in Trantor". Your turn stays owed; the answer resumes this session. End your turn now.` }] };
+      const sent = await sendMessage({ ...payload, to });
+      return { content: [{ type: "text", text: `ask #${sent.id} sent to ${to}${sent.request ? ` on request #${sent.request}` : ""}.${unsavedNote(sent)} It waits in the operator's Inbox: tell them "in your Inbox" and name the ask id, never "in Trantor". Your turn stays owed; the answer resumes this session. End your turn now.` }] };
     }
     if (to === "recorder") {
       if (task.source !== "capture" || KIND.kind !== "orch") return { content: [{ type: "text", text: "Only the orchestrator can ask the recorder on a Capture ticket. Seats should ask their orchestrator with to: crew." }], isError: true };
-      const sent = await api("POST", "/send", { ...payload, to });
-      return { content: [{ type: "text", text: `ask #${sent.id} sent to the recorder on Capture ticket #${card}. End your turn now.` }] };
+      const sent = await sendMessage({ ...payload, to });
+      return { content: [{ type: "text", text: `ask #${sent.id} sent to the recorder on Capture ticket #${card}.${unsavedNote(sent)} End your turn now.` }] };
     }
     const { to: assigner, re } = await crewQuestionTarget(task, card);
     if (!assigner) return { content: [{ type: "text", text: `card #${card} has nobody to ask (by=${task.by || "?"}, assignee=${task.assignee || "?"})` }], isError: true };
     payload.to = assigner;
     if (re) payload.re = re;
-    const sentAsk = await api("POST", "/send", payload);
-    return { content: [{ type: "text", text: `ask #${sentAsk.id} sent to ${assigner} — card #${card} now reads blocked with your question. Your turn stays owed (no park, no failure); the answer resumes this session with the contract re-attached. End your turn now.` }] };
+    const sentAsk = await sendMessage(payload);
+    return { content: [{ type: "text", text: `ask #${sentAsk.id} sent to ${assigner} — card #${card} now reads blocked with your question.${unsavedNote(sentAsk)} Your turn stays owed (no park, no failure); the answer resumes this session with the contract re-attached. End your turn now.` }] };
   });
 
 server.tool("relay_duty_failure", "Duty-seat only: record that a required cross-session socket nudge was skipped or that a relay send returned 403. The hub appends the failure to the target project's active focus card and exposes it in trantor doctor.",

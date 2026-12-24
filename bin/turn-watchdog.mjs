@@ -4,10 +4,11 @@
 // report, and in kill mode (stall file given) also ends the turn via the shell box. Stamp-bound to one runner.
 //   node bin/turn-watchdog.mjs <stampFile> <errFile> <windowMs> <session> <project> <hubUrl> <transcriptDir> <workDir> [stallFile] [turnStateFile]
 import { readFileSync, writeFileSync, appendFileSync, statSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { sessionActivityReader } from "../lib/session-liveness.mjs";
 import { isAddressablePeer, resolveOrchestratorTarget } from "../lib/orchestrator-target.mjs";
-import { signedGet, signedPost } from "../hooks/lib/api.mjs";
+import { getJSON, signedGet, signedPost } from "../hooks/lib/api.mjs";
+import { createOutbox } from "../lib/outbox.mjs";
 import { refreshTurnLiveness } from "../lib/turnstate.mjs";
 import { readHeavyGateWait } from "../lib/heavy-gate-wait.mjs";
 import { createWorktreeStatusReporter } from "../lib/worktree-status.mjs";
@@ -66,6 +67,16 @@ const worktreeStatus = worktree ? createWorktreeStatusReporter({
   },
 }) : null;
 worktreeStatus?.start();
+// Nor can the runner repeat a message the hub has not confirmed.
+if (runnerPid) createOutbox({
+  dir: join(dirname(stampFile), basename(stampFile, ".json").replace(/^turnstamp-/, "outbox-")), owner: runnerPid, helper: true,
+  send: payload => signedPost(`${hub}/send`, payload, { session, project }),
+  knowsIds: async () => {
+    const r = await getJSON(`${hub}/health`, { project });
+    if (!r.ok) throw new Error(r.reason || `hub ${r.status}`);
+    return r.json?.sendIds === true;
+  },
+}).start();
 let presenceBusy = false;
 async function beatPresence() {
   if (!presence || presenceBusy) return;

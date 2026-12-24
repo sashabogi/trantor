@@ -1,3 +1,4 @@
+import { nextMessageId } from "./message-ids.mjs";
 import { isContractDelivery } from "../lib/contract-delivery.mjs";
 import { trimMessages } from "./requests.mjs";
 
@@ -137,7 +138,7 @@ function dutyFailures() {
   }).sort((a, b) => (b.ts || 0) - (a.ts || 0));
 }
 function hubSend(to, text, project, { re } = {}) {
-  const msg = { id: ++state.seq, ts: now(), from: "hub:duty", to, text: String(text).slice(0, 2000), project: String(project || "").slice(0, 80) };
+  const msg = { id: nextMessageId(state), ts: now(), from: "hub:duty", to, text: String(text).slice(0, 2000), project: String(project || "").slice(0, 80) };
   if (re) msg.re = re;
   state.messages.push(msg); trimMessages(state);
   markDirty(); pushToStreams(msg);
