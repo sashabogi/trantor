@@ -2,16 +2,17 @@
 // #17989: a session that handed over may not lead again, whatever wakes it: hooks, relay lease, restart, wake.
 import { scrubIdentityEnv } from "../drill-env.mjs";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { ended, eventually } from "../lib/waits.mjs";
 import { freePort, startTestHub } from "../lib/test-hub.mjs";
 import { asks, calls, helperWorld, launched, LEAD, NEW, OLD, PROJECT, ROOT, turnEnded } from "../lib/helper-world.mjs";
-import { helperHostStart } from "../../hooks/lib/helper-note.mjs";
 import { signedGet } from "../../hooks/lib/api.mjs";
-import { readHost, saveHost } from "../../lib/helper-host.mjs";
+import { provenProcess, readHost, sameProcess, saveHost } from "../../lib/helper-host.mjs";
+import { processFamily } from "../../lib/session-instances.mjs";
+import { endSession, shellCommands } from "../../bin/helper-watch.mjs";
 import { resolveRecipientDetailed } from "../../bin/wake-nudge.mjs";
 import { dutyRecipientResolver } from "../../lib/duty-recipient.mjs";
 import { loadOrCreate } from "../../lib/identity.mjs";
@@ -24,7 +25,7 @@ let hub, world;
 const relays = [];
 before(async () => {
   hub = await startTestHub();
-  world = await helperWorld({ hub: hub.base });
+  world = await helperWorld({ hub: hub.base, takeoverMs: 600_000 });
   world.old.helper("alpha", [asks("go"), calls("Bash", "t1")]);
   world.old.parent([launched("tool-alpha", "alpha"), turnEnded()]);
   // As lead it had begun to read the project's mail, so what comes now is news to it.
@@ -83,21 +84,43 @@ test("a compaction or restart of the old session neither claims nor takes the pr
   const again = await world.hook("sessionstart", OLD, { source: "compact" });
   assert.match(again.stdout, /only a helper host/);
   assert.equal(world.leads(), NEW);
+});
+
+test("the marker counts for its own process only, and only while it hosts", async () => {
+  const guard = extra => world.hook("helper-host", OLD, { tool_name: "Bash" }, extra);
+  assert.equal(verdict(await guard({ CLAUDE_PID: String(world.claude.pid) })), "deny");
+  assert.equal(verdict(await guard({ CLAUDE_PID: "1" })), undefined, "the same conversation resumed in another process");
+  assert.doesNotMatch((await world.hook("sessionstart", OLD, { source: "resume" }, { CLAUDE_PID: "1", TRANTOR_ORCH: "" })).stdout, /only a helper host/);
   const saved = readHost(OLD, world.bus);
   saveHost({ ...saved, state: "ended", endedAt: Date.now() }, world.bus);
-  assert.match((await world.hook("sessionstart", OLD, { source: "resume" })).stdout, /only a helper host/, "herdr can bring the pane back after a reboot");
-  assert.equal(world.leads(), NEW);
+  assert.equal(existsSync(join(world.bus, "helper-hosts")), false, "without a host the hooks pay nothing");
+  assert.equal(verdict(await guard()), undefined);
+  assert.doesNotMatch((await world.hook("sessionstart", OLD, { source: "resume" }, { TRANTOR_ORCH: "" })).stdout, /only a helper host/);
   saveHost(saved, world.bus);
 });
 
-test("a session herdr brought back is a helper host again, a person's own resume is not", async () => {
-  const saved = readHost(OLD, world.bus);
-  saveHost({ ...saved, state: "ended", endedAt: 1 }, world.bus);
-  process.env.AGENT_BUS_DIR = world.bus;
-  assert.equal(helperHostStart(OLD, PROJECT, { orchPane: false, bus: world.bus }), "");
-  assert.match(helperHostStart(OLD, PROJECT, { orchPane: true, bus: world.bus, now: 5, ancestor: () => ({ pid: saved.pid, start: saved.start }) }), /helper host/);
-  assert.deepEqual([readHost(OLD, world.bus).state, readHost(OLD, world.bus).bornAt], ["hosting", 5]);
-  saveHost({ ...saved, watcher: readHost(OLD, world.bus).watcher }, world.bus);
+test("another time zone or language changes nothing", async () => {
+  for (const extra of [{ TZ: "Asia/Tokyo" }, { LC_ALL: "de_DE.UTF-8", LANG: "de_DE.UTF-8" }]) assert.equal(verdict(await world.hook("helper-host", OLD, { tool_name: "Bash" }, extra)), "deny");
+  const here = processFamily(world.claude.pid).start;
+  const there = spawnSync(process.execPath, ["-e", `import("${join(ROOT, "lib/session-instances.mjs")}").then(m => console.log(m.processFamily(${world.claude.pid}).start))`], { encoding: "utf8", env: { ...process.env, TZ: "Asia/Tokyo" } });
+  assert.equal(there.stdout.trim(), here);
+});
+
+test("only proof lets a process be signalled, doubt keeps it alive", async () => {
+  const marked = { pid: world.claude.pid, start: "" };
+  assert.deepEqual([sameProcess(marked), provenProcess(marked)], [true, false]);
+  const other = { pid: world.claude.pid, start: "Thu Jan  1 00:00:00 1970" };
+  assert.deepEqual([sameProcess(other), provenProcess(other)], [false, false]);
+  assert.equal(await endSession({ ...marked, pane: "" }, true, { wait: 10 }), false);
+  assert.equal(world.running(), true);
+});
+
+test("the command in hooks.json skips node without a marker folder and guards with one", () => {
+  const { command } = JSON.parse(readFileSync(join(ROOT, "hooks/hooks.json"), "utf8")).hooks.PreToolUse.flatMap(group => group.hooks).find(hook => /helper-host/.test(hook.command));
+  const run = bus => spawnSync("/bin/sh", ["-c", command], { encoding: "utf8", input: JSON.stringify({ session_id: OLD, tool_name: "Bash" }),
+    env: { ...world.env, AGENT_BUS_DIR: bus, CLAUDE_PLUGIN_ROOT: ROOT } });
+  assert.deepEqual([run("/nowhere").status, run("/nowhere").stdout], [0, ""]);
+  assert.equal(verdict(run(world.bus)), "deny");
 });
 
 test("a wake for the project never goes to the old session", async () => {
@@ -128,6 +151,15 @@ test("closing an old window and switching agents both respect a silent helper", 
     fence: () => touched.push("fence"), stop: () => touched.push("stop"), writeHandoff: () => touched.push("write"),
   }), /Helpers still work in this session \(alpha\)/);
   assert.deepEqual(touched, []);
+});
+
+test("the old session's own shell commands are seen, its servers and other sessions are not", () => {
+  const list = () => ["  11 5 /bin/zsh -c source /h/.claude/shell-snapshots/snapshot-zsh-a.sh && eval 'npm run release' < /dev/null", "  12 5 node mcp.mjs",
+    "  13 6 /bin/zsh -c source /h/.claude/shell-snapshots/snapshot-zsh-a.sh && eval 'other'"].join("\n");
+  const found = shellCommands({ pid: 5 }, list);
+  assert.deepEqual(found.map(row => row.pid), [11]);
+  assert.match(found[0].command, /^npm run release/);
+  assert.equal(shellCommands({ pid: 5 }, () => { throw new Error("no ps"); }).length, 1, "unreadable is not none");
 });
 
 // Two relay servers with one name, each under its own session process, on a project with a lease.

@@ -8,7 +8,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createConnection } from "node:net";
 import { readOrchSessionRecord } from "../lib/project.mjs";
 import { transcriptTurn } from "../lib/transcript-turn.mjs";
-import { handedOver, saveHost, startWatcher } from "../lib/helper-host.mjs";
+import { saveHost, startWatcher, successorLeads } from "../lib/helper-host.mjs";
+import { busSender, nobodyReport } from "../lib/helper-reports.mjs";
 import { abandonHosting, beginHosting, helperVerdict } from "../lib/helper-handoff.mjs";
 import { readOrchestratorChoice } from "../lib/orchestrator-agents.mjs";
 
@@ -223,23 +224,35 @@ async function kickoff(pane) {
 const nameOrchestrator = pane => herdrJson(["pane", "rename", pane, `orchestrator · ${projectName}`]);
 
 // #17989: helpers run inside the old process, so it stays, and the successor gets a pane beside it.
-async function handOverBeside(pane, pid, session) {
+async function handOverBeside(pane, pid, session, info) {
   const host = beginHosting({ project: projectName, projectDir, pane, pid, session, handoff: handoffFile, bus: busDir });
+  host.shellPid = Number(info?.shell_pid) || 0;
   log(`${host.helpers.length} helper(s) at work: session ${session.id} (pid ${pid}) stays as their host`);
+  // The successor is told at its start whether reports can come at all, so that is settled before it opens.
+  const sender = busSender(host);
+  const { ok, reason } = await sender.join();
+  host.reports = { ok: ok || reason === "hub-unreachable", reason };
+  saveHost(host, busDir);
+  if (!ok) log(`the helpers' bus name is not enrolled: ${reason}`);
   herdrJson(["pane", "rename", pane, `helper host · ${projectName}`]);
   const opened = reopen();
-  const next = opened ? orchPane(crewRows(), projectName) : null;
+  const row = orchPane(crewRows(), projectName);
+  const next = opened && row !== pane ? row : null;
   // A successor that already claimed the project leads, whatever became of its pane row.
-  if ((!next || next === pane) && !handedOver(session.id, projectName, busDir)) {
-    abandonHosting(host, busDir);
+  if (!next && !successorLeads(host)) {
+    abandonHosting(host, row, busDir);
     nameOrchestrator(pane);
     log(`no successor pane beside ${pane} — the old session leads again, handoff waits on disk`);
+    const report = nobodyReport(host, "Opening its pane failed; see baton-pane in the bus logs.");
+    await sender.send(report);
+    await sender.tellOperator(report);
+    await sender.leave();
     return false;
   }
-  saveHost({ ...host, settled: true }, busDir);
+  saveHost({ ...host, nextPane: next || row || pane }, busDir);
   startWatcher(session.id, busDir);
   log(`successor in pane ${next}, helper host in pane ${pane}`);
-  if (next && next !== pane) await kickoff(next);
+  if (next) await kickoff(next);
   return true;
 }
 
@@ -268,7 +281,7 @@ async function main() {
     process.exit(1);
   }
   if (verdict === "working") {
-    if (!await handOverBeside(pane, pid, session)) process.exit(1);
+    if (!await handOverBeside(pane, pid, session, info)) process.exit(1);
     console.log("helpers hosted");
     return;
   }

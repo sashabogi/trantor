@@ -61,7 +61,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node ${CLAUDE_PLUGIN_ROOT}/hooks/helper-host.mjs",
+            "command": "[ ! -d \"${AGENT_BUS_DIR:-${RELAY_DATA_DIR:-$HOME/.agent-bus}}/helper-hosts\" ] || node ${CLAUDE_PLUGIN_ROOT}/hooks/helper-host.mjs",
             "timeout": 10
           }
         ]

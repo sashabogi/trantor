@@ -156,8 +156,8 @@ try {
   if (memoryLine) additionalContext += `${memoryLine}\n`;
   const project = resolveProject(projectDir);
   const badged = !!project && process.env.TRANTOR_ORCH === project;
-  // #17989: a session that handed over never registers, claims or leads again.
-  const hostNote = helperHostStart(String(stdinObj.session_id || ""), project, { orchPane: badged });
+  // #17989: a session that hosts helpers does not register, claim or lead.
+  const hostNote = helperHostStart(String(stdinObj.session_id || ""), project);
   if (hostNote) {
     process.stdout.write(emit(hostNote, "", `helper host · ${project}`));
     process.exit(0);

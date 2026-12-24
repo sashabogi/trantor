@@ -2,12 +2,12 @@
 // #17989: a pane handoff while helpers work. The old process lives on as their host, the successor opens beside it.
 import { scrubIdentityEnv } from "../drill-env.mjs";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { ended, eventually } from "../lib/waits.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
-import { asks, calls, helperWorld, launched, LEAD, NEW, OLD, PROJECT, says, turnEnded } from "../lib/helper-world.mjs";
+import { answers, asks, calls, helperWorld, launched, LEAD, lines, NEW, OLD, PROJECT, says, turnEnded } from "../lib/helper-world.mjs";
 
 scrubIdentityEnv();
 let hub, world;
@@ -18,9 +18,9 @@ const mail = async () => (await (await fetch(`${hub.base}/inbox?session=${encode
 const longAgo = () => Date.now() - 20 * 60_000;
 
 // One helper sits in a tool call and its file has not changed for 20 minutes.
-async function handedOver() {
+async function handedOver(options = {}) {
   hub = await startTestHub();
-  world = await helperWorld({ hub: hub.base });
+  world = await helperWorld({ hub: hub.base, ...options });
   const alpha = world.old.helper("alpha", [asks("go"), calls("Bash", "t1", { command: "make" })], { worktreePath: "/work/alpha" });
   alpha.age(20 * 60_000);
   world.old.parent([launched("tool-alpha", "alpha"), turnEnded()]);
@@ -92,6 +92,81 @@ test("when no successor opens, the old session leads again and nothing is ended"
   assert.equal(world.orchPane(), "W1:p1");
   assert.equal(world.herdr()["W1:p1"].name, "orchestrator · sample");
   assert.equal((await world.hook("helper-host", OLD, { tool_name: "Bash" })).stdout, "{}", "its tools are its own again");
+});
+
+test("when reopening fails, a session id the map held before is no successor", async () => {
+  world = await helperWorld();
+  writeFileSync(join(world.bus, "orch-sessions.txt"), `${PROJECT}\tolder-session\tclaude\t${world.old.transcript}\n`);
+  world.old.helper("alpha", [asks("go"), calls("Bash", "t1")]);
+  world.old.parent([turnEnded()]);
+  assert.equal((await world.baton([], { extra: { TRANTOR_BATON_REOPEN: "exit 7" } })).code, 1);
+  assert.equal(existsSync(join(world.bus, "helper-hosts")), false);
+  assert.equal(world.orchPane(), "W1:p1");
+});
+
+test("when the successor's Claude never starts, the old session gets the project back and hears it", async () => {
+  await handedOver({ takeoverMs: 1500 });
+  assert.equal(world.orchPane(), "W1:p2");
+  const [message] = await eventually(async () => { const got = await mail(); return got.length && got; }, "word that nobody came");
+  assert.match(message.text, /old session leads again/);
+  assert.equal(world.orchPane(), "W1:p1");
+  assert.equal(world.herdr()["W1:p1"].name, "orchestrator · sample");
+  assert.equal((await world.hook("helper-host", OLD, { tool_name: "Bash" })).stdout, "{}");
+  assert.equal(world.running(), true);
+
+  assert.match((await successorStarts()).stdout, /alpha \(Task of alpha\): STILL WORKING/, "the late one is told of the helpers too");
+  await eventually(() => world.orchPane() === "W1:p2", "a late successor to lead after all");
+  assert.match((await world.hook("helper-host", OLD, { tool_name: "Bash" })).stdout, /deny/);
+});
+
+test("a workflow holds the session between its agents, and its agents and its end are reported", async () => {
+  hub = await startTestHub();
+  world = await helperWorld({ hub: hub.base });
+  const parent = [calls("Workflow", "wf-call", { name: "review" }), answers("wf-call", "Workflow launched in background. Task ID: wtask1"), turnEnded()];
+  world.old.parent(parent);
+  assert.equal((await world.baton()).code, 0, world.log());
+  assert.equal(world.running(), true, "open although no agent of it works right now");
+  assert.match((await successorStarts()).stdout, /workflow review/);
+  const agent = world.old.helper("workflows/wf1/w", [asks("go"), calls("Bash", "t1")]);
+  agent.add(says("PHASE RESULT"));
+  await eventually(async () => (await mail()).some(message => /PHASE RESULT/.test(message.text)), "the workflow agent's report");
+  assert.equal(world.running(), true);
+  appendFileSync(world.old.transcript, lines([asks("<task-notification>\n<task-id>wtask1</task-id>\n<status>completed</status>\n<result>WHOLE REVIEW</result>\n</task-notification>"), turnEnded()]));
+  await eventually(async () => (await mail()).some(message => /WHOLE REVIEW/.test(message.text)), "the workflow's own end");
+  assert.equal(await ended(world.claude), 0);
+});
+
+test("a teammate's message to its lead reaches the successor while the teammate still works", async () => {
+  const { alpha } = await handedOver();
+  await successorStarts();
+  alpha.add(calls("SendMessage", "s1", { to: "team-lead", message: "FULL TABLE OF 32 CARDS" }), answers("s1", ""));
+  const [message] = await eventually(async () => { const got = await mail(); return got.length && got; }, "the teammate's message");
+  assert.match(message.text, /FULL TABLE OF 32 CARDS/);
+  assert.equal(world.running(), true);
+});
+
+test("a finished host leaves a person's resumed conversation alone", async () => {
+  const { alpha } = await handedOver();
+  await successorStarts();
+  alpha.add(says("done"));
+  await ended(world.claude);
+  await eventually(() => !existsSync(join(world.bus, "helper-hosts")), "the marker to be closed");
+  const start = await world.hook("sessionstart", OLD, { source: "resume" });
+  assert.doesNotMatch(start.stdout, /only a helper host/);
+  assert.equal((await world.hook("helper-host", OLD, { tool_name: "Bash" })).stdout, "{}");
+});
+
+test("without an owner key the successor is told at its start to read the transcripts", async () => {
+  hub = await startTestHub({ env: { RELAY_AUTH: "enforce", RELAY_ENROLL: "invite" } });
+  world = await helperWorld({ hub: hub.base });
+  const alpha = world.old.helper("alpha", [asks("go"), calls("Bash", "t1")]);
+  world.old.parent([turnEnded()]);
+  assert.equal((await world.baton()).code, 0, world.log());
+  const context = JSON.parse((await successorStarts()).stdout).hookSpecificOutput.additionalContext;
+  assert.match(context, /NO REPORT WILL COME BY BUS/);
+  assert.ok(context.includes("agent-alpha.jsonl"));
+  alpha.add(says("done"));
+  assert.equal(await ended(world.claude), 0, "it does not wait for a report nobody can send");
 });
 
 test("with every helper done the pane is replaced in place as before", async () => {

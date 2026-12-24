@@ -17,7 +17,7 @@ function readStdin() {
     setTimeout(() => res(d), 100); });
 }
 import { focusText, titleFrom } from "./lib/focus-title.mjs";
-import { isHelperHost } from "../lib/helper-host.mjs";
+import { hostHere } from "../lib/helper-host.mjs";
 import { hostContext } from "./lib/helper-note.mjs";
 
 // §5 recap net (SYSTEM-CONTRACT): while this session carries a claimed-but-unrecapped handoff, EVERY
@@ -48,7 +48,7 @@ function emitAndExit() {
 
 try {
   const input = JSON.parse((await readStdin()) || "{}");
-  if (isHelperHost(String(input.session_id || ""))) {
+  if (hostHere(String(input.session_id || ""))) {
     RECAP_CTX = hostContext(resolveProject(input.cwd || process.cwd()));
     emitAndExit();
   }

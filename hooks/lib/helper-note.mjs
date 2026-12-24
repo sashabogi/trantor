@@ -1,11 +1,9 @@
 // The words around a helper host: what the old session is told, and what its successor is told (#17989).
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { execFileSync } from "node:child_process";
 import { busDir } from "../../lib/project.mjs";
-import { handedOver, isHelperHost, keepWatcher, listHosts, readHost, saveHost } from "../../lib/helper-host.mjs";
+import { hostHere, keepWatcher, listHosts } from "../../lib/helper-host.mjs";
 import { cutOff, helperReader, holdsSession } from "../../lib/helper-watch.mjs";
-import { processFamily } from "../../lib/session-instances.mjs";
 
 export const HOST_NOTICE = "This session handed the project over and is now only a helper host. The session that took over leads. "
   + "Your helpers keep working in this process and their reports go to the new session by themselves. "
@@ -14,29 +12,8 @@ export const HOST_NOTICE = "This session handed the project over and is now only
 
 export const hostContext = project => `<trantor-helper-host project="${project}">${HOST_NOTICE}</trantor-helper-host>\n`;
 
-function claudeAncestor(pid = process.ppid) {
-  for (let at = pid, depth = 0; at > 1 && depth < 6; depth++) {
-    const seen = processFamily(at);
-    if (!seen) return null;
-    let command = "";
-    try { command = execFileSync("ps", ["-o", "command=", "-p", String(at)], { encoding: "utf8", timeout: 1000 }); } catch { return null; }
-    if (/^(?:\S*\/)?claude(?:\.exe)?(?:\s|$)/.test(command.trim())) return { pid: at, start: seen.start };
-    at = seen.ppid;
-  }
-  return null;
-}
-
-/** Non-empty when a starting session must not lead: it hosts helpers, or herdr brought back one that handed over. */
-export function helperHostStart(sid, project, { orchPane, bus = busDir(), ancestor = claudeAncestor, now = Date.now() }) {
-  if (isHelperHost(sid, bus)) return hostContext(project);
-  if (!orchPane || !handedOver(sid, project, bus)) return "";
-  const running = ancestor();
-  if (running) {
-    const { watcher, endedAt, ...host } = readHost(sid, bus);
-    keepWatcher(saveHost({ ...host, ...running, state: "hosting", bornAt: now, restored: true, pane: process.env.HERDR_PANE_ID || host.pane }, bus), bus);
-  }
-  return hostContext(project);
-}
+/** Non-empty when a starting session may not lead because it hosts helpers right now. */
+export const helperHostStart = (sid, project, { bus = busDir() } = {}) => (hostHere(sid, bus) ? hostContext(project) : "");
 
 const short = path => (path.startsWith(homedir()) ? join("~", path.slice(homedir().length)) : path);
 
@@ -53,12 +30,17 @@ function linesFor(host) {
 
 /** For the successor: which helpers of earlier sessions still run. Empty when there are none. */
 export function runningHelpersBlock(project, bus = busDir()) {
-  const lines = listHosts({ project, bus }).filter(host => host.state === "hosting").flatMap(linesFor);
+  // Also a host that took the project back because nobody came: whoever starts now is the late successor.
+  const hosts = listHosts({ project, bus });
+  const lines = hosts.flatMap(linesFor);
   if (!lines.length) return "";
+  const mute = hosts.find(host => host.reports?.ok === false);
+  const reports = mute
+    ? `NO REPORT WILL COME BY BUS: this machine cannot enrol a name for the helpers (${mute.reports.reason}). Read each helper's transcript yourself, it is listed below; \`trantor agents ${mute.sessionId}\` says who is done. `
+    : "Each report comes to you as a bus message when that helper is done, and you are told if one stops before it finished. ";
   return "## Helpers of the previous session are still running\n"
     + "These helpers were NOT stopped. They keep working in the old session, which stays open only for them. "
-    + "Do not start them again and do not take over their files. Each report comes to you as a bus message when that helper is done, "
-    + "and you are told if one stops before it finished. The old session closes by itself after the last report.\n"
+    + `Do not start them again and do not take over their files. ${reports}The old session closes by itself after the last one.\n`
     + `${lines.join("\n")}\n\n`;
 }
 

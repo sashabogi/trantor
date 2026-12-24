@@ -12,7 +12,7 @@ import { resolveProject, hostId, busDir } from "../lib/project.mjs";
 import { signedGet } from "./lib/api.mjs";   // signed: enforce hubs 401 unsigned reads — unsigned, T2 delivery is silently dead
 import { ledgerPaths, ensureStart, anchorCursor, readCursor, readCursorStrict, writeCursor } from "./lib/inbox-ledger.mjs";
 import { readArm, clearArm, markHandedOff, subagentsActive } from "./lib/handoff.mjs";
-import { isHelperHost } from "../lib/helper-host.mjs";
+import { hostHere } from "../lib/helper-host.mjs";
 import { unfiledQuestionTurn } from "./lib/await-operator.mjs";
 
 import { completeHandoffRecap, markHandoffReadReminder } from "./lib/handoff-claims.mjs";
@@ -149,7 +149,7 @@ async function main() {
   try { input = JSON.parse(raw || "{}"); } catch {}
 
   if (process.env.RELAY_STOP_INBOX === "0") return allow();
-  if (isHelperHost(String(input.session_id || ""))) return allow();   // #17989: nothing keeps a helper host going
+  if (hostHere(String(input.session_id || ""))) return allow();   // #17989: nothing keeps a helper host going
   const recap = completeHandoffRecap({ sessionId: String(input.session_id || ""), transcriptPath: input.transcript_path || "" });
   if (recap?.missed.length && !input.stop_hook_active
     && markHandoffReadReminder({ sessionId: String(input.session_id || "") })) {

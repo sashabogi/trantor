@@ -2,7 +2,7 @@
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync, appendFileSync, existsSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { drillEnv } from "../drill-env.mjs";
 import { ended, eventually } from "./waits.mjs";
@@ -27,9 +27,11 @@ export function sessionFiles(folder, sid) {
   return {
     transcript,
     parent: rows => writeFileSync(transcript, lines(rows)),
-    helper(id, rows, meta = {}) {
-      const file = join(helpers, `agent-${id}.jsonl`);
-      writeFileSync(join(helpers, `agent-${id}.meta.json`), JSON.stringify({ agentType: "general-purpose", name: id, description: `Task of ${id}`, toolUseId: `tool-${id}`, spawnDepth: 1, ...meta }));
+    /** id may name a folder below, as the agents of a workflow have one. */
+    helper(path, rows, meta = {}) {
+      const id = basename(path), folder = join(helpers, dirname(path)), file = join(folder, `agent-${id}.jsonl`);
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, `agent-${id}.meta.json`), JSON.stringify({ agentType: "general-purpose", name: id, description: `Task of ${id}`, toolUseId: `tool-${id}`, spawnDepth: 1, ...meta }));
       writeFileSync(file, lines(rows));
       return { file, add: (...more) => appendFileSync(file, lines(more)), age: ms => utimesSync(file, new Date(Date.now() - ms), new Date(Date.now() - ms)) };
     },
@@ -66,7 +68,7 @@ setInterval(() => {}, 1000);
 console.log("up");
 `;
 
-export async function helperWorld({ hub = "http://127.0.0.1:9" } = {}) {
+export async function helperWorld({ hub = "http://127.0.0.1:9", takeoverMs = Number(process.env.TRANTOR_HELPER_TAKEOVER_MS) || 30_000 } = {}) {
   // The socket path must stay short, so this home is not under the suite's own.
   const home = realpathSync(mkdtempSync("/tmp/hh-"));
   const bus = join(home, ".agent-bus"), bin = join(home, "bin"), project = join(home, PROJECT);
@@ -76,7 +78,8 @@ export async function helperWorld({ hub = "http://127.0.0.1:9" } = {}) {
   for (const [name, body] of [["herdr", HERDR], ["claude", CLAUDE]]) { writeFileSync(join(bin, name), body); chmodSync(join(bin, name), 0o755); }
   const env = drillEnv({ HOME: home, AGENT_BUS_DIR: bus, RELAY_DATA_DIR: bus, PATH: `${bin}:${process.env.PATH}`, RELAY_HOST_ID: "testbox", RELAY_URL: hub,
     TRANTOR_NO_UPDATE_CHECK: "1", TRANTOR_NO_BALANCE_CHECK: "1", TRANTOR_NO_SCROOGE_TITLES: "1", TRANTOR_NO_KEYCHAIN: "1", TRANTOR_SECRETS_BACKEND: "file",
-    TRANTOR_HELPER_POLL_MS: "100", TRANTOR_HELPER_QUIET_MS: "300", TRANTOR_BATON_AGENT_DROP_MS: "2000", TRANTOR_BATON_REOPEN: `"${process.execPath}" "${join(ROOT, "bin/crew.mjs")}" open ${PROJECT}` });
+    TRANTOR_HELPER_POLL_MS: "100", TRANTOR_HELPER_QUIET_MS: "300", TRANTOR_HELPER_TAKEOVER_MS: String(takeoverMs), TRANTOR_BATON_AGENT_DROP_MS: "2000", TRANTOR_BATON_REOPEN: `"${process.execPath}" "${join(ROOT, "bin/crew.mjs")}" open ${PROJECT}` });
+  delete env.CLAUDE_PID;
   const old = sessionFiles(folder, OLD);
   const read = name => { try { return readFileSync(join(home, name), "utf8"); } catch { return ""; } };
 

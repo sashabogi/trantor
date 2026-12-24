@@ -9,7 +9,7 @@ import { homedir } from "node:os";
 import { resolveProject, hostId, busDir } from "../lib/project.mjs";
 import { signedGet } from "./lib/api.mjs";   // signed: enforce hubs 401 unsigned reads — unsigned, T1 delivery is silently dead
 import { ledgerPaths, ensureStart, anchorCursor, readCursor, readCursorStrict, writeCursor } from "./lib/inbox-ledger.mjs";
-import { isHelperHost } from "../lib/helper-host.mjs";
+import { hostHere } from "../lib/helper-host.mjs";
 import { formatHookMessages, INBOX_HOOK_LIMIT, INBOX_HOOK_CHARS } from "./lib/inbox-page.mjs";
 
 const POLL_MS = Number(process.env.RELAY_INBOX_POLL_MS || 4000);
@@ -79,7 +79,7 @@ async function main(stdinRaw) {
   const instanceId = String(_in.session_id || "");
   // a sub-agent's tool call must not consume the orchestrator's mail: it would land in the worker's context and be marked read (#15266)
   if (_in.agent_id) return "{}";
-  if (isHelperHost(instanceId)) return "{}";   // #17989: the mail belongs to the session that took over
+  if (hostHere(instanceId)) return "{}";   // #17989: the mail belongs to the session that took over
   const projectDir = _in.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
   // Mirror heartbeat.mjs / sessionstart.mjs: a home-directory session isn't project work and
   // isn't on the bus — nothing to deliver. Opt in with RELAY_SESSION / RELAY_PROJECT.

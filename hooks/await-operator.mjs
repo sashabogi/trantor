@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { sessionContext, signedPost } from "./lib/api.mjs";
-import { isHelperHost } from "../lib/helper-host.mjs";
+import { hostHere } from "../lib/helper-host.mjs";
 import { endsWithOperatorQuestion, lastAssistantText } from "./lib/await-operator.mjs";
 
 const TIMEOUT_MS = Number(process.env.RELAY_AWAIT_OPERATOR_TIMEOUT_MS || 1500);
@@ -42,7 +42,7 @@ async function main() {
   const raw = await readStdin();
   let input = {};
   try { input = JSON.parse(raw || "{}"); } catch {}
-  if (isHelperHost(String(input.session_id ?? ""))) return;
+  if (hostHere(String(input.session_id ?? ""))) return;
   const event = String(input.hook_event_name ?? "");
   const projectDir = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
   // Mirror the other hooks: a home-directory session isn't project work and isn't on the bus.
