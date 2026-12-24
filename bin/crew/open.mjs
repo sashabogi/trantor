@@ -13,7 +13,8 @@ import { resolveOrchestratorDir } from "./worktrees.mjs";
 import { herdrBin } from "../herdr-agent.mjs";
 import { ensureHerdrSigned, HERDR_SIGN_IDENTIFIER } from "../../lib/herdr-signing.mjs";
 import { readConfig, resolveHubInfo } from "../../lib/project.mjs";
-import { orchestratorAdapter, orchestratorIdentityEnv, orchestratorReadiness, processHasOrchestrator,
+import { hostingPane, isHelperHost } from "../../lib/helper-host.mjs";
+import { orchestratorAdapter, orchestratorIdentityEnv, orchestratorReadiness, orchestratorSessionsPath, processHasOrchestrator,
   readOrchestratorSession, resolveOrchestratorChoice, writeOrchestratorSession } from "../../lib/orchestrator-agents.mjs";
 
 const STRIP = [
@@ -55,7 +56,7 @@ function parseArgs(args) {
 function sessionId(ctx) {
   if (ctx.env.TRANTOR_SWITCH_FRESH === "1") return ctx.agent === "claude" ? randomUUID() : "";
   const previous = readOrchestratorSession(ctx);
-  if (previous?.agent === ctx.agent) return previous.id;
+  if (previous?.agent === ctx.agent && !isHelperHost(previous.id, dirname(orchestratorSessionsPath(ctx)))) return previous.id;
   return ctx.agent === "claude" ? randomUUID() : "";
 }
 
@@ -221,7 +222,8 @@ function tracked(ctx, live) {
       if (!ctx.dry && live.proven && !live.ids.has(row.handle)) dropState(ctx, ctx.project, "herdrws", "", row.handle);
       else workspace = row.handle;
     }
-    if (row.kind === "orch") pane = row.handle;
+    // #17989: a session that only hosts helpers is no orchestrator; the next one opens beside it.
+    if (row.kind === "orch" && !hostingPane(row.handle, dirname(orchestratorSessionsPath(ctx)))) pane = row.handle;
   }
   return { workspace, pane };
 }

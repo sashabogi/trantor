@@ -1,21 +1,13 @@
 #!/usr/bin/env node
-// `trantor adopt` — take over a session that is already running in a Terminal.
-//
-// You cannot move a running pty into herdr. That is the wall this hits, and it is not going away.
-// But the pty was never the valuable part: the CONVERSATION is, and that lives in a transcript on
-// disk. So adopting is a two-step move — learn which session id is live, then reopen THAT
-// conversation inside Trantor with --resume. The terminal changes; the thread does not.
-//
-// Which session is live cannot be read from the process: macOS does not expose another process's
-// environment, so CLAUDE_CODE_SESSION_ID is unreachable. The transcript's modification time is the
-// evidence we do have, and it is good evidence but not proof — a session that just ended and one
-// still running look similar for a minute. So this SHOWS the candidates and defaults to the
-// newest, rather than asserting which one is yours.
+// `trantor adopt`: a running pty cannot move into herdr, but its conversation can. Find the session id,
+// then reopen that conversation in Trantor with --resume. No process tells its session id on macOS, so
+// the newest transcript is the default and the candidates are shown.
 import { readdirSync, statSync, existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join, dirname, basename } from "node:path";
 import { homedir } from "node:os";
 import { resolveProject, writeOrchSession, checkoutFor, localCheckoutFor, devRootFor, readOrchSession } from "../lib/project.mjs";
+import { dropHost } from "../lib/helper-host.mjs";
 
 const D = "\x1b[2m", B = "\x1b[1m", Y = "\x1b[33m", G = "\x1b[32m", R = "\x1b[0m";
 const args = process.argv.slice(2);
@@ -90,9 +82,9 @@ if (candidates.length > 1) {
 }
 
 // Record it where `trantor open` looks. One choke point for the map (writeOrchSession) so every
-// rewrite is attributable in orch-sessions.log — adopt is one of the map's three writers
-// (SYSTEM-CONTRACT §4), and until 2026-08-30 it wrote the file by hand, invisibly.
+// rewrite is attributable in orch-sessions.log (SYSTEM-CONTRACT §4). A session that hosted helpers may lead again.
 writeOrchSession(project, chosen, "adopt");
+dropHost(chosen);
 console.log(`\n${G}recorded${R} ${chosen} as ${project}'s orchestrator session`);
 
 // Two live claudes on one transcript is the one thing that must not happen: they would interleave

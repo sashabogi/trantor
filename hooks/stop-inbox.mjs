@@ -12,6 +12,7 @@ import { resolveProject, hostId, busDir } from "../lib/project.mjs";
 import { signedGet } from "./lib/api.mjs";   // signed: enforce hubs 401 unsigned reads — unsigned, T2 delivery is silently dead
 import { ledgerPaths, ensureStart, anchorCursor, readCursor, readCursorStrict, writeCursor } from "./lib/inbox-ledger.mjs";
 import { readArm, clearArm, markHandedOff, subagentsActive } from "./lib/handoff.mjs";
+import { isHelperHost } from "../lib/helper-host.mjs";
 import { unfiledQuestionTurn } from "./lib/await-operator.mjs";
 
 import { completeHandoffRecap, markHandoffReadReminder } from "./lib/handoff-claims.mjs";
@@ -148,6 +149,7 @@ async function main() {
   try { input = JSON.parse(raw || "{}"); } catch {}
 
   if (process.env.RELAY_STOP_INBOX === "0") return allow();
+  if (isHelperHost(String(input.session_id || ""))) return allow();   // #17989: nothing keeps a helper host going
   const recap = completeHandoffRecap({ sessionId: String(input.session_id || ""), transcriptPath: input.transcript_path || "" });
   if (recap?.missed.length && !input.stop_hook_active
     && markHandoffReadReminder({ sessionId: String(input.session_id || "") })) {
@@ -163,7 +165,7 @@ async function main() {
   // #6528: not while a backgrounded sub-agent is still mid-flight; the arm STAYS for the next Stop.
   try {
     const armed = readArm(input.session_id || "");
-    if (armed && armed.transcript && subagentsActive(armed.transcript)) {
+    if (armed && armed.transcript && !armed.helpersKept && subagentsActive(armed.transcript)) {
       process.stderr.write("[trantor] turn boundary reached but sub-agents are still active — the armed baton stays armed for the next boundary\n");
     } else if (armed) {
       clearArm(input.session_id || "");

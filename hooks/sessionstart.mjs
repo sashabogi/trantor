@@ -12,6 +12,7 @@ import { sameSessionInstances } from "../lib/session-instances.mjs";
 import { updateAvailable, maybeNotifyDesktop, readConfig } from "./lib/update-check.mjs";
 import { renderHandoffContext } from "./lib/handoff-context.mjs";
 import { loadPendingHandoff } from "./lib/handoff-claims.mjs";
+import { helperHostStart, keepProjectWatchers, runningHelpersBlock } from "./lib/helper-note.mjs";
 import { maybeCheckBalances } from "./lib/balance-check.mjs";
 import { getJSON, signedGet, signedPost, loadIdentity } from "./lib/api.mjs";
 import { ledgerPaths, ensureStart, anchorCursor, readCursor, writeCursor } from "./lib/inbox-ledger.mjs";
@@ -154,6 +155,14 @@ try {
   const memoryLine = await memoryStartLine(projectDir);
   if (memoryLine) additionalContext += `${memoryLine}\n`;
   const project = resolveProject(projectDir);
+  const badged = !!project && process.env.TRANTOR_ORCH === project;
+  // #17989: a session that handed over never registers, claims or leads again.
+  const hostNote = helperHostStart(String(stdinObj.session_id || ""), project, { orchPane: badged });
+  if (hostNote) {
+    process.stdout.write(emit(hostNote, "", `helper host · ${project}`));
+    process.exit(0);
+  }
+  if (badged) keepProjectWatchers(project);
   sessionTitle = project;   // baseline — enriched with the current work item after the catch-up fetch below
   const session = process.env.RELAY_SESSION
     || (process.env.RELAY_AGENT ? `${process.env.RELAY_AGENT}:${project}` : `${hostId()}:${project}`);
@@ -518,7 +527,7 @@ try {
     const rendered = renderHandoffContext(handoff, { claimed });
     handoffChars = { raw: rendered.raw, injected: rendered.injected };
     additionalContext += rendered.text;
-  }
+  } else if (isOrchPane && !isPrintRun) additionalContext += runningHelpersBlock(project);
   // #15450: the standing rules ride LAST, after any handoff, so they are the freshest thing in the
   // context on every start, compaction included; the prompt counter restarts from here.
   if (wantsStandingRules(project)) {
