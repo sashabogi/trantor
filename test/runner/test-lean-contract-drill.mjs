@@ -132,8 +132,9 @@ console.log("\n## TRANTOR_SEAT_TIMEOUTS moves this seat's box");
   const r = await drill({ ...OFF, TRANTOR_SEAT_TIMEOUTS: JSON.stringify({ codex: clocks }) }, { slowCard: "#7101" });
   // The fake seat sleeps 20s on the contract turn; only the per-seat 2s box can end it with a
   // duration under 10s (the default box is 20 minutes), regardless of the polling deadline.
+  // The deadline is kept in whole seconds, so the box may end up to a second early.
   const cut = r.rows.find(row => row.cut === true && row.outcome === "cut");
-  ok("the contract turn is cut at the per-seat 2s box, not the 20m default", !!cut && cut.duration_ms >= 2000 && cut.duration_ms < 10000, JSON.stringify(r.rows.map(x => ({ outcome: x.outcome, cut: x.cut, ms: x.duration_ms }))));
+  ok("the contract turn is cut at the per-seat 2s box, not the 20m default", !!cut && cut.duration_ms >= 1000 && cut.duration_ms < 10000, JSON.stringify(r.rows.map(x => ({ outcome: x.outcome, cut: x.cut, ms: x.duration_ms }))));
   ok("the row records the clocks it ran under", !!cut && cut.clocks?.turnMaxMs === 2000 && cut.clocks?.ceilingMs === 2000 && cut.clocks?.watchdogMs === 600000, JSON.stringify(cut?.clocks));
 }
 
