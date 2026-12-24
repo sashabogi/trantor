@@ -180,8 +180,8 @@ function readFileSafe(p) { try { return readFileSync(p, "utf8"); } catch { retur
     hasCrew("move to testing with the evidence, then stop; the orchestrator runs the drill and closes"));
   const { seatRules } = await import("../../bin/crew-payload.mjs");
   const runner = seatRules({ session: "codex:demo", turnDir: "/srv/seats/demo/codex", proj: "demo" });
-  ok("runner RULES: the seat is told doing -> testing then STOP, never done",
-    runner.includes("doing -> testing, then STOP: you never close your own card to done") && !runner.includes("doing -> testing -> done"));
+  ok("runner RULES: the seat is told doing -> testing then stop, never done",
+    runner.includes("doing -> testing, then stop: you never close your own card to done") && !runner.includes("doing -> testing -> done"));
 }
 
 console.log(`\n${fail === 0 ? "✅" : "❌"} prd-review: ${pass} passed, ${fail} failed`);
