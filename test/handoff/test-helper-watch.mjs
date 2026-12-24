@@ -17,7 +17,7 @@ function desk({ helpers = [working()], maxMs = 12 * HOURS } = {}) {
     now: () => at.now, load: () => structuredClone(at.host), save: host => { at.host = host; },
     helpers() { if (!at.helpers) throw new Error("unreadable"); return at.helpers; },
     alive: () => at.alive, successor: () => at.successor, turn: () => at.turn, commands: () => at.commands, present: async () => {},
-    waiting() {}, leading() {}, takenOver() { at.moves.push("taken over"); }, giveBack() { at.moves.push("given back"); }, drop() { at.host = null; },
+    waiting() {}, leading() {}, opening: () => !!at.opening, takenOver() { at.moves.push("taken over"); }, giveBack() { at.moves.push("given back"); }, drop() { at.host = null; },
     async tellOperator(report) { at.operator.push(report.text); return { ok: true }; },
     async send(report) { if (!at.hubUp) return { ok: false }; at.sent.push(report.text); return { ok: true }; },
     async end() { at.ended++; return true; },
@@ -97,6 +97,16 @@ test("after the lead came back nothing is reported or ended, and a dead process 
   Object.assign(at, { alive: false, successor: true });
   assert.equal(await at.look(), "stop");
   assert.deepEqual([at.host, at.moves, at.sent.length, at.ended], [null, [], 0, 0]);
+});
+
+test("the limit does not run out while an open is still at work, but a stuck one gets only twice the time", async () => {
+  const at = desk();
+  Object.assign(at, { successor: false, opening: true });
+  at.host.state = "opening";
+  await at.look(20);
+  assert.equal(at.host.state, "opening");
+  await at.look(6);
+  assert.equal(at.host.state, "returned");
 });
 
 test("a dead old process and no successor: the operator hears that nobody leads", async () => {

@@ -241,7 +241,9 @@ function herdrFixture(ctx, agent = "") {
   ctx.env.HERDR_TEST_AGENT = agent;
   writeFileSync(join(ctx.bin, "herdr"), `#!${process.execPath}
 import { appendFileSync } from 'node:fs';
+import { readTyped } from ${JSON.stringify(new URL("../lib/typed-line.mjs", import.meta.url).href)};
 const args = process.argv.slice(2);
+if(args[1]==='run') args[3]=readTyped(args[3]);
 appendFileSync(process.env.HERDR_TEST_LOG, JSON.stringify(args)+'\\n');
 if(args[1]==='run' && process.env.HERDR_TEST_FAIL_RUN) process.exit(1);
 if(args[0]==='workspace') console.log(JSON.stringify({workspaces:[{workspace_id:'w1',label:'trantor:demo'}]}));

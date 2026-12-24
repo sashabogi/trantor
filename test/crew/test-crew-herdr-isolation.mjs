@@ -146,6 +146,14 @@ try {
     assert.ok(readFileSync(state, "utf8").includes("WS-NEW"), "the reused row survives");
   });
 
+  ok("a seat's command is typed as a short line that names its file", () => {
+    const state = join(dir, "state-typed.txt"), spawnDir = join(dir, "proj");
+    const r = runChild(spawnScript, childEnv({ TRANTOR_SEAT_TIMEOUTS: "x".repeat(900), SPAWN_STATE: state, SPAWN_DIR: spawnDir }));
+    const typed = r.log.split("\n").find(line => line.includes("pane run")) || "";
+    assert.ok(typed && typed.length < 500, `${typed.length}: ${r.stderr}`);
+    assert.match(readFileSync(/ \. '?([^' ]+)/.exec(typed)[1], "utf8"), /crew-runner\.mjs/);
+  });
+
   ok("stale-stacked cleanup refuses the caller's OWN workspace and keeps its row", () => {
     const state = join(dir, "state-refuse.txt");
     const spawnDir = join(dir, "proj");

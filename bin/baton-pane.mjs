@@ -8,7 +8,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createConnection } from "node:net";
 import { readOrchSessionRecord } from "../lib/project.mjs";
 import { transcriptTurn } from "../lib/transcript-turn.mjs";
-import { dropHost, readMarker, sameProcess, saveHost, startWatcher } from "../lib/helper-host.mjs";
+import { dropHost, readMarker, sameProcess, saveHost, startWatcher, updateHost } from "../lib/helper-host.mjs";
+import { launchArrived, withOpenLock } from "../lib/open-lock.mjs";
 import { busSender, nobodyReport } from "../lib/helper-reports.mjs";
 import { abandonHosting, beginHosting, helperVerdict } from "../lib/helper-handoff.mjs";
 import { readOrchestratorChoice } from "../lib/orchestrator-agents.mjs";
@@ -176,6 +177,7 @@ async function endPredecessor(pane, pid) {
     const killAt = Date.now() + 10_000;
     while (alive(pid) && Date.now() < killAt) await sleep(200);
     if (alive(pid)) { try { process.kill(pid, "SIGKILL"); } catch {} }
+    launchArrived(projectName, busDir);
     log(`ended pid ${pid}`);
   } else {
     log("no foreground process to end (already gone, or only the pane's shell is in the foreground)");
@@ -198,9 +200,11 @@ function reopen() {
   log(`reopen result: status=${reopened.status ?? "none"} stdout=${summary(reopened.stdout)} stderr=${summary(reopened.stderr)}`);
   // ended: the command came to its own end. One that was cut off can still go on and open the pane.
   const ended = reopened.status !== null && !reopened.error;
-  if (ended && reopened.status === 0) return { ok: true, ended };
+  // It names its pane on the last line, which holds even when the row was lost again since.
+  const named = /^herdr:[^/\s]*\/(\S+)\s*$/m.exec(String(reopened.stdout || ""))?.[1] || "";
+  if (ended && reopened.status === 0) return { ok: true, ended, named };
   log(`reopen FAILED (${summary(reopened.error?.message || reopened.signal || `exit ${reopened.status}`)}) — handoff waits on disk`);
-  return { ok: false, ended };
+  return { ok: false, ended, named };
 }
 
 // Retry while the successor boots; a NotReady prompt would land on nobody.
@@ -244,17 +248,34 @@ async function handOverBeside(pane, pid, session, info) {
     log("the watcher of the helpers did not start — nothing ended, handoff waits on disk");
     return false;
   }
-  // Only an open that ended by itself and left no new pane proves that nobody comes. In every other case
-  // the state stays "opening" and the watcher decides: the successor may start in spite of the error.
-  const { ended } = reopen();
-  const next = await openedPane(pane, pid, ended ? 0 : LATE_PANE_MS);
-  if (!next && ended) {
-    await takeBack(host, orchPane(crewRows(), projectName));
-    return false;
-  }
-  log(`${next ? `successor expected in pane ${next}` : "opening was cut off and no pane shows yet"}, helper host in pane ${pane}; the watcher decides who leads`);
+  const { next, back } = await afterOpening(host, pane, pid, reopen());
+  if (back) { await tellNobodyCame(host); return false; }
+  log(`${next ? `successor expected in pane ${next}` : "no new pane shows yet"}, helper host in pane ${pane}; the watcher decides who leads`);
   if (next) await kickoff(next);
   return true;
+}
+
+// Only an open that failed by itself and left no new pane, while no other open is at work, proves that nobody
+// comes. In every other case the state stays "opening" and the watcher decides.
+async function afterOpening(host, pane, pid, { ok, ended, named }) {
+  const next = (named !== pane && named) || await openedPane(pane, pid, ended ? 0 : LATE_PANE_MS);
+  if (next) { rememberPane(pid, next); return { next }; }
+  if (ok || !ended) return { next: null };
+  try {
+    return await withOpenLock(projectName, busDir, async () => {
+      const late = await openedPane(pane, pid, 0);
+      if (late) return { next: late };
+      abandonHosting(host, orchPane(crewRows(), projectName), busDir);
+      nameOrchestrator(pane);
+      log(`no successor pane beside ${pane} — the old session leads again, handoff waits on disk`);
+      return { back: true };
+    }, { say: log });
+  } catch (error) { log(error.message); return { next: null }; }
+}
+
+function rememberPane(pid, nextPane) {
+  const marker = readMarker(pid, busDir);
+  if (marker && !marker.nextPane) updateHost(marker, { nextPane }, busDir);
 }
 
 const LATE_PANE_MS = 60_000;
@@ -279,10 +300,7 @@ async function watcherStands(pid) {
   return false;
 }
 
-async function takeBack(host, openedPane) {
-  abandonHosting(host, openedPane, busDir);
-  nameOrchestrator(host.pane);
-  log(`no successor pane beside ${host.pane} — the old session leads again, handoff waits on disk`);
+async function tellNobodyCame(host) {
   const sender = busSender(host), report = nobodyReport(host, "Opening its pane failed; see baton-pane in the bus logs.");
   await sender.send(report);
   await sender.tellOperator(report);

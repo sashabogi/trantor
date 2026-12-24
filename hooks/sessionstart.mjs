@@ -13,6 +13,9 @@ import { updateAvailable, maybeNotifyDesktop, readConfig } from "./lib/update-ch
 import { renderHandoffContext } from "./lib/handoff-context.mjs";
 import { loadPendingHandoff } from "./lib/handoff-claims.mjs";
 import { recordArrival } from "../lib/helper-host.mjs";
+import { recordLeader } from "../lib/leader.mjs";
+import { ownProcess } from "../lib/own-process.mjs";
+import { launchArrived } from "../lib/open-lock.mjs";
 import { helperHostStart, keepProjectWatchers, runningHelpersBlock } from "./lib/helper-note.mjs";
 import { maybeCheckBalances } from "./lib/balance-check.mjs";
 import { getJSON, signedGet, signedPost, loadIdentity } from "./lib/api.mjs";
@@ -504,7 +507,14 @@ try {
   if (stdinObj.transcript_path) orchMetadata.transcriptPath = String(stdinObj.transcript_path);
   if (claimed && orchOrigin && stdinObj.session_id) writeOrchSession(project, String(stdinObj.session_id), "sessionstart-claim", orchMetadata);
   if (isOrchPane && !isCompact && !isPrintRun && stdinObj.session_id) writeOrchSession(project, String(stdinObj.session_id), "orch-pane-start", orchMetadata);
-  if (isOrchPane && !isPrintRun) recordArrival(project, { source });   // #17989: only now, its inbox is anchored and the map names it
+  // #17989: only now, its inbox is anchored and the map names it. No trouble with these files may cost it the handoff.
+  // A crew seat that inherited the badge leads nothing.
+  if (isOrchPane && !isPrintRun && !process.env.TRANTOR_SEAT && !process.env.RELAY_AGENT) {
+    const own = ownProcess(), bus = busDirFor();
+    for (const note of [() => launchArrived(project, bus), () => recordArrival(project, { source, own }), () => recordLeader(project, bus, { own })]) {
+      try { note(); } catch (error) { process.stderr.write(`[trantor] start of the leader not written down: ${error.message}\n`); }
+    }
+  }
   if (handoff && held) {
     process.stderr.write(`[trantor] pending handoff ${handoff.id} HELD for the orch pane (${Math.round(ageMs / 60000)}m old)\n`);
     const mins = Math.max(1, Math.round((holdMs - ageMs) / 60000));

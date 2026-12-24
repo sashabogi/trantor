@@ -17,7 +17,7 @@ afterEach(async () => { await world?.close(); await hub?.stop(); world = hub = n
 
 async function handedOver(state, options = {}) {
   hub = await startTestHub();
-  world = await helperWorld({ hub: hub.base, takeoverMs: state === "returned" ? 1000 : 60_000, ...options });
+  world = await helperWorld({ hub: hub.base, takeoverMs: state === "returned" ? 4000 : 60_000, ...options });
   const alpha = world.old.helper("alpha", [asks("go"), calls("Bash", "t1")]);
   world.old.parent([launched("tool-alpha", "alpha"), turnEnded()]);
   assert.equal((await world.baton()).code, 0, world.log());
@@ -181,6 +181,13 @@ test("a successor whose process cannot be told leads alone: the old one is the o
   await reaches("hosting");
   assert.equal(await guard(OLD, world.claude.pid), true);
   assert.equal((await world.hook("helper-host", NEW, { tool_name: "Bash" }, { CLAUDE_PID: "" })).stdout, "{}");
+});
+
+test("a crew seat that inherited the badge is no successor", async () => {
+  await handedOver("opening");
+  await world.hook("sessionstart", "seat", { source: "startup" }, { CLAUDE_PID: "", TRANTOR_SEAT: "glm", RELAY_AGENT: "glm", RELAY_SESSION: "glm:sample" });
+  await nextLooks();
+  assert.equal(stateNow(), "opening");
 });
 
 test("the old session itself, unnamed, is never taken for its own successor", async () => {
