@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { askDuringTurn, askedVerdict } from "../../lib/turn-policy.mjs";
 import { drillEnv, reapOnExit } from "../drill-env.mjs";
 import { whileRunning, morePolls, stopRunner } from "../lib/drill-waits.mjs";
+import { owed, owes } from "../lib/seat-file.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
@@ -177,10 +178,10 @@ ok("#7756: the card's note IS the question",
 ok("#7756: the asking turn invented no value — its only direct bus write is the ask",
   !messages.some(m => m.from === SESSION && m.to !== "all" && m.kind !== "ask"));
 {
-  const pend = JSON.parse(read(PENDF) || "{}");
+  const pend = (owed(PENDF) || {});
   ok("#7756: the pending wake is still HELD on disk (not consumed by the clean exit)",
     Array.isArray(pend.wake) && pend.wake.length === 1 && pend.wake[0].text.includes(`#${CARD}`),
-    read(PENDF).slice(0, 200));
+    JSON.stringify(owed(PENDF)).slice(0, 200));
   ok("#7756: the held queue names the ask it waits on (restart keeps holding)",
     pend.ask === askMsg?.id && pend.askTo === "owner@laptop", `ask=${pend.ask} askTo=${pend.askTo}`);
 }
@@ -231,7 +232,7 @@ const askedRows = ledger().filter(r => r.outcome === "asked");
 ok("#11230: two card-bound ask-only turns read asked", askedRows.length === 2 && askedRows.every(r => r.card === CARD));
 ok("#11230: both verdicts label the first line of the question", askedRows.every(r => r.verdict.startsWith("asked: ")));
 ok("#11230: two asks never park or report no-delivery", !messages.some(m => /PARKED|no commit, card/.test(m.text)) && !ledger().some(r => r.outcome === "no-delivery"));
-ok("#11230: the plain question-mark bus ask holds without retry", wakeTurns().length === 2 && JSON.parse(read(PENDF)).ask === secondAsk?.id);
+ok("#11230: the plain question-mark bus ask holds without retry", wakeTurns().length === 2 && owed(PENDF).ask === secondAsk?.id);
 await post({ from: `other:${PROJ}`, to: SESSION, text: "I can help." });
 const queued = await until(() => read(RUNLOG).includes(`holding for the answer to ask #${secondAsk.id}`), "the runner to keep holding");
 ok("#17107: an unrelated seat cannot release a device hold", queued && wakeTurns().length === 2);
@@ -239,7 +240,7 @@ await post({ from: ORCH, to: SESSION, re: askMsg.id, text: "SECOND ANSWER: use u
 await until(() => messages.some(m => String(m.text || "").startsWith("✅ done")), "the done notice");
 await morePollsOf(1);
 ok("#17107: the project orchestrator releases a device hold even on a different thread", wakeTurns().length === 3);
-ok("#7756: the queue is cleared once the resumed turn delivers", !existsSync(PENDF));
+ok("#7756: the queue is cleared once the resumed turn delivers", !owes(PENDF));
 ok("#7756: the assigner gets the done notice only after the REAL work turn",
   messages.some(m => String(m.text || "").startsWith("✅ done")));
 
@@ -253,13 +254,13 @@ writeFileSync(PENDF, JSON.stringify(pending));
 const before = wakeTurns().length;
 const waiting = startRunner();
 const held = await until(() => read(RUNLOG).includes(`resuming a held ask (#${pending.ask})`), "the restarted runner to resume the hold", waiting);
-ok("#17107: the original orchestrator contract predates the ask and cannot release it", held && JSON.parse(read(PENDF)).ask === pending.ask);
+ok("#17107: the original orchestrator contract predates the ask and cannot release it", held && owed(PENDF).ask === pending.ask);
 await stopRunner(waiting);
 const answer = { ...contract, id: nextId++, re: contract.id, text: `Contract #${CARD} SECOND ANSWER: use us-east.` };
 writeFileSync(PENDF, JSON.stringify({ ...pending, cursor: answer.id, wake: [contract, answer] }));
 const restarted = startRunner();
-await until(() => wakeTurns().length > before && !existsSync(PENDF), "the answered turn after the restart", restarted);
-ok("#17107: a saved orchestrator reply releases the hold on restart", wakeTurns()[before]?.includes(answer.text) && !existsSync(PENDF));
+await until(() => wakeTurns().length > before && !owes(PENDF), "the answered turn after the restart", restarted);
+ok("#17107: a saved orchestrator reply releases the hold on restart", wakeTurns()[before]?.includes(answer.text) && !owes(PENDF));
 await stopRunner(restarted);
 
 // Exercise the MCP tool against the same hub with a Capture ticket filed by a device.

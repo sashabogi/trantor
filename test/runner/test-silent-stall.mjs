@@ -13,6 +13,7 @@ import { drillEnv } from "../drill-env.mjs";
 import { spawnRunner, killRunner } from "../lib/runner-process.mjs";
 import { whileRunning, morePolls } from "../lib/drill-waits.mjs";
 import { cutSignalFor, stallVerdict, classifyFailure } from "../../lib/classify-failure.mjs";
+import { owes } from "../lib/seat-file.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
@@ -154,7 +155,7 @@ ${body}
   const turns = read(LOGF).split("===TURN===").filter(t => t.trim());
   const rows = read(JSONL).split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } });
   return { wakeTurns: turns.filter(t => t.includes("NEW BUS MESSAGE")), rows, handed,
-    repo: join(BUS, "worktrees", PROJ, "codex"), sends: [...sends], pendingLeft: existsSync(PENDF), PENDF };
+    repo: join(BUS, "worktrees", PROJ, "codex"), sends: [...sends], pendingLeft: owes(PENDF), PENDF };
 }
 
 // ---- drill 1: a CLI that goes SILENT is cut at the window, never at the box --------------------

@@ -9,6 +9,7 @@ import { drillEnv } from "../drill-env.mjs";
 import { spawnRunner, killRunner } from "../lib/runner-process.mjs";
 import { whileRunning, morePolls } from "../lib/drill-waits.mjs";
 import { cancelledOwedIds, owedDropReason, pruneOwedWake } from "../../lib/owed-queue.mjs";
+import { owed, owes } from "../lib/seat-file.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
@@ -39,11 +40,22 @@ console.log("\n## verdicts");
   ok("unreadable hub keeps every entry", r.kept.length === 2 && r.dropped.length === 0);
   const owed = [msg(5, 10, HOUR)];
   ok("a cancel from the owed message's sender names it",
-    cancelledOwedIds([{ id: 9, from: "owner@laptop", to: SEAT, re: 5, text: "cancel: superseded" }], owed, { session: SEAT }).has("5"));
+    cancelledOwedIds([{ id: 9, from: "owner@laptop", to: SEAT, re: 5, kind: "cancel", text: "cancel: superseded" }], owed, { session: SEAT }).has("5"));
   ok("a cancel from the orchestrator names it",
-    cancelledOwedIds([{ id: 9, from: "host:tt-owed", to: SEAT, re: 5, text: "drop it" }], owed, { session: SEAT, orchestrator: "host:tt-owed" }).has("5"));
+    cancelledOwedIds([{ id: 9, from: "host:tt-owed", to: SEAT, re: 5, kind: "cancel", text: "another seat has it" }], owed, { session: SEAT, orchestrator: "host:tt-owed" }).has("5"));
   ok("a cancel from a stranger is ignored",
     cancelledOwedIds([{ id: 9, from: "stranger", to: SEAT, re: 5, text: "cancel" }], owed, { session: SEAT }).size === 0);
+  const says = (text, kind) => cancelledOwedIds([{ id: 9, from: "owner@laptop", to: SEAT, re: 5, text, kind }], owed, { session: SEAT }).size;
+  ok("the one word alone, as clients without that kind send it, still cancels",
+    ["cancel", "Cancel.", " drop\n"].every(text => says(text) === 1));
+  ok("an order that only begins like a cancel cancels nothing",
+    ["Cancel the timer on unmount too, everything else as written", "Drop the old index first", "cancel: the timer, on unmount"].every(text => says(text) === 0));
+  ok("another kind with the word alone is not a cancel", says("cancel", "contract") === 0);
+  const closed = { 10: { id: 10, status: "done", updated: NOW - 60_000 }, 11: { id: 11, status: "doing", assignee: SEAT, updated: NOW - 60_000 } };
+  const keeps = async text => (await pruneOwedWake([{ ...msg(1, 10, HOUR), text }], { session: SEAT, nowMs: NOW, cardOf: async id => closed[id] })).kept.length === 1;
+  ok("a card that is only mentioned ends nothing when it closes", await keeps("Now that #10 is nearly there, write the release note"));
+  ok("a contract for two cards stays while one is open", await keeps("Contract #10: finish it, then #11"));
+  ok("a contract for the closed card ends", !await keeps("contract: card #10, build it"));
   ok("a reply with re that is not a cancel is ignored",
     cancelledOwedIds([{ id: 9, from: "owner@laptop", to: SEAT, re: 5, text: "also check the gate" }], owed, { session: SEAT }).size === 0);
 }
@@ -122,8 +134,8 @@ exit 0
   await killRunner(runner);
   const turns = read(LOGF).split("===TURN===").filter(t => t.trim());
   let pending = null;
-  try { pending = JSON.parse(read(PENDF)); } catch {}
-  return { turns, wakeTurns: turns.filter(t => t.includes("NEW BUS MESSAGE")), sends: [...sends], pending, pendingLeft: existsSync(PENDF),
+  try { pending = owed(PENDF); } catch {}
+  return { turns, wakeTurns: turns.filter(t => t.includes("NEW BUS MESSAGE")), sends: [...sends], pending, pendingLeft: owes(PENDF),
     reached };
 }
 const seed = (wake) => ({ persona: "codex", agent: "codex", project: "tt-owed", ts: Date.now(), cursor: 0, wake, bcast: [], seen: [] });
@@ -190,7 +202,7 @@ console.log("\n## drill: the sender cancels an owed contract");
   const wake = [{ id: 41, from: "owner@laptop", to: SEAT, text: "Contract #301: CANCEL-ME card #301", ts: t - 60_000 }];
   const r = await drill({ seedPending: seed(wake),
     settled: v => v.sends.some(s => /on request: #41/.test(s.text || "")),
-    poll: [[{ id: 42, from: "owner@laptop", to: SEAT, re: 41, text: "cancel: superseded by another card", ts: Date.now() }]] });
+    poll: [[{ id: 42, from: "owner@laptop", to: SEAT, re: 41, kind: "cancel", text: "cancel: superseded by another card", ts: Date.now() }]] });
   ok("#15748: the cancel's drop reached before the deadline", r.reached, seen(r));
   ok("at most the first delivery ran before the cancel landed", r.wakeTurns.length <= 1, `${r.wakeTurns.length} wake turn(s)`);
   ok("the cancel itself buys no turn", !r.turns.some(t => t.includes("superseded by another card")));

@@ -7,7 +7,7 @@ import { turnClocks } from "../../lib/turn-policy.mjs";
 import { burnCeiling } from "../../lib/burn-guard.mjs";
 
 const source = readFileSync(new URL("../../bin/crew-runner.mjs", import.meta.url), "utf8");
-const composition = source.slice(source.indexOf("function composedTurn("), source.indexOf('\nconst RECEIPT_MARKER'));
+const composition = source.slice(source.indexOf("function composedTurn("), source.indexOf('\nconst CARD_REF_RE'));
 function prompt(env = {}, override = {}, extra = {}, counted = 1234) {
   const clocks = turnClocks(override, env);
   const step = Math.ceil(clocks.turnMaxMs / 2);

@@ -5,7 +5,7 @@
 import { drillEnv } from "../drill-env.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
 import { createWakeHarness } from "../lib/wake-mock.mjs";
-import { cardRef, cardRefs, assignedCardRef, wakeCard, servedContractCard, carriesWork, parseTurnTokens, parseResetAt, quotaSpent, reasonWithBalances, quotaResetAt, isLinkedProject, senderProjectOf, stateSkipReason, isMessageCardTitle, OPEN_CARD_STATUSES, sameCardWork, shouldAlignForContract } from "../../lib/turn-policy.mjs";
+import { cardRef, cardRefs, assignedCardRef, wakeCard, servedContractCard, parseTurnTokens, parseResetAt, quotaSpent, reasonWithBalances, quotaResetAt, isLinkedProject, senderProjectOf, stateSkipReason, isMessageCardTitle, OPEN_CARD_STATUSES, sameCardWork, shouldAlignForContract } from "../../lib/turn-policy.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
@@ -17,10 +17,6 @@ console.log("\n## the rules");
 {
   ok("a card ref is the session's card", cardRef("bounce on #6134, easy") === 6134);
   ok("a plain sentence names no card", cardRef("thanks, got it") === 0);
-  ok("a card ref alone is work", carriesWork("look at #6134"));
-  ok("an imperative alone is work", carriesWork("resume where you left off"));
-  ok("an ack is NOT work", !carriesWork("thanks, acknowledged"));
-  ok("a queue note is NOT work", !carriesWork("noted, I will queue that behind the current one"));
   ok("same-card follow-up is recognized from restored turn state", sameCardWork(13967, 13967));
   ok("same-card follow-up is recognized from a recent card commit", sameCardWork(13967, 0, "fix runner alignment #13967\n"));
   ok("different-card commits do not make the current wake a continuation", !sameCardWork(13968, 13967, "fix runner alignment #13967\n"));

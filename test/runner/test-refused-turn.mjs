@@ -1,12 +1,13 @@
 // #17918/#17862: the real runner with a fake codex. A refused request ends there and the seat takes the next card.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { drillEnv } from "../drill-env.mjs";
+import { owes, parkOf } from "../lib/seat-file.mjs";
 import { ended, eventually } from "../lib/waits.mjs";
 
 const FLAGGED = "ERROR: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.";
@@ -56,8 +57,8 @@ echo "The work this message asked for is finished, the suite ran green on it, an
     ask: text => queue.push(text), sends, statuses, notes,
     toOwner: () => sends.filter(m => m.to === OWNER).map(m => m.text),
     asked: () => read(join(root, "asked")).split("\n").filter(Boolean).length,
-    pending: () => existsSync(join(BUS, "pending-codex-" + PROJ + ".json")),
-    parked: () => existsSync(join(BUS, "park-codex-" + PROJ + ".json")),
+    pending: () => owes(join(BUS, "pending-codex-" + PROJ + ".json")),
+    parked: () => parkOf(join(BUS, "park-codex-" + PROJ + ".json")) !== null,
     rows: () => read(join(BUS, "logs", "codex-" + PROJ + ".jsonl")).split("\n").filter(Boolean).map(line => JSON.parse(line)),
   };
 }

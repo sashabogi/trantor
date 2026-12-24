@@ -12,6 +12,7 @@ import { writeStubHerdr } from "../lib/herdr-stub.mjs";
 import { drillEnv } from "../drill-env.mjs";
 import { spawnRunner, killRunner } from "../lib/runner-process.mjs";
 import { whileRunning, morePolls } from "../lib/drill-waits.mjs";
+import { owed, parkOf } from "../lib/seat-file.mjs";
 
 const root = resolve(".");
 const plan = { max: "8G", manager: "--system" };
@@ -106,7 +107,7 @@ for (const scenario of ["kickoff-oom", "message-oom", "scope-refused"]) {
         const body = raw ? JSON.parse(raw) : {};
         if (path === "/send") sends.push(body);
         if (path === "/register") registrations.push(body);
-        const reply = () => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ ok: true, messages: [], peers: [], lessons: [], id: sends.length })); };
+        const reply = () => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ ok: true, messages: [], cursor: 0, peers: [], lessons: [], id: sends.length })); };
         if (path === "/poll") { polls++; setTimeout(reply, 100); } else reply();
       });
     });
@@ -126,14 +127,14 @@ for (const scenario of ["kickoff-oom", "message-oom", "scope-refused"]) {
     assert.match(sends.find(m => /PARKED/.test(m.text)).text, /trantor up --machine linuxbox --as codex-2 codex/);
     await whileRunning(runner, () => registrations.some(r => r.phase === "parked"), "the parked presence");
     await morePolls(runner, () => polls, 4);   // each is held 100 ms, and the runner pulses every 100 ms
-    const park = JSON.parse(readFileSync(join(bus, `park-codex-2-${project}.json`), "utf8"));
+    const park = parkOf(join(bus, `park-codex-2-${project}.json`));
     assert.equal(park.reason, reason);
     assert.equal(park.bounded, false);
     assert.equal(runner.exitCode, null, "runner must survive its child");
     assert.equal(records(log).filter(r => r.kind === "systemd-run").length, 1, "memory failure must not auto-retry");
     assert.equal(sends.filter(m => m.to === "all" && /PARKED/.test(m.text)).length, 1);
     if (scenario === "message-oom") {
-      const pending = JSON.parse(readFileSync(join(bus, `pending-codex-2-${project}.json`), "utf8"));
+      const pending = owed(join(bus, `pending-codex-2-${project}.json`));
       assert.equal(pending.wake[0].id, 901, "the failed wake stays owed");
     }
     const rows = records(join(bus, "logs", `codex-2-${project}.jsonl`)).filter(r => r.trigger);

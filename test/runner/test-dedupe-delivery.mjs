@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
 import { whileRunning, morePolls, stopRunner } from "../lib/drill-waits.mjs";
+import { consumed, owes } from "../lib/seat-file.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
@@ -56,6 +57,7 @@ const hub = http.createServer((req, res) => {
       return setTimeout(() => reply({ messages: [], cursor: since }), 150);
     }
     if (P === "/peer") return reply({ session: q.get("session"), deliveredUpTo: state.dUT });
+    if (P === "/events") return reply({ events: q.get("type") === "moved" ? state.moves : [], latest: 0 });
     if (P === "/lessons") return reply({ lessons: [] });
     return reply({ ok: true });
   });
@@ -70,8 +72,8 @@ const PROJ = "tt-dedupe";
 const PROBE1 = "DEDUPE-PROBE #4242: answer this clarification in place, then end your turn";
 const PROBE2 = "SECOND-PROBE #4243: one more ask, needing its own turn";
 
-async function drill({ sessionRead = false, failWakeTurns = 0, lateProbe = false, restart = false, probe = PROBE1, kind, wake, outcome = "" }) {
-  state.seq = 0; state.messages = []; state.dUT = 0; state.events = []; state.inboxDown = false;
+async function drill({ sessionRead = false, failWakeTurns = 0, lateProbe = false, restart = false, probe = PROBE1, kind, wake, outcome = "", moved = null }) {
+  state.seq = 0; state.messages = []; state.dUT = 0; state.events = []; state.inboxDown = false; state.moves = [];
   const work = mkdtempSync(join(tmpdir(), "tt-dedupe-"));
   const HOME = join(work, "home");
   const BUS = join(HOME, ".agent-bus");
@@ -106,15 +108,16 @@ exit 0
   const spawnRunner = () => spawn("node", ["bin/crew-runner.mjs", "codex", work], {
     cwd: process.cwd(), stdio: "ignore", env: runnerEnv,
   });
-  // the persisted seen-set gaining the id IS the boundary reconcile having consumed it —
+  // the seat record knowing the id as consumed IS the boundary reconcile having consumed it —
   // both the restart gate and the late-probe gate hang off that event, not off a clock.
-  const seenHas = (id) => { try { const j = JSON.parse(readFileSync(PENDF, "utf8")); return (j.seen || []).some(e => e.id === id); } catch { return false; } };
+  const seenHas = (id) => consumed(PENDF, id);
   let runner = spawnRunner();
   const session = `codex:${PROJ}`;
   let probe1Id = 0;
   await whileRunning(runner, () => existsSync(KICKMARK), "the kickoff turn");
   const sent = await post("/send", { from: "operator@mac", to: session, text: probe, kind, wake });
   probe1Id = sent.id;
+  if (moved) state.moves = [{ type: "moved", ts: Date.now() + (moved.late || 0), taskId: moved.card, to: moved.to }];
   if (sessionRead) {
     // the session reads it through its OWN inbox path (the seat's relay_inbox call in the live
     // incident). Non-peek read, so the hub ledger advances — the other path has now consumed it.
@@ -147,8 +150,8 @@ exit 0
   return {
     probe1Turns: turns.filter(t => t.includes(probe)),
     probe2Turns: turns.filter(t => t.includes("SECOND-PROBE")),
-    fileHadSeen, PENDF, pendingLeft: existsSync(PENDF),
-    pendingSeen: (() => { try { const j = JSON.parse(readFileSync(PENDF, "utf8")); return j.seen || []; } catch { return []; } })(),
+    fileHadSeen, PENDF, pendingLeft: owes(PENDF),
+    probe1Consumed: seenHas(probe1Id),
     probe1Id, probe2Id,
   };
 }
@@ -166,9 +169,7 @@ exit 0
     r.probe1Turns.length === 0, `got ${r.probe1Turns.length} runner wake(s) quoting the probe`);
   ok("the poll did serve the row and lost the race (the seam the dedupe closes)",
     state.events.some(e => e.id === r.probe1Id && e.path === "poll"), handoffs(r.probe1Id).join(", "));
-  ok("the consumed id is persisted in the pending file's seen-set",
-    r.pendingLeft && r.pendingSeen.some(e => e.id === r.probe1Id),
-    `seen=${JSON.stringify(r.pendingSeen)} file=${r.pendingLeft}`);
+  ok("the seat record knows the consumed id", r.probe1Consumed);
   ok("the sender hears nothing — the seat DID turn on the message, so no demotion notice",
     true, "(guarded by the filter order; a demotion here would lie)");
 }
@@ -187,7 +188,7 @@ exit 0
 // boots BLIND (cursor sync failed) still stands down on the consumed id from disk. ----------
 {
   const r = await drill({ sessionRead: true, restart: true });
-  ok("the seen-set was on disk before the restart", r.fileHadSeen);
+  ok("the consumed id was on disk before the restart", r.fileHadSeen);
   ok("a restarted runner — even one whose boot cursor sync failed — does not re-wake the consumed id",
     r.probe1Turns.length === 0, `got ${r.probe1Turns.length} wake(s) after the restart`);
 }
@@ -210,9 +211,12 @@ for (const spec of [
   { name: "typed contract stays owed", kind: "contract", expected: 1 },
   { name: "contract colon stays owed", probe: "contract: DEDUPE-PROBE", expected: 1 },
   { name: "FYI remains batched", wake: false, probe: "Contract #4242: DEDUPE-PROBE", expected: 0 },
-  { name: "explicit testing consumes same card", probe: "Contract #4242: DEDUPE-PROBE", outcome: "#4242 testing", expected: 0 },
-  { name: "explicit done consumes same card", probe: "Contract #4242: DEDUPE-PROBE", outcome: "#4242: done", expected: 0 },
-  { name: "other card completion leaves contract owed", probe: "Contract #4242: DEDUPE-PROBE", outcome: "#4243 done", expected: 1 },
+  { name: "the card moved to testing consumes it", probe: "Contract #4242: DEDUPE-PROBE", moved: { card: 4242, to: "testing" }, expected: 0 },
+  { name: "the card moved to done consumes it", probe: "Contract #4242: DEDUPE-PROBE", moved: { card: 4242, to: "done" }, expected: 0 },
+  { name: "a card that is only said to be done stays owed", probe: "Contract #4242: DEDUPE-PROBE", outcome: "#4242: done", expected: 1 },
+  { name: "a move from before the contract leaves it owed", probe: "Contract #4242: DEDUPE-PROBE", moved: { card: 4242, to: "testing", late: -60_000 }, expected: 1 },
+  { name: "another move leaves it owed", probe: "Contract #4242: DEDUPE-PROBE", moved: { card: 4242, to: "blocked" }, expected: 1 },
+  { name: "other card completion leaves contract owed", probe: "Contract #4242: DEDUPE-PROBE", moved: { card: 4243, to: "done" }, expected: 1 },
   { name: "future completion stays owed", probe: "Contract #4242: DEDUPE-PROBE", outcome: "I will mark #4242 done next", expected: 1 },
   { name: "deferred card stays owed", probe: "Contract #4242: DEDUPE-PROBE", outcome: "#4242 remains context for a later turn", expected: 1 },
 ]) {

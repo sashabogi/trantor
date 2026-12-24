@@ -5,6 +5,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symli
 import { resolve, join } from "node:path";
 import { spawnRunner } from "../lib/runner-process.mjs";
 import { whileRunning, morePolls } from "../lib/drill-waits.mjs";
+import { parkOf } from "../lib/seat-file.mjs";
 
 mkdirSync(".agent-bus-out", { recursive: true });
 const root = mkdtempSync(resolve(".agent-bus-out/runner-release-"));
@@ -40,7 +41,7 @@ const server = createServer((req, res) => {
     const url = new URL(req.url, "http://fixture");
     const reply = data => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(data)); };
     if (url.pathname === "/send") { sends.push(JSON.parse(body)); return reply({ ok: true }); }
-    if (url.pathname === "/inbox") { inboxReads++; return reply({ messages: [], cursor }); }
+    if (url.pathname === "/inbox") { if (url.searchParams.get("peek") !== "1") inboxReads++; return reply({ messages: [], cursor }); }
     if (url.pathname === "/poll") {
       polls.push(Number(url.searchParams.get("since")));
       const messages = queue; queue = [];
@@ -139,7 +140,7 @@ try {
   runner = startRunner({ cursor: heldCursor, retryAt: Number.MAX_SAFE_INTEGER, turn: 5 });
   await waitFor(() => rows().some(r => r.prompt.includes("OOM_HELD")), "release restart must retry the OOM-held message");
   await waitFor(() => rows().some(r => r.prompt.includes("AFTER_OOM_RESTART")), "release restart must accept a new waking direct message");
-  assert.equal(existsSync(parkFile), false, "release restart clears the OOM park record");
+  assert.equal(parkOf(parkFile), null, "release restart clears the OOM park record");
   console.log("PASS runner release drill: held wake, cursor, stable PID, one exec per version, mid-turn deferral, interrupted contract recovery, saved cursor, bus and seat logs");
 } finally {
   try { process.kill(-runner.pid, "SIGKILL"); } catch {}

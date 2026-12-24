@@ -211,8 +211,8 @@ exit 0
   messages.push(
     { id: ++seq, ts: Date.now(), from: sessA, to: sessB, kind: "receipt", re: 4,
       text: `✅ done on runner-a:${project} (exit 0, 1s) · asked: "old contract"` },
-    { id: ++seq, ts: Date.now(), from: sessB, to: sessA,
-      text: `✅ done on runner-b:${project} (exit 0, 1s) · asked: "older untyped contract"` },
+    { id: ++seq, ts: Date.now(), from: sessB, to: sessA, kind: "receipt",
+      text: `✅ done on runner-b:${project} (exit 0, 1s) · asked: "a contract without its number"` },
     { id: ++seq, ts: Date.now(), from: sessA, to: "all", kind: "status",
       text: "runner-a reporting — ready for a contract" },
     // #7766: an ack is context only when its sender says so — an unflagged direct message earns a
@@ -224,7 +224,7 @@ exit 0
   await polledPast("the receipts and the status chatter");
   await morePolls(a.runner, () => polled[sessA], 2);
   await morePolls(b.runner, () => polled[sessB], 2);
-  ok("exchanged typed and legacy receipts produce zero turns", wakeCount(a.logFile) === 0 && wakeCount(b.logFile) === 0,
+  ok("exchanged receipts, with and without the number they answer, produce zero turns", wakeCount(a.logFile) === 0 && wakeCount(b.logFile) === 0,
     `runner-a=${wakeCount(a.logFile)}, runner-b=${wakeCount(b.logFile)}, cursors a=${seen[sessA]}/${watermark(sessA)} b=${seen[sessB]}/${watermark(sessB)}`);
   messages.push({ id: ++seq, ts: Date.now(), from: sessA, to: sessB,
     kind: "contract", text: "contract: implement card #6079" });

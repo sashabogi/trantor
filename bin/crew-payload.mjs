@@ -4,7 +4,7 @@
 // hard total cap with a visible truncation notice; below the caps the output is byte-identical.
 
 export const PAYLOAD_CAPS = Object.freeze({
-  wakeCount: 10,       // direct/@mention messages: keep the last ~10
+  wakeCount: 10,       // direct/@mention messages in one turn; the rest wait for the next (nextWakes)
   wakeMsgChars: 2000,  // per-message body cap (the hub caps card notes at 2000 too)
   wakeHeadChars: 1200, // #7063: over the per-message cap, keep the head…
   wakeTailChars: 700,  // #7063: …AND the tail — a work order is asks-last, the instructions live there
@@ -18,7 +18,15 @@ export const PAYLOAD_CAPS = Object.freeze({
 const WORD_RE = /[a-z0-9]{4,}/g;
 const n = v => Number(v).toLocaleString("en-US");
 
-// ---- wake messages (the task): keep the last `wakeCount`, cap each body ----
+// ---- wake messages (the task) ----
+/// The messages one turn takes on: the oldest `wakeCount`, so what is not shown stays owed for the next turn. An answer
+/// the seat waited for always comes along with the work it belongs to.
+export function nextWakes(queue, answerId = 0, caps = PAYLOAD_CAPS) {
+  const first = queue.slice(0, caps.wakeCount);
+  const answer = answerId && queue.length > caps.wakeCount && queue.slice(caps.wakeCount).find(m => m.id === answerId);
+  return answer ? [...first.slice(0, -1), answer] : first;
+}
+
 export function capWake(wake, caps = PAYLOAD_CAPS) {
   const list = Array.isArray(wake) ? wake : [];
   const kept = list.slice(-caps.wakeCount);

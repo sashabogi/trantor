@@ -11,6 +11,7 @@ import { drillEnv } from "../drill-env.mjs";
 import { whileRunning, morePolls, stopRunner } from "../lib/drill-waits.mjs";
 import { seatWhy } from "../../lib/seat-why.mjs";
 import { CUT_CHAIN_PARK_MIN, cutChainEvidence, isBoundedPark } from "../../lib/turn-policy.mjs";
+import { owes, parkOf } from "../lib/seat-file.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
@@ -166,7 +167,7 @@ const runner = spawn("node", ["bin/crew-runner.mjs", "codex", REPO], {
 const parkNotices = (to) => sends.filter(s => /PARKED/.test(s.text || "") && to(s.to));
 await whileRunning(runner, () => parkNotices(to => to === "owner@laptop").length && parkNotices(to => to === "all").length, "the park notices");
 await morePolls(runner, () => polls, 8);   // each is held 200 ms, so they outlast the 1.2 s ladder
-const parkRec = (() => { try { return JSON.parse(read(PARKF)); } catch { return null; } })();
+const parkRec = (() => { try { return parkOf(PARKF); } catch { return null; } })();
 const parkMsgs = parkNotices(() => true);
 const toAssigner = parkMsgs.filter(s => s.to === "owner@laptop");
 const toRoom = parkMsgs.filter(s => s.to === "all");
@@ -184,7 +185,7 @@ ok("#7914: the chain PARKED the seat — the notice went out",
 ok("#7914: every park notice names the reason as time-box, not api-error or exhausted",
   parkMsgs.length > 0 && parkMsgs.every(s => /\(time-box\)/.test(s.text || "") && !/api-error|exhausted/.test(s.text || "")),
   parkMsgs.map(s => String(s.text).slice(0, 90)).join("\n          "));
-ok("#7914: the wake is NOT consumed — the seat still owes its contract", existsSync(PENDF));
+ok("#7914: the wake is NOT consumed — the seat still owes its contract", owes(PENDF));
 // #6289 owns the threshold and keeps it: the chain retries ONCE and the second failed chain parks,
 // so the contract is attempted exactly twice and the park replaces the third attempt.
 const attempts = read(LOGF).split("===TURN===").filter(t => /NEW BUS MESSAGE/.test(t)).length;
@@ -213,7 +214,7 @@ ok("#7914: the whole notice fits the 280-char bus line — nothing actionable is
 ok("#7914: the notice names when the park lifts", /resumes /.test(assignerText), assignerText);
 
 console.log("\n## the park is bounded, on disk, and seat-why reads it");
-ok("#7914: a park record exists for the seat", !!parkRec, read(PARKF));
+ok("#7914: a park record exists for the seat", !!parkRec, JSON.stringify(parkRec));
 ok("#7914: it is bounded and its window is ahead of now",
   parkRec && parkRec.bounded === true && parkRec.until > Date.now(), JSON.stringify(parkRec));
 ok("#7914: it carries the same evidence as the notice",
@@ -234,8 +235,8 @@ const turnsAfterContext = read(LOGF).split("===TURN===").filter(t => t.trim()).l
 ok("#14758: a batched FYI buys no turn", turnsAfterContext === turnsBefore,
   `${turnsBefore} turn(s) before the FYI, ${turnsAfterContext} after`);
 ok("#14758: a batched FYI neither clears the park record nor announces recovery",
-  existsSync(PARKF) && !sends.some(s => /recovered/.test(s.text || "")),
-  JSON.stringify({ park: existsSync(PARKF), recovered: sends.filter(s => /recovered/.test(s.text || "")).length }));
+  !!parkOf(PARKF) && !sends.some(s => /recovered/.test(s.text || "")),
+  JSON.stringify({ park: !!parkOf(PARKF), recovered: sends.filter(s => /recovered/.test(s.text || "")).length }));
 
 console.log("\n## a fresh waking direct message ends the park");
 knockAt = Date.now();
