@@ -154,6 +154,18 @@ try {
     assert.match(readFileSync(/ \. '?([^' ]+)/.exec(typed)[1], "utf8"), /crew-runner\.mjs/);
   });
 
+  // Two `up` of one seat at once: the first pane's shell must not take the file of the second, or no runner is left.
+  ok("each pane of a seat gets a launch file of its own", () => {
+    const r = runChild(`
+      import { pathToFileURL } from "node:url";
+      const { runSeat } = await import(pathToFileURL(process.argv[1]));
+      const ctx = { dry: false, project: "testproj", statePath: process.env.SPAWN_STATE, env: process.env };
+      for (const pane of ["W:p1", "W:p2"]) runSeat(ctx, pane, "codex", "echo " + pane);
+    `, childEnv({ SPAWN_STATE: join(dir, "two-panes", "state.txt") }));
+    const files = [...r.log.matchAll(/pane run W:p\d \. '?([^' \n]+)/g)].map(match => match[1]);
+    assert.deepEqual(files.map(file => readFileSync(file, "utf8").split("\n")[1]), ["echo W:p1", "echo W:p2"], r.stderr);
+  });
+
   ok("stale-stacked cleanup refuses the caller's OWN workspace and keeps its row", () => {
     const state = join(dir, "state-refuse.txt");
     const spawnDir = join(dir, "proj");

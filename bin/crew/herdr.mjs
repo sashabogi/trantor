@@ -131,11 +131,11 @@ export function reportAgent(ctx, pane, agent, { sessionId = "", resumeArgv = [] 
   herdrCall(ctx, args);
 }
 
-function runSeat(ctx, pane, agent, command) {
+export function runSeat(ctx, pane, agent, command) {
   if (ctx.dry) return;
   if (!pane) throw new Error(`herdr created no pane for ${agent}; the seat runner was not started`);
   requireHerdr(ctx, ["pane", "rename", pane, `${agent} · ${ctx.project}`]);
-  requireHerdr(ctx, ["pane", "run", pane, typedCommand(`seat ${ctx.project} ${agent}`, dirname(ctx.statePath), command)]);
+  requireHerdr(ctx, ["pane", "run", pane, typedCommand(`seat ${ctx.project} ${agent} ${pane}`, dirname(ctx.statePath), command)]);
 }
 
 function trackedWorkspace(ctx) {
