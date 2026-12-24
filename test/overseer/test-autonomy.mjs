@@ -20,6 +20,10 @@ const ok = (n, c, x = "") => { if (c) { pass++; console.log(`  ✓ ${n}`); } els
 
 console.log("# trantor autonomy drills");
 
+// The run may itself sit in a seat or an orchestrator, so the two names are cleared unless a case sets them.
+const run = (args, env = {}) => spawnSync(process.execPath, [fileURLToPath(new URL("../../bin/autonomy.mjs", import.meta.url)), ...args],
+  { encoding: "utf8", env: { ...process.env, TRANTOR_ORCH: "", TRANTOR_SEAT: "", RELAY_URL: "http://127.0.0.1:1", ...env }, timeout: 20000 });
+
 console.log("\nA fresh install does nothing on its own:");
 {
   const a = resolveAutonomy("trantor");
@@ -71,12 +75,33 @@ console.log("\nAn agent started outside Trantor is refused unless the dial says 
   setAutonomy("trantor", { directAgents: "off" });
   ok("any other value means block", resolveAutonomy("trantor").directAgents === "block");
 
-  const cli = (...args) => spawnSync(process.execPath, [fileURLToPath(new URL("../../bin/autonomy.mjs", import.meta.url)), ...args, "--global"],
-    { encoding: "utf8", env: process.env, timeout: 20000 });
+  const cli = (...args) => run([...args, "--global"]);
   ok("set and get from the CLI", cli("set", "directAgents", "warn").status === 0 && cli("get", "directAgents").stdout.trim() === "warn");
   const bad = cli("set", "directAgents", "off");
   ok("the CLI refuses another value", bad.status === 1 && bad.stderr.includes("block|warn|allow"), bad.stderr);
   ok("show lists it", /directAgents\s+warn/.test(cli("show").stdout.replace(/\x1b\[[0-9;]*m/g, "")));
+}
+
+console.log("\nOnly the operator loosens directAgents, not an orchestrator or a seat (#18106):");
+{
+  const refusal = "Only the operator can loosen this, in Settings, Autonomy and permissions.";
+  for (const env of [{ TRANTOR_ORCH: "demo" }, { TRANTOR_SEAT: "demo" }]) {
+    const who = Object.keys(env)[0];
+    for (const value of ["warn", "allow"]) {
+      for (const scope of [["--global"], ["--project", "demo"]]) {
+        writeFileSync(AUTONOMY_PATH(), JSON.stringify({ defaults: {}, projects: {} }));
+        const res = run(["set", "directAgents", value, ...scope], env);
+        ok(`${who}: ${value} ${scope[0]} is refused and nothing changes`,
+          res.status === 1 && res.stderr.trim() === refusal && resolveAutonomy("demo").directAgents === "block",
+          `status ${res.status} ${res.stdout}${res.stderr}`);
+      }
+    }
+    setAutonomy("demo", { directAgents: "allow" });
+    const back = run(["set", "directAgents", "block", "--project", "demo"], env);
+    ok(`${who}: block is still allowed`, back.status === 0 && resolveAutonomy("demo").directAgents === "block", back.stderr);
+    const other = run(["set", "harness", "bypass", "--global"], env);
+    ok(`${who}: the other dials are unchanged`, other.status === 0 && resolveAutonomy("demo").harness === "bypass", other.stderr);
+  }
 }
 
 console.log("\nA corrupt file grants nothing:");

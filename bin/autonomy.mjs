@@ -74,6 +74,10 @@ if (cmd === "checks") {
     console.error(`unknown dial '${key}' — one of: ${[...Object.keys(ENUMS), ...BOOLS].join(", ")}`);
     process.exit(1);
   }
+  // #18106: an agent must not lift its own block. The app calls this CLI with both names removed.
+  if (key === "directAgents" && value !== "block" && (process.env.TRANTOR_ORCH || process.env.TRANTOR_SEAT)) {
+    console.error("Only the operator can loosen this, in Settings, Autonomy and permissions."); process.exit(1);
+  }
   const out = setAutonomy(project, { [key]: value });
   console.log(`${key} = ${out[key]}${project ? ` for ${project}` : " (default for every project)"}`);
   // The dependencies can quietly refuse what was just asked for, so say when that happened rather
