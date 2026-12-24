@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { drillEnv } from "../drill-env.mjs";
+import { ended } from "../lib/waits.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
 const HOME = mkdtempSync(join(tmpdir(), "trantor-kimi-bridge-"));
@@ -18,20 +19,24 @@ const ok = (name, cond, detail = "") => {
   else { fail++; console.log(`  ✗ ${name} ${detail}`); }
 };
 
-function run(event, hook, payload, extraEnv = {}) {
-  return spawnSync(process.execPath, [join(ROOT, "kimi", "bridge.mjs"), event, hook], {
-    input: JSON.stringify(payload),
-    encoding: "utf8",
-    timeout: 8000,
+// Normal hooks use the bridge's own child timeout (25s); only the timeout test sets a short one.
+async function run(event, hook, payload, extraEnv = {}) {
+  const child = spawn(process.execPath, [join(ROOT, "kimi", "bridge.mjs"), event, hook], {
     env: {
       ...drillEnv(),
       HOME,
       AGENT_BUS_DIR: BUS,
       RELAY_DATA_DIR: BUS,
-      KIMI_BRIDGE_CHILD_TIMEOUT_MS: "600",
       ...extraEnv,
     },
+    stdio: ["pipe", "pipe", "pipe"],
   });
+  let stdout = "", stderr = "";
+  child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
+  child.stdout.on("data", c => { stdout += c; }); child.stderr.on("data", c => { stderr += c; });
+  child.stdin.end(JSON.stringify(payload));
+  await Promise.all([ended(child), new Promise(resolve => child.once("close", resolve))]);
+  return { status: child.exitCode, stdout, stderr };
 }
 
 function hook(name, body) {
@@ -68,7 +73,7 @@ process.stdin.on("end", () => {
     toolName: "Write",
     input: { file_path: "/tmp/x" },
   };
-  const r1 = run("UserPromptSubmit", capture, payload);
+  const r1 = await run("UserPromptSubmit", capture, payload);
   const normalized = JSON.parse(r1.stdout);
   ok("UserPromptSubmit exits 0", r1.status === 0, r1.stderr);
   ok("event name normalized", normalized.hook_event_name === "UserPromptSubmit", r1.stdout);
@@ -76,7 +81,7 @@ process.stdin.on("end", () => {
   ok("tool aliases normalize", normalized.tool_name === "Write" && normalized.tool_input?.file_path === "/tmp/x", r1.stdout);
   ok("canonical hook cwd comes from payload.cwd", normalized.cwd === REAL_HOME, normalized.cwd);
 
-  const rTodo = run("PostToolUse", capture, { session_id: "todo", cwd: HOME, toolName: "TodoList", input: { todos: [{ content: "ship", status: "pending" }] } });
+  const rTodo = await run("PostToolUse", capture, { session_id: "todo", cwd: HOME, toolName: "TodoList", input: { todos: [{ content: "ship", status: "pending" }] } });
   const todoNormalized = JSON.parse(rTodo.stdout);
   ok("TodoList tool alias normalizes to TodoWrite", todoNormalized.tool_name === "TodoWrite", rTodo.stdout);
 
@@ -87,7 +92,7 @@ process.stdin.on("end", () => {
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "relative ok" } }));
 });
 `);
-  const rRel = run("PostToolUse", `./.bridge-rel-${process.pid}.mjs`, { session_id: "rel", cwd: HOME });
+  const rRel = await run("PostToolUse", `./.bridge-rel-${process.pid}.mjs`, { session_id: "rel", cwd: HOME });
   ok("relative hook path resolves beside bridge, not payload cwd", rRel.status === 0 && rRel.stdout === "relative ok", `status=${rRel.status} stdout=${rRel.stdout} stderr=${rRel.stderr}`);
 
   // #4785 review: the manifest must pass hook paths RELATIVE (never $PWD — that expands to the
@@ -113,7 +118,7 @@ process.stdin.on("end", () => {
 });
 `);
   const sess = "kimi/session:stash";
-  const r2 = run("SessionStart", stashHook, { session_id: sess, cwd: HOME });
+  const r2 = await run("SessionStart", stashHook, { session_id: sess, cwd: HOME });
   const stashFile = join(BUS, "kimi-stash-kimi_session_stash.txt");
   ok("SessionStart suppresses stdout", r2.status === 0 && r2.stdout === "", r2.stdout);
   ok("SessionStart stashes additionalContext", readFileSync(stashFile, "utf8") === "startup ctx");
@@ -124,7 +129,7 @@ process.stdin.on("end", () => {
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "prompt ctx" } }));
 });
 `);
-  const r3 = run("UserPromptSubmit", promptHook, { session_id: sess, cwd: HOME, prompt: "go build" });
+  const r3 = await run("UserPromptSubmit", promptHook, { session_id: sess, cwd: HOME, prompt: "go build" });
   ok("UserPromptSubmit flushes stash before hook context", r3.stdout === "startup ctx\nprompt ctx", JSON.stringify(r3.stdout));
   ok("UserPromptSubmit clears stash file", !existsSync(stashFile));
 
@@ -134,33 +139,33 @@ process.stdin.on("end", () => {
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "post ctx" } }));
 });
 `);
-  const r4 = run("PostToolUse", postHook, { session_id: "post", cwd: HOME });
+  const r4 = await run("PostToolUse", postHook, { session_id: "post", cwd: HOME });
   ok("PostToolUse prints plain context", r4.status === 0 && r4.stdout === "post ctx", JSON.stringify(r4.stdout));
 
   const blockHook = hook("block.mjs", `
 process.stdin.resume();
 process.stdin.on("end", () => process.stdout.write(JSON.stringify({ decision: "block", reason: "stop here" })));
 `);
-  const r5 = run("Stop", blockHook, { session_id: "block", cwd: HOME });
+  const r5 = await run("Stop", blockHook, { session_id: "block", cwd: HOME });
   ok("block decision maps to exit 2", r5.status === 2 && /stop here/.test(r5.stderr), `status=${r5.status} stderr=${r5.stderr}`);
 
   const continueFalseHook = hook("continue-false.mjs", `
 process.stdin.resume();
 process.stdin.on("end", () => process.stdout.write(JSON.stringify({ continue: false, reason: "nope" })));
 `);
-  const r6 = run("PreToolUse", continueFalseHook, { session_id: "cf", cwd: HOME });
+  const r6 = await run("PreToolUse", continueFalseHook, { session_id: "cf", cwd: HOME });
   ok("continue:false maps to exit 2", r6.status === 2 && /nope/.test(r6.stderr), `status=${r6.status} stderr=${r6.stderr}`);
 
   const badHook = hook("bad.mjs", `throw new Error("boom");`);
-  const r7 = run("PostToolUse", badHook, { session_id: "bad", cwd: HOME });
+  const r7 = await run("PostToolUse", badHook, { session_id: "bad", cwd: HOME });
   ok("canonical child failure fails open", r7.status === 0 && r7.stdout === "" && /fail-open/.test(r7.stderr), `status=${r7.status} stderr=${r7.stderr}`);
 
-  const slowHook = hook("slow.mjs", `setTimeout(() => process.stdout.write("{}"), 5000);`);
-  const r8 = run("PostToolUse", slowHook, { session_id: "slow", cwd: HOME });
+  const slowHook = hook("slow.mjs", `setInterval(() => {}, 1000);`);
+  const r8 = await run("PostToolUse", slowHook, { session_id: "slow", cwd: HOME }, { KIMI_BRIDGE_CHILD_TIMEOUT_MS: "2000" });
   ok("child timeout fails open", r8.status === 0 && /timed out/.test(r8.stderr), `status=${r8.status} stderr=${r8.stderr}`);
 
   const debugHook = hook("debug.mjs", `process.stdin.resume(); process.stdin.on("end", () => process.stdout.write("{}"));`);
-  const r9 = run("UserPromptSubmit", debugHook, { session_id: "dbg", cwd: HOME, text: "debug me" }, { TRANTOR_DEBUG_HOOKS: "1" });
+  const r9 = await run("UserPromptSubmit", debugHook, { session_id: "dbg", cwd: HOME, text: "debug me" }, { TRANTOR_DEBUG_HOOKS: "1" });
   const debugLog = readFileSync(join(BUS, "kimi-hook-debug.jsonl"), "utf8");
   ok("debug hook captures raw payload", r9.status === 0 && debugLog.includes('"text":"debug me"'), debugLog);
 } catch (e) {
