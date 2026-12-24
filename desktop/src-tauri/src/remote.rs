@@ -63,16 +63,7 @@ fn save_preference_for(path: &Path, key: &str, on: bool) -> Result<(), String> {
         .as_object_mut()
         .ok_or("config.json is not an object")?
         .insert(key.into(), json!(on));
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let temp = path.with_extension("relay.tmp");
-    std::fs::write(
-        &temp,
-        serde_json::to_vec_pretty(&config).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
-    std::fs::rename(temp, path).map_err(|e| e.to_string())
+    crate::config_file::write(path, &config)
 }
 
 pub(crate) fn save_setting(key: &str, on: bool) -> Result<(), String> {

@@ -145,7 +145,7 @@ function Tree({ project, seat, onOpen, openPath, toolbarSlot }: TreeProps) {
     return watchNewFile(open);
   }, []);
 
-  if (d.error) return <div className="px-3 py-1.5 text-v2-body leading-relaxed text-[var(--v2-muted)]">{d.error}</div>;
+  if (d.error && !d.roots) return <div className="px-3 py-1.5 text-v2-body leading-relaxed text-[var(--v2-muted)]">{d.error}</div>;
   if (!d.roots) return <div className="px-3 py-1.5 text-v2-body text-[var(--v2-muted)]">reading</div>;
   const createAt = (dir: string) => edit?.kind === "create" && edit.dir === dir
     ? <NameInput depth={dir ? (d.rows.find(r => r.entry.path === dir)?.depth ?? -1) + 1 : 0} placeholder={edit.folder ? "folder name" : "file name"} onCommit={n => commitCreate(dir, edit.folder, n)} onCancel={() => setEdit(null)} />
@@ -176,6 +176,7 @@ function Tree({ project, seat, onOpen, openPath, toolbarSlot }: TreeProps) {
       {toolbarSlot ? createPortal(toolbar, toolbarSlot) : toolbar}
       {moving && <MoveToPicker project={project} seat={seat} entry={moving} onClose={() => setMoving(null)} onPick={dir => { if (dir) d.expand(dir); ops.move(moving, dir); setMoving(null); }} />}
       {asking && <DeleteConfirm text={asking.text} onConfirm={confirmRemove} onCancel={() => setAsking(null)} />}
+      {d.error && <div role="alert" className="px-3 pb-1 text-v2-small text-[var(--v2-bad)]">{d.error}</div>}
       {note && <div role="status" className="px-3 pb-1 text-v2-small text-[var(--v2-bad)]">{note}</div>}
       <div ref={treeRef} role="tree" aria-label="Files" onKeyDown={onKeyDown} className="flex flex-col">
         {createAt("")}

@@ -5,7 +5,8 @@ use std::process::Stdio;
 mod start;
 pub(super) use start::{start_project, StartRunner};
 
-const COMMAND_TIMEOUT: Duration = Duration::from_secs(240);
+/// For commands that read. One that changes something gets no limit: its claim is renewed.
+const READ_TIMEOUT: Duration = Duration::from_secs(240);
 const ROSTER_INTERVAL: Duration = Duration::from_secs(600);
 const MISSING_CHECKOUT: &str = "Can't find this project's checkout on the Mac";
 
@@ -137,7 +138,7 @@ pub(super) trait Runner {
         program: &str,
         args: &[String],
         cwd: Option<&Path>,
-        timeout: Duration,
+        limit: Option<Duration>,
     ) -> impl std::future::Future<Output = Result<CommandOutput, String>> + Send;
 }
 
@@ -152,7 +153,7 @@ impl Runner for LiveRunner {
         program: &str,
         args: &[String],
         cwd: Option<&Path>,
-        timeout: Duration,
+        limit: Option<Duration>,
     ) -> Result<CommandOutput, String> {
         let mut command = crate::identity_env::command(program);
         command
@@ -162,20 +163,25 @@ impl Runner for LiveRunner {
         if let Some(cwd) = cwd {
             command.current_dir(cwd);
         }
-        run_command(command, timeout).await
+        run_command(command, limit).await
     }
 }
 
 async fn run_command(
     command: std::process::Command,
-    timeout: Duration,
+    limit: Option<Duration>,
 ) -> Result<CommandOutput, String> {
     let mut command = tokio::process::Command::from(command);
-    command.kill_on_drop(true);
-    let output = tokio::time::timeout(timeout, command.output())
-        .await
-        .map_err(|_| format!("Crew command timed out after {} seconds", timeout.as_secs()))?
-        .map_err(|e| format!("Could not run command: {e}"))?;
+    let output = match limit {
+        Some(limit) => tokio::time::timeout(limit, command.kill_on_drop(true).output())
+            .await
+            .map_err(|_| format!("Crew command timed out after {} seconds", limit.as_secs()))?,
+        None => {
+            let _work = crate::slow_work::begin("running a command from the phone");
+            command.output().await
+        }
+    }
+    .map_err(|e| format!("Could not run command: {e}"))?;
     Ok(CommandOutput {
         success: output.status.success(),
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -205,7 +211,7 @@ pub(super) async fn deliver(
             "herdr",
             &["agent".into(), "list".into()],
             None,
-            Duration::from_secs(15),
+            Some(Duration::from_secs(15)),
         )
         .await;
     let cwd = listing
@@ -220,7 +226,7 @@ pub(super) async fn deliver(
     }
     if !execution.begin() { return failure(CLAIM_LOST); }
     match runner
-        .run("trantor", &args, Some(&cwd), COMMAND_TIMEOUT)
+        .run("trantor", &args, Some(&cwd), None)
         .await
     {
         Ok(out) => {
@@ -308,7 +314,7 @@ async fn sample_roster_with(runner: &impl Runner, on: &AtomicBool, machine: &str
             "trantor",
             &["provider".into(), "list".into(), "--json".into()],
             None,
-            COMMAND_TIMEOUT,
+            Some(READ_TIMEOUT),
         )
         .await?;
     if !list.success {
@@ -322,7 +328,7 @@ async fn sample_roster_with(runner: &impl Runner, on: &AtomicBool, machine: &str
             "trantor",
             &["provider".into(), "status".into(), "--json".into()],
             None,
-            COMMAND_TIMEOUT,
+            Some(READ_TIMEOUT),
         )
         .await?;
     if !status.success {

@@ -453,9 +453,8 @@ fn measure(root: &Path, files: &[&str]) -> BTreeMap<String, (u32, u32)> {
 /// Commits per path over the last 90 days, paths relative to `root` like the wiring's.
 pub(crate) fn git_churn(root: &Path, path_env: &str) -> BTreeMap<String, u32> {
     let mut churn = BTreeMap::new();
-    let Ok(out) = std::process::Command::new("git")
+    let Ok(out) = crate::git_call::read(root)
         .args(["log", "--format=", "--name-only", "--since=90.days", "--relative"])
-        .current_dir(root)
         .env("PATH", path_env)
         .stdin(Stdio::null())
         .output()

@@ -84,10 +84,7 @@ fn save(path: &Path, project: Option<&str>, directory: Option<PathBuf>) -> Resul
     } else if let Some(dir) = directory { object.insert("projectsRoot".into(), json!(dir)); }
     else { object.remove("projectsRoot"); }
     let prefs = serde_json::from_value(config.clone()).map_err(|e| e.to_string())?;
-    if let Some(parent) = path.parent() { fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
-    let temp = path.with_extension("projects.tmp");
-    fs::write(&temp, serde_json::to_vec_pretty(&config).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    fs::rename(temp, path).map_err(|e| e.to_string())?;
+    crate::config_file::write(path, &config)?;
     *cache = Some((path.to_owned(), mtime(path), prefs));
     Ok(())
 }

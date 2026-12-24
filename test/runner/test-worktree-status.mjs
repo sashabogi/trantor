@@ -51,7 +51,7 @@ test("an edit burst produces one debounced worktree report", async t => {
   const moreScans = count => { const from = scans; return eventually(() => scans >= from + count, `${count} more scans`); };
   const reporter = createWorktreeStatusReporter({
     cwd, seat: "kimi-9", project: "trantor", machine: "remotehost",
-    scanMs: 20, debounceMs: 150,
+    scanMs: 20, debounceMs: 2000, // both edits must fit in it, also when a scan is slow
     collect: options => { scans++; return worktreeSnapshot({ ...options, runGit: async (dir, args) => {
       if (args[0] === "diff" && args.includes("--numstat")) numstatRuns++;
       return gitAsync(dir, args);

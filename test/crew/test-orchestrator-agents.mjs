@@ -272,6 +272,33 @@ test("open hosts Codex in the tracked empty pane and recognizes it on reattach",
   assert.equal(calls().some(args => args[1] === "run"), false, "never types a launch into a live agent");
 });
 
+test("an open cut off while the agent starts is found by the next open (#16846)", async t => {
+  const ctx = fixture(t);
+  const log = join(ctx.home, "herdr-log.jsonl"), started = join(ctx.home, "started");
+  // herdr starts the agent, and the open that asked for it dies before it hears so.
+  writeFileSync(join(ctx.bin, "herdr"), `#!${process.execPath}
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+const args = process.argv.slice(2), started = ${JSON.stringify(started)};
+appendFileSync(${JSON.stringify(log)}, JSON.stringify(args)+'\\n');
+const say = value => console.log(JSON.stringify(value));
+if (args[0]==='workspace') say({workspaces:[{workspace_id:'w1',label:'trantor:demo'}]});
+else if (args[1]==='list') say({result:{panes:[{pane_id:'w1:p1',workspace_id:'w1',cwd:'/'}]}});
+else if (args[1]==='split') say({result:{pane:{pane_id:'w1:p2'}}});
+else if (args[1]==='process-info') say({result:{process_info:{foreground_processes: existsSync(started) && args.includes('w1:p2') ? [{name:'claude'}] : []}}});
+else if (args[1]==='run') { writeFileSync(started, ''); process.kill(process.ppid, 'SIGKILL'); }
+else say({});
+`, { mode: 0o755 });
+  writeFileSync(join(ctx.bin, "claude"), `#!${process.execPath}\nconsole.log('2.1.345 (Claude Code)');\n`, { mode: 0o755 });
+  const script = `import {openOrchestrator} from ${JSON.stringify(new URL("../../bin/crew/open.mjs", import.meta.url).href)};
+await openOrchestrator(${JSON.stringify(ctx)}, []);`;
+  const cut = spawnSync(process.execPath, ["--input-type=module", "-e", script], { env: ctx.env, encoding: "utf8" });
+  assert.equal(cut.signal, "SIGKILL", cut.stderr);
+  assert.match(readFileSync(ctx.statePath, "utf8"), /^demo\torch\t__orch__\tw1:p2$/m);
+  assert.equal(await openOrchestrator(ctx, []), 0);
+  const runs = readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(args => args[1] === "run");
+  assert.equal(runs.length, 1, "one orchestrator, not two");
+});
+
 test("Codex recorder captures a native id at exit and command construction resumes that exact thread", async t => {
   const ctx = fixture(t);
   ctx.agent = "codex";

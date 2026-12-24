@@ -15,6 +15,8 @@ export const initialArbiterState: ArbiterState = { value: "unknown", seq: -1 };
  *  callers can tell "applied" from "dropped" with a reference check. */
 export function apply(current: ArbiterState, ev: StatusEvent): ArbiterState {
   if (ev.seq <= current.seq) return current;
+  // A herdr that is slow says nothing about the session, so it never replaces what is known.
+  if (ev.value === "slow" && !needsReseed(current.value)) return current;
   return { value: ev.value, seq: ev.seq };
 }
 
@@ -28,5 +30,5 @@ export const RESEED_DELAYS_MS = [2_000, 5_000, 15_000, 30_000] as const;
  *  closed not-live set streaming.ts's `sessionLiveness` also treats as dead — anything else means
  *  a push has already delivered real information and the schedule has nothing left to fix. */
 export function needsReseed(status: string): boolean {
-  return status === "none" || status === "unknown";
+  return status === "none" || status === "unknown" || status === "slow";
 }

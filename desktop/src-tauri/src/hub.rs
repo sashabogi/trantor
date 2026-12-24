@@ -1,3 +1,5 @@
+use crate::bounded::Bounded as _;
+use crate::terminal_path::{Answer, Memory};
 #[allow(unused_imports)]
 use super::*;
 
@@ -178,11 +180,11 @@ pub(crate) async fn start_stream(app: tauri::AppHandle, base: String) {
 /// cargo CLI is invisible to what we spawn; the login shell's answer wins, then the usual roots.
 pub(crate) fn terminal_path() -> String {
     // one login shell per app run: every CLI spawn asked for it, about 60 shells a minute
-    static PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    PATH.get_or_init(resolve_terminal_path).clone()
+    static PATH: Memory = Memory::new();
+    PATH.path(resolve_terminal_path)
 }
 
-fn resolve_terminal_path() -> String {
+fn resolve_terminal_path(limit: Duration) -> Answer {
     let home = std::env::var("HOME").unwrap_or_default();
     let mut parts: Vec<String> = Vec::new();
     let mut push = |raw: &str| {
@@ -197,11 +199,12 @@ fn resolve_terminal_path() -> String {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
     // -lic so rc files that set PATH are read. Take the LAST line: a noisy profile may print a
     // banner first, and a banner silently swallowing the PATH is exactly this bug again.
-    if let Ok(out) = std::process::Command::new(&shell)
+    let asked = std::process::Command::new(&shell)
         .arg("-lic")
         .arg("printf '%s' \"$PATH\"")
-        .output()
-    {
+        .output_within(limit);
+    let late = asked.as_ref().is_err_and(|error| error.kind() == std::io::ErrorKind::TimedOut);
+    if let Ok(out) = asked {
         if out.status.success() {
             let text = String::from_utf8_lossy(&out.stdout);
             if let Some(line) = text.lines().filter(|l| l.contains('/')).next_back() {
@@ -221,7 +224,8 @@ fn resolve_terminal_path() -> String {
         push(p);
     }
     push(&std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".to_string()));
-    parts.join(":")
+    let path = parts.join(":");
+    if late { Answer::Late(path) } else { Answer::Known(path) }
 }
 
 /// Run the installed Trantor CLI and hand back its JSON stdout. TRANTOR_ROOT deliberately changes
