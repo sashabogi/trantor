@@ -520,8 +520,11 @@ setInterval(()=>{},1000);
             : { type: "assistant", message: { content: "I have taken over. Next is the open card." } };
           writeFileSync(state.transcript, readFileSync(state.transcript, "utf8") + JSON.stringify(reply) + "\n");
           }
-          const recap = completeHandoffRecap({ sessionId: state.id, transcriptPath: state.transcript, dir: join(bus, "handoffs") });
-          assert.ok(recap.recapped || JSON.parse(readFileSync(handoff, "utf8")).consumed, "recorder or stop hook confirmed the recap");
+          // completeHandoffRecap uses a non-blocking lock shared with the recorder's timer; retry until consumed.
+          await eventually(() => {
+            const recap = completeHandoffRecap({ sessionId: state.id, transcriptPath: state.transcript, dir: join(bus, "handoffs") });
+            return recap.recapped || JSON.parse(readFileSync(handoff, "utf8")).consumed;
+          }, "the recorder or stop hook to confirm the recap");
         }
       }
       socket.end('{"result":{"type":"agent_prompted"}}\n');
