@@ -8,18 +8,21 @@ import { setTimeout, setInterval, clearInterval } from "node:timers";
 const POLL_TOUCH_MS = Math.max(1000, Number(process.env.RELAY_POLL_TOUCH_MS) || 30_000);
 
 // Work under a lease must let go of it before it waits (hub/orchestrator-leases.mjs).
-function answerOnceStored({ res, ctx, auth }, result) {
-  const answer = async () => { const { code, payload } = await onceStored(ctx, result); return ctx.json(res, code, payload); };
+function answerOnceStored({ res, ctx, auth }, result, repeatable) {
+  const answer = async () => { const { code, payload } = await onceStored(ctx, result, repeatable); return ctx.json(res, code, payload); };
   if (!auth?.afterLease || result.code !== 200 || !result.lasting) return answer();
   auth.afterLease.push(answer);
   return true;
 }
 
 // Everything that is not lasting keeps its fast answer and is saved with the next tick.
-async function onceStored(ctx, result) {
+// A client from before request ids makes a second message when it tries again, so it never hears an error for one
+// that has been delivered. It gets the answer it always got, sooner than the shortest time such a client waits (5 s).
+async function onceStored(ctx, result, repeatable) {
   if (result.code !== 200 || !result.lasting) return result;
-  try { await ctx.stored(); return result; }
+  try { await ctx.stored(repeatable ? {} : { limitMs: 2000 }); return result; }
   catch (error) {
+    if (!repeatable) return { code: 200, payload: { ...result.payload, saved: false } };
     process.stderr.write(`[trantor] message ${result.payload.id} is not saved yet: ${error.message}\n`);
     return { code: 503, payload: { id: result.payload.id, saved: false,
       error: "The hub has this message but could not save it yet, and keeps trying. Send it again only with the same requestId, otherwise it arrives twice." } };
@@ -40,7 +43,7 @@ export async function routeMessages({ req, res, q, P, auth, ctx }) {
         auth.captureHolder = projectOrchestrator(ctx, project).session;
       }
       const result = P === "/send" ? sendMessage(ctx, auth, b) : sendCaptureMessage(ctx, auth, b, P === "/capture/ask", P === "/requests/answer");
-      return answerOnceStored({ res, ctx, auth }, result);
+      return answerOnceStored({ res, ctx, auth }, result, b.requestId !== undefined);
     }
     // ---- /contracts: what this session dispatched and has not been answered on ----------------
     // Open contracts carry the assignee's presence — the actionable half of "still waiting" is

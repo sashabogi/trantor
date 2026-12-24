@@ -16,7 +16,7 @@ const readBound = file => {
 
 export function trackMessageIds(state, file) {
   const loaded = Number(state.seq) || 0;
-  state.seq = Math.max(loaded, readBound(file));
+  state.seq = Math.max(loaded, readBound(file), Number(state.messages?.at(-1)?.id) || 0);
   books.set(state, { file, safe: state.seq, bound: 0 });
 }
 

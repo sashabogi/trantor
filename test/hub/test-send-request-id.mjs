@@ -84,7 +84,7 @@ test("JSON: no ok while saving fails, and a status message does not wait for it"
   assert.equal(refused.json.saved, false);
   const op = { from: B, to: A, text: "same call", kind: "alert", _op: "op-1" };
   const calls = [await post(hub, op), await post(hub, op)];
-  assert.deepEqual(calls.map(c => c.status), [503, 503]);
+  assert.deepEqual(calls.map(c => [c.status, c.json.saved]), [[200, false], [200, false]], "it would send a refused one again as a new message");
   assert.equal(calls[0].json.id, calls[1].json.id, "a repeated call of an older client is one message too");
   assert.equal((await post(hub, { from: B, to: "all", text: "working", kind: "status" })).status, 200);
   rmSync(blocker, { recursive: true });
@@ -117,7 +117,7 @@ pgTest("Postgres: ok waits for the row, a status message does not, and a crash l
       const rows = async () => (await db.query("SELECT id FROM messages WHERE org_id=$1", [org])).rows.map(r => Number(r.id));
       await db.query("SELECT pg_advisory_lock(hashtextextended($1,0))", [`dispatcher:${org}`]);
       let answered = false;
-      const contract = post(hub, { from: A, to: B, text: "build it", kind: "contract" }).then(r => { answered = true; return r; });
+      const contract = post(hub, { from: A, to: B, text: "build it", kind: "contract", requestId: "build" }).then(r => { answered = true; return r; });
       await eventually(async () => (await recent(hub)).length === 1, "the hub to have the contract");
       for (let i = 0; i < 5; i++) assert.equal((await post(hub, { from: B, to: "all", text: "working", kind: "status" })).status, 200);
       assert.equal(answered, false, "no ok before the row is stored");

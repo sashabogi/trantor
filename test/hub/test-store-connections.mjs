@@ -2,7 +2,7 @@
 // What the hub keeps when others write, when connections break and when it dies in the middle of a save.
 import "../isolate-bus.mjs";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -133,6 +133,39 @@ pgTest("an id a reader has seen is never given to another message", async t => {
   assert.deepEqual((await poll(cursor)).messages.map(m => m.text), ["B"]);
 });
 
+pgTest("two hubs on one database: a restart gives no id again, and the saved bound never goes back", async t => {
+  const { c, db } = await database(t);
+  const org = `two-${process.pid}`;
+  const dirs = { a: tempDir(t), b: tempDir(t) };
+  const open = async name => {
+    const store = await createStoreRuntime({ STORE_KIND: "pg", PG_URL: url(c), ORG_ID: org, DATA: join(dirs[name], "bus.json") });
+    t.after(() => store.durableStore.close());
+    return store;
+  };
+  const given = [], bounds = [];
+  const give = async (store, count) => {
+    for (let i = 0; i < count; i++) {
+      given.push(nextMessageId(store.state));
+      store.state.messages.push({ id: given.at(-1), ts: 1, from: "a:demo", to: "b:demo", project: "demo", text: "x" });
+    }
+    store.markDirty();
+    await store.stored();
+    bounds.push(Number((await db.query("SELECT value FROM kv WHERE org_id=$1 AND key='seq'", [org])).rows[0].value));
+  };
+  const a = await open("a");
+  await give(a, 1);
+  const b = await open("b");
+  await give(b, 1);
+  await a.reload();
+  await give(a, 20);
+  assert.ok(bounds.at(-1) >= given.at(-1), `the store knows ${bounds.at(-1)}, given was ${given.at(-1)}`);
+  await give(await open("a"), 20);
+  assert.equal(new Set(given).size, given.length);
+  for (let i = 0; i < 7; i++) await give(a, 100);
+  await give(b, 300);
+  assert.deepEqual(bounds, bounds.toSorted((x, y) => x - y));
+});
+
 test("the bound moves on in the file while nothing can be saved", t => {
   const file = join(tempDir(t), "bus.json.ids");
   const state = { seq: 10, messages: [] };
@@ -162,6 +195,56 @@ test("the same row twice in one save is written once, with its last value", asyn
   await upsertRows({ query: async (sql, values) => { log.push(values); return {}; } }, "INSERT INTO t(a,b) VALUES($1,$2::jsonb) ON CONFLICT(a) DO NOTHING",
     [["x", 1], ["y", 2], ["x", 3]], r => r[0]);
   assert.deepEqual(log, [["x", 3, "y", 2]]);
+});
+
+test("a save sends only the request ids that are new or gone", async () => {
+  const log = [];
+  const client = { query: async (sql, values) => { log.push({ sql, values }); return { rows: [], rowCount: 1 }; }, release() {} };
+  const store = new PgStore({ pool: { connect: async () => client } });
+  const kept = Array.from({ length: 5000 }, (_, i) => ({ from: "a:demo", key: `k${i}`, sum: "s", id: i, ts: 1 }));
+  await store.saveDelta("local", { sendIds: kept }, { sendIds: [...kept.slice(1), { from: "a:demo", key: "new", sum: "s", id: 9, ts: 2 }] });
+  assert.deepEqual(log.filter(l => /send_ids/.test(l.sql)).map(l => l.values), [["local", ["a:demo"], ["k0"]], ["local", "a:demo", "new", "s", 9, 2]]);
+  assert.ok(JSON.stringify(log).length < 5000);
+});
+
+pgTest("request ids come back from their table", async t => {
+  const { c } = await database(t);
+  const store = new PgStore({ url: url(c) });
+  await store.init();
+  t.after(() => store.close());
+  const org = `send-ids-${process.pid}`;
+  const rows = [1, 2, 3].map(n => ({ from: "a:demo", key: `k${n}`, sum: "s", id: n, ts: n }));
+  await store.saveDelta(org, {}, { sendIds: rows });
+  await store.saveDelta(org, { sendIds: rows }, { sendIds: rows.slice(1) });
+  assert.deepEqual((await store.loadSnapshot(org)).sendIds, rows.slice(1));
+});
+
+test("a load that gets no answer ends and closes its connections", async () => {
+  const closed = [];
+  const store = new PgStore({ loadMs: 20, pool: { query: () => new Promise(() => {}),
+    connect: async () => ({ query: () => new Promise(() => {}), release: error => closed.push(error) }) } });
+  await assert.rejects(store.loadSnapshot("local"), /has not answered/);
+  await eventually(() => closed.length === 9 && closed.every(Boolean), "every connection to be closed");
+});
+
+pgTest("a reload that failed is tried again", async t => {
+  const { c } = await database(t);
+  const store = await createStoreRuntime({ STORE_KIND: "pg", PG_URL: url(c), ORG_ID: `again-${process.pid}`, DATA: join(tempDir(t), "bus.json") });
+  t.after(() => store.durableStore.close());
+  const load = store.durableStore.loadSnapshot.bind(store.durableStore);
+  let loads = 0;
+  store.durableStore.loadSnapshot = async org => { if (++loads === 1) throw new Error("no answer"); return load(org); };
+  assert.equal(await store.reload(), false);
+  await eventually(() => loads === 2, "the second try");
+});
+
+test("temporary files of a process that is gone are removed at the start, others stay", async t => {
+  const dir = tempDir(t);
+  const GONE = 2 ** 30;
+  const stay = [`bus.json.${process.ppid}.tmp`, `other.${GONE}.tmp`];
+  for (const name of [...stay, `bus.json.${GONE}.tmp`, `bus.json.${process.pid}.tmp`, `turns.jsonl.${GONE}.tmp`]) writeFileSync(join(dir, name), "half");
+  await createStoreRuntime({ STORE_KIND: "json", ORG_ID: "local", DATA: join(dir, "bus.json") });
+  assert.deepEqual(readdirSync(dir).filter(name => name.endsWith(".tmp")).sort(), stay.sort());
 });
 
 test("a statement without an answer ends, and its connection is closed instead of used again", async () => {

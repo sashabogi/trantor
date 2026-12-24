@@ -163,3 +163,14 @@ test("a helper sends for its runner, which still learns the id", async t => {
   assert.deepEqual(h.got, [["a", 7]]);
   assert.deepEqual(h.files(), []);
 });
+
+test("a half written temporary file does not stay on the disk", async t => {
+  const h = box(t);
+  h.answer = down;
+  await h.open().post(msg("a"));
+  const [kept] = h.files();
+  const mine = `${kept}.${process.ppid}.tmp`;
+  for (const name of [mine, `${kept}.${2 ** 30}.tmp`]) writeFileSync(join(h.dir, name), "half");
+  h.open();
+  assert.deepEqual(h.files(), [kept, mine], "a living writer keeps its own");
+});

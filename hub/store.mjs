@@ -2,7 +2,7 @@
 import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { randomBytes } from "node:crypto";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { createPersistHealth } from "../lib/persist-health.mjs";
 import { DEFAULT_ORG } from "../lib/store-contract.mjs";
 import { createDispatcherOperations } from "../lib/dispatcher/operations.mjs";
@@ -11,6 +11,7 @@ import { seatsView } from "../lib/capacity.mjs";
 import { discoverModels, CACHE_TTL_MS } from "../lib/discovery/index.mjs";
 import { readConfig } from "../lib/project.mjs";
 import { loadWorld } from "../bin/advise.mjs";
+import { discard, removeLeftovers } from "../lib/temp-files.mjs";
 import { boundSaved, idBound, keepCounting, trackMessageIds } from "./message-ids.mjs";
 import { emptyIntake, normalizeIntake } from "../lib/capture/intake-state.mjs";
 import { migrateState, pendingStateSteps, stateMark } from "./migrations.mjs";
@@ -163,6 +164,7 @@ function normalizeState(loaded = {}) {
 }
 
 let durableStore = null;
+if (!readOnly) removeLeftovers(dirname(DATA), base => [basename(DATA), "turns.jsonl"].includes(base));
 // A read-only start meets the tables as they are; what a waiting step will add may be missing.
 const loadOr = (load, empty) => load().catch(error => {
   if (durableStore.waitingSteps.length && ["42P01", "42703"].includes(error.code)) return empty;
@@ -364,7 +366,7 @@ const snapshotState = () => {
   // Retain immutable copies of unchanged instance rows instead of round-tripping the whole registry.
   const instances = snapshotInstances(state.instances, priorInstances);
   priorInstances = instances;
-  const serialized = JSON.stringify({ ...state, events: [], cardEvents: [], messages: [], tasks: [], instances: {} });
+  const serialized = JSON.stringify({ ...state, events: [], cardEvents: [], messages: [], tasks: [], instances: {}, sendIds: [] });
   diagnostics?.recordStep("snapshot.serialize", Buffer.byteLength(serialized));
   const snapshot = JSON.parse(serialized);
   snapshot.events = events;
@@ -372,6 +374,7 @@ const snapshotState = () => {
   snapshot.messages = messages;
   snapshot.tasks = tasks;
   snapshot.instances = instances;
+  snapshot.sendIds = state.sendIds;   // replaced on every change, never edited in place
   snapshot.seq = idBound(state);
   return snapshot;
 };
@@ -436,6 +439,7 @@ const persist = () => {
     persistError = null;
     persistHealth.succeeded();
   } catch (e) {
+    discard(`${DATA}.${process.pid}.tmp`);
     recordPersistFailure("JSON", e);
   }
 };
@@ -489,14 +493,15 @@ setInterval(persist, persistTickMs).unref?.();
   let reloading = false;
   let reloadAgain = false;
   let onReload = () => {};
-  const scheduleReload = () => {
+  const scheduleReload = (pauseMs = 250) => {
     if (reloadTimer || reloading) { reloadAgain = reloading; return; }
-    reloadTimer = setTimeout(() => { reloadTimer = null; reload(); }, 250);
+    reloadTimer = setTimeout(() => { reloadTimer = null; reload(); }, pauseMs);
+    reloadTimer.unref?.();
   };
   const reload = async () => {
     if (!durableStore || reloading) { reloadAgain = reloading; return false; }
     reloading = true;
-    let loaded = false;
+    let loaded = false, failed = false;
     const release = missed >= 3 && persistHealth.view().ok ? holdRequests() : null;
     try {
     for (let i = 0; i < 100 && (dirty || persisting); i++) {
@@ -513,19 +518,22 @@ setInterval(persist, persistTickMs).unref?.();
         // Anything accepted while it loaded is not in it.
         if (changes !== before || dirty || persisting) { missed++; reloadAgain = true; }
         else {
+          const held = Number(fresh.seq) || 0;
           replaceState(fresh);
-          lastPersisted = snapshotState();
+          // What the database holds, not the bound this hub would like to reserve: that is still to be saved.
+          lastPersisted = { ...snapshotState(), seq: held };
           loaded = true;
           missed = 0;
           onReload();
         }
       }
     } catch (error) {
+      failed = true;
       process.stderr.write(`[trantor] store reload failed: ${error.message || error}\n`);
     } finally {
       reloading = false;
       release?.();
-      if (reloadAgain) { reloadAgain = false; scheduleReload(); }
+      if (reloadAgain || failed) { reloadAgain = false; scheduleReload(failed ? 5000 : 250); }
     }
     return loaded;
   };

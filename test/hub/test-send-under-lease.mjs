@@ -42,10 +42,10 @@ async function leadingHub(t, env = {}) {
     assert.equal(lease.status, 200, JSON.stringify(lease.json));
     generation[project] = lease.json.generation;
   }
-  const contract = i => {
+  const contract = (i, extra = { requestId: `job-${i}` }) => {
     const project = PROJECTS[i % 2];
     return post(instance[project], "/send", { project, from: leads[project].name, to: `s${i}:${project}`, kind: "contract", text: `Contract: job ${i}`,
-      orchestratorGeneration: generation[project] });
+      orchestratorGeneration: generation[project], ...extra });
   };
   return { hub, contract };
 }
@@ -78,12 +78,16 @@ pgTest("Postgres: forty contracts at once on two led projects are all stored", a
   const waiting = await led.contract(41);
   assert.equal(waiting.status, 503);
   assert.equal(waiting.json.saved, false);
+  const asked = Date.now();
+  const old = await led.contract(42, {});
+  assert.deepEqual([old.status, old.json.saved], [200, false], "a client without request ids must not send it again");
+  assert.ok(Date.now() - asked < 4500, "and hears it before it stops waiting");
   const health = async () => (await (await fetch(led.hub.base + "/health")).json()).persist;
   const stuck = await eventually(async () => { const h = await health(); return !h.ok && h; }, "health to report the stuck save");
   assert.match(stuck.lastError, /database/);
   await db.query("SELECT pg_advisory_unlock(hashtextextended($1,0))", [`dispatcher:${org}`]);
   await eventually(async () => (await health()).ok, "the hub to save again");
-  assert.equal((await db.query("SELECT 1 FROM messages WHERE org_id=$1 AND id=$2", [org, waiting.json.id])).rowCount, 1);
+  assert.equal((await db.query("SELECT 1 FROM messages WHERE org_id=$1 AND id=ANY($2)", [org, [waiting.json.id, old.json.id]])).rowCount, 2);
 });
 
 test("health counts a save without an answer as a failure after ten seconds", () => {
