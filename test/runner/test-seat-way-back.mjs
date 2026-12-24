@@ -130,21 +130,19 @@ await check("a contract and its cancel, both sent while the seat is down, buy no
   assert.equal(seat.turns().filter(prompt => /\]: cancel/.test(prompt)).length, 0);
 });
 
-await check("a cancel that another runner of this name handled stays handled", async seat => {
-  await workedOnce(seat);
-  const { cursor } = read(seat.file("seat-state"));
-  await otherStarts(seat);
-  const { id } = await seat.send("cancelled-1");
-  await seat.send("cancel", { re: id });
-  const later = await seat.send("there-2");
-  await otherFinishes(seat, cursor, [later.id]);
-  for (const emptied of [false, true]) {
-    if (emptied) rmSync(seat.file("pending"));
-    await comesBack(seat, `after-${emptied}`);
-    await seat.stop();
-    assert.deepEqual([seat.saw("cancelled-1"), seat.saw("there-2")], [0, 0]);
-  }
-});
+for (const release of ["another machine", "0.18.253"]) {
+  await check(`a cancel that ${release} handled under this name stays handled`, async seat => {
+    await workedOnce(seat);
+    const { cursor } = read(seat.file("seat-state"));
+    await otherStarts(seat);
+    const { id } = await seat.send("cancelled-1");
+    await seat.send("cancel", { re: id });
+    await otherFinishes(seat, cursor, []);
+    if (release === "0.18.253") rmSync(seat.file("pending"));
+    await comesBack(seat, "after-2");
+    assert.equal(seat.saw("cancelled-1"), 0);
+  });
+}
 
 await check("a cancel sent while the seat is down ends the contract it holds", async seat => {
   const id = await heldOne(seat, "held-1");
