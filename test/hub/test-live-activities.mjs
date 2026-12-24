@@ -12,6 +12,7 @@ import { routeNotifications } from '../../hub/routes/notifications.mjs';
 import { PgStore } from '../../lib/store-pg.mjs';
 import { generate, signRequest } from '../../lib/identity.mjs';
 import { startTestHub, freePort } from '../lib/test-hub.mjs';
+import { eventually } from '../lib/waits.mjs';
 
 let pass=0, fail=0;
 function check(name,value) { if(value) {pass++;console.log(`  ✓ ${name}`);} else {fail++;console.log(`  ✗ ${name}`);} }
@@ -118,7 +119,7 @@ result={status:200};await register();
 let release;
 responder=()=>new Promise(resolve=>{release=resolve;});
 device.preview_mode='project';const pending=live.refresh();
-await new Promise(resolve=>setImmediate(resolve));
+await eventually(()=>release,'the replaced activity delivery to start');
 const rotating=register(token2);
 release({status:410});responder=async()=>({status:200});
 await pending;await rotating;
@@ -138,7 +139,7 @@ let finishObserver, alertSent=false;
 const independent=createNotifier({state,markDirty,canRead:authRuntime.canRead,env,log(){},transport:async()=>{alertSent=true;return {status:200};}});
 independent.observeActivities(()=>new Promise(resolve=>{finishObserver=resolve;}));
 const alert=independent.notify({type:'verify.gate.opened',gateId:9,project:'proj'});
-await new Promise(resolve=>setImmediate(resolve));
+await eventually(()=>alertSent,'the normal decision alert to send');
 check('activity delivery cannot delay normal decision alert',alertSent);
 finishObserver();await alert;
 
@@ -177,7 +178,7 @@ const raceState={...state,devices:raceDevices,liveActivities:[{pubkey:owner.pubk
 let releaseOld;
 const raceLive=createLiveActivities({state:raceState,markDirty(){},canRead:()=>true,notifier:{configured:true,sendActivity:async(_device,token)=>token===token1?new Promise(resolve=>{releaseOld=resolve;}):{status:200}}});
 const pendingReplacement=raceLive.register(raceDevices[0],'new',token3);
-await new Promise(resolve=>setImmediate(resolve));
+await eventually(()=>releaseOld,'the superseded activity delivery to start');
 const competing=await raceLive.register(raceDevices[1],'other',token3);
 releaseOld({status:200});
 const replaced=await pendingReplacement;
