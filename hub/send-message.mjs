@@ -116,6 +116,7 @@ export function sendMessage(ctx, auth, b, recorder) {
   const refs = [...new Set((msg.text.match(/#(\d{1,7})(?![0-9])/g) || []).map(s => Number(s.slice(1))))].slice(0, 8);
   appendEvent("message", msg.project, msg.from, { msgId: msg.id, toSession: msg.to, text: msg.text.slice(0, 2000), refs });
   applyAsk(ctx, msg, refs, msg.re, recorder, !!auth?.checkOrchestrator);
+  ctx.duty?.wakeForAnswer?.(msg);
   const result = { ok: true, id: msg.id };
   if (msg.to !== "all" && msg.wake !== false && (msg.kind === "contract" || hasContractText(msg.text))) {
     const target = state.peers[msg.to];
