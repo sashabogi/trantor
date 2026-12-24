@@ -7,16 +7,18 @@ import { call, parseJsonOutput } from "./core.mjs";
 
 const herdr = ctx => args => { const result = call("herdr", args, { env: ctx.env }); return result.ok ? parseJsonOutput(result.stdout) : null; };
 
+const busOf = ctx => (ctx.home ? dirname(orchestratorSessionsPath(ctx)) : dirname(ctx.statePath));
+
 /** Where the project's leader is now, or "". */
 export function leadingPane(ctx, project = ctx.project) {
   if (!ctx.have?.herdr) return "";
-  return paneOfProcess(leaderProcesses(project, dirname(orchestratorSessionsPath(ctx)), ctx.home), herdr(ctx));
+  return paneOfProcess(leaderProcesses(project, busOf(ctx), ctx.home), herdr(ctx));
 }
 
 /** { pane, what } for the leader and every helper host of the project that still lives. */
 export function livingPanes(ctx, project) {
   const leader = leadingPane(ctx, project);
-  const hosts = listHosts({ project, bus: dirname(orchestratorSessionsPath(ctx)) }).filter(host => mutes(host) && host.pane !== leader);
+  const hosts = listHosts({ project, bus: busOf(ctx) }).filter(host => mutes(host) && host.pane !== leader);
   return [...(leader ? [{ pane: leader, what: "orchestrator" }] : []),
     ...hosts.map(host => ({ pane: paneOfProcess([host], herdr(ctx)) || host.pane, what: "helper host" }))];
 }

@@ -78,6 +78,24 @@ test("a launch that never came up is started again, but only after a good look",
   assert.equal(started(), 1);
 });
 
+test("an agent that was quit or crashed, of any vendor, is started again without a wait", async () => {
+  await begin({ helpers: false });
+  await noLeader();
+  await open();
+  const pane = world.orchPane(), note = join(world.bus, "open-locks", `${PROJECT}.launch`), brief = join(world.home, "brief");
+  // The stub starts its own process. Here the pane's shell runs what was typed, with an agent that has no start hook and ends at once.
+  mkdirSync(brief);
+  writeFileSync(join(brief, "claude"), `#!/bin/sh\ncp "${note}" "${world.home}/seen"\nexit 3\n`, { mode: 0o755 });
+  process.kill(world.herdr()[pane].pid, "SIGKILL");
+  const shell = spawn("/bin/sh", ["-c", world.herdr()[pane].command], { env: { ...world.env, PATH: `${brief}:${world.env.PATH}` }, stdio: "ignore" });
+  await new Promise(resolve => shell.once("exit", resolve));
+  assert.ok(existsSync(join(world.home, "seen")), "the note stands while the agent runs");
+  const ran = await open({ TRANTOR_OPEN_LAUNCH_MS: "300", TRANTOR_OPEN_LOOK_MS: "300" });
+  assert.equal(ran.code, 0, ran.stderr);
+  assert.doesNotMatch(ran.stderr, /does not show yet/);
+  assert.equal(started(), 2);
+});
+
 test("a dead holder is taken over, a living one is waited for up to a limit and nothing is started", async () => {
   await begin({ helpers: false });
   await noLeader();

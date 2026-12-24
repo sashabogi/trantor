@@ -111,6 +111,8 @@ STATE="$TMP/.agent-bus/crew-windows.txt"
 seed(){ printf '%b' "$1" > "$STATE"; }
 rows(){ [ -f "$STATE" ] && wc -l < "$STATE" | tr -d ' ' || echo 0; }
 has_row(){ [ -f "$STATE" ] && grep -qF "$1" "$STATE"; }
+# The stub runs no shell, so what a real pane's shell does when its agent ends is done here (#17989).
+agent_ended(){ rm -f "$TMP/.agent-bus/open-locks/testproj.launch"; }
 nolog(){ [ ! -f "$TMP/herdr.log" ] || ! grep -q . "$TMP/herdr.log"; }
 
 # #13922 fail closed: resolve the socket a drill env WOULD use (the herdr CLI's own order —
@@ -453,7 +455,7 @@ ok "the orchestrator reports its own exact resume command" 'grep -q "pane report
 ok "the orchestrator never pins a lifecycle state (#17435)" '! grep -q "pane report-agent P-1 .*--state" "$TMP/herdr.log" && grep -q "pane release-agent P-1 --source crew --agent claude" "$TMP/herdr.log"'
 
 # the pane outlives its claude: herdr still answers rename, but process-info shows only its shell
-rm -f "$TMP/herdr.log" "$TMP/herdr.agents"
+rm -f "$TMP/herdr.log" "$TMP/herdr.agents"; agent_ended
 SLUG19="$(printf '%s' "$TMP/proj" | tr '/.' '--')"
 mkdir -p "$TMP/.claude/projects/$SLUG19"; : > "$TMP/.claude/projects/$SLUG19/$SID19.jsonl"
 OUT19b="$(cd "$TMP/proj" && HOME="$TMP" PATH="$TMP/fakebin:$PATH" RELAY_PROJECT=testproj CREW_NO_PROC_KILL=1 "${CREW[@]}" open </dev/null 2>/dev/null)"
@@ -465,14 +467,14 @@ ok "the reattach still prints the same target" '[ "$OUT19b" = "$OUT19" ]'
 
 # The agent registry retires a dead process asynchronously. During that gap it still lists the
 # pane, but process-info is already authoritative: a shell-only pane must be restarted.
-rm -f "$TMP/herdr.log"; echo "P-1" > "$TMP/herdr.agents"
+rm -f "$TMP/herdr.log"; echo "P-1" > "$TMP/herdr.agents"; agent_ended
 OUT19lag="$(cd "$TMP/proj" && HOME="$TMP" PATH="$TMP/fakebin:$PATH" RELAY_PROJECT=testproj HERDR_PROCESS_INFO='{"result":{"process_info":{"foreground_processes":[{"name":"zsh","pid":456}]}}}' CREW_NO_PROC_KILL=1 "${CREW[@]}" open </dev/null 2>/dev/null)"
 ok "a lagging agent-list entry cannot hide a dead foreground process" 'grep -q "herdr pane process-info --pane P-1" "$TMP/herdr.log" && grep -qE "herdr pane run P-1 printf .*; env .* claude --permission-mode default --resume $SID19" "$TMP/herdr.log"'
 ok "open never consults the lagging agent list during reattach" '! grep -q "herdr agent list" "$TMP/herdr.log"'
 
 # A failed pane run is not a successful reattach: it must leave a loud nonzero result, and must
 # not report a claude agent that never started.
-rm -f "$TMP/herdr.log" "$TMP/herdr.agents"
+rm -f "$TMP/herdr.log" "$TMP/herdr.agents"; agent_ended
 OUT19fail="$(cd "$TMP/proj" && HOME="$TMP" PATH="$TMP/fakebin:$PATH" RELAY_PROJECT=testproj HERDR_PANE_RUN_FAIL=1 CREW_NO_PROC_KILL=1 "${CREW[@]}" open </dev/null 2>&1)"; rc19fail=$?
 ok "reattach fails loud when pane run fails" '[ "$rc19fail" = "1" ] && echo "$OUT19fail" | grep -q "could not start the orchestrator"'
 ok "a failed pane run is never reported as a live agent" '! grep -q "pane report-agent" "$TMP/herdr.log"'

@@ -14,7 +14,7 @@ import { herdrBin } from "../herdr-agent.mjs";
 import { ensureHerdrSigned, HERDR_SIGN_IDENTIFIER } from "../../lib/herdr-signing.mjs";
 import { readConfig, resolveHubInfo } from "../../lib/project.mjs";
 import { hostingPane, hostsSession } from "../../lib/helper-host.mjs";
-import { launchAge, launchArrived, noteLaunch, withOpenLock } from "../../lib/open-lock.mjs";
+import { forgetCommand, launchAge, launchArrived, noteLaunch, withOpenLock } from "../../lib/open-lock.mjs";
 import { leadingPane } from "./living.mjs";
 import { namedLeader } from "../../lib/leader.mjs";
 import { orchestratorAdapter, orchestratorIdentityEnv, orchestratorReadiness, orchestratorSessionsPath, processHasOrchestrator,
@@ -259,6 +259,11 @@ async function launchShows(ctx, pane) {
 }
 const LAUNCH_FORGOTTEN_MS = 10 * 60_000;
 
+function typeLaunch(ctx, pane, id) {
+  noteLaunch(ctx.project, busOf(ctx), pane);
+  return herdrCall(ctx, ["pane", "run", pane, `${orchestratorCommand(ctx, id)}; ${forgetCommand(ctx.project, busOf(ctx), pane)}`]);
+}
+
 async function reattach(ctx, workspace, pane, id) {
   if (!pane) return false;
   if (ctx.dry) { console.log(`herdr:${workspace || "%DRYWS"}/${pane}`); return true; }
@@ -281,8 +286,7 @@ async function reattach(ctx, workspace, pane, id) {
     throw new Error(`trantor open: ${active} is still running in ${pane}; finish its turn and retire it before opening ${ctx.agent}`);
   }
   if (!active) {
-    noteLaunch(ctx.project, busOf(ctx), pane);
-    const started = herdrCall(ctx, ["pane", "run", pane, orchestratorCommand(ctx, id)]);
+    const started = typeLaunch(ctx, pane, id);
     if (!started.ok) throw new Error(`trantor open: could not start the orchestrator in pane ${pane}`);
     recordSession(ctx, id);
     reportOrchestrator(ctx, pane, id);
@@ -334,8 +338,7 @@ function hostPane(ctx, chosen, id) {
   // Before the agent starts: an open cut off from here on is found by the next one (#16846).
   replaceState(ctx, ctx.project, "orch", "__orch__", pane);
   herdrCall(ctx, ["pane", "rename", pane, `orchestrator · ${ctx.project}`]);
-  noteLaunch(ctx.project, busOf(ctx), pane);
-  const started = herdrCall(ctx, ["pane", "run", pane, orchestratorCommand(ctx, id)]);
+  const started = typeLaunch(ctx, pane, id);
   if (!started.ok) throw new Error(`trantor open: could not start the orchestrator in pane ${pane}`);
   recordSession(ctx, id);
   reportOrchestrator(ctx, pane, id);
