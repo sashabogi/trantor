@@ -1,6 +1,8 @@
 // Loaded into a test hub with --import. The test writes one word into the file HUB_FAULT names, and the hub dies
 // or fails there. Words: "<path>:<step>" with step arrives, before-save, after-save, before-answer or after-answer,
-// "fail-saves", and "stuck-saves" for a database that answers only after the word is gone.
+// "fail-saves", "stuck-saves" for a database that answers only after the word is gone, and for the save of one key a
+// connection cut at COMMIT: "cut <key>" where Postgres kept it, "cut-down <key>" where it can't be asked after that
+// either, "lose <key>" where the COMMIT never arrived.
 import fs from "node:fs";
 import http from "node:http";
 import { syncBuiltinESMExports, createRequire } from "node:module";
@@ -34,11 +36,22 @@ syncBuiltinESMExports();
 
 const { Client } = createRequire(import.meta.url)("pg");
 const query = Client.prototype.query;
+let cutFor = "";
 Client.prototype.query = function (text, ...rest) {
+  const [fault, key] = word().split(" ");
+  if (text === "BEGIN") this.savesKey = "";
+  if (key && String(text).includes("INSERT INTO identities") && JSON.stringify(rest).includes(key)) this.savesKey = key;
+  if (fault === "cut-down" && cutFor === key && String(text).includes("txid_status")) return Promise.reject(new Error("no route to the database"));
   if (text !== "COMMIT") return query.call(this, text, ...rest);
   return (async () => {
-    if (word() === "fail-saves") throw new Error("the database is gone");
+    if (fault === "fail-saves") throw new Error("the database is gone");
     while (word() === "stuck-saves") await new Promise(resolve => setTimeout(resolve, 20));
+    if (key && this.savesKey === key && cutFor !== key) {
+      cutFor = key;
+      if (fault !== "lose") await query.call(this, text, ...rest);
+      this.connection.stream.destroy();
+      throw new Error("Connection terminated unexpectedly");
+    }
     at("before-save");
     const result = await query.call(this, text, ...rest);
     at("after-save");

@@ -208,6 +208,13 @@ function supersessionActive(rec) {
   }
   return insts.some(i => i !== rec && i.name === rec.name && !i.superseded && (i.lastSeen || 0) > cut);
 }
+// A key somebody uses is one that arrived, so the invite it came with is spent for good.
+function heard(identity) {
+  if (!identity.lastSeen) for (const invite of Object.values(state.inviteTokens || {})) {
+    if (invite.pubkey === identity.pubkey && invite.unheard !== undefined) { delete invite.unheard; markDirty(); }
+  }
+  identity.lastSeen = now();
+}
 async function authenticate(req, path, strict = false) {
   if (["/notification/resolve", "/device/live-activity/register", "/device/live-activity/unregister"].includes(path.split("?")[0])) strict = true;
   if (AUTH_MODE === "off" && !strict) return { ok: true, mode: AUTH_MODE, trusted: true };
@@ -252,7 +259,7 @@ async function authenticate(req, path, strict = false) {
       { durable: durableHdr, instanceId: instId, name: identity.name || "", firstSeen: now(),
         createdAt: Number(h("x-trantor-inst-ts")) || now(), superseded: false };
     rec.lastSeen = now();
-    identity.lastSeen = now();
+    heard(identity);
     state.instances[verified.pubkey] = rec; markDirty();
     return { ok: true, mode: AUTH_MODE, trusted: true, pubkey: durableHdr, identity,
              instanceId: instId, instancePubkey: verified.pubkey,
@@ -261,7 +268,7 @@ async function authenticate(req, path, strict = false) {
   }
   const identity = findIdentity(verified.pubkey);
   if (!identity) return soft("unknown identity");
-  identity.lastSeen = now();
+  heard(identity);
   markDirty();
   return { ok: true, mode: AUTH_MODE, trusted: true, pubkey: verified.pubkey, identity };
 }
@@ -321,7 +328,7 @@ function canUseInboxSession(auth, session) {
     if (bootstrap && noIdentitiesYet && tokenMatchesBootstrap) return { enrolledBy: "bootstrap", scopes: [cleanScope({ project: "*", role: "owner" })] };
     if (token) {
       const invite = state.inviteTokens?.[token];
-      if (!invite || invite.used || (invite.expiresAt && invite.expiresAt < now())) return { code: 403, error: "invalid invite" };
+      if (!invite || (invite.used && !unheardKey(invite, b0, kind)) || (invite.expiresAt && invite.expiresAt < now())) return { code: 403, error: "invalid invite" };
       // #17873: an invite made for an agent must not become a person's key.
       if (kind === "human" && !invitesPerson(state, invite)) return { code: 403, error: "this invite is not for a person" };
       return { enrolledBy: "invite", invite, scopes: Array.isArray(invite.scopes) ? invite.scopes.map(cleanScope).filter(Boolean) : [] };
@@ -333,21 +340,33 @@ function canUseInboxSession(auth, session) {
     return { enrolledBy: "tofu", scopes: [] };
   }
 
+  // The phone app makes a new key for every try. When its first one was saved only after it had heard 503, nobody has
+  // that key, so the invite is good for another under the same name until the first is used or a yes is heard.
+  function unheardKey(invite, b0, kind) {
+    const pairing = kind === "human" && invite.kind === "human" && !invite.name;
+    return pairing && invite.unheard !== undefined && invite.unheard === String(b0.name || "") ? findIdentity(invite.pubkey) : null;
+  }
+
   function enroll(pubkey, b0, kind, inviteOnly) {
     const existing = findIdentity(pubkey);
-    if (existing) return enrolled(existing);
+    if (existing) { heard(existing); return enrolled(existing); }
     const { error, code, enrolledBy, scopes, invite } = admit(b0, kind, inviteOnly);
     if (error) return refused(code, error);
-    const claim = claimName(state, { wanted: String(b0.name || "").slice(0, 120) || pubkey.slice(0, 16), pubkey, invite, person: kind === "human" });
+    const unheard = invite?.used ? unheardKey(invite, b0, kind) : null;
+    const claim = claimName(state, { wanted: String(b0.name || "").slice(0, 120) || pubkey.slice(0, 16), pubkey, invite, person: kind === "human", unheard });
     if (claim.error) return refused(409, claim.error);
-    const before = structuredClone({ own: state.identities[pubkey], replaced: claim.replaced, invite });
-    if (invite) Object.assign(invite, { used: true, usedAt: now(), pubkey });
-    handOver(claim.replaced, { pubkey, at: now() });
+    const replaced = [...new Set([...claim.replaced, ...(unheard ? [unheard] : [])])];
+    const before = structuredClone({ own: state.identities[pubkey], replaced, invite });
+    if (invite) Object.assign(invite, { used: true, usedAt: now(), pubkey, unheard: undefined });
+    handOver(replaced, { pubkey, at: now() });
     const identity = { name: claim.name, kind, pubkey, createdAt: now(), enrolledBy, scopes };
     identity.scopes = scopes.length ? scopes : defaultScopesFor(identity, b0);
     state.identities[pubkey] = identity;
     return { ...enrolled(identity), keys: [pubkey, ...before.replaced.map(old => old.pubkey)],
       holds: () => !!findIdentity(pubkey),
+      unheard() {
+        if (invite) { state.inviteTokens[b0.token].unheard = String(b0.name || ""); markDirty(); }
+      },
       undo() {
         if (before.own) state.identities[pubkey] = before.own; else delete state.identities[pubkey];
         for (const old of before.replaced) state.identities[old.pubkey] = old;
