@@ -59,14 +59,15 @@ try {
   const startup = join(dir, "login-env");
   // BASH_ENV runs in both shells; only the login shell receives the tool PATH.
   writeFileSync(startup, `if shopt -q login_shell; then export PATH='${bin}'; else export PATH=/nonexistent; fi\n`);
+  // Without SHLVL bash takes itself for one that sshd started and reads the machine's own .bashrc.
   const executeRemote = (_command, args) => {
-    const result = spawnSync("/bin/bash", ["-c", args.at(-1)], { env: { ...process.env, SHELL: "/bin/bash", BASH_ENV: startup }, encoding: "utf8" });
+    const result = spawnSync("/bin/bash", ["-c", args.at(-1)], { env: { ...process.env, SHLVL: "1", SHELL: "/bin/bash", BASH_ENV: startup }, encoding: "utf8" });
     if (result.status !== 0) throw new Error(result.stderr);
     return result.stdout.trim();
   };
   check("real remote shell sees tools available only in its login PATH", () => {
     assert.equal(probeMachine("studio-mini", executeRemote).machine, "studio-mini");
-    const nonLogin = spawnSync("/bin/bash", ["-c", "command -v node"], { env: { ...process.env, BASH_ENV: startup }, encoding: "utf8" });
+    const nonLogin = spawnSync("/bin/bash", ["-c", "command -v node"], { env: { ...process.env, SHLVL: "1", BASH_ENV: startup }, encoding: "utf8" });
     assert.notEqual(nonLogin.status, 0);
   });
   check("one tool check reports every missing tool by name", () => {
