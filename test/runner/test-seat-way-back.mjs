@@ -98,9 +98,9 @@ await check("a receipt names every message of its turn", async seat => {
   await workedOnce(seat);
   const ids = [];
   for (const name of ["batch-1", "batch-2", "batch-3"]) ids.push((await seat.send(name)).id);
-  await comesBack(seat, "after-4");
-  const receipt = await seat.until(async () => (await seat.get("/events?type=message&limit=500")).events.find(e => e.by === seat.session && e.re === ids[2]), "the receipt of the batch");
-  assert.deepEqual(receipt.covers, ids);
+  seat.start();
+  const receipt = await seat.until(async () => (await seat.get("/events?type=message&limit=500")).events.find(e => e.by === seat.session && e.re >= ids[0]), "the receipt of the batch");
+  assert.deepEqual([receipt.re, receipt.covers], [ids[2], ids]);
 });
 
 await check("a runner killed at its start still knows that an older one finished the queue", async seat => {
