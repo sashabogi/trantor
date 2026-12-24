@@ -17,7 +17,7 @@ pub struct PageVisibility {
 }
 
 impl PageVisibility {
-    pub fn apply(&mut self, view: &NSView, visible: bool) {
+    pub fn apply(&mut self, view: &NSView, visible: bool, popped_out: bool) {
         if visible {
             view.setHidden(false);
             if let Some(types) = self.drag_types.take() {
@@ -37,14 +37,15 @@ impl PageVisibility {
             view.unregisterDraggedTypes();
             view.setHidden(true);
         }
-        restack(view);
+        restack(view, popped_out);
     }
 }
 
 /// A move to another window puts a page on top of everything there, so call this after one too.
-/// A hidden page goes to the bottom. A shown one goes above the app's webview and the hidden pages,
-/// and stays under what covers only a part, such as the toolbar of a popped out browser.
-pub fn restack(view: &NSView) {
+/// A hidden page goes to the bottom. A shown one goes above the hidden pages and, in the workspace,
+/// above the app's webview. A popped out browser has no app webview, only its toolbar: an open menu
+/// can make that as large as the window, and the page stays under it.
+pub fn restack(view: &NSView, popped_out: bool) {
     // SAFETY: called on the AppKit main thread, where both views live.
     let Some(parent) = (unsafe { view.superview() }) else { return };
     if view.isHidden() {
@@ -55,7 +56,7 @@ pub fn restack(view: &NSView) {
     let under = parent.subviews().iter().filter(|sibling| {
         let size = sibling.frame().size;
         !std::ptr::eq(&**sibling, view)
-            && (sibling.isHidden() || (size.width >= whole.width && size.height >= whole.height))
+            && (sibling.isHidden() || (!popped_out && size.width >= whole.width && size.height >= whole.height))
     }).last();
     if let Some(sibling) = under {
         parent.addSubview_positioned_relativeTo(view, NSWindowOrderingMode::Above, Some(&sibling));

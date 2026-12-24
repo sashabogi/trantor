@@ -49,7 +49,7 @@ fn main() {
     };
     let mut visibility = PageVisibility::default();
     for _ in 0..2 {
-        visibility.apply(&page, false);
+        visibility.apply(&page, false, false);
         assert!(page.isHidden());
         assert_eq!(
             page.registeredDraggedTypes().len(),
@@ -60,8 +60,8 @@ fn main() {
         assert!(hits(1218., 157., &chat));
         assert!(drop_lands_on(1218., 157., &chat), "a hidden page takes the drop meant for the chat");
         assert_eq!(page.frame(), frame, "a hidden page keeps its place and size");
-        visibility.apply(&page, false);
-        visibility.apply(&page, true);
+        visibility.apply(&page, false, false);
+        visibility.apply(&page, true, false);
         assert!(drop_lands_on(1218., 157., &page) && drop_lands_on(1600., 157., &chat));
         assert!(!page.isHidden());
         assert_eq!(registered(&page), types);
@@ -70,24 +70,33 @@ fn main() {
         assert_eq!(page.frame(), frame);
     }
     // Moved to another window, a hidden page is on top again until it is restacked.
-    visibility.apply(&page, false);
+    visibility.apply(&page, false, false);
     parent.addSubview(&page);
     assert!(!drop_lands_on(1218., 157., &chat));
-    page_visibility::restack(&page);
+    page_visibility::restack(&page, false);
     assert!(drop_lands_on(1218., 157., &chat));
-    // A popped out browser: a second tab, and a toolbar whose menu hangs over the page.
+    // A popped out browser has no app webview: a second tab, and a toolbar whose menu hangs over the page.
+    chat.removeFromSuperview();
     let other = unsafe { WKWebView::new(mtm) };
     let bar = unsafe { WKWebView::new(mtm) };
     other.setFrame(frame);
     bar.setFrame(CGRect::new(CGPoint::new(0., 900.), CGSize::new(1800., 400.)));
     parent.addSubview(&other);
     parent.addSubview(&bar);
-    PageVisibility::default().apply(&other, false);
-    visibility.apply(&page, true);
+    PageVisibility::default().apply(&other, false, true);
+    visibility.apply(&page, true, true);
     assert!(drop_lands_on(1218., 157., &page), "a hidden tab takes the drop meant for the shown one");
     assert!(hits(1218., 940., &bar), "a shown page covers the toolbar");
+    // In a small window the open menu fills all of it, and picking a tab in it shows a page.
+    visibility.apply(&page, false, true);
+    bar.setFrame(parent.bounds());
+    visibility.apply(&page, true, true);
+    assert!(hits(1218., 157., &bar), "a shown page covers the open menu");
     other.removeFromSuperview();
     bar.removeFromSuperview();
+    parent.addSubview(&chat);
+    visibility.apply(&page, true, false);
+    assert!(drop_lands_on(1218., 157., &page), "a page back in the workspace stays under the app");
     parent.setFrameSize(CGSize::new(1800., 1100.));
     assert_eq!(page.frame().origin.y, frame.origin.y - 200.);
     assert_eq!(page.frame().size, frame.size);

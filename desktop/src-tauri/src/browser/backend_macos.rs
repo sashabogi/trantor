@@ -68,22 +68,27 @@ impl PageWv {
         Ok(())
     }
 
+    fn popped_out(&self) -> bool {
+        self.webview.window().label() == format!("browser-{}", slug(&self.route.project))
+    }
+
     /// The new window puts the page on top, also a hidden one.
     fn reparent(&self, window: &Window<Wry>) -> BrowserResult<()> {
         self.webview.reparent(window).map_err(tauri_err)?;
-        self.webview.with_webview(|pw| {
+        let popped_out = self.popped_out();
+        self.webview.with_webview(move |pw| {
             // SAFETY: Tauri supplies the live WKWebView on the AppKit main thread.
             let web: &WKWebView = unsafe { &*pw.inner().cast() };
-            page_visibility::restack(web);
+            page_visibility::restack(web, popped_out);
         }).map_err(tauri_err)
     }
 
     fn set_visible(&self, visible: bool) -> BrowserResult<()> {
-        let visibility = self.visibility.clone();
+        let (visibility, popped_out) = (self.visibility.clone(), self.popped_out());
         self.webview.with_webview(move |pw| {
             // SAFETY: Tauri supplies the live WKWebView on the AppKit main thread.
             let web: &WKWebView = unsafe { &*pw.inner().cast() };
-            lock(&visibility).apply(web, visible);
+            lock(&visibility).apply(web, visible, popped_out);
         }).map_err(tauri_err)
     }
 }
