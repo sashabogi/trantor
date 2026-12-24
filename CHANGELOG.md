@@ -4,6 +4,10 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.150 (2026-12-24)
+
+- On a busy Mac, Trantor no longer says your sessions are gone and offers to start them again. It keeps showing what it last knew until it gets a real answer.
+
 ## Trantor 2.1.149 (2026-12-24)
 
 - Chat shows messages from helpers and other sessions as one short line with the sender's name. Click it to read the rest. Before this they showed up as raw text that looked like you typed it.
