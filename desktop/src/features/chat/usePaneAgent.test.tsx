@@ -56,6 +56,17 @@ it("ignores a late reply after switching panes and stops reading without a live 
   expect(read).toHaveBeenCalledTimes(calls);
 });
 
+it("keeps the agent it knows while herdr is too slow to answer", async () => {
+  await render("orch-pane");
+  read.mockRejectedValue("slow");
+  await act(async () => vi.advanceTimersByTimeAsync(6_000));
+  expect(host.textContent).toBe("claude");
+  read.mockReset().mockImplementation(async () => agent);
+  agent = null;
+  await act(async () => vi.advanceTimersByTimeAsync(2_000));
+  expect(host.textContent).toBe("unknown");
+});
+
 it("clears a stale identity if herdr becomes unreachable", async () => {
   await render("orch-pane");
   read.mockRejectedValueOnce(new Error("unreachable"));

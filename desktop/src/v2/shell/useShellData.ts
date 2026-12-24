@@ -6,6 +6,7 @@ import { knownProjects } from "../../shared/api/client";
 import { useShellDecisions } from "./decisions";
 import { useNotifications } from "./useNotifications";
 import { keepSame } from "../../shared/keepSame";
+import { TOO_SLOW } from "../../shared/tooSlow";
 import { hubPacingSource } from "../dispatcher/alerts";
 import { PROJECT_KEY } from "./hangRecovery";
 import { useAppUpdate } from "./useAppUpdate";
@@ -63,9 +64,14 @@ function useIdentity(hub: string) {
 /** A live orchestrator's state from herdr (#14589): mid-turn, waiting on a picker, or up and quiet. */
 export type OrchestratorState = "working" | "blocked" | "idle";
 
+// On a busy Mac herdr can answer too late. The sessions are still there, so the last answer stands.
+let known: Record<string, OrchestratorState> = {};
+
 /** One background snapshot of project -> orchestrator state (working | blocked | idle). */
 export async function orchestratorStates(): Promise<Record<string, OrchestratorState>> {
-  return invoke<Record<string, OrchestratorState>>("orchestrator_states").catch(() => ({}));
+  try { known = await invoke<Record<string, OrchestratorState>>("orchestrator_states"); }
+  catch (error) { if (error !== TOO_SLOW) known = {}; }
+  return known;
 }
 
 export async function liveOrchestratorProjects(): Promise<string[]> {

@@ -84,21 +84,39 @@ pub(crate) fn read_orchestrator_states() -> Result<std::collections::HashMap<Str
         .args(["agent", "list"])
         .env("PATH", terminal_path())
         .output_within(crate::bounded::HERDR)
-        .map_err(|e| format!("herdr is not answering: {e}"))?;
+        .map_err(|e| unanswered(&e))?;
     if !out.status.success() {
         return Err("herdr agent list failed".to_string());
     }
     let agents = serde_json::from_slice(&out.stdout).map_err(|e| format!("herdr agent list: {e}"))?;
-    Ok(orchestrator_states_from_rows(&rows, &agents, |pane| {
+    states_or_slow(&rows, &agents, |pane| {
         let output = identity_env::command("herdr")
             .args(["pane", "process-info", "--pane", pane])
             .env("PATH", terminal_path())
-            .output_within(crate::bounded::HERDR).ok()?;
-        if !output.status.success() {
-            return None;
-        }
-        serde_json::from_slice(&output.stdout).ok()
-    }))
+            .output_within(crate::bounded::HERDR)?;
+        Ok(output.status.success().then(|| serde_json::from_slice(&output.stdout).ok()).flatten())
+    })
+}
+
+/// Too late is told apart from no: the window keeps what it knows on SLOW.
+fn unanswered(error: &std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::TimedOut { SLOW.into() } else { format!("herdr is not answering: {error}") }
+}
+
+/// The whole snapshot is SLOW when one pane's answer came too late, so no session drops out of it.
+fn states_or_slow(
+    rows: &str,
+    agents: &serde_json::Value,
+    mut process_info: impl FnMut(&str) -> std::io::Result<Option<serde_json::Value>>,
+) -> Result<std::collections::HashMap<String, String>, String> {
+    let mut slow = false;
+    let states = orchestrator_states_from_rows(rows, agents, |pane| {
+        process_info(pane).unwrap_or_else(|error| {
+            slow |= error.kind() == std::io::ErrorKind::TimedOut;
+            None
+        })
+    });
+    if slow { Err(SLOW.into()) } else { Ok(states) }
 }
 
 // Keep registry reads and foreground-process checks off the UI thread.
@@ -148,6 +166,20 @@ mod live_orchestrator_tests {
         assert_eq!(live, ["alias", "alive", "idle"]);
         queried.sort();
         assert_eq!(queried, ["missing", "node", "shell"]);
+    }
+
+    #[test]
+    fn one_late_answer_makes_the_snapshot_slow_instead_of_dropping_a_session() {
+        let rows = "ready\torch\tw\tp1\nbusy\torch\tw\tp2";
+        let agents = json!({"result": {"agents": [
+            {"pane_id": "p1", "agent_status": "done"}, {"pane_id": "p2", "agent_status": "working"}
+        ]}});
+        let late = super::states_or_slow(rows, &agents, |_| Err(std::io::ErrorKind::TimedOut.into()));
+        assert_eq!(late, Err(super::SLOW.to_string()));
+        let gone = super::states_or_slow(rows, &agents, |_| Ok(None)).unwrap();
+        assert_eq!(gone.into_keys().collect::<Vec<_>>(), ["busy"]);
+        assert_eq!(super::unanswered(&std::io::ErrorKind::TimedOut.into()), super::SLOW);
+        assert_ne!(super::unanswered(&std::io::ErrorKind::NotFound.into()), super::SLOW);
     }
 
     #[test]
@@ -214,12 +246,15 @@ mod live_orchestrator_tests {
 
 /// Native identity comes from herdr; OpenCode's provider comes from its exact recorded session.
 #[tauri::command]
-pub(crate) fn pane_agent(pane: String) -> Option<String> {
-    let kind = herdr::agent_kind_and_status(&pane).0?;
-    if kind != "opencode" { return Some(kind); }
-    let (id, harness, cwd) = herdr::chat_session(&pane)?;
-    if harness != "opencode" { return None; }
-    sessions::open_code_pane_agent(&desktop_bus_dir(), &id, cwd.as_deref())
+pub(crate) fn pane_agent(pane: String) -> Result<Option<String>, String> {
+    let kind = match herdr::ask_kind_and_status(&pane) {
+        Err(error) if herdr::is_late(&error) => return Err(SLOW.into()),
+        answer => answer.unwrap_or_default().0,
+    };
+    if kind.as_deref() != Some("opencode") { return Ok(kind); }
+    Ok(herdr::chat_session(&pane)
+        .filter(|(_, harness, _)| harness == "opencode")
+        .and_then(|(id, _, cwd)| sessions::open_code_pane_agent(&desktop_bus_dir(), &id, cwd.as_deref())))
 }
 
 /// herdr did not answer in time: nobody knows yet whether an agent is there.

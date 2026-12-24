@@ -1,5 +1,6 @@
 import { useMemo, useSyncExternalStore } from "react";
 import type { InvokeArgs } from "@tauri-apps/api/core";
+import { TOO_SLOW } from "../../shared/tooSlow";
 
 type Invoke = <T>(command: string, args?: InvokeArgs) => Promise<T>;
 const observations = new WeakMap<Invoke, Map<string, ReturnType<typeof observe>>>();
@@ -12,7 +13,8 @@ function observe(pane: string, invoke: Invoke) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const subscribers = new Set<() => void>();
   const read = async (generation: number) => {
-    const next = await invoke<string | null>("pane_agent", { pane }).catch(() => null);
+    // A herdr too slow to answer says nothing about the agent, so what was known stays.
+    const next = await invoke<string | null>("pane_agent", { pane }).catch(error => (error === TOO_SLOW ? agent : null));
     if (generation !== epoch || !subscribers.size) return;
     const identity = next?.trim() || null;
     if (agent !== identity) { agent = identity; subscribers.forEach(callback => callback()); }

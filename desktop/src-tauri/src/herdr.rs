@@ -302,15 +302,16 @@ pub(crate) fn pane_scroll(pane: &str, offset: Option<u64>) -> Result<PaneScroll,
 /// Which agent herdr detected in `target` ("claude", "codex", ...) and its lifecycle state, from
 /// one `agent.get` (#14022: the mode menu only speaks Claude Code's Shift+Tab cycle).
 pub(crate) fn agent_kind_and_status(target: &str) -> (Option<String>, Option<String>) {
+    ask_kind_and_status(target).unwrap_or_default()
+}
+
+pub(crate) fn ask_kind_and_status(target: &str) -> Result<(Option<String>, Option<String>), String> {
     let req = serde_json::json!({
         "id": "trantor:agent.get",
         "method": "agent.get",
         "params": { "target": target },
     });
-    match request_within(&req, Duration::from_millis(1500)) {
-        Ok(raw) => kind_and_status_from_agent_get(&raw),
-        Err(_) => (None, None),
-    }
+    request_within(&req, Duration::from_millis(1500)).map(|raw| kind_and_status_from_agent_get(&raw))
 }
 
 fn kind_and_status_from_agent_get(raw: &str) -> (Option<String>, Option<String>) {
