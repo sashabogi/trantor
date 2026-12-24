@@ -87,7 +87,8 @@ pgTest("Postgres: forty contracts at once on two led projects are all stored", a
   assert.match(stuck.lastError, /database/);
   await db.query("SELECT pg_advisory_unlock(hashtextextended($1,0))", [`dispatcher:${org}`]);
   await eventually(async () => (await health()).ok, "the hub to save again");
-  assert.equal((await db.query("SELECT 1 FROM messages WHERE org_id=$1 AND id=ANY($2)", [org, [waiting.json.id, old.json.id]])).rowCount, 2);
+  const stored = async () => (await db.query("SELECT 1 FROM messages WHERE org_id=$1 AND id=ANY($2)", [org, [waiting.json.id, old.json.id]])).rowCount;
+  await eventually(async () => await stored() === 2, "both messages to be stored");
 });
 
 test("health counts a save without an answer as a failure after ten seconds", () => {
