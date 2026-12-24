@@ -8,6 +8,7 @@ import { CAPTURE_MODES, capturePolicy } from "../capture-approval.mjs";
 import { refreshUsageWindowAges } from "../../lib/balances.mjs";
 import { checkoutKey, collisionIdentity, levelFor } from "../../lib/overseer.mjs";
 /* oxlint-disable anti-slop/no-runtime-typeof -- SAFETY: These checks preserve the established request and provider-response compatibility boundary during a route-only extraction. */
+import { nextReading, usedPercent } from "../../lib/usage-reading.mjs";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -512,8 +513,8 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
     // the poller can skip Claude while liveTs is fresh (the OAuth endpoint 429s under polling).
     if (req.method === "POST" && P === "/usage/claude") {
       const b = await body(req);
-      const win = (w, name) => (w && (w.used_percentage ?? w.utilization) != null)
-        ? { name, usedPct: Math.round(Number(w.used_percentage ?? w.utilization)), resetsAt: w.resets_at ?? null } : null;
+      const win = (w, name) => usedPercent(w?.used_percentage ?? w?.utilization) != null
+        ? { name, usedPct: usedPercent(w.used_percentage ?? w.utilization), resetsAt: w.resets_at ?? null } : null;
       const wins = [["fiveHour", "5h"], ["sevenDay", "7d"], ["fable", "Fable"]]
         .map(([k, n]) => win(b[k], n)).filter(Boolean);
       // The statusline's prompt_cache stats ride along (or alone) and land on the same Claude entry.
@@ -541,17 +542,18 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       // Same-value posts inside 30s are dropped (the statusline ticks ~3x/sec while streaming).
       const sig = JSON.stringify([wins, pc]);
       if (wins.length && e._liveSig === sig && now() - (e.liveTs || 0) < 30_000) return json(res, 200, { ok: true, deduped: true });
-      const observedAt = now();
+      const dated = Number(b.observedAt) > 0;
+      const observedAt = dated ? Math.min(Number(b.observedAt), now()) : now();
       for (const snap of patchSnaps) {
         const t = claudeEntry(snap);
         for (const w of wins) {
           const patched = { ...w, observedAt, ageMs: 0, stale: false };
-          const cur = (t.windows ||= []).find(x => x.name === w.name);
-          if (cur) Object.assign(cur, patched);
-          else t.windows.push(patched);
+          const at = (t.windows ||= []).findIndex(x => x.name === w.name);
+          if (at < 0) t.windows.push(patched);
+          else t.windows[at] = nextReading(t.windows[at], { ...t.windows[at], ...patched }, { canConfirm: dated });
         }
         // Only live windows stamp liveTs: a cache-only post must not make the OAuth poller skip Claude.
-        if (wins.length) { t.ok = true; t.liveTs = observedAt; t._liveSig = sig; t.liveSource = "statusline"; }
+        if (wins.length) { t.ok = true; t.liveTs = now(); t._liveSig = sig; t.liveSource = "statusline"; }
         if (pc) t.promptCache = { ...pc, ts: observedAt };
       }
       markDirty();

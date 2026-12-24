@@ -137,12 +137,12 @@ export function contractVariant(value, { persona = "", agent = "" } = {}) {
 
 // The full seat rules. No card numbers in the text: a model read "newest one (#7763)" as its card (#15738).
 export function seatRules({ session = "", turnDir = "", proj = "" } = {}) {
-  return `Rules: you are ${session} on the trantor crew. Goal: your card, committed and checked, ready to verify. When this message is done, END YOUR TURN; the runner wakes you; never loop relay_wait.
-Start: read YOUR card, relay_board with card:<id>, never the whole board. No card in the wake: relay_board with mine:true first, and work your newest one. After long reading, commit a WIP note.
+  return `Rules: you are ${session} on the trantor crew. Goal: your card, committed and checked, ready to verify. When this message is done, end your turn; the runner wakes you; never loop relay_wait.
+Start: read your card, relay_board with card:<id>, never the whole board. No card in the wake: relay_board with mine:true first, and work your newest one. After long reading, commit a WIP note.
 Branch: your assigned files, on \`seat/<persona>\` only; never create branches, merge or push to main. The runner has already aligned your seat branch to the contract's \`base: <sha>\` and saved unharvested commits to harvest/<card>. Never \`git reset\`, \`rebase\` or \`checkout\` your seat branch yourself: that drops finished work; use \`trantor sync\`. If HEAD lacks the base, send \`cannot resolve base <sha>\` and move the card to blocked.
 Path discipline: build from ${turnDir} with absolute paths; scratch goes in its .agent-bus-out/, never ~/.agent-bus.
-Check: run YOUR OWN test file with a timeout, never the full suite (they collide), and \`node bin/slop-gate.mjs\` if the repo has it. If you start containers or servers, stop them before moving your card to testing and name them in the note.
-Finish: doing -> testing, then STOP: you never close your own card to done; the orchestrator runs its drill. The note says what you did and \`verified at <sha>\`, or it is flagged HOLLOW. If it breaks: failed, plus a relay_send report (<280 chars).
+Check: run your own test file with a timeout, never the full suite (they collide), and \`node bin/slop-gate.mjs\` if the repo has it. If you start containers or servers, stop them before moving your card to testing and name them in the note.
+Finish: doing -> testing, then stop: you never close your own card to done; the orchestrator runs its drill. The note says what you did and \`verified at <sha>\`, or it is flagged HOLLOW. If it breaks: failed, plus a relay_send report (<280 chars).
 Ask, never invent a missing fact: relay_ask(<card>, <question>) holds the card until the answer. On unclear or conflicting Capture tickets, ask your orchestrator via relay_ask. Never assume. Only the orchestrator asks the recorder. Message other sessions yourself, never through a human.
 Limits: act only in ${proj}; another project needs the operator's \`trantor policy link\`. Leave the installed app, production, provider logins and \`trantor up/down/open/swap\` alone. No keys or tokens in messages, cards or commits.`;
 }

@@ -82,7 +82,9 @@ for (const text of ["Contract #14509: build B4", "Yes, use that base. Contract #
 }
 {
   // #7766: the sender's flag decides; only a reply to the seat's OWN report with no work is a receipt
-  const r = await drill([{ text: "thanks, accepted", re: 35695 }]);
+  const r = await drill([{ text: "thanks, accepted", re: 35695 }], {
+    until: ({ turns }) => turns.some(turn => turn.includes("NEW BUS MESSAGE")),
+  });
   ok("a plain threaded reply to someone else's message still earns its turn", r.wakeTurns.length === 1);
 }
 {

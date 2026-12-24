@@ -78,7 +78,7 @@ function healthOf(status) {
 }
 function deliverable(m, session) {
   return (m.to === session || m.to === "all" || operatorRecipient(m, session)) && m.from !== session
-    && (!isPersonPeer(state.peers[session]) || personMessageVisible(m));
+    && (!isPersonPeer(state, session) || personMessageVisible(m));
 }
 function operatorRecipient(message, session) {
   if (!isOperatorQuestion(message)) return false;
