@@ -10,7 +10,7 @@ import type { Navigate } from "../../routes";
 import { ScmSidebar } from "../../ui/ScmSidebar";
 import type { ScmView } from "../../ui/ScmSidebar/sectionState";
 import type { ReviewReader } from "../../ui/ScmSidebar/usePendingHunks";
-import type { DirectAgent, DirectAgentsLevel } from "../../ui/ScmSidebar/useDirectAgents";
+import type { DirectAgent } from "../../ui/ScmSidebar/useDirectAgents";
 import type { LandClient } from "../../ui/ScmSidebar/landSeat";
 import type { GitAiClient } from "../../ui/ScmSidebar/GitAiAction";
 import { RAIL } from "../../ui/layoutAllocator";
@@ -32,8 +32,6 @@ export type FilesColumnProps = {
   seats: SeatInfo[];
   /** #18107: agents the orchestrator runs outside Trantor, shown under Branches and seats */
   directAgents?: DirectAgent[];
-  /** the project's resolved directAgents policy: block, warn or allow (missing means block) */
-  directAgentsPolicy?: DirectAgentsLevel;
   /** a Branches and seats row click: null is the main checkout, which selects the orchestrator */
   onPickScope: (seat: string | null) => void;
   /** #13938: a remote seat's changed-file row opens its diff vs base, read over ssh */
@@ -62,7 +60,7 @@ function ScmColumn(p: FilesColumnProps) {
   const { state, refresh } = useScopeGit(p.project, p.scope, "changes");
   return (
     <ScmSidebar project={p.project} scope={p.scope} scopeName={p.scopeName} state={state} seats={p.seats} onPickScope={p.onPickScope}
-      directAgents={p.directAgents} directAgentsPolicy={p.directAgentsPolicy}
+      directAgents={p.directAgents}
       onOpenRemoteFile={p.onOpenRemoteFile}
       onMutated={refresh} onOpenFile={p.onOpenFile} onOpenChange={p.onOpenChange} onOpenCommit={p.onOpenCommit} onShownScope={p.onShownScope}
       onReviewMessage={p.onReviewMessage} canAskOrchestrator={p.canAskOrchestrator}

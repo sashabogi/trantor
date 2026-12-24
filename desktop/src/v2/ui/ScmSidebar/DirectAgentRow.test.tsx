@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // #18107 drill: the Workspace row for an agent an orchestrator runs outside Trantor names the
-// agent, its folder and the running time, and the dot carries the directAgents policy.
+// agent, its folder and the running time.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -31,36 +31,20 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function render(policy: "block" | "warn" | "allow") {
-  act(() => root.render(<DirectAgentRow agent={AGENT} policy={policy} />));
-}
-
 it("names the agent, its folder and the running time", () => {
-  render("allow");
+  act(() => root.render(<DirectAgentRow agent={AGENT} />));
   const row = host.querySelector("[data-direct-agent]")!;
   expect(row.getAttribute("data-direct-agent")).toBe("codex");
   expect(row.textContent).toContain("codex");
   expect(row.textContent).toContain("/Users/alice/development/side-quest/3d/codex-yeva");
   expect(row.textContent).toContain("12m ago");
-  expect(row.getAttribute("title")).toContain("allowed by your direct agents setting");
+  expect(row.getAttribute("title")).toContain("runs outside a Trantor seat");
 });
 
 it("a null start shows it just started, an empty folder says so", () => {
-  act(() => root.render(<DirectAgentRow agent={{ ...AGENT, started_ms: null, folder: "" }} policy="warn" />));
+  act(() => root.render(<DirectAgentRow agent={{ ...AGENT, started_ms: null, folder: "" }} />));
   const row = host.querySelector("[data-direct-agent]")!;
   expect(row.textContent).toContain("just started");
   expect(row.textContent).toContain("folder unread");
   expect(row.textContent).not.toContain("12m ago");
-});
-
-it("the dot carries the policy: block red, warn amber, allow green", () => {
-  // SAFETY: the row renders the dot on every policy; the queries above assert it exists first.
-  const dot = () => host.querySelector("[data-policy-dot]") as HTMLElement;
-  act(() => root.render(<DirectAgentRow agent={AGENT} policy="block" />));
-  expect(dot().style.background).toBe("var(--v2-bad)");
-  expect(dot().getAttribute("aria-label")).toBe("blocked by your direct agents setting");
-  act(() => root.render(<DirectAgentRow agent={AGENT} policy="warn" />));
-  expect(dot().style.background).toBe("var(--v2-warn)");
-  act(() => root.render(<DirectAgentRow agent={AGENT} policy="allow" />));
-  expect(dot().style.background).toBe("var(--v2-ok)");
 });

@@ -1,7 +1,7 @@
 //! Agents an orchestrator runs outside Trantor (#18107): a headless coding agent under an
 //! orchestrator pane's process shows in that project's Workspace. One `ps` read serves every
 //! project, at most every REFRESH, off the UI thread; a late answer keeps the last snapshot.
-//! The command line is never read, returned or logged — the name decides, the pid only locates.
+//! Command lines are read only for the few name-matched pids, decided in memory, never logged.
 use crate::bounded::Bounded as _;
 #[allow(unused_imports)]
 use super::*;
@@ -34,9 +34,20 @@ pub(crate) fn parse_ps_tree(raw: &str) -> Vec<ProcRow> {
         .collect()
 }
 
-/// The headless coding agents an orchestrator may run directly, by executable name. Never the
-/// machinery around them: trantor/scrooge themselves, MCP servers, code-mode hosts. The pane's
-/// own foreground process (the orchestrator) is excluded by pid at the walk, not here.
+/// `ps -p <pids> -o pid=,args=` → the args per pid, for the headless check only. Never cached,
+/// never logged: the args are where prompts and keys live.
+pub(crate) fn parse_ps_args(raw: &str) -> std::collections::HashMap<u32, String> {
+    raw.lines()
+        .filter_map(|line| {
+            let (pid, args) = line.trim_start().split_once(' ')?;
+            Some((pid.parse().ok()?, args.to_string()))
+        })
+        .collect()
+}
+
+/// A coding-agent candidate by executable name. This is a pre-filter only: `headless_confirmed`
+/// decides from the arguments. trantor/scrooge and the machinery names (mcp servers, code-mode
+/// hosts) never even reach that read.
 pub(crate) fn agent_name(comm: &str) -> Option<&'static str> {
     let base = comm.trim().trim_start_matches('-').rsplit('/').next()?.trim();
     if base.is_empty() || matches!(base, "trantor" | "scrooge" | "herdr") {
@@ -45,6 +56,10 @@ pub(crate) fn agent_name(comm: &str) -> Option<&'static str> {
     let low = base.to_ascii_lowercase();
     if low.contains("mcp") || low.contains("code-mode") || low.ends_with("-host") {
         return None;
+    }
+    if low == "node" {
+        // qwen and gemini run as node processes: the name lives in the arguments.
+        return Some("node");
     }
     Some(match low.as_str() {
         "codex" => "codex",
@@ -58,6 +73,46 @@ pub(crate) fn agent_name(comm: &str) -> Option<&'static str> {
     })
 }
 
+fn first_subcommand(args: &str) -> Option<&str> {
+    args.split_whitespace().skip(1).find(|token| !token.starts_with('-'))
+}
+
+fn has_print_flag(args: &str) -> bool {
+    args.split_whitespace().any(|token| matches!(token, "-p" | "--print" | "--prompt"))
+}
+
+/// A name-matched process is a direct agent only in its headless form: `codex exec|e|review`,
+/// `opencode run`, or claude/kimi/qwen/gemini with -p/--print/--prompt. dsh is headless by
+/// construction. Interactive runs (a bare `claude`, an `opencode` TUI, `codex app-server`,
+/// `claude mcp`) are the orchestrator's own machinery, not outside work.
+pub(crate) fn headless_confirmed(candidate: &str, args: &str) -> bool {
+    match candidate {
+        "dsh" => true,
+        "codex" => matches!(first_subcommand(args), Some("exec" | "e" | "review")),
+        "opencode" => first_subcommand(args) == Some("run"),
+        "claude" | "kimi" | "qwen" | "gemini" => has_print_flag(args),
+        _ => false,
+    }
+}
+
+/// qwen and gemini run as node: the process name is "node" and the CLI name appears in the
+/// arguments. Only the print-flagged form is a headless agent; an interactive qwen or gemini
+/// under the pane is missed on purpose — it is indistinguishable from any other node script
+/// without reading more of the command line than the name.
+pub(crate) fn node_carried_agent(args: &str) -> Option<&'static str> {
+    if !has_print_flag(args) {
+        return None;
+    }
+    let low = args.to_ascii_lowercase();
+    if low.contains("qwen") {
+        Some("qwen")
+    } else if low.contains("gemini") {
+        Some("gemini")
+    } else {
+        None
+    }
+}
+
 /// An orchestrator pane's process tree: everything under `root_pid` is the pane's own work;
 /// `foreground` holds the pane's own agent, which is never reported as a direct agent.
 #[derive(Debug, Clone, PartialEq)]
@@ -65,23 +120,6 @@ pub(crate) struct PaneRoot {
     pub(crate) project: String,
     pub(crate) root_pid: u32,
     pub(crate) foreground: Vec<u32>,
-}
-
-/// `herdr pane process-info` → the pane's tree root and foreground pids. None when herdr's
-/// reply carries no shell pid: without a root there is nothing to walk, and guessing one could
-/// attribute a stranger's agent to the project.
-pub(crate) fn pane_root_from_process_info(project: &str, raw: &str) -> Option<PaneRoot> {
-    let v: serde_json::Value = serde_json::from_str(raw).ok()?;
-    let info = v.get("result")?.get("process_info")?;
-    let root_pid = crate::succession::pid_field(info, "shell_pid")?;
-    let foreground = info
-        .get("foreground_processes")
-        .and_then(|p| p.as_array())
-        .into_iter()
-        .flatten()
-        .filter_map(|p| crate::succession::pid_field(p, "pid"))
-        .collect();
-    Some(PaneRoot { project: project.to_string(), root_pid, foreground })
 }
 
 /// One live agent under an orchestrator pane.
@@ -96,17 +134,15 @@ pub(crate) struct DirectAgent {
     pub(crate) started_ms: Option<u64>,
 }
 
-/// Every direct agent under the given panes, from one process snapshot. `folders` maps a pid to
-/// its working folder (one batched lsof read); shells are walked through, the pane's foreground
-/// process (the orchestrator itself) is skipped, a pid in `skip_subtrees` prunes that subtree (a
-/// seat inside this tree stays a seat), and an agent two panes reach is claimed by the nearer root.
-pub(crate) fn direct_agents_in_tree(
+/// The name-matched candidate pids under the given panes, from one process snapshot, each with
+/// the project of the pane that claims it. Shells are walked through, the pane's foreground
+/// process (the orchestrator) is skipped, a pid in `skip_subtrees` prunes that subtree (a seat
+/// inside this tree stays a seat), and a pid two panes reach is claimed by the nearer root.
+pub(crate) fn candidates_in_tree(
     rows: &[ProcRow],
     panes: &[PaneRoot],
-    now_ms: u64,
-    folders: &dyn Fn(u32) -> Option<String>,
     skip_subtrees: &std::collections::HashSet<u32>,
-) -> Vec<DirectAgent> {
+) -> Vec<(u32, &'static str, String)> {
     let by_pid: std::collections::HashMap<u32, &ProcRow> =
         rows.iter().map(|r| (r.pid, r)).collect();
     let mut children: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
@@ -134,73 +170,128 @@ pub(crate) fn direct_agents_in_tree(
             }
         }
     }
-    let mut out: Vec<DirectAgent> = Vec::new();
+    let mut out: Vec<(u32, &'static str, String)> = Vec::new();
     for (pid, (index, _)) in owner {
         let pane = &panes[index];
         if pane.foreground.contains(&pid) {
             continue;
         }
         let Some(row) = by_pid.get(&pid) else { continue };
-        let Some(agent) = agent_name(&row.name) else { continue };
-        out.push(DirectAgent {
-            project: pane.project.clone(),
-            agent: agent.to_string(),
-            pid,
-            folder: folders(pid).unwrap_or_default(),
-            started_ms: row.elapsed_ms.and_then(|e| now_ms.checked_sub(e)),
-        });
+        let Some(candidate) = agent_name(&row.name) else { continue };
+        out.push((pid, candidate, pane.project.clone()));
     }
-    out.sort_by(|a, b| a.project.cmp(&b.project).then(a.agent.cmp(&b.agent)).then(a.pid.cmp(&b.pid)));
+    out.sort_by_key(|(pid, _, _)| *pid);
     out
 }
 
-// ── the directAgents policy ────────────────────────────────────────────────────────────────────
+/// The answer a pane pid lookup owes: the pane's shell pid and foreground pids from herdr's
+/// process-info, Unknown when herdr has no such pane, Slow when herdr did not answer in time.
+pub(crate) enum PaneAsk {
+    Known(u32, Vec<u32>),
+    Unknown,
+    Slow,
+}
 
-pub(crate) const LEVELS: &[&str] = &["block", "warn", "allow"];
+pub(crate) fn pane_root_from_process_info(project: &str, raw: &str) -> Option<PaneRoot> {
+    let v: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let info = v.get("result")?.get("process_info")?;
+    let root_pid = crate::succession::pid_field(info, "shell_pid")?;
+    let foreground = info
+        .get("foreground_processes")
+        .and_then(|p| p.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|p| crate::succession::pid_field(p, "pid"))
+        .collect();
+    Some(PaneRoot { project: project.to_string(), root_pid, foreground })
+}
 
+/// What the pane cache remembers between refreshes, so herdr is asked once per pane, not once
+/// per beat. `seat` marks a seat or helper pane: its subtree is pruned, never reported.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct DirectAgentsPolicy {
-    pub(crate) default: String,
-    pub(crate) projects: std::collections::BTreeMap<String, String>,
+pub(crate) struct CachedPane {
+    pub(crate) project: String,
+    pub(crate) root_pid: u32,
+    pub(crate) foreground: Vec<u32>,
+    pub(crate) seat: bool,
 }
 
-/// The `directAgents` key of autonomy.json. Missing or unreadable means block, so a fresh
-/// install never lets an orchestrator's hand-run agent slip past unnoticed.
-pub(crate) fn parse_policy(raw: Option<&str>) -> DirectAgentsPolicy {
-    let mut policy = DirectAgentsPolicy {
-        default: "block".to_string(),
-        projects: std::collections::BTreeMap::new(),
-    };
-    let Some(raw) = raw else { return policy };
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) else { return policy };
-    let Some(direct) = value.get("directAgents") else { return policy };
-    if let Some(level) = direct.get("default").and_then(|v| v.as_str()) {
-        if LEVELS.contains(&level) {
-            policy.default = level.to_string();
+/// Panes from crew-windows.txt rows: the latest row per pane, orchestrators separated from seats
+/// and helpers. Only orchestrators are walked for direct agents; a seat or helper pane whose
+/// shell shows up inside an orchestrator's tree prunes that subtree — its agents are Trantor
+/// seats, already shown as such.
+pub(crate) fn panes_from_rows(raw: &str) -> (Vec<(String, String)>, Vec<String>) {
+    let mut orch: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    let mut seats: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    for line in raw.lines() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        if fields.len() < 4 || !["orch", "herdr", "helper"].contains(&fields[1]) {
+            continue;
+        }
+        let project = fields[0].trim();
+        let surface = fields[3].trim();
+        if project.is_empty() || surface.is_empty() {
+            continue;
+        }
+        if fields[1] == "orch" {
+            orch.insert(project.to_string(), surface.to_string());
+        } else {
+            seats.insert(surface.to_string(), surface.to_string());
         }
     }
-    if let Some(projects) = direct.get("projects").and_then(|v| v.as_object()) {
-        for (project, level) in projects {
-            if let Some(level) = level.as_str() {
-                if LEVELS.contains(&level) {
-                    policy.projects.insert(project.clone(), level.to_string());
-                }
+    (orch.into_iter().collect(), seats.into_keys().collect())
+}
+
+/// Reconcile the pane cache with the rows and the live process snapshot, asking herdr only for
+/// a pane that is new or whose shell pid is gone from `ps`. Panes herdr does not know are
+/// dropped from the cache, so a dead row costs nothing on the next beat. Returns the orch roots
+/// and the seat subtree pids to prune.
+pub(crate) fn refresh_panes(
+    cache: &mut std::collections::BTreeMap<String, CachedPane>,
+    orch: &[(String, String)],
+    seats: &[String],
+    alive: &dyn Fn(u32) -> bool,
+    ask: &mut dyn FnMut(&str) -> PaneAsk,
+) -> Result<(Vec<PaneRoot>, Vec<u32>), ()> {
+    let mut wanted: std::collections::BTreeMap<&str, (&str, bool)> = std::collections::BTreeMap::new();
+    for (project, surface) in orch {
+        wanted.insert(surface.as_str(), (project.as_str(), false));
+    }
+    for surface in seats {
+        wanted.insert(surface.as_str(), ("", true));
+    }
+    cache.retain(|surface, _| wanted.contains_key(surface.as_str()));
+    for (surface, (project, seat)) in &wanted {
+        let cached = cache.get(*surface);
+        let needs_ask = match cached {
+            Some(pane) => !alive(pane.root_pid),
+            None => true,
+        };
+        if !needs_ask {
+            continue;
+        }
+        match ask(surface) {
+            PaneAsk::Known(root_pid, foreground) => {
+                cache.insert(surface.to_string(), CachedPane {
+                    project: project.to_string(),
+                    root_pid,
+                    foreground,
+                    seat: *seat,
+                });
             }
+            PaneAsk::Unknown => {
+                cache.remove(*surface);
+            }
+            PaneAsk::Slow => return Err(()),
         }
     }
-    policy
-}
-
-pub(crate) fn resolve_policy<'a>(policy: &'a DirectAgentsPolicy, project: &str) -> &'a str {
-    policy.projects.get(project).map(String::as_str).unwrap_or(&policy.default)
-}
-
-fn autonomy_path() -> std::path::PathBuf {
-    crate::local_sessions::desktop_bus_dir().join("autonomy.json")
-}
-
-fn read_policy_file() -> Option<String> {
-    std::fs::read_to_string(autonomy_path()).ok()
+    let roots = cache.values().filter(|p| !p.seat).map(|p| PaneRoot {
+        project: p.project.clone(),
+        root_pid: p.root_pid,
+        foreground: p.foreground.clone(),
+    }).collect();
+    let skips = cache.values().filter(|p| p.seat).map(|p| p.root_pid).collect();
+    Ok((roots, skips))
 }
 
 // ── the snapshot ───────────────────────────────────────────────────────────────────────────────
@@ -240,92 +331,88 @@ pub(crate) fn snapshot_body(
     Ok(body)
 }
 
-/// Panes from crew-windows.txt rows: the latest row per pane, orchestrators separated from seats
-/// and helpers. Only orchestrators are walked for direct agents; a seat or helper pane whose
-/// shell shows up inside an orchestrator's tree prunes that subtree — its agents are Trantor
-/// seats, already shown as such.
-pub(crate) fn panes_from_rows(raw: &str) -> (Vec<(String, String)>, Vec<String>) {
-    let mut orch: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
-    let mut seats: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
-    for line in raw.lines() {
-        let fields: Vec<&str> = line.split('\t').collect();
-        if fields.len() < 4 || !["orch", "herdr", "helper"].contains(&fields[1]) {
-            continue;
-        }
-        let project = fields[0].trim();
-        let surface = fields[3].trim();
-        if project.is_empty() || surface.is_empty() {
-            continue;
-        }
-        if fields[1] == "orch" {
-            orch.insert(project.to_string(), surface.to_string());
-        } else {
-            seats.insert(surface.to_string(), surface.to_string());
-        }
-    }
-    (orch.into_iter().collect(), seats.into_keys().collect())
-}
-
-/// The one process-tree read behind every project: ps once, one herdr process-info per
-/// orchestrator pane, one lsof for the matched agents' folders, plus the policy file.
+/// The one process-tree read behind every project: ps once, herdr only for panes the cache
+/// lacks or whose shell died, one args read for the few matched pids, one lsof for their
+/// folders.
 fn read_fresh() -> FreshRead {
     let rows_raw = std::fs::read_to_string(
         crate::local_sessions::desktop_bus_dir().join("crew-windows.txt"),
     ).unwrap_or_default();
-    let (panes, seat_panes) = panes_from_rows(&rows_raw);
-    if panes.is_empty() {
-        // Nobody to walk: the policy still ships, and no ps read is spent.
-        return FreshRead::Ok(compose_body(Vec::new(), parse_policy(read_policy_file().as_deref())));
+    let (orch, seats) = panes_from_rows(&rows_raw);
+    if orch.is_empty() {
+        return FreshRead::Ok("{\"agents\":[]}".to_string());
     }
     let ps = match ps_tree() {
         Ok(raw) => raw,
         Err(error) if error.kind() == std::io::ErrorKind::TimedOut => return FreshRead::Slow,
-        Err(_) => return FreshRead::Ok(compose_body(Vec::new(), parse_policy(read_policy_file().as_deref()))),
+        Err(_) => return FreshRead::Ok("{\"agents\":[]}".to_string()),
     };
     let rows = parse_ps_tree(&ps);
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or_default();
-    let mut roots = Vec::new();
-    for (project, pane) in &panes {
-        match pane_process_info(pane) {
-            Ok(raw) => {
-                if let Some(root) = pane_root_from_process_info(project, &raw) {
-                    roots.push(root);
-                }
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => return FreshRead::Slow,
-            Err(_) => {}
+    let alive = |pid: u32| rows.iter().any(|r| r.pid == pid);
+    let (roots, skips) = match {
+        let mut cache = pane_cache().lock().unwrap_or_else(|e| e.into_inner());
+        refresh_panes(&mut cache, &orch, &seats, &alive, &mut |pane| match pane_process_info(pane) {
+            Ok(raw) => match pane_root_from_process_info("", &raw) {
+                Some(root) => PaneAsk::Known(root.root_pid, root.foreground),
+                None => PaneAsk::Unknown,
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => PaneAsk::Slow,
+            Err(_) => PaneAsk::Unknown,
+        })
+    } {
+        Ok(found) => found,
+        Err(()) => return FreshRead::Slow,
+    };
+    let candidates = candidates_in_tree(&rows, &roots, &skips.iter().copied().collect());
+    if candidates.is_empty() {
+        return FreshRead::Ok("{\"agents\":[]}".to_string());
+    }
+    let args = match ps_args(&candidates.iter().map(|(pid, _, _)| *pid).collect::<Vec<_>>()) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::TimedOut => return FreshRead::Slow,
+        Err(_) => return FreshRead::Ok("{\"agents\":[]}".to_string()),
+    };
+    let args = parse_ps_args(&args);
+    let mut found: Vec<(u32, &'static str, String)> = Vec::new();
+    for (pid, candidate, project) in candidates {
+        let Some(line) = args.get(&pid) else { continue };
+        let agent = match candidate {
+            "node" => node_carried_agent(line),
+            name => headless_confirmed(name, line).then_some(name),
+        };
+        if let Some(agent) = agent {
+            found.push((pid, agent, project));
         }
     }
-    // A seat or helper pane inside an orchestrator's tree stays a seat: prune its subtree. One
-    // herdr read per seat pane, on the same cached beat as everything else here.
-    let mut skip_subtrees: std::collections::HashSet<u32> = std::collections::HashSet::new();
-    for pane in &seat_panes {
-        match pane_process_info(pane) {
-            Ok(raw) => {
-                if let Some(root) = pane_root_from_process_info("", &raw) {
-                    skip_subtrees.insert(root.root_pid);
-                }
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => return FreshRead::Slow,
-            Err(_) => {}
-        }
+    if found.is_empty() {
+        return FreshRead::Ok("{\"agents\":[]}".to_string());
     }
-    // Match first with no folders, then fill them from one batched lsof: the tree is walked once.
-    let mut found = direct_agents_in_tree(&rows, &roots, now_ms, &|_| None, &skip_subtrees);
-    let folders: std::collections::HashMap<u32, String> = match agent_folders(&found) {
+    let mut agents: Vec<DirectAgent> = found.iter().map(|(pid, agent, project)| {
+        let row = rows.iter().find(|r| r.pid == *pid);
+        DirectAgent {
+            project: project.clone(),
+            agent: agent.to_string(),
+            pid: *pid,
+            folder: String::new(),
+            started_ms: row.and_then(|r| r.elapsed_ms.and_then(|e| now_ms.checked_sub(e))),
+        }
+    }).collect();
+    // Folders from one batched lsof; a slow lsof keeps the rows with an empty folder.
+    let folders: std::collections::HashMap<u32, String> = match agent_folders(&agents) {
         Ok(raw) => crate::local_sessions::parse_lsof_pid_cwds(&raw).into_iter().collect(),
         Err(error) if error.kind() == std::io::ErrorKind::TimedOut => std::collections::HashMap::new(),
         Err(_) => std::collections::HashMap::new(),
     };
-    for agent in &mut found {
+    for agent in &mut agents {
         if let Some(folder) = folders.get(&agent.pid) {
             agent.folder = folder.clone();
         }
     }
-    FreshRead::Ok(compose_body(found, parse_policy(read_policy_file().as_deref())))
+    FreshRead::Ok(compose_body(agents))
 }
 
 /// Timed-out folder read: keep the agents, show the folder empty rather than dropping the row.
@@ -349,6 +436,18 @@ fn ps_tree() -> std::io::Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
+fn ps_args(pids: &[u32]) -> std::io::Result<String> {
+    if pids.is_empty() {
+        return Ok(String::new());
+    }
+    let list = pids.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(",");
+    let out = std::process::Command::new("/bin/ps")
+        .args(["-p", &list, "-o", "pid=,args="])
+        .stdin(std::process::Stdio::null())
+        .output_within(crate::bounded::READ)?;
+    Ok(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
 fn pane_process_info(pane: &str) -> std::io::Result<String> {
     let out = identity_env::command("herdr")
         .args(["pane", "process-info", "--pane", pane])
@@ -357,23 +456,24 @@ fn pane_process_info(pane: &str) -> std::io::Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
-fn compose_body(agents: Vec<DirectAgent>, policy: DirectAgentsPolicy) -> String {
-    let projects: Vec<&str> = agents.iter().map(|a| a.project.as_str()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
-    let policies: std::collections::BTreeMap<&str, &str> = projects
-        .iter()
-        .map(|p| (*p, resolve_policy(&policy, p)))
-        .collect();
-    serde_json::json!({ "agents": agents, "policies": policies }).to_string()
+fn compose_body(agents: Vec<DirectAgent>) -> String {
+    serde_json::json!({ "agents": agents }).to_string()
 }
 
 static SNAPSHOT: std::sync::OnceLock<std::sync::Mutex<Option<Snap>>> = std::sync::OnceLock::new();
+static PANE_PIDS: std::sync::OnceLock<std::sync::Mutex<std::collections::BTreeMap<String, CachedPane>>> =
+    std::sync::OnceLock::new();
 
 fn snapshot() -> &'static std::sync::Mutex<Option<Snap>> {
     SNAPSHOT.get_or_init(|| std::sync::Mutex::new(None))
 }
 
-/// Every project's direct agents plus each one's resolved policy. Polled by the Workspaces;
-/// one read serves all of them and a late answer keeps the last known snapshot.
+fn pane_cache() -> &'static std::sync::Mutex<std::collections::BTreeMap<String, CachedPane>> {
+    PANE_PIDS.get_or_init(|| std::sync::Mutex::new(std::collections::BTreeMap::new()))
+}
+
+/// Every project's direct agents. Polled by the Workspaces; one read serves all of them and a
+/// late answer keeps the last known snapshot.
 #[tauri::command]
 pub(crate) async fn direct_agents() -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(|| {
@@ -382,57 +482,6 @@ pub(crate) async fn direct_agents() -> Result<String, String> {
     })
     .await
     .map_err(|e| e.to_string())?
-}
-
-/// The directAgents key, as written: {"default": "block", "projects": {...}}.
-#[tauri::command]
-pub(crate) fn direct_agents_policy_get() -> Result<String, String> {
-    let policy = parse_policy(read_policy_file().as_deref());
-    serde_json::to_string(&serde_json::json!({
-        "default": policy.default,
-        "projects": policy.projects,
-    }))
-    .map_err(|e| e.to_string())
-}
-
-/// Set the default (project None) or one project's directAgents level. The whole autonomy.json
-/// is preserved except the directAgents key; a file that exists but is not JSON is refused, never
-/// overwritten, because it holds the operator's other dials.
-#[tauri::command]
-pub(crate) fn direct_agents_policy_set(project: Option<String>, level: String) -> Result<String, String> {
-    if !LEVELS.contains(&level.as_str()) {
-        return Err(format!("level must be one of {}", LEVELS.join(", ")));
-    }
-    let path = autonomy_path();
-    let raw = std::fs::read_to_string(&path).unwrap_or_default();
-    let mut value: serde_json::Value = if raw.trim().is_empty() {
-        serde_json::json!({})
-    } else {
-        serde_json::from_str(&raw)
-            .map_err(|e| format!("{} exists but is not readable JSON ({e}); fix it by hand", path.display()))?
-    };
-    let direct = value
-        .as_object_mut()
-        .expect("a fresh JSON value is an object")
-        .entry("directAgents")
-        .or_insert_with(|| serde_json::json!({ "default": "block", "projects": {} }));
-    if !direct.is_object() {
-        *direct = serde_json::json!({ "default": "block", "projects": {} });
-    }
-    match project.as_deref().map(str::trim) {
-        Some(p) if !p.is_empty() => {
-            direct["projects"][p] = serde_json::Value::String(level);
-        }
-        _ => {
-            direct["default"] = serde_json::Value::String(level);
-        }
-    }
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    std::fs::write(&path, serde_json::to_string_pretty(&value).map_err(|e| e.to_string())? + "\n")
-        .map_err(|e| format!("writing {}: {e}", path.display()))?;
-    direct_agents_policy_get()
 }
 
 #[cfg(test)]
@@ -463,31 +512,33 @@ mod tests {
         pane_root_from_process_info("demo", raw).expect("pane info parses")
     }
 
+    fn real_case_args() -> std::collections::HashMap<u32, String> {
+        parse_ps_args("104 codex exec resume yeva\n")
+    }
+
     #[test]
     fn the_real_case_finds_the_codex_under_the_orchestrator() {
         let rows = parse_ps_tree(REAL_CASE_PS);
-        let agents = direct_agents_in_tree(&rows, &[demo_pane(REAL_CASE_INFO)], NOW, &|_| None, &no_skip());
-        assert_eq!(agents.len(), 1);
-        let a = &agents[0];
-        assert_eq!(a.project, "demo");
-        assert_eq!(a.agent, "codex");
-        assert_eq!(a.pid, 104);
-        assert_eq!(a.started_ms, Some(NOW - 23 * 60_000));
+        let candidates = candidates_in_tree(&rows, &[demo_pane(REAL_CASE_INFO)], &no_skip());
+        assert_eq!(candidates, vec![(104, "codex", "demo".to_string())]);
+        let args = real_case_args();
+        let confirmed: Vec<_> = candidates.iter()
+            .filter(|(pid, name, _)| match name {
+                &"node" => node_carried_agent(&args[pid]).is_some(),
+                name => headless_confirmed(name, &args[pid]),
+            })
+            .collect();
+        assert_eq!(confirmed.len(), 1);
+        let a = &confirmed[0];
+        assert_eq!(a.1, "codex");
+        assert_eq!(a.2, "demo");
     }
 
     #[test]
-    fn folders_come_from_the_batched_lsof_map() {
+    fn the_orchestrator_itself_and_shells_are_never_candidates() {
         let rows = parse_ps_tree(REAL_CASE_PS);
-        let folders = |pid: u32| (pid == 104).then(|| "/home/op/3d/codex-yeva".to_string());
-        let agents = direct_agents_in_tree(&rows, &[demo_pane(REAL_CASE_INFO)], NOW, &folders, &no_skip());
-        assert_eq!(agents[0].folder, "/home/op/3d/codex-yeva");
-    }
-
-    #[test]
-    fn the_orchestrator_itself_and_shells_are_never_reported() {
-        let rows = parse_ps_tree(REAL_CASE_PS);
-        let agents = direct_agents_in_tree(&rows, &[demo_pane(REAL_CASE_INFO)], NOW, &|_| None, &no_skip());
-        assert!(!agents.iter().any(|a| a.pid == 100 || a.pid == 101), "shell and orchestrator out");
+        let candidates = candidates_in_tree(&rows, &[demo_pane(REAL_CASE_INFO)], &no_skip());
+        assert!(!candidates.iter().any(|(pid, _, _)| *pid == 100 || *pid == 101), "shell and orchestrator out");
     }
 
     #[test]
@@ -502,29 +553,38 @@ mod tests {
             101    100      2:00 claude\n\
             102    101     10:00 zsh\n\
             103    102      5:00 claude\n";
-        // Without the prune the seat's claude would surface as a direct agent.
-        let pruned = direct_agents_in_tree(&parse_ps_tree(ps), &[demo_pane(REAL_CASE_INFO)], NOW, &|_| None, &[102].into_iter().collect());
+        // Without the prune the seat's claude would surface as a candidate.
+        let pruned = candidates_in_tree(&parse_ps_tree(ps), &[demo_pane(REAL_CASE_INFO)], &[102].into_iter().collect());
         assert!(pruned.is_empty(), "the seat subtree is pruned: {pruned:?}");
-        let unpruned = direct_agents_in_tree(&parse_ps_tree(ps), &[demo_pane(REAL_CASE_INFO)], NOW, &|_| None, &no_skip());
+        let unpruned = candidates_in_tree(&parse_ps_tree(ps), &[demo_pane(REAL_CASE_INFO)], &no_skip());
         assert_eq!(unpruned.len(), 1, "the fixture shows a claude under the seat shell when not pruned");
     }
 
     #[test]
-    fn mcp_servers_and_code_mode_helpers_are_not_agents() {
+    fn mcp_servers_and_code_mode_helpers_are_not_even_candidates() {
+        // comm-level names never reach the args read; a bare node process (an MCP server's
+        // shape) reaches it and is refused there.
         let ps = "\
             100     90     30:00 zsh\n\
             101    100      2:00 claude\n\
-            105    101     20:00 node\n\
-            106    101     19:00 codex-mcp-server\n\
-            107    101     18:00 codex-code-mode-host\n\
-            108    101     17:00 trantor\n\
-            109    101     16:00 scrooge\n";
-        let agents = direct_agents_in_tree(&parse_ps_tree(ps), &[demo_pane(REAL_CASE_INFO)], NOW, &|_| None, &no_skip());
-        assert!(agents.is_empty(), "no agent, mcp server, helper or trantor machinery: {agents:?}");
+            105    101     19:00 codex-mcp-server\n\
+            106    101     18:00 codex-code-mode-host\n\
+            107    101     17:00 trantor\n\
+            108    101     16:00 scrooge\n";
+        let candidates = candidates_in_tree(&parse_ps_tree(ps), &[demo_pane(REAL_CASE_INFO)], &no_skip());
+        assert!(candidates.is_empty(), "named machinery stays out: {candidates:?}");
+        let node_ps = "\
+            100     90     30:00 zsh\n\
+            101    100      2:00 claude\n\
+            105    101     20:00 node\n";
+        let node_candidates = candidates_in_tree(&parse_ps_tree(node_ps), &[demo_pane(REAL_CASE_INFO)], &no_skip());
+        assert_eq!(node_candidates, vec![(105, "node", "demo".to_string())], "node is a candidate for the args read");
+        assert_eq!(node_carried_agent("node mcp-server/index.js"), None, "an MCP server running as node is refused");
+        assert_eq!(node_carried_agent("node server.js"), None, "any other node script is refused");
     }
 
     #[test]
-    fn every_headless_form_is_found_and_qwen_code_is_qwen() {
+    fn every_headless_form_is_a_candidate_and_qwen_code_is_qwen() {
         let ps = "\
             100     90     30:00 zsh\n\
             101    100      2:00 claude\n\
@@ -536,9 +596,9 @@ mod tests {
             206    103     10:00 dsh\n\
             207    103      9:00 some-wrapper\n\
             103    101     20:00 bash\n";
-        let agents = direct_agents_in_tree(&parse_ps_tree(ps), &[demo_pane(REAL_CASE_INFO)], NOW, &|_| None, &no_skip());
-        let names: Vec<&str> = agents.iter().map(|a| a.agent.as_str()).collect();
-        assert_eq!(names, ["claude", "dsh", "gemini", "kimi", "opencode", "qwen"]);
+        let candidates = candidates_in_tree(&parse_ps_tree(ps), &[demo_pane(REAL_CASE_INFO)], &no_skip());
+        let names: Vec<&str> = candidates.iter().map(|(_, name, _)| *name).collect();
+        assert_eq!(names, ["claude", "kimi", "opencode", "qwen", "gemini", "dsh"]);
     }
 
     #[test]
@@ -552,16 +612,13 @@ mod tests {
             300    102      5:00 codex\n";
         let other = r#"{"result":{"process_info":{"shell_pid":102,
             "foreground_processes":[{"pid":300,"name":"codex"}]}}}"#;
-        let agents = direct_agents_in_tree(
+        let candidates = candidates_in_tree(
             &parse_ps_tree(ps),
             &[demo_pane(REAL_CASE_INFO), pane_root_from_process_info("other", other).unwrap()],
-            NOW,
-            &|_| None,
             &no_skip(),
         );
-        assert!(agents.is_empty(), "the agent is the other pane's foreground, excluded there and claimed there");
+        assert!(candidates.is_empty(), "the agent is the other pane's foreground, excluded there and claimed there");
     }
-
 
     #[test]
     fn a_shared_background_agent_is_reported_once_for_the_nearer_project() {
@@ -574,15 +631,62 @@ mod tests {
             201    200      2:00 claude\n";
         let other = r#"{"result":{"process_info":{"shell_pid":102,
             "foreground_processes":[]}}}"#;
-        let agents = direct_agents_in_tree(
+        let candidates = candidates_in_tree(
             &parse_ps_tree(ps),
             &[demo_pane(REAL_CASE_INFO), pane_root_from_process_info("other", other).unwrap()],
-            NOW,
-            &|_| None,
             &no_skip(),
         );
-        assert_eq!(agents.len(), 1, "one pid is one agent no matter how many panes see it");
-        assert_eq!(agents[0].project, "other", "the nearer root claims it");
+        assert_eq!(candidates.len(), 1, "one pid is one agent no matter how many panes see it");
+        assert_eq!(candidates[0].2, "other", "the nearer root claims it");
+    }
+
+    #[test]
+    fn headless_forms_pass_and_interactive_forms_stay_hidden() {
+        for (candidate, args, shown) in [
+            ("codex", "codex exec resume yeva", true),
+            ("codex", "codex e review the diff", true),
+            ("codex", "codex review", true),
+            ("codex", "codex mcp-server", false),
+            ("codex", "codex app-server", false),
+            ("codex", "codex", false),
+            ("claude", "claude -p do the thing", true),
+            ("claude", "claude --print hello", true),
+            ("claude", "claude --prompt hi", true),
+            ("claude", "claude", false),
+            ("claude", "claude mcp serve", false),
+            ("kimi", "kimi -p run it", true),
+            ("kimi", "kimi", false),
+            ("opencode", "opencode run ./prompt.txt", true),
+            ("opencode", "opencode", false),
+            ("dsh", "dsh anything", true),
+        ] {
+            assert_eq!(headless_confirmed(candidate, args), shown, "{candidate} '{args}'");
+        }
+    }
+
+    #[test]
+    fn qwen_and_gemini_show_through_node_only_with_a_print_flag() {
+        assert_eq!(node_carried_agent("node /usr/local/lib/node_modules/@google/gemini-cli/dist/index.js -p"), Some("gemini"));
+        assert_eq!(node_carried_agent("node /usr/local/lib/node_modules/qwen-code/dist/cli.js --prompt x"), Some("qwen"));
+        assert_eq!(node_carried_agent("node /opt/qwen-code/dist/cli.js"), None, "interactive node-carried runs are missed on purpose");
+        assert_eq!(node_carried_agent("node server.js"), None);
+        assert_eq!(node_carried_agent("npm exec gemini -- -p"), Some("gemini"));
+    }
+
+    #[test]
+    fn node_processes_are_candidates_for_the_args_read() {
+        assert_eq!(agent_name("node"), Some("node"));
+        assert_eq!(agent_name("codex"), Some("codex"));
+        assert_eq!(agent_name("codex-mcp-server"), None);
+        assert_eq!(agent_name("trantor"), None);
+    }
+
+    #[test]
+    fn ps_args_parse_keeps_the_whole_line() {
+        let args = parse_ps_args("104 codex exec resume yeva\n  300 node /opt/gemini.js -p\n");
+        assert_eq!(args.get(&104).map(String::as_str), Some("codex exec resume yeva"));
+        assert_eq!(args.get(&300).map(String::as_str), Some("node /opt/gemini.js -p"));
+        assert!(parse_ps_args("").is_empty());
     }
 
     #[test]
@@ -612,24 +716,92 @@ mod tests {
     }
 
     #[test]
-    fn policy_missing_unreadable_or_wrong_means_block() {
-        for raw in [None, Some(""), Some("not json"), Some("{}"), Some(r#"{"directAgents":"no"}"#)] {
-            let policy = parse_policy(raw);
-            assert_eq!(policy.default, "block", "{raw:?}");
-            assert!(policy.projects.is_empty());
-        }
+    fn second_beat_with_nothing_new_asks_herdr_nothing() {
+        let orch = vec![("demo".to_string(), "o1".to_string())];
+        let mut cache = std::collections::BTreeMap::new();
+        let asks = std::cell::Cell::new(0);
+        let alive = |_: u32| true;
+        let mut ask = |_: &str| {
+            asks.set(asks.get() + 1);
+            PaneAsk::Known(100, vec![101])
+        };
+        let first = refresh_panes(&mut cache, &orch, &[], &alive, &mut ask).unwrap();
+        assert_eq!(asks.get(), 1, "a new pane costs one herdr read");
+        assert_eq!(first.0.len(), 1);
+        let second = refresh_panes(&mut cache, &orch, &[], &alive, &mut ask).unwrap();
+        assert_eq!(asks.get(), 1, "the second beat with nothing new asks herdr nothing");
+        assert_eq!(second.0[0].root_pid, 100);
     }
 
     #[test]
-    fn policy_reads_default_projects_and_ignores_bad_levels() {
-        let raw = r#"{"directAgents":{"default":"warn","projects":{"demo":"allow","bogus":"yes","misc":"block"}}}"#;
-        let policy = parse_policy(Some(raw));
-        assert_eq!(policy.default, "warn");
-        assert_eq!(policy.projects.get("demo"), Some(&"allow".to_string()));
-        assert_eq!(policy.projects.get("misc"), Some(&"block".to_string()));
-        assert!(!policy.projects.contains_key("bogus"));
-        assert_eq!(resolve_policy(&policy, "demo"), "allow");
-        assert_eq!(resolve_policy(&policy, "other"), "warn");
+    fn a_gone_shell_pid_and_a_new_pane_each_cost_one_ask() {
+        let orch = vec![("demo".to_string(), "o1".to_string())];
+        let mut cache = std::collections::BTreeMap::new();
+        let pid_alive = std::cell::Cell::new(true);
+        let alive = |_: u32| pid_alive.get();
+        let mut ask = |_: &str| PaneAsk::Known(100, vec![]);
+        refresh_panes(&mut cache, &orch, &[], &alive, &mut ask).unwrap();
+        pid_alive.set(false); // the pane's shell is gone from ps
+        let asks = std::cell::Cell::new(0);
+        let mut counting = |_: &str| {
+            asks.set(asks.get() + 1);
+            PaneAsk::Known(400, vec![])
+        };
+        let (roots, _) = refresh_panes(&mut cache, &orch, &[], &alive, &mut counting).unwrap();
+        assert_eq!(asks.get(), 1, "a dead shell pid asks herdr once to re-learn it");
+        assert_eq!(roots[0].root_pid, 400);
+        // A brand-new pane on top of the cached one, with every shell pid still gone: the new
+        // pane pays one ask, the dead one pays again to re-learn its pid.
+        let orch2 = [orch.clone(), vec![("other".to_string(), "o2".to_string())]].concat();
+        refresh_panes(&mut cache, &orch2, &[], &alive, &mut counting).unwrap();
+        assert_eq!(asks.get(), 3, "the new pane pays, and the still-dead one re-learns");
+        assert_eq!(cache.len(), 2);
+    }
+
+    #[test]
+    fn panes_herdr_does_not_know_are_dropped_not_cached() {
+        let orch = vec![("demo".to_string(), "o1".to_string())];
+        let mut cache = std::collections::BTreeMap::new();
+        let alive = |_| true;
+        let mut ask = |_: &str| PaneAsk::Unknown;
+        let (roots, _) = refresh_panes(&mut cache, &orch, &[], &alive, &mut ask).unwrap();
+        assert!(roots.is_empty(), "no root without herdr's answer");
+        assert!(cache.is_empty(), "and the pane is not remembered");
+        let mut asks = std::cell::Cell::new(0);
+        let mut counting = |_: &str| {
+            asks.set(asks.get() + 1);
+            PaneAsk::Unknown
+        };
+        refresh_panes(&mut cache, &orch, &[], &alive, &mut counting).unwrap();
+        assert_eq!(asks.get(), 1, "a dropped pane is asked again next time, not silently kept");
+    }
+
+    #[test]
+    fn panes_gone_from_the_rows_leave_the_cache_without_an_ask() {
+        let orch = vec![("demo".to_string(), "o1".to_string())];
+        let mut cache = std::collections::BTreeMap::new();
+        let alive = |_| true;
+        let mut ask = |_: &str| PaneAsk::Known(100, vec![]);
+        refresh_panes(&mut cache, &orch, &[], &alive, &mut ask).unwrap();
+        let mut asks = 0;
+        let mut counting = |_: &str| {
+            asks += 1;
+            PaneAsk::Known(100, vec![])
+        };
+        let (roots, _) = refresh_panes(&mut cache, &[], &[], &alive, &mut counting).unwrap();
+        assert_eq!(asks, 0, "no rows, no asks");
+        assert!(roots.is_empty());
+        assert!(cache.is_empty(), "the stale pane is gone from the cache too");
+    }
+
+    #[test]
+    fn a_slow_herdr_answer_keeps_the_last_snapshot() {
+        let orch = vec![("demo".to_string(), "o1".to_string())];
+        let mut cache = std::collections::BTreeMap::new();
+        let alive = |_| false;
+        let mut ask = |_: &str| PaneAsk::Slow;
+        assert!(refresh_panes(&mut cache, &orch, &[], &alive, &mut ask).is_err());
+        assert!(cache.is_empty(), "nothing cached on a slow answer");
     }
 
     #[test]
@@ -658,44 +830,5 @@ mod tests {
         let answer = snapshot_body(&mut cache, || FreshRead::Slow);
         assert_eq!(answer, Err(crate::panes::SLOW.to_string()));
         assert!(cache.is_none(), "nothing known is nothing shown");
-    }
-
-    #[test]
-    fn policy_round_trips_through_the_file() {
-        let _lock = crate::local_sessions::BUS_DIR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let prior = std::env::var("AGENT_BUS_DIR").ok();
-        let dir = std::env::temp_dir().join(format!("direct-agents-policy-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::env::set_var("AGENT_BUS_DIR", &dir);
-        let result = std::panic::catch_unwind(|| {
-            let got = direct_agents_policy_set(None, "warn".to_string()).unwrap();
-            let got: serde_json::Value = serde_json::from_str(&got).unwrap();
-            assert_eq!(got["default"], "warn");
-            direct_agents_policy_set(Some("demo".to_string()), "allow".to_string()).unwrap();
-            let got = direct_agents_policy_get().unwrap();
-            let got: serde_json::Value = serde_json::from_str(&got).unwrap();
-            assert_eq!(got["default"], "warn");
-            assert_eq!(got["projects"]["demo"], "allow");
-            assert_eq!(resolve_policy(&parse_policy(read_policy_file().as_deref()), "demo"), "allow");
-            assert_eq!(resolve_policy(&parse_policy(read_policy_file().as_deref()), "other"), "warn");
-            assert!(direct_agents_policy_set(Some("demo".into()), "sometimes".into()).is_err());
-            // A pre-existing autonomy.json keeps its other keys.
-            std::fs::write(dir.join("autonomy.json"), r#"{"version":1,"defaults":{"commit":true},"projects":{}}"#).unwrap();
-            direct_agents_policy_set(None, "block".to_string()).unwrap();
-            let kept: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("autonomy.json")).unwrap()).unwrap();
-            assert_eq!(kept["defaults"]["commit"], true, "the dials survive a directAgents write");
-            assert_eq!(kept["directAgents"]["default"], "block");
-            // A corrupt file is refused, not clobbered.
-            std::fs::write(dir.join("autonomy.json"), "{not json").unwrap();
-            assert!(direct_agents_policy_set(None, "allow".to_string()).is_err());
-            assert_eq!(std::fs::read_to_string(dir.join("autonomy.json")).unwrap(), "{not json");
-        });
-        match prior {
-            Some(p) => std::env::set_var("AGENT_BUS_DIR", p),
-            None => std::env::remove_var("AGENT_BUS_DIR"),
-        }
-        let _ = std::fs::remove_dir_all(&dir);
-        if let Err(payload) = result { std::panic::resume_unwind(payload) }
     }
 }

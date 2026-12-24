@@ -264,19 +264,17 @@ describe("Branches and seats", () => {
   });
 
   it("#18107: a direct agent row shows under the seats and lifts the empty line", async () => {
-    const directAgents = [{ project: "trantor", agent: "codex", pid: 104, folder: "/home/op/3d/codex-yeva", started_ms: Date.now() - 3 * 60_000 }];
+    const directAgents = [{ project: "trantor", agent: "codex", pid: 104, folder: "/Users/alice/3d/codex-yeva", started_ms: Date.now() - 3 * 60_000 }];
     await act(async () => {
-      root.render(<BranchesSection project="trantor" scope={null} seats={[]} directAgents={directAgents} directAgentsPolicy="warn"
+      root.render(<BranchesSection project="trantor" scope={null} seats={[]} directAgents={directAgents}
         onPickScope={s => picked.push(s)} client={client} />);
     });
     await flush();
     const row = host.querySelector("[data-direct-agent]")!;
     expect(row).not.toBeNull();
     expect(row.textContent).toContain("codex");
-    expect(row.textContent).toContain("/home/op/3d/codex-yeva");
+    expect(row.textContent).toContain("/Users/alice/3d/codex-yeva");
     expect(row.textContent).toContain("3m ago");
     expect(host.textContent).not.toContain("No seat sessions for this project.");
-    // SAFETY: the row above renders the policy dot for every policy level.
-    expect((row.querySelector("[data-policy-dot]") as HTMLElement).style.background).toBe("var(--v2-warn)");
   });
 });

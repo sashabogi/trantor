@@ -2,11 +2,15 @@
 // classic Autonomy.tsx uses, so the dependency rules between dials stay in the CLI (#13994).
 import { invoke } from "@tauri-apps/api/core";
 
+export type DirectAgentsLevel = "block" | "warn" | "allow";
+
 export type Resolved = {
   harness: "prompt" | "bypass";
   commit: boolean;
   push: boolean;
   baton: "ask" | "auto";
+  /** #18106/#18107: what an orchestrator's hand-run coding agent may do; missing dial means block */
+  directAgents?: DirectAgentsLevel;
 };
 export type DialKey = Exclude<keyof Resolved, "harness" | "baton">;
 export type AutonomyState = { project: string | null; resolved: Resolved; defaults: Resolved; overridden: string[]; path: string };
@@ -44,5 +48,6 @@ export function resetPlan(state: AutonomyState): Array<{ dial: string; value: st
   const plan: Array<{ dial: string; value: string }> = [...off, ...on].map(x => ({ dial: x.key, value: d[x.key] ? "on" : "off" }));
   if (r.harness !== d.harness) plan.push({ dial: "harness", value: d.harness });
   if (r.baton !== d.baton) plan.push({ dial: "baton", value: d.baton });
+  if ((r.directAgents ?? "block") !== (d.directAgents ?? "block")) plan.push({ dial: "directAgents", value: d.directAgents ?? "block" });
   return plan;
 }

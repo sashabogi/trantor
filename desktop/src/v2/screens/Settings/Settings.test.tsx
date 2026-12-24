@@ -118,6 +118,24 @@ describe("changing a dial", () => {
     expect(calls.filter(c => c.cmd === "autonomy_set")).toHaveLength(3);
   });
 
+  it("reads and writes the direct agents dial like any other (#18107)", async () => {
+    const calls: Array<{ cmd: string; args: unknown }> = [];
+    let directAgents: Resolved["directAgents"] = "block";
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args });
+      if (cmd === "autonomy_set" && args && "value" in args
+        && (args.value === "block" || args.value === "warn" || args.value === "allow")) directAgents = args.value;
+      return JSON.stringify(stateOf({ directAgents }, directAgents !== "block" ? ["directAgents"] : []));
+    });
+    await act(async () => root.render(<AutonomyPage client={fakeClient} project="trantor" query="" />));
+    const row = () => host.querySelector('[data-dial="Direct agents"]')!;
+    expect(row().querySelector('[aria-checked="true"]')?.textContent).toBe("Block");
+    await act(async () => { [...row().querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(b => b.textContent === "Warn")!.click(); });
+    expect(row().querySelector('[aria-checked="true"]')?.textContent).toBe("Warn");
+    expect(calls).toContainEqual({ cmd: "autonomy_set", args: { project: null, dial: "directAgents", value: "warn" } });
+    expect(row().textContent).toContain("changed");
+  });
+
   it("does not display or reset retired dials returned by the CLI", async () => {
     const state = stateOf({});
     Object.assign(state.resolved, { deploy: true, swapDeadSeat: false, retryFailedTurn: false });
@@ -347,9 +365,6 @@ describe("appearance and save feedback", () => {
 
   it("keeps a failed autonomy save visible and confirms only a successful retry", async () => {
     const api = { get: vi.fn(async () => stateOf({})), set: vi.fn().mockRejectedValueOnce(new Error("CLI offline")).mockResolvedValue(stateOf({ push: true })) };
-    // #18107: the page also reads the direct agents policy over IPC; keep that answer out of
-    // this autonomy-save drill.
-    mockIPC(cmd => cmd === "direct_agents_policy_get" ? JSON.stringify({ default: "block", projects: {} }) : undefined);
     act(() => root.render(<AutonomyPage client={fakeClient} project="trantor" query="" api={api} />));
     await flush();
     const toggle = host.querySelector<HTMLButtonElement>('[data-dial="Push after verifying"] [role="switch"]')!;

@@ -300,8 +300,6 @@ pub fn run() {
             project_sessions,
             herdr_seats,
             direct_agents,
-            direct_agents_policy_get,
-            direct_agents_policy_set,
             seat_diff,
             git_panel,
             crate::ci_status::ci_status,
