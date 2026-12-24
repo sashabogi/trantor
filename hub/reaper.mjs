@@ -202,7 +202,7 @@ function contractRecipientIsAnswerable(m) {
 // counted as contracts they age into `stalled` and block the dispatcher's stop hook over work that
 // was never owed.
 function contractIsAck(m) {
-  return m.wake === false || m.kind === "receipt" || m.kind === "status";
+  return m.wake === false || m.kind === "receipt" || m.kind === "status" || m.kind === "cancel";
 }
 
 function contractsFor(session, { project = "", windowMs = CONTRACT_WINDOW_MS, overdueMs = null } = {}) {
@@ -252,7 +252,7 @@ function contractsFor(session, { project = "", windowMs = CONTRACT_WINDOW_MS, ov
     const row = {
       id: c.id, to: c.to, text: c.text, ts: c.ts, ageMs,
       answered: !!answer,
-      answer: answer ? { id: answer.id, ts: answer.ts, text: answer.text } : null,
+      answer: answer ? { id: answer.id, ts: answer.ts, text: answer.text, kind: answer.kind || "", re: answer.re || 0 } : null,
       disposition,
       assigneeOnline: online,
       assigneeStatus: String(peer?.status || ""),

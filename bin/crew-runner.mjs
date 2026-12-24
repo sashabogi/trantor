@@ -39,10 +39,10 @@ import {
 import { createRefusals, signedOut } from "../lib/refused-turn.mjs";
 import { capWake, capBcast, composePrompt, nextWakes, contractBase, baseLine, contractVariant, seatContract, seatRules, LEAN_CONTRACT_ENV } from "./crew-payload.mjs";
 import {
-  cardRefs, servedContractCard, carriesWork, parseTurnTokens, parseResetAt, reasonWithBalances, queuedWording, turnDelivered, budgetPause, PARKING_REASONS,
+  cardRefs, servedContractCard, parseTurnTokens, parseResetAt, reasonWithBalances, queuedWording, turnDelivered, budgetPause, PARKING_REASONS,
   senderProjectOf, isLinkedProject, stateSkipReason, isMessageCardTitle, OPEN_CARD_STATUSES,
   ownCardForInstance, contractedCardIds,
-  shouldAlignForContract, hasContractText, quoteOrder, completedCardIds, owesReadContract,
+  shouldAlignForContract, hasContractText, quoteOrder, owesReadContract,
   CUT_CHAIN_PARK_MIN, cutChainEvidence, isBoundedPark, askDuringTurn, askedVerdict,
   SEAT_TIMEOUTS_ENV, seatTimeouts, turnClocks,
 } from "../lib/turn-policy.mjs";
@@ -85,7 +85,7 @@ import { HubRefusal } from "../lib/hub-refusal.mjs";
 import { RESUME_MARK, releaseStateFrom, saveForRelease } from "../lib/seat-resume.mjs";
 import { startLine } from "../lib/seat-wait.mjs";
 import { createOutbox } from "../lib/outbox.mjs";
-import { OWED_TTL_MS, cancelledOwedIds, owedDropNote, pruneOwedWake } from "../lib/owed-queue.mjs";
+import { OWED_TTL_MS, cancelledOwedIds, isCancel, owedDropNote, pruneOwedWake } from "../lib/owed-queue.mjs";
 import { resolveOrchestratorTarget } from "../lib/orchestrator-target.mjs";
 import { codexRelayFlags, codexSeatProfileFlags } from "./crew/codex-relay.mjs";
 import { claudeSeatProfileFlags } from "./crew/claude-profile.mjs";
@@ -495,7 +495,7 @@ async function janitorStop(why, card) {
   await api("/send", { from: SESSION, to: "all", text, project: PROJ, kind: "status" }).catch(() => {});
 }
 // Inbox reads dedupe context across turn boundaries; #14520 contracts still need a matching outcome.
-// Persist that turn's completed cards with its read ids so later outcomes cannot consume old work.
+// Persist the cards the seat had moved to testing or done with the read ids, so later moves cannot consume old work.
 let seenLedger = [];
 let pendingCursor = null;
 // A cap, so a long outage cannot grow the queue without bound. Overflow drops the OLDEST and says
@@ -642,7 +642,7 @@ async function reportFailure(exit, trigger, undelivered = 0, reasonOverride = ""
 }
 
 const refusals = createRefusals({
-  session: SESSION, log, notify: notifyAssigners, orchestrator: () => orchestratorTarget(),
+  session: SESSION, log, notify: (pairs, text) => notifyAssigners(pairs, text, 280, "", true), orchestrator: () => orchestratorTarget(),
   loginGone: () => signedOut(DRIVER, { cwd: TURN_DIR }),
   note: (id, text) => api("/task/update", { id, note: text, by: SESSION }).catch(() => {}),
   alert: (to, text) => api("/send", { from: SESSION, to, text: redactKeys(text), project: PROJ, kind: "alert" }).catch(() => {}),
@@ -921,9 +921,9 @@ async function registerStatus(status, extra = {}) {
 const outbox = createOutbox({
   dir: join(homedir(), ".agent-bus", `outbox-${PERSONA}-${PROJ}`), send: payload => api("/send", payload, true), log,
   knowsIds: async () => (await api("/health")).sendIds === true,
-  delivered: (payload, ack) => { if (payload.kind === "receipt" && Number(ack?.id) > 0) sentOutcomes.add(Number(ack.id)); },
 });
-async function notifyAssigners(pairs, text, max = 280, key = "") {
+/// `done`: the turn that answered these messages is over for good. A keyed message comes from the checks after such a turn.
+async function notifyAssigners(pairs, text, max = 280, key = "", done = !!key) {
   const unsent = [];
   text = quoteOrder(redactKeys(text));   // #5869: the "asked" excerpt quotes the wake message — keys stay off the bus
   const seen = new Set();
@@ -938,14 +938,12 @@ async function notifyAssigners(pairs, text, max = 280, key = "") {
     // right one instead of guessing from timing.
     const payload = { from: SESSION, to: f, text: text.slice(0, max), project: PROJ, kind: "receipt" };
     if (id) payload.re = id;
+    if (done) payload.done = true;
     if (ids.length > 1) payload.covers = ids;   // the older messages of the same turn
     if (key) payload.key = `${key}:${f}`;   // #17851: sent twice with one key is one message
     // A keyed message is kept and repeated by its own caller (lib/seat-checks/loop.mjs).
     const { status, json: ack } = key ? await api("/send", payload, true).catch(() => ({ status: 0, json: null })) : await outbox.post(payload);
     if (!(status >= 200 && status < 300)) unsent.push({ from: f, status, error: ack?.error });
-    // #7288: remember the id, so a reply threaded onto THIS outcome can later be told apart from a
-    // work order that merely rides `re`.
-    if (Number(ack?.id) > 0) sentOutcomes.add(Number(ack.id));
   }
   if (seen.size) log(`reported outcome to ${[...seen].join(", ")}`);
   return unsent;
@@ -1858,32 +1856,12 @@ function composedTurn({ base = "", wakeText = "", ctxText = "", againText = "", 
   return built.prompt;
 }
 
-const RECEIPT_MARKER = "✅ done on";
 const CARD_REF_RE = /#\d{1,7}(?!\d)/;
 
-// Outcome ids this seat SENT (notifyAssigners records them): a reply threaded onto one of these is
-// about our own outcome, not a new contract.
-const sentOutcomes = new Set();
-
-// Runner-authored metadata is bus state, not work. Typed messages are authoritative; `re` and the
-// stable text marker keep a mixed-version crew safe while older runners are still on the bus.
-function isReceipt(message) {
-  const text = String(message?.text || "").trimStart();
-  if (message?.kind === "receipt" || text.startsWith(RECEIPT_MARKER)) return true;
-  // #7288: `re` alone is NOT a receipt — senders are told to thread EVERY reply, so a corrected
-  // contract riding `re` must wake. A reply is a receipt only when it threads an outcome THIS seat
-  // sent and its own text carries no work (an ack/closure, #7079).
-  if (!(Number(message?.re) > 0)) return false;
-  return sentOutcomes.has(Number(message.re)) && !carriesWork(text) && !isContract(message) && !hasContractText(text);
-}
-
-function isStatusBroadcast(message) {
-  if (message?.to !== "all") return false;
-  if (message?.kind === "status") return true;
-  const text = String(message?.text || "").trim();
-  return /^[A-Za-z0-9_.-]+ reporting — ready for a contract\b/.test(text)
-    || /^[✅⚠️🛑]\s+\S+\s+(?:recovered|turn FAILED|DOWN)\b/.test(text);
-}
+// Bus state, not work. The kind says so, which only programs set. What a message says never makes it disappear: a
+// sender whose reply owes nothing sets wake:false.
+const isReceipt = message => message?.kind === "receipt";
+const isStatusBroadcast = message => message?.to === "all" && message.kind === "status";
 
 function isContract(message) {
   const text = String(message?.text || "");
@@ -2004,8 +1982,10 @@ async function resolveWakeCard(messages, { session }) {
       let found;
       try { found = await finishedSince({ api, session: SESSION, cursor, queue: restored.wake, emptied, startId: restored.startId }); }
       catch (error) {
-        // Without a hub the seat waits. One that is up and still fails here must not leave it deaf: rather a repeat.
-        if (await api("/health").then(health => health?.ok === true, () => false)) catchUpTries++;
+        // Without a hub the seat waits, and so it does for one that is busy. One that is up and still fails here must not
+        // leave it deaf: rather a repeat.
+        const busy = [429, 502, 503, 504].includes(error.status);
+        if (!busy && await api("/health").then(health => health?.ok === true, () => false)) catchUpTries++;
         if (catchUpTries < 3) throw error;
         caughtUp = true;
         return log(`the hub does not say what this seat finished elsewhere, going on without it: ${error.message}`);
@@ -2106,7 +2086,9 @@ async function resolveWakeCard(messages, { session }) {
   const alreadyRead = m => {
     if (finished.has(m.id)) return true;
     const entry = seenLedger.find(e => e.id === m.id);
-    return entry && !owesReadContract(m, SESSION, entry.completedCards);
+    // Moved after the message was sent. A bare id is from a release that took the seat's word for it.
+    const moved = (entry?.completedCards || []).filter(row => Array.isArray(row) && row[1] >= m.ts).map(row => row[0]);
+    return entry && !owesReadContract(m, SESSION, moved);
   };
   outbox.start();   // between turns; during one the watchdog does it (bin/turn-watchdog.mjs)
   // #17851: a finished card's check, run between turns; a failure comes back through this queue.
@@ -2502,24 +2484,25 @@ async function resolveWakeCard(messages, { session }) {
       // What was handed out before this start was not read by a turn of this runner.
       const from = Math.max(upToCursor, handedBefore);
       if (!(readUpTo > from) || readUpTo - from > 10000) return 0;
-      const turnCompletedCards = completedCardIds(lastErrText);
+      const moves = await api(`/events?by=${encodeURIComponent(SESSION)}&type=moved&limit=200`).then(r => r?.events || [], () => []);
+      const turnCompletedCards = moves.filter(e => ["testing", "done"].includes(e.to)).map(e => [e.taskId, e.ts]);
       for (let id = from + 1; id <= readUpTo; id++) seenLedger.push({ id, ts: Date.now(), completedCards: turnCompletedCards });
       seenLedger = seenLedger.filter(e => e.id > upToCursor).slice(-500);
       // persist HERE, at every caller: a runner killed seconds after the boundary is exactly the
       // restart the restored seen-set exists for.
       savePending(pendingWake, pendingBcast);
-      log(`dedupe: message id(s) ${from + 1}..${readUpTo} were read by the session — context dedupes; contracts require a matching done/testing outcome`);
+      log(`dedupe: message id(s) ${from + 1}..${readUpTo} were read by the session — context dedupes; contracts require their card in testing or done`);
       return readUpTo - from;
     } catch { return 0; }
   }
-  // #15362: "cancel" with re = an owed id ends that entry; the cancel itself buys no turn. It wins wherever the two are:
+  // #15362: a cancel with re = an owed id ends that entry and buys no turn itself. It wins wherever the two are:
   // both in one batch, the contract queued, or the cancel still on the hub. Resolves to the messages that are left.
   async function dropCancelled(fresh) {
-    if (!fresh.some(m => m && m.to === SESSION && m.re)) return fresh;
+    if (!fresh.some(m => m?.to === SESSION && isCancel(m))) return fresh;
     const owed = [...pendingWake, ...fresh.filter(m => !pendingWake.includes(m) && !alreadyRead(m))];
     const ids = cancelledOwedIds(fresh, owed, { session: SESSION, orchestrator: await orchestratorTarget() });
     if (!ids.size) return fresh;
-    const over = m => ids.has(String(m.id)) || (m.to === SESSION && ids.has(String(m.re)));
+    const over = m => ids.has(String(m.id)) || (m.to === SESSION && isCancel(m) && ids.has(String(m.re)));
     const gone = [...new Map(owed.filter(m => ids.has(String(m.id))).map(m => [m.id, m])).values()];
     for (const m of fresh.filter(over)) finished.add(m.id);
     pendingWake = pendingWake.filter(m => !over(m));
@@ -2941,7 +2924,7 @@ async function resolveWakeCard(messages, { session }) {
           const moved = await continueExhaustedCard(wakeForTurn);
           if (moved?.ok) {
             const ids = new Set(moved.moved || []);
-            pendingWake = pendingWake.filter(m => !ids.has(m.id) && !cardRefs(m.text).includes(sessionCard) && m.card !== sessionCard);
+            pendingWake = pendingWake.filter(m => !ids.has(m.id) && m.card !== sessionCard);
             awaitingAsk = null; sessionCard = 0; sid = null;
             parkState.held = pendingWake.length;
             persistPark();
@@ -3060,7 +3043,7 @@ async function resolveWakeCard(messages, { session }) {
           }
         } catch {}
       }
-      if (!checked) await notifyAssigners(assigners, doneText({ session: SESSION, secs, asked }));
+      if (!checked) await notifyAssigners(assigners, doneText({ session: SESSION, secs, asked }), 280, "", true);
     }
     // #11559: the pause is judged AFTER the classification so it never masks it — a failed turn
     // (ec !== 0) stays in its own ladder, and only a clean-exit turn hands its card to the stop.

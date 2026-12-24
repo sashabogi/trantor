@@ -135,7 +135,7 @@ try {
   for (const [text, wake, expected] of [
     ["Contract #14520: fix threaded replies", undefined, "will wake the seat"],
     ["Yes. contract: fix threaded replies", undefined, "will wake the seat"],
-    ["thanks, accepted", undefined, "wakes the seat unless it only acknowledges the seat's own report"],
+    ["thanks, accepted", undefined, "reply — wakes the seat"],
     ["Contract #14520: context only", false, "batched — no turn"],
   ]) {
     const args = { to: "host:identity-drill", text, re: 35695 };
@@ -144,6 +144,12 @@ try {
     ok(`threaded send reports delivery: ${text}`, reply.result?.content?.some(c => c.text?.includes(expected)), JSON.stringify(reply));
     ok("thread id reaches the hub", sends.some(m => m.text === text && m.re === 35695));
   }
+  await rpc("tools/call", { name: "relay_send", arguments: { to: "host:identity-drill", text: "another seat has it", re: 35695, cancel: true } });
+  ok("a cancel is a kind of its own, and an older runner still finds the word at its start",
+    sends.some(m => m.kind === "cancel" && m.re === 35695 && m.text === "cancel: another seat has it"), JSON.stringify(sends.slice(-1)));
+  const loose = sends.length;
+  await rpc("tools/call", { name: "relay_send", arguments: { to: "host:identity-drill", text: "never mind", cancel: true } });
+  ok("a cancel without the contract it means is not sent", sends.length === loose);
   const seatSend = sends.find(message => message.text === "identity proof");
   ok("the hosted seat's MCP sends as qwen:identity-drill", seatSend?.from === "qwen:identity-drill", JSON.stringify(seatSend));
   ok("the same MCP registers under the qwen seat id",

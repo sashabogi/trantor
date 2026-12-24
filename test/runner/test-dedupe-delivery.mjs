@@ -57,6 +57,7 @@ const hub = http.createServer((req, res) => {
       return setTimeout(() => reply({ messages: [], cursor: since }), 150);
     }
     if (P === "/peer") return reply({ session: q.get("session"), deliveredUpTo: state.dUT });
+    if (P === "/events") return reply({ events: q.get("type") === "moved" ? state.moves : [], latest: 0 });
     if (P === "/lessons") return reply({ lessons: [] });
     return reply({ ok: true });
   });
@@ -71,8 +72,8 @@ const PROJ = "tt-dedupe";
 const PROBE1 = "DEDUPE-PROBE #4242: answer this clarification in place, then end your turn";
 const PROBE2 = "SECOND-PROBE #4243: one more ask, needing its own turn";
 
-async function drill({ sessionRead = false, failWakeTurns = 0, lateProbe = false, restart = false, probe = PROBE1, kind, wake, outcome = "" }) {
-  state.seq = 0; state.messages = []; state.dUT = 0; state.events = []; state.inboxDown = false;
+async function drill({ sessionRead = false, failWakeTurns = 0, lateProbe = false, restart = false, probe = PROBE1, kind, wake, outcome = "", moved = null }) {
+  state.seq = 0; state.messages = []; state.dUT = 0; state.events = []; state.inboxDown = false; state.moves = [];
   const work = mkdtempSync(join(tmpdir(), "tt-dedupe-"));
   const HOME = join(work, "home");
   const BUS = join(HOME, ".agent-bus");
@@ -116,6 +117,7 @@ exit 0
   await whileRunning(runner, () => existsSync(KICKMARK), "the kickoff turn");
   const sent = await post("/send", { from: "operator@mac", to: session, text: probe, kind, wake });
   probe1Id = sent.id;
+  if (moved) state.moves = [{ type: "moved", ts: Date.now() + (moved.late || 0), taskId: moved.card, to: moved.to }];
   if (sessionRead) {
     // the session reads it through its OWN inbox path (the seat's relay_inbox call in the live
     // incident). Non-peek read, so the hub ledger advances — the other path has now consumed it.
@@ -209,9 +211,12 @@ for (const spec of [
   { name: "typed contract stays owed", kind: "contract", expected: 1 },
   { name: "contract colon stays owed", probe: "contract: DEDUPE-PROBE", expected: 1 },
   { name: "FYI remains batched", wake: false, probe: "Contract #4242: DEDUPE-PROBE", expected: 0 },
-  { name: "explicit testing consumes same card", probe: "Contract #4242: DEDUPE-PROBE", outcome: "#4242 testing", expected: 0 },
-  { name: "explicit done consumes same card", probe: "Contract #4242: DEDUPE-PROBE", outcome: "#4242: done", expected: 0 },
-  { name: "other card completion leaves contract owed", probe: "Contract #4242: DEDUPE-PROBE", outcome: "#4243 done", expected: 1 },
+  { name: "the card moved to testing consumes it", probe: "Contract #4242: DEDUPE-PROBE", moved: { card: 4242, to: "testing" }, expected: 0 },
+  { name: "the card moved to done consumes it", probe: "Contract #4242: DEDUPE-PROBE", moved: { card: 4242, to: "done" }, expected: 0 },
+  { name: "a card that is only said to be done stays owed", probe: "Contract #4242: DEDUPE-PROBE", outcome: "#4242: done", expected: 1 },
+  { name: "a move from before the contract leaves it owed", probe: "Contract #4242: DEDUPE-PROBE", moved: { card: 4242, to: "testing", late: -60_000 }, expected: 1 },
+  { name: "another move leaves it owed", probe: "Contract #4242: DEDUPE-PROBE", moved: { card: 4242, to: "blocked" }, expected: 1 },
+  { name: "other card completion leaves contract owed", probe: "Contract #4242: DEDUPE-PROBE", moved: { card: 4243, to: "done" }, expected: 1 },
   { name: "future completion stays owed", probe: "Contract #4242: DEDUPE-PROBE", outcome: "I will mark #4242 done next", expected: 1 },
   { name: "deferred card stays owed", probe: "Contract #4242: DEDUPE-PROBE", outcome: "#4242 remains context for a later turn", expected: 1 },
 ]) {

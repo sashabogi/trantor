@@ -143,7 +143,7 @@ export function sendMessage(ctx, auth, b, recorder, settleAs = "answered") {
   const refs = [...new Set((msg.text.match(/#(\d{1,7})(?![0-9])/g) || []).map(s => Number(s.slice(1))))].slice(0, 8);
   const row = { msgId: msg.id, toSession: msg.to, text: msg.text.slice(0, 2000), refs };
   // What a receipt answers, so a seat can read back what it finished, also for a sender whose ledger it may not see.
-  if (kind === "receipt" && re) Object.assign(row, { re, covers: (Array.isArray(b.covers) ? b.covers : []).map(Number).filter(Number.isInteger).slice(0, 50) });
+  if (kind === "receipt" && re) Object.assign(row, { re, done: b.done === true, covers: (Array.isArray(b.covers) ? b.covers : []).map(Number).filter(Number.isInteger).slice(0, 50) });
   appendEvent("message", msg.project, msg.from, row);
   if (kind === "ask") openQuestionRequest(state, msg, { card: refs[0] ?? null });
   applyAsk(ctx, msg, refs, msg.re, recorder, !!auth?.checkOrchestrator);

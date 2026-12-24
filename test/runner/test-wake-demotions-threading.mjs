@@ -56,23 +56,17 @@ console.log("\n## threaded replies");
 }
 {
   const r = await drill([{ text: "✅ done on codex:t (exit 0, 9s) · asked: \"x\"" }]);
-  ok("the stable ✅ marker still never wakes", r.wakeTurns.length === 0, `${r.wakeTurns.length} wake turn(s)`);
+  ok("a message that only reads like a receipt is a message", r.wakeTurns.length === 1, `${r.wakeTurns.length} wake turn(s)`);
 }
-{
-  // The ledger leg: an ack threaded onto a receipt this seat actually SENT is consumed as a
-  // receipt — dropped, never batched as context, and it buys no turn.
+for (const [what, flag, turns] of [["a reply to the seat's own receipt earns its turn, whatever it says", {}, 3], ["the same reply with wake:false buys none and stays as context", { wake: false }, 2]]) {
   const r = await drillSequence([
     [{ text: "contract: card #9100, build it" }],
-    [{ text: "thanks, accepted — nothing more owed on that card; the gate is mine", re: "@receipt" }],
-    [{ text: "contract: card #9101, next one" }],
+    [{ text: "please also handle the empty state", re: "@receipt", ...flag }],
+    [{ text: "contract: card #9101, another one" }],
   ]);
-  const receipt = r.sent.find(m => m.kind === "receipt");
   ok("#7288: the seat really reported its outcome first (the thread target exists)",
-    Boolean(receipt), JSON.stringify(r.sent.map(m => m.kind)));
-  ok("#7288: the ack threaded onto the seat's own receipt buys NO turn", r.wakeTurns.length === 2,
-    `${r.wakeTurns.length} wake turn(s)`);
-  ok("#7288: the ack was consumed as a receipt, not kept as context",
-    r.wakeTurns.length === 2 && !r.wakeTurns[1].includes("nothing more owed"), r.wakeTurns[1]?.slice(0, 300));
+    r.sent.some(m => m.kind === "receipt"), JSON.stringify(r.sent.map(m => m.kind)));
+  ok(what, r.wakeTurns.length === turns && r.wakeTurns.slice(1).some(turn => turn.includes("handle the empty state")), `${r.wakeTurns.length} wake turn(s)`);
 }
 
 // #14520: a contract can ride an answer to any message, not just a seat outcome.
@@ -81,7 +75,7 @@ for (const text of ["Contract #14509: build B4", "Yes, use that base. Contract #
   ok(`threaded assignment wakes: ${text}`, r.wakeTurns.length === 1);
 }
 {
-  // #7766: the sender's flag decides; only a reply to the seat's OWN report with no work is a receipt
+  // #7766: the sender's flag decides.
   const r = await drill([{ text: "thanks, accepted", re: 35695 }]);
   ok("a plain threaded reply to someone else's message still earns its turn", r.wakeTurns.length === 1);
 }

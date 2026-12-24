@@ -340,13 +340,13 @@ console.log("\n## drill 5: host A orchestrator cancels a sibling's owed contract
       lastTurnStartedAt: now, attempted: [], bootTs: now,
     },
     poll: [
-      [{ id: 42, from: bogusB, to: seat, re: 41, text: "cancel: bogus host B", ts: now }],
+      [{ id: 42, from: bogusB, to: seat, re: 41, kind: "cancel", text: "cancel: bogus host B", ts: now }],
     ],
     onPoll: ({ polls: p, sends: list, pollQueue: q }) => {
       if (!queuedOrchA && p >= 3) {
         droppedBeforeOrchA = list.some((s) => /dropped \d+ owed contract/.test(s.text || ""));
         queuedOrchA = true;
-        q.push([{ id: 43, from: orchA, to: seat, re: 41, text: "cancel: real orch A", ts: Date.now() }]);
+        q.push([{ id: 43, from: orchA, to: seat, re: 41, kind: "cancel", text: "cancel: real orch A", ts: Date.now() }]);
       }
     },
     cliBody: `echo "unexpected turn"; exit 0`,

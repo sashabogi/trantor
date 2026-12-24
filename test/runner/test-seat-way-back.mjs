@@ -269,7 +269,7 @@ async function refusingHub() {
     req.on("end", async () => {
       if (req.url.startsWith("/poll")) state.polls++;
       if (!state.open && !state.status) return res.destroy();
-      if (!state.open || state.closed.test(req.url)) { res.writeHead(state.status || 403, { "content-type": "application/json" }); return res.end('{"error":"forbidden"}'); }
+      if (!(state.open || (state.healthy && req.url === "/health")) || state.closed.test(req.url)) { res.writeHead(state.status || 403, { "content-type": "application/json" }); return res.end('{"error":"forbidden"}'); }
       const gone = new AbortController();
       res.on("close", () => gone.abort());   // a poll must not live on behind a runner that is dead
       const answer = await fetch(real.base + req.url, { signal: gone.signal, method: req.method, headers: { "content-type": "application/json" }, body: req.method === "POST" ? Buffer.concat(parts) : undefined }).catch(() => null);
@@ -284,7 +284,7 @@ async function refusingHub() {
 }
 const behind = (hub, seat, text) => fetch(`${hub.real.base}/send`, { method: "POST", headers: { "content-type": "application/json" },
   body: JSON.stringify({ from: seat.sender, to: seat.session, project: "way-back-drill", text }) });
-for (const [how, status] of [["cannot be reached", 0], ["answers 503", 503]]) {
+for (const [how, status, healthy] of [["cannot be reached", 0], ["answers 503", 503], ["is well but answers 429 to the rest", 429, true]]) {
   await check(`finished work does not run again when the hub ${how} at the start`, async (seat, hub) => {
     hub.state.open = true;
     await workedOnce(seat);
@@ -292,7 +292,7 @@ for (const [how, status] of [["cannot be reached", 0], ["answers 503", 503]]) {
     const { id } = await seat.send("there-1");
     await otherStarts(seat);
     await otherFinishes(seat, cursor, [id]);
-    Object.assign(hub.state, { open: false, status });
+    Object.assign(hub.state, { open: false, status, healthy });
     seat.start();
     await seat.until(() => seat.runner.output.split("retrying in 5s").length > 4, "four tries without a hub");
     hub.state.open = true;
