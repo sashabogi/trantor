@@ -8,6 +8,7 @@ import { processFamily } from "../lib/session-instances.mjs";
 import { dropHost, listHosts, provenProcess, readHost, readMarker, sameProcess, successorOf, updateHost } from "../lib/helper-host.mjs";
 import { orchestratorPane, pointOrchestratorTo } from "../lib/helper-handoff.mjs";
 import { transcriptsOf } from "../lib/own-process.mjs";
+import { leaderProcesses, paneOfProcess } from "../lib/leader.mjs";
 import { STATES } from "../lib/helper-states.mjs";
 import { createHelperWatch, helperReader, HOURS } from "../lib/helper-watch.mjs";
 import { busSender } from "../lib/helper-reports.mjs";
@@ -109,8 +110,12 @@ async function main() {
     },
     save: host => updateHost(host, {}, bus),
     // Another command can write the rows back as it had read them before the change.
+    // The row of a leader whose pane got another id is taken out as dead: its process says where it is now.
     leading(host) {
-      if (host.nextPane && orchestratorPane(host.project, bus) === host.pane) pointOrchestratorTo(host.nextPane, { project: host.project, from: host.pane, bus });
+      const row = orchestratorPane(host.project, bus);
+      if (row && row !== host.pane) return;
+      const pane = paneOfProcess(leaderProcesses(host.project, bus), herdr) || (row ? host.nextPane : "");
+      if (pane) pointOrchestratorTo(pane, { project: host.project, from: row, bus });
     },
     waiting(host) {
       // Dropped or replaced since this look began: then nothing here is this watcher's to change.

@@ -1,6 +1,7 @@
 import { createInterface } from "node:readline/promises";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { changeRows, parseRow, rowsIn } from "../../lib/crew-rows.mjs";
+import { livingPanes } from "./living.mjs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { seatProcesses, signalProcesses } from "./processes.mjs";
@@ -169,6 +170,13 @@ export async function down(ctx, args, adapters, { unregister = unregisterSeat, p
     return 1;
   }
   const orchProjects = new Set(rows.filter(row => row.kind === "orch").map(row => row.project));
+  if (!ctx.dry) for (const project of new Set(scoped.filter(row => row.kind === "herdrws").map(row => row.project))) {
+    if (orchProjects.has(project)) continue;
+    // #17989: a lost row does not make a living session a leftover.
+    const living = livingPanes(ctx, project);
+    for (const { pane, what } of living) console.log(`  ${what} of ${project} still runs in pane ${pane}: its workspace stays open`);
+    if (living.length) orchProjects.add(project);
+  }
   const tmuxClosed = new Set();
   for (const row of scoped) await closeRow(ctx, row, options.agents, orchProjects, adapters, tmuxClosed);
   const stays = row => !scoped.some(one => sameRow(one, row)) || (orchProjects.has(row.project) && ["herdrws", "cmuxws", "orch"].includes(row.kind));

@@ -14,6 +14,9 @@ import { herdrBin } from "../herdr-agent.mjs";
 import { ensureHerdrSigned, HERDR_SIGN_IDENTIFIER } from "../../lib/herdr-signing.mjs";
 import { readConfig, resolveHubInfo } from "../../lib/project.mjs";
 import { hostingPane, hostsSession } from "../../lib/helper-host.mjs";
+import { launchAge, launchArrived, noteLaunch, withOpenLock } from "../../lib/open-lock.mjs";
+import { leadingPane } from "./living.mjs";
+import { namedLeader } from "../../lib/leader.mjs";
 import { orchestratorAdapter, orchestratorIdentityEnv, orchestratorReadiness, orchestratorSessionsPath, processHasOrchestrator,
   readOrchestratorSession, resolveOrchestratorChoice, writeOrchestratorSession } from "../../lib/orchestrator-agents.mjs";
 
@@ -53,10 +56,12 @@ function parseArgs(args) {
   return { project, permissions, agent, model };
 }
 
+const busOf = ctx => dirname(orchestratorSessionsPath(ctx));
+
 function sessionId(ctx) {
   if (ctx.env.TRANTOR_SWITCH_FRESH === "1") return ctx.agent === "claude" ? randomUUID() : "";
   const previous = readOrchestratorSession(ctx);
-  if (previous?.agent === ctx.agent && !hostsSession(previous.id, dirname(orchestratorSessionsPath(ctx)))) return previous.id;
+  if (previous?.agent === ctx.agent && !hostsSession(previous.id, busOf(ctx))) return previous.id;
   return ctx.agent === "claude" ? randomUUID() : "";
 }
 
@@ -223,10 +228,36 @@ function tracked(ctx, live) {
       else workspace = row.handle;
     }
     // #17989: a session that only hosts helpers is no orchestrator; the next one opens beside it.
-    if (row.kind === "orch" && !hostingPane(row.handle, dirname(orchestratorSessionsPath(ctx)))) pane = row.handle;
+    if (row.kind === "orch" && !hostingPane(row.handle, busOf(ctx))) pane = row.handle;
   }
   return { workspace, pane };
 }
+
+// herdr can give a pane another id, and a row can be lost. The living leader is looked for before another one starts.
+function findLeader(ctx, pane) {
+  if (ctx.dry || (pane && paneAgent(ctx, pane))) return pane;
+  const found = leadingPane(ctx), leader = !found && namedLeader(ctx.project, busOf(ctx));
+  if (leader) throw new Error(`trantor open: the orchestrator of ${ctx.project} still runs as process ${leader.pid}, but herdr shows no pane with it. Nothing was started. End that process, or bring its pane back, then try again.`);
+  if (!found || found === pane) return pane;
+  replaceState(ctx, ctx.project, "orch", "__orch__", found);
+  console.error(`— the running orchestrator is in pane ${found} now: its row is written again —`);
+  return found;
+}
+
+// A launch typed a moment ago shows nothing while the pane's shell still loads. Typing it again would start two.
+async function launchShows(ctx, pane) {
+  const typed = launchAge(ctx.project, busOf(ctx), pane);
+  if (typed === null || typed > LAUNCH_FORGOTTEN_MS) return false;
+  const began = Date.now(), limit = Number(ctx.env.TRANTOR_OPEN_LAUNCH_MS) || 60_000, look = Number(ctx.env.TRANTOR_OPEN_LOOK_MS) || 15_000;
+  console.error(`— the orchestrator was started in ${pane} ${Math.round(typed / 1000)} s ago and does not show yet: waiting for it —`);
+  // After a sleep of the Mac the launch is old but its shell has not moved on, so it also gets a look of its own.
+  while (typed + Date.now() - began < limit || Date.now() - began < look) {
+    if (paneAgent(ctx, pane)) return true;
+    await new Promise(resolve => setTimeout(resolve, 300));
+  }
+  return !!paneAgent(ctx, pane);
+}
+const LAUNCH_FORGOTTEN_MS = 10 * 60_000;
 
 async function reattach(ctx, workspace, pane, id) {
   if (!pane) return false;
@@ -241,18 +272,21 @@ async function reattach(ctx, workspace, pane, id) {
   }
   const renamed = herdrCall(ctx, ["pane", "rename", pane, `orchestrator · ${ctx.project}`]);
   if (!renamed.ok) { dropState(ctx, ctx.project, "orch"); return false; }
+  if (!paneAgent(ctx, pane)) await launchShows(ctx, pane);
   const active = paneAgent(ctx, pane);
   if (active && ctx.explicitAgent && active !== ctx.agent) {
     throw new Error(`trantor open: ${active} is still running in ${pane}; finish its turn and retire it before opening ${ctx.agent}`);
   }
   if (!active) {
     await checkLaunch(ctx);
+    noteLaunch(ctx.project, busOf(ctx), pane);
     const started = herdrCall(ctx, ["pane", "run", pane, orchestratorCommand(ctx, id)]);
     if (!started.ok) throw new Error(`trantor open: could not start the orchestrator in pane ${pane}`);
     recordSession(ctx, id);
     reportOrchestrator(ctx, pane, id);
     console.error(`— orchestrator pane was empty: started ${ctx.agent}${id ? ` session ${id}` : ""} in herdr:${workspace || "?"}/${pane} —`);
   } else {
+    launchArrived(ctx.project, busOf(ctx));
     if (ctx.agent !== active) ctx.model = "";
     ctx.agent = active;
     const recorded = readOrchestratorSession(ctx);
@@ -298,6 +332,7 @@ function hostPane(ctx, chosen, id) {
   // Before the agent starts: an open cut off from here on is found by the next one (#16846).
   replaceState(ctx, ctx.project, "orch", "__orch__", pane);
   herdrCall(ctx, ["pane", "rename", pane, `orchestrator · ${ctx.project}`]);
+  noteLaunch(ctx.project, busOf(ctx), pane);
   const started = herdrCall(ctx, ["pane", "run", pane, orchestratorCommand(ctx, id)]);
   if (!started.ok) throw new Error(`trantor open: could not start the orchestrator in pane ${pane}`);
   recordSession(ctx, id);
@@ -373,32 +408,38 @@ export async function openOrchestrator(ctx, args) {
     if (!ctx.dry) maybeBuildGraft(ctx.dir);
     if (!ctx.have.herdr) throw new Error("trantor open needs herdr (the pane host) — install: curl -fsSL https://herdr.dev/install.sh | sh");
     ensureHerdrSignedForOpen({ dry: ctx.dry });
-    let id = sessionId(ctx);
-    const stale = ctx.agent === "claude" ? supersededHandoff(ctx, id) : null;
-    if (stale) {
-      const at = secs => new Date(secs * 1000).toISOString();
-      console.error(`— handoff ${stale.file} was superseded by later work in session ${id} (handoff ${at(stale.handoffAt)}, transcript ${at(stale.workedAt)}): resuming it, leaving the handoff unclaimed —`);
-    }
-    if (ctx.agent === "claude" && hasPendingHandoff(ctx, id)) {
-      const fresh = takeoverSessionId(ctx, id);
-      console.error(`— recorded session ${id} handed off: starting fresh as ${fresh} to claim it —`);
-      id = fresh;
-    }
-    const live = ctx.dry ? { proven: false, ids: new Set(), names: new Set(), items: [] } : workspaceList(ctx);
-    const prior = tracked(ctx, live);
-    if (await reattach(ctx, prior.workspace, prior.pane, id)) { await offerRestore(ctx); return 0; }
-    await checkLaunch(ctx);
-    const chosen = chooseWorkspace(ctx, live, prior.workspace);
-    // #7285: ONE herdrws row per project — re-record exactly like the orch row below, never append.
-    // The appended duplicate made the next `up` close the "stale" copy of the live workspace.
-    replaceState(ctx, ctx.project, "herdrws", "__ws__", chosen.workspace);
-    const pane = hostPane(ctx, chosen, id);
+    // One open at a time: the next one finds the pane this one made. A question to a person comes after it.
+    if (ctx.dry) await openPane(ctx);
+    else await withOpenLock(ctx.project, busOf(ctx), () => openPane(ctx));
     await offerRestore(ctx);
-    console.log(`herdr:${chosen.workspace}/${pane}`);
-    console.error(`— orchestrator pane hosted: herdr:${chosen.workspace}/${pane} (${ctx.agent} in ${ctx.dir}). 'trantor down' spares it. —`);
     return 0;
   } catch (error) {
     console.error(error.message);
     return 1;
   }
+}
+
+async function openPane(ctx) {
+  let id = sessionId(ctx);
+  const stale = ctx.agent === "claude" ? supersededHandoff(ctx, id) : null;
+  if (stale) {
+    const at = secs => new Date(secs * 1000).toISOString();
+    console.error(`— handoff ${stale.file} was superseded by later work in session ${id} (handoff ${at(stale.handoffAt)}, transcript ${at(stale.workedAt)}): resuming it, leaving the handoff unclaimed —`);
+  }
+  if (ctx.agent === "claude" && hasPendingHandoff(ctx, id)) {
+    const fresh = takeoverSessionId(ctx, id);
+    console.error(`— recorded session ${id} handed off: starting fresh as ${fresh} to claim it —`);
+    id = fresh;
+  }
+  const live = ctx.dry ? { proven: false, ids: new Set(), names: new Set(), items: [] } : workspaceList(ctx);
+  const prior = tracked(ctx, live);
+  if (await reattach(ctx, prior.workspace, findLeader(ctx, prior.pane), id)) return;
+  await checkLaunch(ctx);
+  const chosen = chooseWorkspace(ctx, live, prior.workspace);
+  // #7285: ONE herdrws row per project — re-record exactly like the orch row below, never append.
+  // The appended duplicate made the next `up` close the "stale" copy of the live workspace.
+  replaceState(ctx, ctx.project, "herdrws", "__ws__", chosen.workspace);
+  const pane = hostPane(ctx, chosen, id);
+  console.log(`herdr:${chosen.workspace}/${pane}`);
+  console.error(`— orchestrator pane hosted: herdr:${chosen.workspace}/${pane} (${ctx.agent} in ${ctx.dir}). 'trantor down' spares it. —`);
 }

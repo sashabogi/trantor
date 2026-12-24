@@ -183,6 +183,13 @@ test("a successor whose process cannot be told leads alone: the old one is the o
   assert.equal((await world.hook("helper-host", NEW, { tool_name: "Bash" }, { CLAUDE_PID: "" })).stdout, "{}");
 });
 
+test("a crew seat that inherited the badge is no successor", async () => {
+  await handedOver("opening");
+  await world.hook("sessionstart", "seat", { source: "startup" }, { CLAUDE_PID: "", TRANTOR_SEAT: "glm", RELAY_AGENT: "glm", RELAY_SESSION: "glm:sample" });
+  await nextLooks();
+  assert.equal(stateNow(), "opening");
+});
+
 test("the old session itself, unnamed, is never taken for its own successor", async () => {
   await handedOver("returned");
   for (const [source, sid] of [["clear", "cleared"], ["startup", "fresh"]]) await world.hook("sessionstart", sid, { source }, { CLAUDE_PID: "", beneath: world.claude.pid });

@@ -1,6 +1,7 @@
 import { call, formatCommand, gridColumns, parseJsonOutput, runnerCommand } from "./core.mjs";
 import { herdrReleaseArgs, herdrReportArgs, herdrSessionArgs } from "../../lib/herdr-integration.mjs";
 import { dropState, readRows, recordState } from "./state.mjs";
+import { livingPanes } from "./living.mjs";
 
 export function herdrCall(ctx, args) {
   return call("herdr", args, { env: ctx.env });
@@ -157,7 +158,8 @@ function listPanes(ctx) {
 // without a round trip; when herdr answers, the pane list is a second opinion (stub ids carry no
 // prefix). Closing such a workspace kills the orchestrator's shell.
 function orchPaneWorkspaces(ctx) {
-  const handles = readRows(ctx).filter(row => row.project === ctx.project && row.kind === "orch").map(row => row.handle);
+  const recorded = readRows(ctx).filter(row => row.project === ctx.project && row.kind === "orch").map(row => row.handle);
+  const handles = recorded.length || ctx.dry ? recorded : livingPanes(ctx, ctx.project).map(one => one.pane);
   if (!handles.length) return new Set();
   const spaces = new Set(handles.map(handle => handle.split(":")[0]).filter(Boolean));
   if (ctx.dry) return spaces;

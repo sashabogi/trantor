@@ -48,11 +48,14 @@ const id = args[2] === "--pane" ? args[3] : args[2], pane = state.panes[id];
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const verb = args[0] + " " + args[1];
 if (verb === "workspace list") out({ workspaces: [{ workspace_id: "W1", label: "trantor:sample" }] });
-if (verb === "pane list") out({ panes: Object.entries(state.panes).map(([pane_id, p]) => ({ pane_id, workspace_id: "W1", cwd: p.cwd })) });
+if (verb === "workspace close") { for (const key of Object.keys(state.panes)) if (key.startsWith(args[2] + ":")) delete state.panes[key]; save(); out({}); }
+if (verb === "pane list") out({ panes: Object.entries(state.panes).map(([pane_id, p]) => ({ pane_id, workspace_id: pane_id.split(":")[0], cwd: p.cwd })) });
 if (verb === "pane split") { const next = "W1:p" + (Object.keys(state.panes).length + 1); state.panes[next] = { cwd: process.env.HOME + "/sample", name: "", agent: false }; save(); out({ pane: { pane_id: next } }); }
 if (verb === "agent list") out({ agents: Object.entries(state.panes).filter(([, p]) => p.agent && (!p.pid || alive(p.pid))).map(([pane_id, p]) => ({ pane_id, agent: "claude", agent_status: "idle" })) });
 if (!pane) { console.log(JSON.stringify({ error: { code: "not_found" } })); process.exit(1); }
 if (verb === "pane rename") { pane.name = args[3]; save(); }
+// A shell that still loads takes what is typed and shows nothing yet.
+if (verb === "pane run" && state.loading) { state.typed = [...(state.typed || []), id]; save(); out({}); }
 if (verb === "pane run") {
   const child = require("node:child_process").spawn("claude", [], { detached: true, stdio: "ignore", env: { ...process.env, FAKE_QUIET: "1" } });
   child.unref();
@@ -146,6 +149,8 @@ export async function helperWorld({ hub = "http://127.0.0.1:9", takeoverMs = Num
     home, bus, project, env, folder, old, claude, handoff, prompts, run, read, orchestrator,
     processOf, orchPane,
     herdr: () => herdrState().panes,
+    herdrState,
+    changeHerdr(change) { const state = herdrState(); change(state); writeFileSync(join(home, "herdr.json"), JSON.stringify(state)); },
     leads: () => read(".agent-bus/orch-sessions.txt").split("\n").find(line => line.startsWith(PROJECT))?.split("\t")[1],
     log: () => read(`.agent-bus/logs/baton-pane-${PROJECT}.log`) + read(".agent-bus/logs/helper-watch.log"),
     running: () => claude.exitCode === null && claude.signalCode === null,
