@@ -7,7 +7,7 @@ import { requestFor, settleRequest } from "../requests.mjs";
 import { captureApproval } from "../capture-approval.mjs";
 import { asRecord, asString } from "../../lib/decode.mjs";
 import {
-  INTAKE_PROMPT, INTAKE_TEXT_MAX, addIntakeTicket, intakeView, markFiled, recorder, rememberAnnouncement, selectWaiting, waitingForSession,
+  INTAKE_PROMPT, INTAKE_TEXT_MAX, addIntakeTicket, intakeView, fromAgent, markFiled, recorder, rememberAnnouncement, selectWaiting, waitingForSession,
 } from "../../lib/capture/intake-state.mjs";
 
 function sessionOf(value) {
@@ -51,7 +51,7 @@ function fileIntake(ctx, b, by) {
     const prior = findCapture(state, project, "card", key, now());
     const card = prior
       ? state.tasks.find(task => task.id === prior.id) ?? { id: prior.id }
-      : fileCard(ctx, { project, by, title: row.title, source: "capture", recorded_by: row.recorded_by, machine: row.machine, drill, note: `capture:${row.ticket}\n${row.text}\n\n${bundleLabel}: ${where}\nDrill: ${drill}` },
+      : fileCard(ctx, { project, by, title: row.title, source: "capture", recorded_by: row.recorded_by, hearsay: row.hearsay, machine: row.machine, drill, note: `capture:${row.ticket}\n${row.text}\n\n${bundleLabel}: ${where}\nDrill: ${drill}` },
         { project, status: "todo", ts: now(), capture: key, signer: row.by });
     filed.set(row.id, card.id);
     return { intake_id: row.id, id: row.ticket, card: card.id, state: "filed", needs_approval: card.needsApproval === true };
@@ -112,7 +112,7 @@ export async function routeIntake({ req, res, q, P, auth, ctx }) {
     if (!title || !text) return json(res, 400, { error: "title and text required" });
     if (text.length > INTAKE_TEXT_MAX) return json(res, 400, { error: `ticket text over the ${INTAKE_TEXT_MAX} character intake limit` });
     const added = addIntakeTicket(state.captureIntake, {
-      ticket, title, text, session, by, recorded_by: recorder(b.recorded_by, by),
+      ticket, title, text, session, by, recorded_by: recorder(b.recorded_by, by), ...(fromAgent(auth) ? { hearsay: true } : {}),
       revision: String(b.revision || "").slice(0, 128),
       machine: String(b.machine || "").slice(0, 64),
       bundle: String(b.bundle || "").slice(0, 1024),

@@ -58,7 +58,8 @@ try {
   for (const seat of [seatA, seatB, macSession]) {
     ok((await request(base, seat, "/enroll", { name: seat.name, kind: "agent" })).status === 200, `${seat.name} enrolls tofu with its default write scope`);
   }
-  ok((await request(base, reader, "/enroll", { name: reader.name, kind: "human", scopes: [{ project, role: "read" }] })).status === 200, "projA read-only reader enrolls");
+  const { token } = (await request(base, owner, "/invite", { kind: "human", scopes: [{ project, role: "read" }] })).body;
+  ok((await request(base, reader, "/enroll", { name: reader.name, kind: "human", token })).status === 200, "projA read-only reader enrolls");
 
   // ---- the mirror: beats land in the capacity registry with the extended fields -----------
   const beat = { machine: "remotehost", cpuPct: 34, memUsed: 21 * GiB, memTotal: 62 * GiB, cores: 16,

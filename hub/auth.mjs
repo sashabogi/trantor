@@ -8,7 +8,7 @@ import { IDENTITY_KINDS } from "../lib/store-contract.mjs";
 import { hasContractText } from "../lib/turn-policy.mjs";
 import { ACCESS, accessTo, decide, grantsAllow } from "./access-table.mjs";
 import { createProjectSources } from "./access-projects.mjs";
-import { claimName, handOver, invitesPerson } from "./key-names.mjs";
+import { claimName, handOver, hasOwner, invitesPerson, otherHolders } from "./key-names.mjs";
 
 export function createAuthRuntime({ state, markDirty, AUTH_MODE, SUPERSEDE_GRACE_MS, LOOPBACK_BIND, ENROLL_MODE, seenNonces = new Map(), diagnostics = null }) {
 const now = () => Date.now();
@@ -337,6 +337,9 @@ function canUseInboxSession(auth, session) {
       enrolledBy = "invite";
     } else {
       if (!LOOPBACK_BIND || ENROLL_MODE !== "tofu") return json(res, 403, { error: "tofu enrollment refused" });
+      if (requestedKind === "human" && hasOwner(state)) {
+        return json(res, 403, { error: "this hub has an owner already, so another person needs an invite: trantor invite --name <name> --scope <project>:<role>" });
+      }
       enrolledBy = "tofu";
     }
     const claim = claimName(state, { wanted: String(b0.name || "").slice(0, 120) || verified.pubkey.slice(0, 16),
@@ -374,7 +377,8 @@ function canUseInboxSession(auth, session) {
       kind: b0.kind === undefined ? "" : invitedKind, expiresAt: now() + ttlSec * 1000, used: false,
       createdBy: auth.identity?.pubkey || "", createdAt: now() };
     markDirty();
-    return json(res, 200, { ok: true, token, scopes, expiresAt: state.inviteTokens[token].expiresAt });
+    const { name, replace, expiresAt } = state.inviteTokens[token];
+    return json(res, 200, { ok: true, token, scopes, expiresAt, ...(replace ? { holders: otherHolders(state, name, auth.identity?.pubkey) } : {}) });
   }
 
   return {

@@ -13,6 +13,7 @@ export function captureApproval(state, project, leases) {
   return capturePolicy(state)[project] ?? (leases?.policies.has(project) ? "ask" : "auto");
 }
 
+/// recordedBy: who a person's key or the Capture service says recorded it. Without one the roster lets nothing through.
 export function captureNeedsApproval(state, project, recordedBy, leases) {
   const mode = captureApproval(state, project, leases);
   if (mode === "auto") return false;

@@ -1,37 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import test from "node:test";
 import { accessTo, decide } from "../../hub/access-table.mjs";
+import { createAuthRuntime } from "../../hub/auth.mjs";
 import { claimName, handOver } from "../../hub/key-names.mjs";
-import { generate, signRequest } from "../../lib/identity.mjs";
-import { startTestHub } from "../lib/test-hub.mjs";
+import { generate } from "../../lib/identity.mjs";
+import { hubWith } from "../lib/access-hub.mjs";
 import { eventually } from "../lib/waits.mjs";
 
 // Each test is an attack that worked on the hub before its fix, next to the real use that must keep working.
-async function hubWith(t, people, env = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "access-holes-"));
-  const hub = await startTestHub({ dir, env: { RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu", ...env } });
-  t.after(async () => { await hub.stop(); rmSync(dir, { recursive: true, force: true }); });
-  const send = async (identity, method, path, payload) => {
-    const body = payload && JSON.stringify(payload);
-    const response = await fetch(hub.base + path, { method, body,
-      headers: { "content-type": "application/json", ...signRequest(identity, { method, path, body }) } });
-    return { status: response.status, body: await response.json() };
-  };
-  const stream = (identity, path, signal) => fetch(hub.base + path, { signal, headers: signRequest(identity, { method: "GET", path }) });
-  const keys = {};
-  for (const [key, [name, kind, ...scopes]] of Object.entries({ owner: ["sam", "human", "owner *"], ...people })) {
-    keys[key] = generate();
-    const wanted = scopes.map(scope => ({ role: scope.split(" ")[0], project: scope.split(" ")[1] }));
-    const token = key === "owner" ? undefined : (await send(keys.owner, "POST", "/invite", { scopes: wanted, kind, name })).body.token;
-    const enrolled = await send(keys[key], "POST", "/enroll", { name, kind, scopes: wanted, token });
-    assert.equal(enrolled.status, 200, JSON.stringify(enrolled.body));
-  }
-  return { ...keys, send, stream };
-}
-
 test("only a person who owns both projects merges them", async t => {
   const hub = await hubWith(t, { seat: ["glm:home", "agent", "write home"], agentOwner: ["mac:home", "agent", "owner *"],
     homeOwner: ["kim", "human", "owner home"], both: ["lee", "human", "owner home", "owner foreign"] });
@@ -169,12 +145,16 @@ test("a revoked name is free, the duty name only with the owner's word", () => {
   assert.equal(claim("claude:trantor-duty", { name: "claude:trantor-duty" }).name, "claude:trantor-duty");
 });
 
-test("rotating a key that two machines hold under one name ends only that key", () => {
-  const here = { name: "human", kind: "human" }, there = { name: "human", kind: "human" };
-  const claim = createdBy => claimName({ identities: { here, there, owner: { name: "sam", kind: "human" } } },
-    { wanted: "human", pubkey: "new", person: true, invite: { name: "human", replace: true, createdBy } });
-  assert.deepEqual(claim("here").replaced.map(key => key === here), [true]);
-  assert.equal(claim("owner").replaced.length, 2, "the owner gives the name to one key");
+test("after a name was handed over one key holds it, and the hub still has an owner", () => {
+  const owner = { name: "sam", kind: "human", scopes: [{ project: "*", role: "owner" }] };
+  const here = { name: "mac:home", kind: "agent" }, there = { name: "mac:home", kind: "agent" };
+  const claim = (createdBy, name, scopes, person = false) => claimName({ identities: { owner, here, there } },
+    { wanted: name, pubkey: "new", person, invite: { name, replace: true, createdBy, scopes } });
+  assert.equal(claim("owner", "mac:home", []).replaced.length, 2);
+  assert.match(claim("here", "mac:home", []).error, /only a person/, "an agent does not end the other key");
+  assert.match(claim("owner", "sam", [{ project: "home", role: "write" }], true).error, /without an owner/);
+  assert.match(claim("owner", "sam", owner.scopes).error, /without an owner/, "an agent's key does not count");
+  assert.deepEqual(claim("owner", "sam", owner.scopes, true).replaced, [owner]);
 });
 
 test("approving takes a person's key, whatever an agent key owns", async t => {
@@ -214,14 +194,14 @@ test("an agent's key makes no person's key and takes no name", async t => {
   assert.equal(await attempt("owner", {}, "phone", "human"), 200);
 });
 
-test("an agent does not say who recorded a ticket", async t => {
+test("a name an agent puts on a ticket does not save the approval", async t => {
   const hub = await hubWith(t, { seat: ["glm:home", "agent", "write home"], phone: ["kim", "human", "write home"] });
   assert.equal((await hub.send(hub.owner, "POST", "/people", [{ id: "p1", name: "Sam", roles: [], about: "", projects: [] }])).status, 200);
   assert.equal((await hub.send(hub.owner, "POST", "/policy", { capture: { home: "roster" } })).status, 200);
   const file = async (key, ticket) => (await hub.send(hub[key], "POST", "/task", { project: "home", title: "ticket", source: "capture",
     recorded_by: { name: "Sam" }, note: "capture:" + ticket + "\ntext" })).body.task;
   const agents = await file("seat", "s/1"), persons = await file("phone", "s/2");
-  assert.deepEqual([agents.recorded_by.name, agents.needsApproval], ["glm:home", true]);
+  assert.deepEqual([agents.recorded_by.name, agents.by, agents.needsApproval], ["Sam", "glm:home", true], "shown as said, not believed");
   assert.deepEqual([persons.recorded_by.name, persons.needsApproval], ["Sam", undefined]);
 });
 
@@ -234,7 +214,8 @@ test("a session that enrolls itself gets write at most", async t => {
   assert.deepEqual(await enroll({ name: "genesis:home", kind: "tool" }), mine);
   assert.deepEqual(await enroll({ name: "c:home", kind: "agent" }), mine);
   assert.deepEqual(await enroll({ name: "d:home", kind: "agent", role: "read" }), [{ project: "home", role: "read" }]);
-  assert.deepEqual(await enroll({ name: "kim", kind: "human" }), [{ project: "*", role: "owner" }]);
+  const { defaultScopesFor } = createAuthRuntime({ state: { aliases: {}, peers: {} }, markDirty() {}, AUTH_MODE: "enforce" });
+  assert.deepEqual(defaultScopesFor({ kind: "human" }, { name: "kim" }), [{ project: "*", role: "owner" }], "the first person");
 });
 
 test("who did it comes from the key, not from the body", async t => {
