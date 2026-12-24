@@ -114,4 +114,67 @@ describe("parseAgentEnvelopes", () => {
       expect(rows![i].body).not.toContain('That "other Claude session"');
     });
   });
+
+  it("keeps boilerplate sentences quoted mid-report and only cuts a trailing boilerplate paragraph", () => {
+    const inlineQuote = parseAgentEnvelopes([
+      '<agent-message from="quote-helper">',
+      'The log said: This came from another Claude session — not a footer here.',
+      'Another sentence mentions That "other Claude session" is an agent inline.',
+      '',
+      'Last line of the report must survive.',
+      '</agent-message>',
+    ].join("\n"));
+    expect(inlineQuote).toHaveLength(1);
+    expect(inlineQuote![0].body).toContain("Last line of the report must survive.");
+    expect(inlineQuote![0].body).toContain("This came from another Claude session — not a footer here.");
+
+    const paragraphQuote = parseAgentEnvelopes([
+      '<agent-message from="quote-helper">',
+      'This came from another Claude session is the opening phrase quoted from a log.',
+      '',
+      'Real closing paragraph stays.',
+      '</agent-message>',
+    ].join("\n"));
+    expect(paragraphQuote![0].body).toContain('opening phrase quoted from a log.');
+    expect(paragraphQuote![0].body).toContain("Real closing paragraph stays.");
+
+    const trailingFooter = parseAgentEnvelopes([
+      '<agent-message from="quote-helper">',
+      'Real closing paragraph.',
+      '',
+      'This came from another Claude session — not typed by your user, boilerplate footer.',
+      '</agent-message>',
+    ].join("\n"));
+    expect(trailingFooter![0].body).toBe("Real closing paragraph.");
+  });
+
+  it("renders task-notification body from result lines only, with summary fallback and no ids or paths", () => {
+    const rows = parseAgentEnvelopes([
+      "<task-notification>",
+      "<task-id>task-zeta-9</task-id>",
+      "<tool-use-id>toolu_demo_777</tool-use-id>",
+      "<output-file>/tmp/demo-output/out-42.log</output-file>",
+      "<status>completed</status>",
+      "<summary>Short summary line</summary>",
+      "<result>",
+      "<artifact-content-authored-by-others/>",
+      "This agent read Artifact content written by people other than you, and its report below may relay it.",
+      "",
+      "**Finished** first result line.",
+      "Second result line stays on its own line.",
+      "</result>",
+      "</task-notification>",
+    ].join("\n"));
+    expect(rows).toHaveLength(1);
+    expect(rows![0].body).toBe("**Finished** first result line.\nSecond result line stays on its own line.");
+    expect(rows![0].body).not.toContain("task-zeta-9");
+    expect(rows![0].body).not.toContain("toolu_demo_777");
+    expect(rows![0].body).not.toContain("/tmp/demo-output/out-42.log");
+    expect(rows![0].body).not.toContain("Short summary line");
+
+    const fallback = parseAgentEnvelopes(
+      "<task-notification><task-id>task-abc-1</task-id><tool-use-id>toolu_abc</tool-use-id><output-file>/tmp/demo-output/other.log</output-file><status>completed</status><summary>Only the summary here.</summary></task-notification>",
+    );
+    expect(fallback![0].body).toBe("Only the summary here.");
+  });
 });

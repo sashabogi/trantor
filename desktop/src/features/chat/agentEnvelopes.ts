@@ -15,7 +15,6 @@ export type AgentEnvelopeItem = {
 const BLOCK_RE = /<(teammate-message|agent-message|cross-session-message|task-notification)\b([^>]*)>([\s\S]*?)<\/\1\s*>/gi;
 const HARNESS_LEAD_OPENING_RE = /^(?:Another Claude session sent a message\b|.*\bsent a message while you were working\b)/i;
 const BOILERPLATE_OPENING_RE = /^(?:This came from another Claude session\b|That ["“]other Claude session["”] is an agent\b)/i;
-const BOILERPLATE_SUFFIX_RE = /\s*(?:This came from another Claude session\b|That ["“]other Claude session["”] is an agent\b)[\s\S]*$/i;
 const SYSTEM_REMINDER_TAG_RE = /<\/?system-reminder\b[^>]*>/gi;
 const PREAMBLE_TAG_RE = /^<artifact-content-authored-by-others\s*\/?>$/i;
 
@@ -53,9 +52,13 @@ const plainSummary = (text: string) => (plainLines(text)[0] ?? "")
   .replace(/^#{1,6}\s+/, "")
   .trim();
 
-function nestedText(body: string, tag: string): string {
+function nestedRaw(body: string, tag: string): string {
   const match = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}\\s*>`, "i").exec(body);
-  return match ? plainInline(match[1]) : "";
+  return match ? match[1] : "";
+}
+
+function nestedText(body: string, tag: string): string {
+  return plainInline(nestedRaw(body, tag));
 }
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
@@ -80,15 +83,19 @@ function idlePayload(text: string): IdlePayload | null {
 }
 
 function messageBody(body: string): string {
-  return stripPreamble(decode(body).replace(BOILERPLATE_SUFFIX_RE, ""));
+  const paragraphs = decode(body).replace(/\r\n/g, "\n").split(/\n\s*\n/);
+  while (paragraphs.length > 1 && BOILERPLATE_OPENING_RE.test(paragraphs[paragraphs.length - 1].trimStart())) {
+    paragraphs.pop();
+  }
+  return stripPreamble(paragraphs.join("\n\n").trim());
 }
 
 function taskItem(rawBody: string): AgentEnvelopeItem {
   const status = nestedText(rawBody, "status");
   const summary = nestedText(rawBody, "summary");
-  const lines = plainLines(rawBody);
-  const summaryLine = [status ? status[0].toUpperCase() + status.slice(1) : "", summary].filter(Boolean).join(" · ") || lines[0] || "Task update";
-  return { who: "Background task", summary: summaryLine, body: lines.join("\n\n") || summaryLine, icon: "brand", sender: "claude" };
+  const body = messageBody(nestedRaw(rawBody, "result")) || messageBody(summary);
+  const summaryLine = [status ? status[0].toUpperCase() + status.slice(1) : "", summary].filter(Boolean).join(" · ") || plainSummary(body) || "Task update";
+  return { who: "Background task", summary: summaryLine, body: body || summaryLine, icon: "brand", sender: "claude" };
 }
 
 function crossItem(attrs: Record<string, string>, body: string): AgentEnvelopeItem {
@@ -135,7 +142,7 @@ function envelopeItem(tag: string, attrs: Record<string, string>, rawBody: strin
   return item;
 }
 
-const rawFallback = (body: string) => plainInline(body.replace(BOILERPLATE_SUFFIX_RE, ""));
+const rawFallback = (body: string) => plainInline(body);
 
 const boilerplateGap = (gap: string) => gap.replace(SYSTEM_REMINDER_TAG_RE, "").split("\n").every(line => {
   const trimmed = line.trim();
