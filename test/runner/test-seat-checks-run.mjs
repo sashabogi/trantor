@@ -286,8 +286,8 @@ test("removing a big copy does not hold up the runner", async () => {
   await remove(big);
   clearImmediate(beat);
   assert.equal(existsSync(big), false);
-  // removed in one go, nothing else gets a turn
-  assert.ok(turns > 20, `other work got ${turns} turns`);
+  // Removed in one go, other work gets a single turn. A loaded GitHub Mac got to 17.
+  assert.ok(turns > 3, `other work got ${turns} turns`);
 });
 
 test("packages are linked when the lockfile matches, and a new lockfile is not the seat's failure", async () => {

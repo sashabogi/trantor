@@ -66,6 +66,30 @@ test("a suite that passed on the second try is named on the last line", async t 
   assert.equal(out.trimEnd().split("\n").at(-1), "passed on the second try (1): test/fix/test-flaky.mjs");
 });
 
+test("a red suite gets its second try after all others and alone, and a real red stays red", async t => {
+  const say = (name, body) => `import { appendFileSync as add } from "node:fs";
+const log = new URL("../../order.log", import.meta.url);
+add(log, "start ${name}\\n");
+process.on("exit", () => add(log, "end ${name}\\n"));
+${body}`;
+  // Stays a moment after both ended, so that a second try that comes too early shows up.
+  const slow = `import { readFileSync } from "node:fs";
+import { eventually } from ${waits};
+const times = text => readFileSync(new URL("../../order.log", import.meta.url), "utf8").split(text).length - 1;
+await eventually(() => times("end one") && times("end two"), "both red suites to end");
+const until = Date.now() + 1500;
+await eventually(() => Date.now() > until || times("start one") > 1 || times("start two") > 1, "an early second try or its absence");`;
+  const dir = tree(t, { one: say("one", "process.exit(1);"), two: say("two", counting("two", "process.exit(n === 1 ? 1 : 0);")), slow: say("slow", slow) });
+  const { code, out } = await runner(dir, "--only", "test/fix/", "--concurrency", "3");
+  assert.equal(code, 1, out);
+  assert.match(out, /3 suites: 2 green, 1 red/);
+  assert.match(out, /passed on the second try \(1\): test\/fix\/test-two\.mjs/);
+  const order = readFileSync(join(dir, "order.log"), "utf8").trim().split("\n");
+  const after = order.slice(order.indexOf("end slow") + 1);
+  assert.equal(after.length, 4, order.join(", "));
+  for (const i of [0, 2]) assert.equal(after[i + 1], after[i].replace("start", "end"), order.join(", "));
+});
+
 test("a late suite gets SIGTERM and can say what it waits for, and stays red", async t => {
   const dir = tree(t, {
     waits: `import { eventually } from ${waits};\nawait eventually(() => false, "a file that never comes");`,

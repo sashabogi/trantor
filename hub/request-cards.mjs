@@ -1,5 +1,6 @@
 // A person's request card and the stored questions on it end together.
 import { openQuestion } from "./capture-thread.mjs";
+import { nextMessageId } from "./message-ids.mjs";
 import { isPerson, mayWithdraw } from "./question-rights.mjs";
 import { settleRequest } from "./requests.mjs";
 
@@ -20,7 +21,7 @@ export function closeRefusal(ctx, auth, task, b) {
 export function withdrawQuestions(ctx, task, by, text, message = null) {
   const { state, now } = ctx;
   const at = now();
-  const answer = (re, id) => task.captureThread.push({ id: id ?? ++state.seq, from: "operator", by, kind: "answer", text, re,
+  const answer = (re, id) => task.captureThread.push({ id: id ?? nextMessageId(state), from: "operator", by, kind: "answer", text, re,
     at: new Date(at).toISOString() });
   for (const row of openOn(state, task.id)) {
     settleRequest(row, { state: "withdrawn", outcome: { text }, by, at });

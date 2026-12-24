@@ -84,8 +84,8 @@ function discover() {
   suites.push(
     { rel: "desktop-build-gate", lane: "gate", cmd: ["node", ["bin/desktop-build-gate.mjs"]], timeoutMs: 900_000,
       env: { CARGO_HOME: join(REAL_HOME, ".cargo"), RUSTUP_HOME: join(REAL_HOME, ".rustup") } },
-    // v0.18.145 release: 2200+ desktop tests outgrew the 240s default on the slower CI runner.
-    { rel: "desktop-vitest", lane: "gate", cmd: ["npm", ["--prefix", "desktop", "run", "test", "--silent"]], timeoutMs: 600_000, needs: "vitest" },
+    // 3600 desktop tests take about 10 minutes on GitHub's Mac beside the build gate; at 600s each run ended in a full second try.
+    { rel: "desktop-vitest", lane: "gate", cmd: ["npm", ["--prefix", "desktop", "run", "test", "--silent"]], timeoutMs: 900_000, needs: "vitest" },
     // #14748: vitest does not typecheck and the build gate is cargo only, so a TS error reached wave7 green.
     { rel: "desktop-tsc", lane: "gate", cmd: ["npx", ["--prefix", "desktop", "tsc", "--noEmit", "-p", "desktop"]], timeoutMs: 300_000, needs: "typescript" },
     { rel: "routing-py", lane: "gate", cmd: ["python3", ["engine/test-routing.py"]] },
@@ -168,32 +168,31 @@ function exitWith(ok, lastLine) {
 if (stressed) exitWith(await stress(stressed.suite, stressed.options, run, printRed));
 
 const queue = longestFirst(selected, readTimes(timesPath(ROOT)));
-const results = [];
+const results = [], again = [];
 async function worker() {
   while (queue.length) {
     const s = queue.shift();
     process.stdout.write(`  … ${s.rel}\n`);
-    let r = await run(s);
-    // One retry for a red GATE suite (#6447): several suites race hub boots / child-process
-    // output against machine load, and under 6-way parallelism a single transport hiccup would
-    // gate-red a suite that is green serially and green on the retry. A PERSISTENT red fails
-    // twice in a row and still gates; quarantine suites don't retry (their red is reported only).
-    if (s.lane === "gate" && r.code !== 0 && !r.missing) {
-      console.log(`  ↻ retry ${s.rel} (first run exit=${r.code}${r.timedOut ? " TIMEOUT" : ""})`);
-      const firstFailLines = failLines(r.out);
-      if (firstFailLines.length) {
-        console.log(`  first run flagged ${firstFailLines.length} line(s):`);
-        printFlagged(firstFailLines);
-      }
-      r = await run(s);
-      r.retried = true;
-      r.firstFailLines = firstFailLines;
-    }
-    results.push(r);
+    const r = await run(s);
+    if (s.lane === "gate" && r.code !== 0 && !r.missing) again.push({ s, first: r });
+    else results.push(r);
   }
+}
+// One retry for a red GATE suite (#6447), after all others and alone: beside the desktop builds the
+// second try met the same load as the first and said nothing (#17931). A real red fails twice and
+// still gates; quarantine suites don't retry (their red is reported only).
+async function secondTry({ s, first }) {
+  console.log(`  ↻ retry ${s.rel} (first run exit=${first.code}${first.timedOut ? " TIMEOUT" : ""})`);
+  const firstFailLines = failLines(first.out);
+  if (firstFailLines.length) {
+    console.log(`  first run flagged ${firstFailLines.length} line(s):`);
+    printFlagged(firstFailLines);
+  }
+  results.push({ ...await run(s), retried: true, firstFailLines });
 }
 console.log(`\n# trantor suite: ${selected.length} suites, concurrency ${CONCURRENCY}, timeout ${TIMEOUT_MS / 1000}s\n`);
 await Promise.all(Array.from({ length: Math.min(CONCURRENCY, selected.length) }, worker));
+for (const red of again) await secondTry(red);
 saveTimes(timesPath(ROOT), results);
 
 // ---- 4. report ----

@@ -86,7 +86,7 @@ pgTest("a database with today's schema keeps its shape and every row", async t =
   const before = { catalog: await catalog(expected), rows: await rows(expected) };
   await new PgStore({ pool }).init();
   assert.deepEqual({ catalog: await catalog(pool), rows: await rows(pool) }, before);
-  assert.deepEqual(await versions(pool), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(await versions(pool), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
   const applied = await query(pool, "SELECT * FROM schema_meta ORDER BY version");
   await new PgStore({ pool }).init();
   assert.deepEqual(await query(pool, "SELECT * FROM schema_meta ORDER BY version"), applied, "a second start applies nothing");
@@ -117,7 +117,7 @@ pgTest("the first released shape gains what it lacks and loses nothing", async t
 pgTest("a database newer than the code is refused and left alone", async t => {
   const pool = await database(t, "steps_newer", V1_SCHEMA, V1_ROWS, UNDO_ADDITIONS, "INSERT INTO schema_meta VALUES (999,2)");
   const before = { catalog: await catalog(pool), rows: await rows(pool) };
-  await assert.rejects(new PgStore({ pool }).init(), /at version 999, but this Trantor only knows version 8\. Update Trantor/);
+  await assert.rejects(new PgStore({ pool }).init(), /at version 999, but this Trantor only knows version 9\. Update Trantor/);
   assert.deepEqual({ catalog: await catalog(pool), rows: await rows(pool) }, before);
   assert.deepEqual(await versions(pool), [1, 999]);
 });
@@ -126,10 +126,10 @@ pgTest("a failing step takes the steps before it back", async t => {
   const { migrateSchema } = await import("../../lib/store-schema.mjs");
   const pool = await database(t, "steps_failing", V1_SCHEMA, V1_ROWS, UNDO_ADDITIONS);
   const before = { catalog: await catalog(pool), rows: await rows(pool) };
-  const steps = [...SCHEMA_STEPS, { version: 9, readableFrom: 8, name: "broken", sql: "ALTER TABLE nowhere ADD COLUMN x INT" }];
+  const steps = [...SCHEMA_STEPS, { version: 10, readableFrom: 8, name: "broken", sql: "ALTER TABLE nowhere ADD COLUMN x INT" }];
   const store = new PgStore({ pool });
   await assert.rejects(store.transaction(client => migrateSchema(client, { steps }), { isolation: "read committed" }),
-    /database step 9 \(broken\) failed: relation "nowhere" does not exist/);
+    /database step 10 \(broken\) failed: relation "nowhere" does not exist/);
   assert.deepEqual({ catalog: await catalog(pool), rows: await rows(pool) }, before);
   assert.deepEqual(await versions(pool), [1]);
 });
@@ -137,7 +137,7 @@ pgTest("a failing step takes the steps before it back", async t => {
 pgTest("two hubs starting at once apply each step once", async t => {
   const pool = await database(t, "steps_race");
   await Promise.all([1, 2, 3, 4].map(() => new PgStore({ pool }).init()));
-  assert.deepEqual(await versions(pool), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(await versions(pool), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
 });
 
 pgTest("the identity check accepts every kind the code writes", async t => {
@@ -165,15 +165,15 @@ test("steps must be numbered in order without gaps", async () => {
 
 pgTest("the previous code opens a database after a pure addition, and not after a breaking step", async t => {
   const { migrateSchema } = await import("../../lib/store-schema.mjs");
-  for (const [readableFrom, opens] of [[8, true], [9, false]]) {
+  for (const [readableFrom, opens] of [[9, true], [10, false]]) {
     const pool = await database(t, `steps_back_${readableFrom}`, V1_SCHEMA, V1_ROWS);
     const store = new PgStore({ pool });
-    const next = [...SCHEMA_STEPS, { version: 9, readableFrom, name: "a column", sql: "ALTER TABLE tasks ADD COLUMN later TEXT DEFAULT 'kept'" }];
+    const next = [...SCHEMA_STEPS, { version: 10, readableFrom, name: "a column", sql: "ALTER TABLE tasks ADD COLUMN later TEXT DEFAULT 'kept'" }];
     await store.transaction(client => migrateSchema(client, { steps: next }), { isolation: "read committed" });
     const before = { catalog: await catalog(pool), rows: await rows(pool) };
     if (opens) await store.init();
-    else await assert.rejects(store.init(), /at version 9, but this Trantor only knows version 8\. Update Trantor/);
+    else await assert.rejects(store.init(), /at version 10, but this Trantor only knows version 9\. Update Trantor/);
     assert.deepEqual({ catalog: await catalog(pool), rows: await rows(pool) }, before);
-    assert.deepEqual(await versions(pool), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert.deepEqual(await versions(pool), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
   }
 });

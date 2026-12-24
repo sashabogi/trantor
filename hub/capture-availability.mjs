@@ -1,3 +1,4 @@
+import { nextMessageId } from "./message-ids.mjs";
 import { readConfig } from "../lib/project.mjs";
 import { machinesSeen, startMachine } from "./capture-machine.mjs";
 import { recordPersonQuestion } from "./people.mjs";
@@ -63,7 +64,7 @@ function fileRequest(ctx, project, episode, owner, text) {
   }
   const same = current && episode.asked?.length === episode.cards.length && episode.asked.every(id => episode.cards.includes(id));
   const from = current?.status;
-  const msg = { id: ++state.seq, ts: ctx.now(), from: BY, to: `person:${owner.id}`,
+  const msg = { id: nextMessageId(state), ts: ctx.now(), from: BY, to: `person:${owner.id}`,
     project, kind: "ask", text: `❓ ask on #${same ? current.id : episode.cards[0]}: ${text}` };
   state.messages.push(msg);
   episode.request = recordPersonQuestion(ctx, msg, owner);

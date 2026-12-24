@@ -6,6 +6,9 @@ import { askCard, captureThread, openQuestion } from "./capture-thread.mjs";
 import { captureKey, findCapture, rememberCapture } from "./capture-keys.mjs";
 import { stampContractDelivery } from "../lib/contract-delivery.mjs";
 import { hasContractText } from "../lib/turn-policy.mjs";
+import { isLasting, readRequestId, rememberRequest, repeatedRequest } from "./request-ids.mjs";
+import { nextMessageId } from "./message-ids.mjs";
+import { lateNote } from "../lib/outbox.mjs";
 import { leaveTesting } from "./card-try.mjs";
 import { DISMISSED_TEXT } from "../lib/inbox-question.mjs";
 import { addToQuestion, endQuestion, repeatedAnswer, replyTo } from "./question-answer.mjs";
@@ -36,7 +39,7 @@ export function sendCaptureMessage(ctx, auth, b, ask, request = false) {
   const { key, by, text } = input;
   const operationKey = ask ? `ask:${key}` : key;
   const prior = task.captureReplyKeys?.[operationKey];
-  if (prior) return { code: 200, payload: { ok: true, id: prior, deduped: true } };
+  if (prior) return { code: 200, payload: { ok: true, id: prior, deduped: true }, lasting: ask };
   const thread = captureThread(task, ctx.state.messages);
   const from = auth?.identity?.name || b.from;
   if (!ask && !maySettle(ctx, auth, { project, to: request ? `person:${task.to?.id}` : "recorder" }, from)) {
@@ -63,26 +66,33 @@ ${by} asks: ${text}` }, recorder);
     text: `${request ? "Request answer" : "Capture reply"} on #${task.id} from ${by}: ${text}` }, recorder);
 }
 
+/// `lasting` on the result: the route answers 200 only once the message is stored.
 /// `settleAs` is how a person's reply ends the question it names: answered, declined or dismissed.
 export function sendMessage(ctx, auth, b, recorder, settleAs = "answered") {
   const { state, stripNulText, crossProjectGuard, touch, pushToStreams,
     appendEvent, now, markDirty, assertNoSecrets } = ctx;
-  const reply = (code, payload) => ({ code, payload });
   const text = stripNulText(b.text);
+  const kind = String(b.kind || "").slice(0, 40);
+  const lastingKind = isLasting(kind) || (!kind && hasContractText(text));
+  const request = readRequestId(b, lastingKind);
+  const lasting = lastingKind || !!request.id;
+  const reply = (code, payload) => ({ code, payload, lasting });
   if (!b.from || !text.trim()) return reply(400, { error: "from and non-empty text required" });
   const choices = askOptions.safeParse(b.options);
   if (!choices.success || (b.options !== undefined && b.kind !== "ask")) {
     return reply(400, { error: "Ask options must contain two to four non-empty choices" });
   }
+  if (request.error) return reply(400, { error: request.error });
   const secretCheck = assertNoSecrets([text, ...(choices.data ?? [])].join("\n"));
   if (!secretCheck.ok) return reply(400, { error: "secret detected", kinds: secretCheck.kinds || [] });
   if (auth?.identity && String(b.from) !== String(auth.identity.name || "")) return reply(403, { error: "from must match signer" });
   const cpg = crossProjectGuard(auth, "/send", b);
   if (!cpg.ok) return reply(cpg.code, { error: cpg.error });
   touch(b.from, undefined, undefined, undefined, auth);
+  const repeated = repeatedRequest(state, b.from, request, now());
+  if (repeated) return reply(repeated.code, repeated.payload);
   const fromProj = state.peers[b.from]?.project || (b.from && b.from.includes(":") ? b.from.split(":").pop() : "");
   const re = Number.isFinite(Number(b.re)) && Number(b.re) > 0 ? Number(b.re) : 0;
-  const kind = String(b.kind || "").slice(0, 40);
   const key = captureKey(b.key || text.split(/\r?\n/, 1)[0]);
   const rawProject = String(b.project || fromProj || "").slice(0, 80);
   const project = key ? ctx.canon(rawProject) : rawProject;
@@ -109,10 +119,11 @@ export function sendMessage(ctx, auth, b, recorder, settleAs = "answered") {
   auth?.checkOrchestrator?.();
   const named = replyTo(ctx, auth, { re, kind, from: b.from, to: b.to });
   const answers = named?.does === "answer";
-  const repeated = answers && repeatedAnswer(named.row, { from: b.from, text });
-  if (repeated) return repeated;
+  const again = answers && repeatedAnswer(named.row, { from: b.from, text });
+  if (again) return { ...again, lasting };
   const to = answers ? named.row.asker : b.to || "all";
-  const msg = { id: ++state.seq, ts: now(), from: b.from || "anon", to: person ? `person:${person.id}` : to, text, project };
+  const msg = { id: nextMessageId(state), ts: now(), from: b.from || "anon", to: person ? `person:${person.id}` : to,
+    text: text + lateNote(b.writtenAt, now()), project };
   // Left on, `re` would read as an answer to every client and to the card.
   if (re && !["nothing", "add"].includes(named?.does)) msg.re = re;
   if (kind) msg.kind = kind;
@@ -126,6 +137,7 @@ export function sendMessage(ctx, auth, b, recorder, settleAs = "answered") {
     peer.phaseSince = msg.ts;
   }
   rememberCapture(state, project, "message", key, msg.id, now());
+  rememberRequest(state, msg.from, request, msg.id, now());
   state.messages.push(msg); trimMessages(state);
   markDirty(); pushToStreams(msg);
   const refs = [...new Set((msg.text.match(/#(\d{1,7})(?![0-9])/g) || []).map(s => Number(s.slice(1))))].slice(0, 8);

@@ -62,6 +62,7 @@ async function alignmentGuardScenarios() {
         : { ok: true },
       assigners: [{ from: "owner:seat-base", id: 1 }],
       api: async (path, body) => { calls.push({ path, body }); },
+      outbox: { post: async body => { calls.push({ path: "/send", body }); } },
       log: () => {}, pendingWake: [{ id: 1 }], pendingBcast: [],
       savePending: wake => saved.push(wake),
       startTurn: () => { turns++; },
