@@ -42,6 +42,8 @@ Work only in the project you are in: confirm it from the badge and cwd before an
 once. Only the operator's `trantor policy link <a> <b> --reason "<why>"` opens that door; never route
 around a refusal.
 
+Every coding agent runs as a seat started here, never with `codex exec`, `claude -p` or the like yourself.
+
 1. `relay_peers` first. A live seat needs a contract, not a restart: `trantor up` over it kills its context.
 2. `trantor capacity` and `trantor balances`. Spend flat subscriptions first, metered API last. Don't
    start a provider at 0%: it stalls quietly instead of failing. Short on memory here: `--machine <name>`.
