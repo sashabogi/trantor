@@ -483,7 +483,8 @@ echo "codex-drill: turn done"
 exit 0
 `,
     { inbox: [{ text: "contract: card #8030, build the thing" }],
-      env: { TRANTOR_TURN_MAX_MS: "2000" },
+      // Ceiling == box: a delayed shell loop must never lose its cut to a liveness extension on a loaded host.
+      env: { TRANTOR_TURN_MAX_MS: "2000", TRANTOR_TURN_CEILING_MS: "2000" },
       // The sweep finishes before the salvaging turn is ledgered. Hold for BOTH, plus the final
       // idle registration, so cleanup cannot cut the follow-up off on a loaded CI runner.
       until: (_messages, rows, h) => {
@@ -565,7 +566,7 @@ echo "claude-drill: turn done"
 exit 0
 `,
     { inbox: [{ from: "host:tt-fail-claude", text: "contract: card #8050, build the thing" }],
-      env: { TRANTOR_TURN_MAX_MS: "1500", CREW_MODEL: "" },
+      env: { TRANTOR_TURN_MAX_MS: "1500", TRANTOR_TURN_CEILING_MS: "1500", CREW_MODEL: "" },
       until: (s, _rows, h) => {
         const ledger = turnRows(h, "claude");
         return s.some((m) => /✅ done/.test(m.text || ""))
@@ -600,7 +601,7 @@ exit 0
 sleep 30
 `,
     { inbox: [{ from: "host:tt-fail-claude", text: "contract: card #8060, build the thing" }],
-      env: { TRANTOR_TURN_MAX_MS: "1200", TRANTOR_RETRY_MS: "800", CREW_MODEL: "" },
+      env: { TRANTOR_TURN_MAX_MS: "1200", TRANTOR_TURN_CEILING_MS: "1200", TRANTOR_RETRY_MS: "800", CREW_MODEL: "" },
       until: (s, registers, h) => {
         const rows = turnRows(h, "claude");
         return s.some((m) => /PARKED/.test(m.text || "") && m.to === "all")
