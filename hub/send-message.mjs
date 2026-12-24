@@ -150,6 +150,7 @@ export function sendMessage(ctx, auth, b, recorder, settleAs = "answered") {
     endQuestion(ctx, named.row, { state: answers ? dismissed ? "dismissed" : settleAs : "withdrawn",
       text, message: msg.id, from: msg.from, by: recorder?.by });
   }
+  ctx.duty?.wakeForAnswer?.(msg);
   const result = { ok: true, id: msg.id };
   if (answers && b.to !== msg.to) result.to = msg.to;
   if (msg.to !== "all" && msg.wake !== false && (msg.kind === "contract" || hasContractText(msg.text))) {

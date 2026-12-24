@@ -8,6 +8,8 @@ let DUTY_SESSION = String(process.env.RELAY_DUTY_SESSION || state.dutySession ||
 // Escalate after two minutes so idle recipients can be woken before collaboration stalls.
 const DUTY_UNDELIVERED_MS = Number(process.env.RELAY_DUTY_UNDELIVERED_MS || 2 * 60 * 1000);
 const DUTY_WORKING_HEARTBEAT_MS = 2 * 60 * 1000;
+// A person's answer waits only as long as a session in the middle of a turn needs to pick it up by itself.
+const ANSWER_WAKE_MS = 2000;
 const DUTY_TURN_CEILING_MS = 60 * 60 * 1000;
 const dutyEscalated = new Set();
 // #5686: emit one event per dark episode and route escalations to the sender while duty is dark.
@@ -145,6 +147,15 @@ function hubSend(to, text, project, { re } = {}) {
   appendEvent("message", msg.project, msg.from, { msgId: msg.id, toSession: msg.to, text: msg.text.slice(0, 2000), refs: [] });
   return msg;
 }
+// The reply to a question that was put to a person. Whoever asked stands still until it is read.
+function isAnswer(m) {
+  if (!m.re) return false;
+  const ask = state.messages.find(row => row.id === m.re);
+  return ask?.kind === "ask" && ask.from === m.to && ask.from !== m.from && /^(owner$|person:)/.test(ask.to || "");
+}
+function wakeForAnswer(m) {
+  if (isAnswer(m)) setTimeout(dutyTick, ANSWER_WAKE_MS).unref?.();
+}
 function dutyTick() {
   settleDutyFailures();
   if (!DUTY_SESSION) return;
@@ -167,10 +178,12 @@ function dutyTick() {
   for (const m of state.messages) {
     const outcome = isContractDelivery(m, state.messages);
     // A completed contract needs its assigner's next turn, on the next tick (at most 30s).
-    if ((!outcome && m.ts > cutoff) || m.ts < floor) continue;
+    if (m.ts < floor || (!outcome && m.ts > cutoff && !isAnswer(m))) continue;
     // #7440: context and non-session destinations cannot justify a wake. Exclude hub mail
     // on both sides so duty acknowledgments cannot feed another escalation.
     if (!m.to || m.to === "all" || m.to === DUTY_SESSION || m.from === "hub:duty" || m.to.startsWith("hub:")) continue;
+    // A question to a person waits in the Inbox. No session can be woken for it.
+    if (m.to.startsWith("person:")) continue;
     // #7440 addendum: a LANE name is not a session, but an unregistered SESSION is exactly the
     // case escalation exists for — a dead or never-started seat. Session ids carry a colon.
     const toIsSession = m.to.includes(":") || Object.hasOwn(state.peers, m.to);
@@ -205,7 +218,7 @@ function darkSince() {
 }
 
   return {
-    hubSend, dutyTick, dutyLiveness, dutyQueuedEscalations, recordFailure, dutyFailures,
+    hubSend, dutyTick, wakeForAnswer, dutyLiveness, dutyQueuedEscalations, recordFailure, dutyFailures,
     get session() { return DUTY_SESSION; },
     get darkSince() { return darkSince(); },
     setSession(session) {
