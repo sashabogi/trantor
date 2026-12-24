@@ -30,15 +30,15 @@ function overseerPolicy() {
   };
 }
 function sendNotice(session, text, project) {
-  if (!isPersonPeer(state.peers[session])) duty.hubSend(session, text, project);
+  if (!isPersonPeer(state, session)) duty.hubSend(session, text, project);
 }
 function overseerInputs() {
   return {
-    peers: Object.entries(state.peers).filter(([, peer]) => !isPersonPeer(peer)).map(([session, v]) => ({
+    peers: Object.entries(state.peers).filter(([session]) => !isPersonPeer(state, session)).map(([session, v]) => ({
       session, project: v.project || "", gitRoot: v.gitRoot || state.overseerState?.roots?.[session] || "", lastSeen: v.lastSeen || 0,
       llm: v.llm || "", model: v.model || "", status: v.status || "",
     })),
-    claims: [...fileClaims.values()].filter(claim => !isPersonPeer(state.peers[claim.session])),
+    claims: [...fileClaims.values()].filter(claim => !isPersonPeer(state, claim.session)),
     // #7029: linked-activity needs an EVENT, and a card held from both sides of a link is one of
     // the two the hub already has. Only cards in hand travel — the board is 950+ rows and 99% of
     // them are done, so shipping the open ones keeps this tick as cheap as it was.
@@ -159,7 +159,7 @@ function overseerTick() {
   // episode-start branch (all parties) and the standing branch (newcomers only, same-project
   // included): existing members never re-hear it, so a standing condition cannot re-wake every tick.
   const intro = (c, me, others) => {
-    if (isPersonPeer(state.peers[me])) return;
+    if (isPersonPeer(state, me)) return;
     const project = state.peers[me]?.project || c.project;
     if (levelFor(project, pol.autonomy) < 2) return;
     if (c.kind === "remote-overlap") {
