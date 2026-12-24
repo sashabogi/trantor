@@ -41,7 +41,7 @@ const server = createServer((req, res) => {
     const url = new URL(req.url, "http://fixture");
     const reply = data => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(data)); };
     if (url.pathname === "/send") { sends.push(JSON.parse(body)); return reply({ ok: true }); }
-    if (url.pathname === "/inbox") { inboxReads++; return reply({ messages: [], cursor }); }
+    if (url.pathname === "/inbox") { if (url.searchParams.get("peek") !== "1") inboxReads++; return reply({ messages: [], cursor }); }
     if (url.pathname === "/poll") {
       polls.push(Number(url.searchParams.get("since")));
       const messages = queue; queue = [];

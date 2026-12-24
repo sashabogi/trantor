@@ -63,12 +63,14 @@ try {
   });
   check("an older runner that finished everything removed its file, so nothing is owed any more", ({ bus }) => {
     openSeatState(bus, "codex", "demo").update({ cursor: 30, wake: [{ id: 29 }], ask: { id: 12, to: "x:demo" } });
-    assert.equal(openSeatState(bus, "codex", "demo").emptied, false);
+    assert.equal(openSeatState(bus, "codex", "demo").state.emptied, false);
     rmSync(join(bus, "pending-codex-demo.json"));
     const seat = openSeatState(bus, "codex", "demo");
-    assert.deepEqual([seat.emptied, seat.state.cursor, seat.state.wake, seat.state.ask], [true, 30, [], null]);
+    assert.deepEqual([seat.state.emptied, seat.state.cursor, seat.state.wake, seat.state.ask], [true, 30, [], null]);
     seat.update();
-    assert.equal(openSeatState(bus, "codex", "demo").emptied, false);
+    assert.equal(openSeatState(bus, "codex", "demo").state.emptied, true, "a kill before the first poll keeps it");
+    seat.update({ emptied: false });
+    assert.equal(openSeatState(bus, "codex", "demo").state.emptied, false);
   });
   check("copies written without the record do not count, also after a kill in between", ({ bus, put }) => {
     openSeatState(bus, "codex", "demo").update({ cursor: 30, wake: [{ id: 29 }] });

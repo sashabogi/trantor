@@ -39,11 +39,11 @@ async function heldOne(seat, text) {
 }
 /// What another runner of this name leaves on the hub: its start, what it was handed, and its receipts.
 const otherStarts = seat => seat.post("/send", { from: seat.session, to: "all", kind: "status", text: "codex reporting — ready for a contract" });
-async function otherFinishes(seat, since, ids, sender = seat.sender) {
+async function otherFinishes(seat, since, ids, more = {}) {
   const { messages } = await seat.get(`/poll?session=${seat.session}&since=${since}&wait=0`);
   for (const id of ids) {
     assert.ok(messages.some(m => m.id === id), "the other runner was handed the message");
-    await seat.post("/send", { from: seat.session, to: sender, re: id, kind: "receipt", text: `✅ done on ${seat.session} (exit 0, 4s) · asked: "x" · check the board card and the files for what changed` });
+    await seat.post("/send", { from: seat.session, to: seat.sender, ...more, re: id, kind: "receipt", text: `✅ done on ${seat.session} (exit 0, 4s) · asked: "x" · check the board card and the files for what changed` });
   }
 }
 const comesBack = async (seat, last) => {
@@ -92,6 +92,78 @@ await check("what this seat finished on another machine does not run again, what
   await otherFinishes(seat, start, [last.id]);
   await comesBack(seat, "after-4");
   assert.deepEqual(["own-0", "nobody-saw-1", "there-2", "there-3"].map(seat.saw), [1, 1, 0, 0], seat.runner.output.slice(-2500));
+});
+
+await check("a receipt names every message of its turn", async seat => {
+  await workedOnce(seat);
+  const ids = [];
+  for (const name of ["batch-1", "batch-2", "batch-3"]) ids.push((await seat.send(name)).id);
+  await comesBack(seat, "after-4");
+  const receipt = await seat.until(async () => (await seat.get("/events?type=message&limit=500")).events.find(e => e.by === seat.session && e.re === ids[2]), "the receipt of the batch");
+  assert.deepEqual(receipt.covers, ids);
+});
+
+await check("a runner killed at its start still knows that an older one finished the queue", async seat => {
+  await workedOnce(seat);
+  const { cursor } = read(seat.file("seat-state"));
+  await seat.send("old-1");
+  const { id } = await seat.send("old-2");
+  await otherStarts(seat);
+  await otherFinishes(seat, cursor, [id]);
+  rmSync(seat.file("pending"));
+  seat.hold("finish kickoff");
+  seat.start();
+  await seat.until(() => seat.turns().length === 3, "the kickoff turn to be under way");
+  await seat.stop();
+  seat.letGo();
+  await comesBack(seat, "after-3");
+  assert.deepEqual([seat.saw("old-1"), seat.saw("old-2")], [0, 0]);
+});
+
+await check("a contract and its cancel, both sent while the seat is down, buy no turn", async seat => {
+  await workedOnce(seat);
+  const { id } = await seat.send("cancelled-1");
+  await seat.send("cancel", { re: id });
+  await comesBack(seat, "after-2");
+  assert.equal(seat.saw("cancelled-1"), 0);
+  assert.equal(seat.turns().filter(prompt => /\]: cancel/.test(prompt)).length, 0);
+});
+
+await check("a cancel that another runner of this name handled stays handled", async seat => {
+  await workedOnce(seat);
+  const { cursor } = read(seat.file("seat-state"));
+  await otherStarts(seat);
+  const { id } = await seat.send("cancelled-1");
+  await seat.send("cancel", { re: id });
+  const later = await seat.send("there-2");
+  await otherFinishes(seat, cursor, [later.id]);
+  for (const emptied of [false, true]) {
+    if (emptied) rmSync(seat.file("pending"));
+    await comesBack(seat, `after-${emptied}`);
+    await seat.stop();
+    assert.deepEqual([seat.saw("cancelled-1"), seat.saw("there-2")], [0, 0]);
+  }
+});
+
+await check("a cancel sent while the seat is down ends the contract it holds", async seat => {
+  const id = await heldOne(seat, "held-1");
+  await seat.send("cancel", { re: id });
+  await comesBack(seat, "after-2");
+  assert.equal(seat.saw("held-1"), 1, "only the failed turn before the stop");
+});
+
+await check("a cancel sent during a turn reaches the messages queued behind it", async seat => {
+  await workedOnce(seat);
+  const ids = [];
+  for (let n = 10; n < 22; n++) ids.push((await seat.send(`queued-${n}`)).id);
+  seat.hold("queued-10");
+  seat.start();
+  await seat.until(() => seat.saw("queued-10"), "the first ten to be under way");
+  await seat.send("cancel", { re: ids[11] });
+  seat.letGo();
+  await seat.send("after-all");
+  await seat.until(() => seat.saw("after-all"), "the last message to run");
+  assert.deepEqual([seat.saw("queued-20"), seat.saw("queued-21")], [1, 0]);
 });
 
 await check("a parked answer from elsewhere is not taken for finished work", async seat => {
@@ -174,13 +246,14 @@ await check("a release restart held up by a full disk happens once there is room
 /// A hub that refuses everything until `open`, then answers like the real one behind it.
 async function refusingHub() {
   const real = await startTestHub({ env: { RELAY_STORE: "json" } });
-  const state = { open: false, polls: 0 };
+  const state = { open: false, status: 403, closed: /^\/never/, polls: 0 };
   const front = http.createServer((req, res) => {
     const parts = [];
     req.on("data", part => parts.push(part));
     req.on("end", async () => {
       if (req.url.startsWith("/poll")) state.polls++;
-      if (!state.open) { res.writeHead(403, { "content-type": "application/json" }); return res.end('{"error":"forbidden"}'); }
+      if (!state.open && !state.status) return res.destroy();
+      if (!state.open || state.closed.test(req.url)) { res.writeHead(state.status || 403, { "content-type": "application/json" }); return res.end('{"error":"forbidden"}'); }
       const answer = await fetch(real.base + req.url, { method: req.method, headers: { "content-type": "application/json" }, body: req.method === "POST" ? Buffer.concat(parts) : undefined }).catch(() => null);
       if (!answer) return res.destroy();
       res.writeHead(answer.status, { "content-type": "application/json" });
@@ -193,6 +266,46 @@ async function refusingHub() {
 }
 const behind = (hub, seat, text) => fetch(`${hub.real.base}/send`, { method: "POST", headers: { "content-type": "application/json" },
   body: JSON.stringify({ from: seat.sender, to: seat.session, project: "way-back-drill", text }) });
+for (const [how, status] of [["cannot be reached", 0], ["answers 503", 503]]) {
+  await check(`finished work does not run again when the hub ${how} at the start`, async (seat, hub) => {
+    hub.state.open = true;
+    await workedOnce(seat);
+    const { cursor } = read(seat.file("seat-state"));
+    const { id } = await seat.send("there-1");
+    await otherStarts(seat);
+    await otherFinishes(seat, cursor, [id]);
+    Object.assign(hub.state, { open: false, status });
+    seat.start();
+    await seat.until(() => seat.runner.output.split("retrying in 5s").length > 4, "four tries without a hub");
+    hub.state.open = true;
+    await seat.until(() => /already finished by this seat/.test(seat.runner.output), "the hub to say what is finished");
+    await behind(hub, seat, "after-2");
+    await seat.until(() => seat.saw("after-2"), "the message sent after the outage to run");
+    assert.equal(seat.saw("there-1"), 0);
+  }, refusingHub);
+}
+await check("work held at the start waits for the hub, and a cancel it has wins", async (seat, hub) => {
+  hub.state.open = true;
+  const id = await heldOne(seat, "held-1");
+  await seat.send("cancel", { re: id });
+  hub.state.open = false;
+  seat.start();
+  await seat.until(() => /retrying in 5s/.test(seat.runner.output), "the runner to notice the refusal");
+  hub.state.open = true;
+  await seat.until(() => /dropped 1 owed contract/.test(seat.runner.output), "the cancel to count");
+  assert.equal(seat.saw("held-1"), 1, "only the failed turn before the stop");
+}, refusingHub);
+await check("a sender whose ledger is closed to the seat gets no work twice", async (seat, hub) => {
+  Object.assign(hub.state, { open: true, closed: /^\/contracts/ });
+  await workedOnce(seat);
+  const { cursor } = read(seat.file("seat-state"));
+  const first = await seat.send("there-1"), last = await seat.send("there-2");
+  await otherStarts(seat);
+  await otherFinishes(seat, cursor, [last.id], { covers: [first.id, last.id] });
+  await seat.send("nobody-saw-3");
+  await comesBack(seat, "after-4");
+  assert.deepEqual(["there-1", "there-2", "nobody-saw-3"].map(seat.saw), [0, 0, 1]);
+}, refusingHub);
 await check("a refused first start saves no position and never runs the history", async (seat, hub) => {
   await behind(hub, seat, "history-1");
   seat.start();

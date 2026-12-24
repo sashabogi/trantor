@@ -927,7 +927,7 @@ async function notifyAssigners(pairs, text, max = 280, key = "") {
   const unsent = [];
   text = quoteOrder(redactKeys(text));   // #5869: the "asked" excerpt quotes the wake message — keys stay off the bus
   const seen = new Set();
-  for (const { from: f, id } of pairs) {
+  for (const { from: f, id, ids = [] } of pairs) {
     // `hub:*` senders are the hub's own pseudo-ids (hub:duty, the overseer), not sessions: nothing
     // is ever on the other end reading. Acking one goes undelivered, escalates back to duty, and
     // wakes this seat again — every overseer-woken turn loops. Found by the duty agent within
@@ -938,6 +938,7 @@ async function notifyAssigners(pairs, text, max = 280, key = "") {
     // right one instead of guessing from timing.
     const payload = { from: SESSION, to: f, text: text.slice(0, max), project: PROJ, kind: "receipt" };
     if (id) payload.re = id;
+    if (ids.length > 1) payload.covers = ids;   // the older messages of the same turn
     if (key) payload.key = `${key}:${f}`;   // #17851: sent twice with one key is one message
     // A keyed message is kept and repeated by its own caller (lib/seat-checks/loop.mjs).
     const { status, json: ack } = key ? await api("/send", payload, true).catch(() => ({ status: 0, json: null })) : await outbox.post(payload);
@@ -1995,12 +1996,20 @@ async function resolveWakeCard(messages, { session }) {
   const finished = new Set();
   let handedBefore = 0, catchUpTries = 0;
   let caughtUp = !positioned || !!releaseState || !!process.env.CREW_SWAP_STAGE;
+  // What the catch-up found lives here only until a poll has moved the position past it.
+  let polled = caughtUp, emptied = restored.emptied;
   async function catchUp() {
     if (!positioned) { cursor = await firstPosition({ api, session: SESSION, lost: !!seatState.damaged }); positioned = true; }
     if (!caughtUp) {
-      // The hub polls but keeps failing here: a repeated message beats a seat that hears nothing.
-      if (++catchUpTries > 3) { caughtUp = true; return log("the hub does not say what this seat finished elsewhere, going on without it"); }
-      const found = await finishedSince({ api, session: SESSION, cursor, queue: restored.wake, emptied: seatState.emptied });
+      let found;
+      try { found = await finishedSince({ api, session: SESSION, cursor, queue: restored.wake, emptied }); }
+      catch (error) {
+        // Without a hub the seat waits. One that is up and still fails here must not leave it deaf: rather a repeat.
+        if (await api("/health").then(health => health?.ok === true, () => false)) catchUpTries++;
+        if (catchUpTries < 3) throw error;
+        caughtUp = true;
+        return log(`the hub does not say what this seat finished elsewhere, going on without it: ${error.message}`);
+      }
       handedBefore = found.upTo;
       for (const id of found.ids) finished.add(id);
     }
@@ -2123,7 +2132,7 @@ async function resolveWakeCard(messages, { session }) {
     // #7778: the kickoff is a turn like any other — a message that landed mid-kickoff and was read
     // through the session's own inbox is consumed by a successful kickoff, and the first poll must
     // not wake on it. Same reconcile, same clean-boundary rule as deliverWake below.
-    else if (positioned) await reconcileSessionReads(cursor);
+    else if (positioned && caughtUp) await reconcileSessionReads(cursor);
   } else if (releaseState) {
     const text = `runner restarted onto ${bootVersion}`;
     log(text);
@@ -2221,6 +2230,7 @@ async function resolveWakeCard(messages, { session }) {
   }
   let heldRelease = "";
   function restartForRelease() {
+    if (!polled) return;
     const version = installedVersion();
     if (!newerVersion(version, bootVersion) || attemptedVersions.has(version)) return;
     attemptedVersions.add(version);
@@ -2269,7 +2279,7 @@ async function resolveWakeCard(messages, { session }) {
     // Everything the last poll handed over is queued or answered by now, so its position may be kept.
     if (positioned) pendingCursor = cursor;
     savePending(pendingWake, pendingBcast);
-    saveSeat({ card: sessionCard, sid: sid || "", attempts: { fails: deliveryFails, retryAt, noDelivery: noDeliveryRetry } });
+    saveSeat({ card: sessionCard, sid: sid || "", attempts: { fails: deliveryFails, retryAt, noDelivery: noDeliveryRetry }, emptied });
     if (output.gone) {
       const text = goneText({ session: SESSION, owed: pendingWake.length, revive: REVIVE_COMMAND });
       telemetry({ ts: Date.now(), persona: PERSONA, project: PROJ, text });
@@ -2288,7 +2298,7 @@ async function resolveWakeCard(messages, { session }) {
     if (unansweredContracts.length && !parkState?.trial) await answerParkedContracts([], pendingWake);
     // pulse first: a due mission beat runs even on a silent bus. Measured from the END of the
     // last turn, so a long turn doesn't stack an immediate pulse on top of itself.
-    if (!refreshSwapInbox && !parkState && PULSE_MS && Date.now() - lastTurnAt >= PULSE_MS) {
+    if (!refreshSwapInbox && caughtUp && !parkState && PULSE_MS && Date.now() - lastTurnAt >= PULSE_MS) {
       stateSkip("pulse");
       const ecp = await runTurn(composedTurn({ base: PULSE_PROMPT + "\n\n", ...turnContract(LESSONS_RAW, PULSE_PROMPT) }), false, "pulse", { orchestrator: await orchestratorTarget() });
       await unmerged.turnEnded().catch(error => log(`unmerged report failed: ${error.message}`));
@@ -2311,7 +2321,7 @@ async function resolveWakeCard(messages, { session }) {
       const probe = await pausedCardState(budgetStop.card);
       if (["testing", "done", "failed"].includes(probe.status) || cardMovedSince({ paused: budgetStop, ...probe, session: SESSION })) budgetRetryAt = 0;
     }
-    if (!refreshSwapInbox && pendingWake.length && !awaitingAsk && Date.now() >= retryAt && Date.now() >= budgetRetryAt) { await deliverWake(); continue; }
+    if (!refreshSwapInbox && caughtUp && pendingWake.length && !awaitingAsk && Date.now() >= retryAt && Date.now() >= budgetRetryAt) { await deliverWake(); continue; }
     await checkTurnless();
     // cap the long-poll hold so neither a due pulse nor a due redelivery waits out a silent 280s window
     const due = [];
@@ -2328,6 +2338,8 @@ async function resolveWakeCard(messages, { session }) {
       if (!(positioned && caughtUp)) {
         await catchUp();
         pendingWake = pendingWake.filter(m => !finished.has(m.id));
+        hubUnreachableSince = 0;
+        continue;   // what is owed goes first
       }
       const r = await api(`/poll?session=${encodeURIComponent(SESSION)}&since=${cursor}&wait=${holdS}`);
       if (refreshSwapInbox && !Array.isArray(r.messages)) throw new Error("swap inbox refresh returned no messages array");
@@ -2339,6 +2351,7 @@ async function resolveWakeCard(messages, { session }) {
         positioned = true;
       }
       refreshSwapInbox = false;
+      polled = true; emptied = false;
     } catch (e) {
       // Deadline-abort on the LONG-POLL is not an outage — it means the hold expired with no hub
       // response (stalled event loop, napped machine, dead socket). Reconnect immediately and say
@@ -2365,21 +2378,9 @@ async function resolveWakeCard(messages, { session }) {
     // reply-linked outcomes, and the old stable marker before direct-address logic sees them. Status
     // broadcasts are presence chatter and are dropped rather than saved as future prompt context.
     msgs = msgs.filter(m => !isReceipt(m) && !isStatusBroadcast(m));
-    // #15362: "cancel" with re = an owed id ends that entry; the cancel itself buys no turn.
-    const hasCancelCandidate = pendingWake.length > 0 && msgs.some(m => m && m.to === SESSION && m.re);
-    const cancelOrch = hasCancelCandidate ? await orchestratorTarget() : "";
-    const cancelled = cancelledOwedIds(msgs, pendingWake, { session: SESSION, orchestrator: cancelOrch });
-    if (cancelled.size) {
-      const gone = pendingWake.filter(m => cancelled.has(String(m.id)));
-      pendingWake = pendingWake.filter(m => !cancelled.has(String(m.id)));
-      msgs = msgs.filter(m => !(m.to === SESSION && cancelled.has(String(m.re))));
-      if (!pendingWake.length) { awaitingAsk = null; deliveryFails = 0; if (!parkState) retryAt = 0; }
-      savePending(pendingWake, pendingBcast);
-      const text = owedDropNote(SESSION, gone.map(m => ({ message: m, reason: "cancelled by its sender" })), "on request");
-      log(`\x1b[33m${text}\x1b[0m`);
-      await api("/send", { from: SESSION, to: "all", project: PROJ, kind: "status", text }).catch(() => {});
-      if (!msgs.length) continue;
-    }
+    const all = msgs;
+    msgs = await dropCancelled(all);
+    if (msgs !== all && !msgs.length) continue;
     // #7778: ids in the seen-set already reached the model through the session's own inbox read
     // mid-turn (recorded at the last clean turn boundary). The poll filters by THIS runner's cursor,
     // not the shared ledger, so the second reader stands down here and the cursor adopts the consumed
@@ -2451,7 +2452,7 @@ async function resolveWakeCard(messages, { session }) {
     }
     pendingCursor = cursor;   // the queue saved here holds every message of this poll
     savePending(pendingWake, pendingBcast);
-    const answer = awaitingAsk && await askAnswer(awaitingAsk, wake, hasCancelCandidate ? cancelOrch : undefined);
+    const answer = awaitingAsk && await askAnswer(awaitingAsk, wake);
     if (answer) {
       log(`answer to ask #${awaitingAsk.id} landed — resuming with the contract re-attached`);
       awaitingAsk = null; askAnswerId = answer.id;
@@ -2510,6 +2511,24 @@ async function resolveWakeCard(messages, { session }) {
       return readUpTo - from;
     } catch { return 0; }
   }
+  // #15362: "cancel" with re = an owed id ends that entry; the cancel itself buys no turn. It wins wherever the two are:
+  // both in one batch, the contract queued, or the cancel still on the hub. Resolves to the messages that are left.
+  async function dropCancelled(fresh) {
+    if (!fresh.some(m => m && m.to === SESSION && m.re)) return fresh;
+    const owed = [...pendingWake, ...fresh.filter(m => !pendingWake.includes(m) && !alreadyRead(m))];
+    const ids = cancelledOwedIds(fresh, owed, { session: SESSION, orchestrator: await orchestratorTarget() });
+    if (!ids.size) return fresh;
+    const over = m => ids.has(String(m.id)) || (m.to === SESSION && ids.has(String(m.re)));
+    const gone = [...new Map(owed.filter(m => ids.has(String(m.id))).map(m => [m.id, m])).values()];
+    for (const m of fresh.filter(over)) finished.add(m.id);
+    pendingWake = pendingWake.filter(m => !over(m));
+    if (!pendingWake.length) { awaitingAsk = null; deliveryFails = 0; if (!parkState) retryAt = 0; }
+    savePending(pendingWake, pendingBcast);
+    const text = owedDropNote(SESSION, gone.map(message => ({ message, reason: "cancelled by its sender" })), "on request");
+    log(`\x1b[33m${text}\x1b[0m`);
+    await api("/send", { from: SESSION, to: "all", project: PROJ, kind: "status", text }).catch(() => {});
+    return fresh.filter(m => !over(m));
+  }
   async function deliverWake() {
     restartForRelease();
     noDeliveryRetry = false;
@@ -2524,6 +2543,9 @@ async function resolveWakeCard(messages, { session }) {
       savePending(pendingWake, pendingBcast);
       if (!pendingWake.length) { retryAt = 0; deliveryFails = 0; noDeliveryRetry = false; return; }
     }
+    const onHub = await api(`/inbox?session=${encodeURIComponent(SESSION)}&since=${cursor}&peek=1`).then(r => r?.messages || [], () => []);
+    await dropCancelled([...pendingWake, ...onHub.filter(m => m.from !== SESSION && !isReceipt(m))]);
+    if (!pendingWake.length) return;
     let wake = nextWakes(pendingWake, askAnswerId);
     const settle = () => { pendingWake = pendingWake.filter(m => !wake.includes(m)); };   // only what this turn took on is over
     if (wake.length < pendingWake.length) log(`${pendingWake.length} messages wait, this turn takes ${wake.length} of them`);
@@ -2614,8 +2636,8 @@ async function resolveWakeCard(messages, { session }) {
     for (const m of wakeForTurn.flatMap(owedRows)) {
       if (!m.from) continue;
       const held = assigners.find(a => a.from === m.from);
-      if (held) held.id = m.id;
-      else assigners.push({ from: m.from, id: m.id });
+      if (held) { held.id = m.id; held.ids.push(m.id); }
+      else assigners.push({ from: m.from, id: m.id, ids: [m.id] });
     }
     const asked = askedExcerpt(wakeForTurn[0]);
     const tStart = Date.now();

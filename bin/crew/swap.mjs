@@ -182,12 +182,12 @@ export async function performSwap(ctx, options, runtime) {
     const answered = pending.ask && handoff.messages.some(m => m.re === pending.ask.id);
     newSeat.update({ agent: seat.agent, wake: byId([...target.wake, ...pending.wake, ...handoff.messages].map(m => ({ ...m, to }))),
       bcast: byId([...target.bcast, ...pending.bcast]), seen: byId([...target.seen, ...pending.seen]),
-      ask: answered ? null : pending.ask || target.ask });
+      ask: answered ? null : pending.ask || target.ask, emptied: false });
     await runtime.stop(options.from);
     frozen = false;
     await runtime.release(stage, persona, handoff.cursor);
     // Its work moved; its position stays, so a later start of the old seat still sees what comes after the swap.
-    oldSeat.update({ cursor: handoff.cursor ?? pending.cursor, wake: [], bcast: [], seen: [], ask: null });
+    oldSeat.update({ cursor: handoff.cursor ?? pending.cursor, wake: [], bcast: [], seen: [], ask: null, emptied: false });
     return { ...result, ok: true };
   } catch (error) {
     if (!transferred) {
