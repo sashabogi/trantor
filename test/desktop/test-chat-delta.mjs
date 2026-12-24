@@ -1,11 +1,11 @@
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir, homedir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
 
-const rustupHome = process.env.RUSTUP_HOME || join(homedir(), ".rustup");
-const cargoHome = process.env.CARGO_HOME || join(homedir(), ".cargo");
+const rustupHome = process.env.RUSTUP_HOME || join(userInfo().homedir, ".rustup");
+const cargoHome = process.env.CARGO_HOME || join(userInfo().homedir, ".cargo");
 await import("../isolate-bus.mjs");
 const env = { ...process.env, RUSTUP_HOME: rustupHome, CARGO_HOME: cargoHome };
 const cargo = spawnSync("cargo", ["--version"], { env, encoding: "utf8" });

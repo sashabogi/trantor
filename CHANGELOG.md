@@ -17,7 +17,7 @@ The desktop app shows its own section in "What's new" after an update, and every
 - The usage bar no longer gets stuck on old or missing numbers after a start.
 - Search in Settings finds every setting by its name and its page.
 
-## CLI 0.18.259 (2026-12-24)
+## CLI 0.18.260 (2026-12-24)
 
 - Helpers keep working when an orchestrator hands off. The old session stays open beside the new one until they're done, and their reports go to the new session.
 - Opening a project twice at the same moment starts one orchestrator, not two. If its pane was moved, Trantor finds it again.

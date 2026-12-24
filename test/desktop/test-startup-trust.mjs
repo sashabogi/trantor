@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { userInfo } from 'node:os';
 import { resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '../..');
@@ -26,6 +27,7 @@ const trust = read('desktop/src-tauri/src/startup_trust.rs')
   .replace(/^\/\/!.*\n/, '')
   .replaceAll('#[tauri::command]', '')
   .replaceAll('tauri::', 'crate::tauri::');
+const bounded = read('desktop/src-tauri/src/bounded.rs').replace(/^\/\/!.*\n/gm, '').replace(/\n#\[cfg\(test\)\][\s\S]*$/, '\n');
 const source = readFileSync(resolve(root, 'test/desktop/startup-trust-harness.rs'), 'utf8')
   .replace('// PANES_SOURCE', slice(panes, 'pub(crate) fn orch_pane_from_rows', '// Only the latest')
     + slice(panes, 'const PROMPT_TEXT_MAX', '/// Credential shapes')
@@ -36,7 +38,8 @@ const source = readFileSync(resolve(root, 'test/desktop/startup-trust-harness.rs
   .replace('// GENESIS_SOURCE', slice(genesis, 'enum PaneAgentState', '/// The refusal for a folder')
     + slice(succession, 'pub(crate) fn pane_process_info_readable', '/// The pid the graceful')
     + slice(genesis, 'async fn project_wake_run(', '// Ordinary genesis'))
-  .replace('// TRUST_SOURCE', trust);
+  .replace('// TRUST_SOURCE', trust)
+  .replace('// BOUNDED_SOURCE', () => bounded);
 writeFileSync(resolve(out, 'lib.rs'), source);
 writeFileSync(resolve(out, 'Cargo.toml'), `[package]
 name = "startup-trust-drill"
@@ -50,17 +53,19 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "macros", "process"] }
 `);
-// The runner's PATH can miss rustup's cargo; look there too, and skip loudly when there is none.
-const cargo = [process.env.CARGO, resolve(process.env.HOME || '', '.cargo/bin/cargo')].find(p => p && existsSync(p)) || 'cargo';
-try { execFileSync(cargo, ['--version'], { stdio: 'ignore' }); } catch {
+// A suite has a HOME of its own, so rustup is looked for in the real one. Skip loudly when there is none.
+const real = userInfo().homedir;
+const env = { ...process.env, CARGO_HOME: process.env.CARGO_HOME || resolve(real, '.cargo'), RUSTUP_HOME: process.env.RUSTUP_HOME || resolve(real, '.rustup') };
+const cargo = [process.env.CARGO, resolve(env.CARGO_HOME, 'bin/cargo')].find(p => p && existsSync(p)) || 'cargo';
+try { execFileSync(cargo, ['--version'], { stdio: 'ignore', env }); } catch {
   console.log('SKIP startup-trust drill: cargo is not installed on this machine');
   process.exit(0);
 }
 // The release runner has cargo but no downloaded crates, and --offline cannot get them (#17583). A
 // machine that is really offline goes on with what it already has.
-try { execFileSync(cargo, ['fetch', '--manifest-path', resolve(out, 'Cargo.toml')], { stdio: 'inherit', timeout: 120_000 }); } catch {
+try { execFileSync(cargo, ['fetch', '--manifest-path', resolve(out, 'Cargo.toml')], { stdio: 'inherit', timeout: 120_000, env }); } catch {
   console.log('startup-trust drill: could not fetch crates, using the local ones');
 }
 execFileSync(cargo, ['test', '--offline', '--manifest-path', resolve(out, 'Cargo.toml'), ...(retryBase ? ['wake_retry'] : []), '--', '--test-threads=1'],
   { cwd: root, stdio: 'inherit', timeout: 120000,
-    env: { ...process.env, CARGO_TARGET_DIR: resolve(out, 'target') } });
+    env: { ...env, CARGO_TARGET_DIR: resolve(out, 'target') } });
