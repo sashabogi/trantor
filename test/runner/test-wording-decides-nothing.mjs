@@ -63,7 +63,7 @@ await check("a cancel takes its contract, not the other replies to it", async se
 await check("a call to everyone that reads like a runner's status still calls the seat", async seat => {
   seat.start();
   await seat.idle();
-  await seat.send("🛑 kimi:wording-drill DOWN, @codex take over #55", { to: "all" });
+  await seat.send("✅ kimi:wording-drill recovered, but @codex take over #55", { to: "all" });
   await seat.send("after-2");
   await seat.until(() => seat.saw("after-2"), "the next message to run");
   assert.equal(seat.saw("take over #55"), 1);
