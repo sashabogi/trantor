@@ -5,7 +5,7 @@ import { existsSync, statSync } from "node:fs";
 import { isMain } from "../lib/is-main.mjs";
 import { busDir } from "../lib/project.mjs";
 import { processFamily } from "../lib/session-instances.mjs";
-import { dropHost, listHosts, provenProcess, readHost, readMarker, sameProcess, saveHost, successorOf } from "../lib/helper-host.mjs";
+import { dropHost, listHosts, provenProcess, readHost, readMarker, sameProcess, successorOf, updateHost } from "../lib/helper-host.mjs";
 import { orchestratorPane, pointOrchestratorTo } from "../lib/helper-handoff.mjs";
 import { transcriptsOf } from "../lib/own-process.mjs";
 import { STATES } from "../lib/helper-states.mjs";
@@ -95,7 +95,7 @@ async function main() {
   const mine = () => { const host = readMarker(pid, bus); return host?.watcher?.pid === process.pid && host.since === first.since ? host : null; };
   const other = first.watcher;
   if (other && other.pid !== process.pid && sameProcess(other)) return;
-  saveHost({ ...first, watcher: { pid: process.pid, start: processFamily(process.pid)?.start || "" } }, bus);
+  if (!updateHost(first, { watcher: { pid: process.pid, start: processFamily(process.pid)?.start || "" } }, bus)) return;
   await sleep(Math.min(POLL_MS, 500));
   if (!mine()) return;
 
@@ -107,17 +107,18 @@ async function main() {
       const host = mine(), row = host && !STATES[host.state].reports ? orchestratorPane(host.project, bus) : "";
       return row && row !== host.pane ? { ...host, nextPane: row } : host;
     },
-    save: host => { if (mine()) saveHost(host, bus); },
+    save: host => updateHost(host, {}, bus),
     // Another command can write the rows back as it had read them before the change.
     leading(host) {
       if (host.nextPane && orchestratorPane(host.project, bus) === host.pane) pointOrchestratorTo(host.nextPane, { project: host.project, from: host.pane, bus });
     },
     waiting(host) {
-      if (mine()?.nextPane !== host.nextPane) saveHost(host, bus);
+      // Dropped or replaced since this look began: then nothing here is this watcher's to change.
+      if (!updateHost(host, {}, bus)) return;
       // An open that finished after the limit has taken the row along; without a successor it stays here.
       if (host.state === "returned" && orchestratorPane(host.project, bus) === host.nextPane) paneActions(bus).giveBack(host);
     },
-    drop: () => dropHost(pid, bus),
+    drop: () => { if (mine()) dropHost(pid, bus); },
     alive: sameProcess,
     successor: host => !!successorOf(host, host.nextPane ? infoOf(host.nextPane) : null, bus),
     helpers: helperReader(() => transcriptsOf(first, bus)),

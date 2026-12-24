@@ -61,7 +61,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "d=\"${AGENT_BUS_DIR:-${RELAY_DATA_DIR:-$HOME/.agent-bus}}/helper-hosts\"; [ -d \"$d\" ] || exit 0; [ -e \"$d/${CLAUDE_PID:-0}.json\" ] && exec node ${CLAUDE_PLUGIN_ROOT}/hooks/helper-host.mjs; p=$PPID; n=0; while [ \"$n\" -lt 4 ] && [ \"$p\" -gt 1 ]; do [ -e \"$d/$p.json\" ] && exec node ${CLAUDE_PLUGIN_ROOT}/hooks/helper-host.mjs; p=$(ps -o ppid= -p \"$p\") || exec node ${CLAUDE_PLUGIN_ROOT}/hooks/helper-host.mjs; p=$((p)); n=$((n+1)); done; exit 0",
+            "command": "d=\"${AGENT_BUS_DIR:-${RELAY_DATA_DIR:-$HOME/.agent-bus}}/helper-hosts\"; [ -d \"$d\" ] || exit 0; [ -e \"$d/${CLAUDE_PID:-0}.json\" ] && exec node ${CLAUDE_PLUGIN_ROOT}/hooks/helper-host.mjs; p=$PPID; n=0; while [ \"$n\" -lt 8 ] && [ \"$p\" -gt 1 ]; do [ -e \"$d/$p.json\" ] && exec node ${CLAUDE_PLUGIN_ROOT}/hooks/helper-host.mjs; p=$(ps -o ppid= -p \"$p\") || exec node ${CLAUDE_PLUGIN_ROOT}/hooks/helper-host.mjs; p=$((p)); n=$((n+1)); done; exit 0",
             "timeout": 10
           }
         ]

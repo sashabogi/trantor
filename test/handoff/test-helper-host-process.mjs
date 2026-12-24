@@ -139,3 +139,74 @@ test("helpers started before a /clear still count at the next handoff", async ()
   assert.equal((await world.baton()).code, 0, world.log());
   assert.equal(world.running(), true, "the helper lives in this process, whatever the session is called now");
 });
+
+const partly = async (after, extra = {}) => {
+  hub = await startTestHub();
+  world = await helperWorld({ hub: hub.base, takeoverMs: 60_000 });
+  world.old.helper("alpha", [asks("go"), calls("Bash", "t1")]);
+  world.old.parent([launched("tool-alpha", "alpha"), turnEnded()]);
+  return world.baton([], { extra: { TRANTOR_BATON_REOPEN: `${world.env.TRANTOR_BATON_REOPEN}; ${after}`, ...extra } });
+};
+
+test("an open that failed after it had started the pane: the watcher waits, and the successor leads alone", async () => {
+  await partly("exit 7");
+  assert.equal(stateNow(), "opening", world.log());
+  await world.hook("sessionstart", NEW, { source: "startup" });
+  await reaches("hosting");
+  assert.equal(world.orchPane(), "W1:p2");
+  assert.equal(await guard(OLD, world.claude.pid), true);
+  assert.equal(await guard(NEW, world.processOf(NEW)), false);
+});
+
+test("an open that was cut off before its pane showed is not proof that nothing opens", async () => {
+  hub = await startTestHub();
+  world = await helperWorld({ hub: hub.base, takeoverMs: 60_000 });
+  world.old.helper("alpha", [asks("go"), calls("Bash", "t1")]);
+  world.old.parent([launched("tool-alpha", "alpha"), turnEnded()]);
+  const go = join(world.home, "go");
+  const ran = world.baton([], { extra: { TRANTOR_BATON_OPEN_LIMIT_MS: "500", TRANTOR_BATON_REOPEN: `(while [ ! -e ${go} ]; do sleep 0.1; done; ${world.env.TRANTOR_BATON_REOPEN}) </dev/null >/dev/null 2>&1 & wait` } });
+  await eventually(() => /reopen FAILED|cut off/.test(world.log()), "the open to be cut off");
+  assert.equal(stateNow(), "opening", world.log());
+  writeFileSync(go, "");
+  await ran;
+  await eventually(() => world.herdr()["W1:p2"]?.pid, "the late pane");
+  await world.hook("sessionstart", NEW, { source: "startup" });
+  await reaches("hosting");
+  assert.equal(world.orchPane(), "W1:p2");
+});
+
+test("a successor whose process cannot be told leads alone: the old one is the one that can be muted", async () => {
+  await handedOver("opening");
+  await world.hook("sessionstart", NEW, { source: "startup" }, { CLAUDE_PID: "" });
+  await reaches("hosting");
+  assert.equal(await guard(OLD, world.claude.pid), true);
+  assert.equal((await world.hook("helper-host", NEW, { tool_name: "Bash" }, { CLAUDE_PID: "" })).stdout, "{}");
+});
+
+test("the old session itself, unnamed, is never taken for its own successor", async () => {
+  await handedOver("returned");
+  for (const [source, sid] of [["clear", "cleared"], ["startup", "fresh"]]) await world.hook("sessionstart", sid, { source }, { CLAUDE_PID: "", beneath: world.claude.pid });
+  await nextLooks();
+  assert.equal(stateNow(), "returned");
+});
+
+test("CLAUDE_PID counts only when it names a parent of the hook", async () => {
+  await handedOver("hosting");
+  const successor = world.processOf(NEW);
+  const asked = (beneath, named) => world.hook("helper-host", "any", { tool_name: "Bash" }, { beneath, CLAUDE_PID: String(named) });
+  assert.match((await asked(world.claude.pid, successor)).stdout, /deny/, "the host with another's name");
+  assert.match((await asked(world.claude.pid, 999999)).stdout, /deny/, "the host with a dead name");
+  assert.equal((await asked(successor, world.claude.pid)).stdout, "{}", "a healthy session that inherited the host's name");
+});
+
+test("a dropped marker is not written again by a watcher in the middle of a look", async () => {
+  await handedOver("returned");
+  const { pid } = world.claude, { watcher } = readHost(OLD, world.bus);
+  const { dropHost, updateHost, readMarker } = await import("../../lib/helper-host.mjs");
+  const seen = readMarker(pid, world.bus);
+  process.kill(watcher.pid, "SIGSTOP");
+  dropHost(pid, world.bus);
+  assert.equal(updateHost(seen, { nextPane: "W1:p9" }, world.bus), false);
+  assert.equal(readMarker(pid, world.bus), null);
+  process.kill(watcher.pid, "SIGCONT");
+});

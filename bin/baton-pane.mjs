@@ -8,7 +8,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createConnection } from "node:net";
 import { readOrchSessionRecord } from "../lib/project.mjs";
 import { transcriptTurn } from "../lib/transcript-turn.mjs";
-import { dropHost, readMarker, sameProcess, saveHost, startWatcher, successorOf } from "../lib/helper-host.mjs";
+import { dropHost, readMarker, sameProcess, saveHost, startWatcher } from "../lib/helper-host.mjs";
 import { busSender, nobodyReport } from "../lib/helper-reports.mjs";
 import { abandonHosting, beginHosting, helperVerdict } from "../lib/helper-handoff.mjs";
 import { readOrchestratorChoice } from "../lib/orchestrator-agents.mjs";
@@ -194,11 +194,13 @@ async function endPredecessor(pane, pid) {
 function reopen() {
   const command = process.env.TRANTOR_BATON_REOPEN || "trantor open";
   log(`reopen starting via: ${command}`);
-  const reopened = spawnSync(command, { cwd: projectDir, encoding: "utf8", timeout: 120_000, stdio: "pipe", shell: true });
+  const reopened = spawnSync(command, { cwd: projectDir, encoding: "utf8", timeout: Number(process.env.TRANTOR_BATON_OPEN_LIMIT_MS) || 120_000, stdio: "pipe", shell: true });
   log(`reopen result: status=${reopened.status ?? "none"} stdout=${summary(reopened.stdout)} stderr=${summary(reopened.stderr)}`);
-  if (!reopened.error && reopened.status === 0) return true;
+  // ended: the command came to its own end. One that was cut off can still go on and open the pane.
+  const ended = reopened.status !== null && !reopened.error;
+  if (ended && reopened.status === 0) return { ok: true, ended };
   log(`reopen FAILED (${summary(reopened.error?.message || reopened.signal || `exit ${reopened.status}`)}) — handoff waits on disk`);
-  return false;
+  return { ok: false, ended };
 }
 
 // Retry while the successor boots; a NotReady prompt would land on nobody.
@@ -242,18 +244,29 @@ async function handOverBeside(pane, pid, session, info) {
     log("the watcher of the helpers did not start — nothing ended, handoff waits on disk");
     return false;
   }
-  const opened = reopen();
-  const row = orchPane(crewRows(), projectName);
-  // The watcher may have taken the row back already, when opening took longer than its limit.
-  const next = row && row !== pane ? row : (opened && readMarker(pid, busDir)?.nextPane) || null;
-  // A successor that already leads in the new pane does, whatever became of the command that opened it.
-  if (!next || (!opened && !successorOf({ ...host, nextPane: next }, processInfo(next) ?? null, busDir))) {
-    await takeBack(host, row);
+  // Only an open that ended by itself and left no new pane proves that nobody comes. In every other case
+  // the state stays "opening" and the watcher decides: the successor may start in spite of the error.
+  const { ended } = reopen();
+  const next = await openedPane(pane, pid, ended ? 0 : LATE_PANE_MS);
+  if (!next && ended) {
+    await takeBack(host, orchPane(crewRows(), projectName));
     return false;
   }
-  log(`successor in pane ${next}, helper host in pane ${pane}`);
-  await kickoff(next);
+  log(`${next ? `successor expected in pane ${next}` : "opening was cut off and no pane shows yet"}, helper host in pane ${pane}; the watcher decides who leads`);
+  if (next) await kickoff(next);
   return true;
+}
+
+const LATE_PANE_MS = 60_000;
+
+// `trantor open` records its pane before it starts anything in it. The watcher keeps the name of that pane,
+// also after it took the row back because opening lasted longer than its limit.
+async function openedPane(pane, pid, wait) {
+  for (const until = Date.now() + wait; ; await sleep(500)) {
+    const row = orchPane(crewRows(), projectName);
+    const next = row && row !== pane ? row : readMarker(pid, busDir)?.nextPane;
+    if (next || Date.now() >= until) return next || null;
+  }
 }
 
 async function watcherStands(pid) {
@@ -309,7 +322,7 @@ async function main() {
 
   if (pid > 0) dropHost(pid, busDir);   // a host that got its lead back ends here like any other session
   await endPredecessor(pane, pid);
-  if (!reopen()) process.exit(1);
+  if (!reopen().ok) process.exit(1);
   await kickoff(pane);
 }
 

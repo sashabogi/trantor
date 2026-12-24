@@ -124,17 +124,17 @@ test("the command in hooks.json skips node without a marker folder and guards wi
   silent(run("/nowhere"));
   silent(run(world.bus));
   silent(run(world.bus, { CLAUDE_PID: "1" }));
-  assert.equal(verdict(run(world.bus, { CLAUDE_PID: String(world.claude.pid) })), "deny");
-  // Without the name in the environment the parent process is compared: here that is this test.
+  assert.equal(verdict(run(world.bus, { CLAUDE_PID: String(world.claude.pid) })), undefined, "an inherited name of another process");
+  // The parent process is compared: here that is this test.
   const mine = { ...readHost(OLD, world.bus), pid: process.pid, start: processFamily(process.pid).start };
   saveHost(mine, world.bus);
-  try { assert.equal(verdict(run(world.bus)), "deny"); } finally { dropHost(process.pid, world.bus); }
+  try { for (const extra of [{}, { CLAUDE_PID: String(process.pid) }, { CLAUDE_PID: "999999" }]) assert.equal(verdict(run(world.bus, extra)), "deny"); } finally { dropHost(process.pid, world.bus); }
 });
 
-test("a session started inside a helper host, by a helper's own command, is not the host", () => {
+test("only a parent can be the own process, whatever the environment says", () => {
   const known = new Set([world.claude.pid]);
-  assert.equal(ownProcess({ known, env: { CLAUDE_PID: "4242" }, from: world.claude.pid }).pid, 4242);
-  assert.equal(ownProcess({ known, env: {}, from: world.claude.pid }).pid, world.claude.pid);
+  for (const named of ["4242", "", String(process.pid)]) assert.equal(ownProcess({ known, env: { CLAUDE_PID: named }, from: world.claude.pid }).pid, world.claude.pid);
+  assert.equal(ownProcess({ env: { CLAUDE_PID: String(process.pid) }, from: world.claude.pid }).pid, process.pid);
 });
 
 test("a session asked to leave is looked at again right before the signal", async () => {

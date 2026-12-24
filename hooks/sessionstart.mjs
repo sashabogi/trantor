@@ -504,7 +504,7 @@ try {
   if (stdinObj.transcript_path) orchMetadata.transcriptPath = String(stdinObj.transcript_path);
   if (claimed && orchOrigin && stdinObj.session_id) writeOrchSession(project, String(stdinObj.session_id), "sessionstart-claim", orchMetadata);
   if (isOrchPane && !isCompact && !isPrintRun && stdinObj.session_id) writeOrchSession(project, String(stdinObj.session_id), "orch-pane-start", orchMetadata);
-  if (isOrchPane && !isPrintRun) recordArrival(project);   // #17989: only now, its inbox is anchored and the map names it
+  if (isOrchPane && !isPrintRun) recordArrival(project, { source });   // #17989: only now, its inbox is anchored and the map names it
   if (handoff && held) {
     process.stderr.write(`[trantor] pending handoff ${handoff.id} HELD for the orch pane (${Math.round(ageMs / 60000)}m old)\n`);
     const mins = Math.max(1, Math.round((holdMs - ageMs) / 60000));

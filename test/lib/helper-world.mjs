@@ -1,7 +1,7 @@
 // A machine in a temp folder: one orchestrator session with helpers, a herdr that keeps panes in a file, a short socket path.
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync, appendFileSync, existsSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
-import { createServer } from "node:net";
+import { createConnection, createServer } from "node:net";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { drillEnv } from "../drill-env.mjs";
@@ -71,6 +71,19 @@ const CLAUDE = `#!/usr/bin/env node
 if (process.argv.includes("--version")) { console.log("2.1.340 (Claude Code)"); process.exit(0); }
 process.on("SIGTERM", () => { if (!process.env.FAKE_QUIET) require("node:fs").writeFileSync(process.env.HOME + "/asked-to-leave", "yes"); process.exit(0); });
 setInterval(() => { if (!require("node:fs").existsSync(process.env.HOME)) process.exit(0); }, 1000);
+// Hooks run beneath their Claude: whoever connects names a script, and this process starts it.
+require("node:net").createServer({ allowHalfOpen: true }, socket => {
+  let asked = "";
+  socket.on("data", data => { asked += data; });
+  socket.on("end", () => {
+    const { args, input, env, cwd } = JSON.parse(asked);
+    const child = require("node:child_process").spawn(process.execPath, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+    const got = { stdout: "", stderr: "" };
+    for (const name of ["stdout", "stderr"]) child[name].on("data", data => { got[name] += data; });
+    child.on("close", code => socket.end(JSON.stringify({ code, ...got })));
+    child.stdin.end(input);
+  });
+}).listen(process.env.HOME + "/c" + process.pid);
 console.log("up");
 `;
 
@@ -103,6 +116,14 @@ export async function helperWorld({ hub = "http://127.0.0.1:9", takeoverMs = Num
   }));
   await new Promise(resolve => server.listen(join(home, ".config", "herdr", "herdr.sock"), resolve));
 
+  const beneath = (pid, args, input, extra) => new Promise((resolve, reject) => {
+    let answer = "";
+    const socket = createConnection({ path: join(home, `c${pid}`), allowHalfOpen: true }, () => socket.end(JSON.stringify({ args, input, env: { ...env, ...extra }, cwd: project })));
+    socket.on("data", data => { answer += data; });
+    socket.on("end", () => resolve(JSON.parse(answer)));
+    socket.on("error", reject);
+  });
+  const lives = pid => { try { process.kill(Number(pid), 0); return existsSync(join(home, `c${pid}`)); } catch { return false; } };
   const run = (script, args, { input = "", extra = {} } = {}) => new Promise(resolve => {
     const child = spawn(process.execPath, [join(ROOT, script), ...args], { cwd: project, env: { ...env, ...extra }, stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "", stderr = "";
@@ -132,7 +153,10 @@ export async function helperWorld({ hub = "http://127.0.0.1:9", takeoverMs = Num
     hook(name, sid, input = {}, extra = {}) {
       const transcript = join(folder, `${sid}.jsonl`);
       if (name === "sessionstart" && !existsSync(transcript)) writeFileSync(transcript, lines([turnEnded()]));
-      return run(`hooks/${name}.mjs`, [], { input: JSON.stringify({ session_id: sid, cwd: project, transcript_path: transcript, ...input }), extra: { ...orchestrator, CLAUDE_PID: String(processOf(sid)), ...extra } });
+      const said = JSON.stringify({ session_id: sid, cwd: project, transcript_path: transcript, ...input });
+      const values = { ...orchestrator, CLAUDE_PID: String(processOf(sid)), ...extra };
+      if (extra.beneath || lives(values.CLAUDE_PID)) return beneath(extra.beneath || values.CLAUDE_PID, [join(ROOT, `hooks/${name}.mjs`)], said, values);
+      return run(`hooks/${name}.mjs`, [], { input: said, extra: values });
     },
     async close() {
       const markers = join(bus, "helper-hosts");
