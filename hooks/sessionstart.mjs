@@ -12,6 +12,7 @@ import { sameSessionInstances } from "../lib/session-instances.mjs";
 import { updateAvailable, maybeNotifyDesktop, readConfig } from "./lib/update-check.mjs";
 import { renderHandoffContext } from "./lib/handoff-context.mjs";
 import { loadPendingHandoff } from "./lib/handoff-claims.mjs";
+import { recordArrival } from "../lib/helper-host.mjs";
 import { helperHostStart, keepProjectWatchers, runningHelpersBlock } from "./lib/helper-note.mjs";
 import { maybeCheckBalances } from "./lib/balance-check.mjs";
 import { getJSON, signedGet, signedPost, loadIdentity } from "./lib/api.mjs";
@@ -157,7 +158,8 @@ try {
   const project = resolveProject(projectDir);
   const badged = !!project && process.env.TRANTOR_ORCH === project;
   // #17989: a session that hosts helpers does not register, claim or lead.
-  const hostNote = helperHostStart(String(stdinObj.session_id || ""), project);
+  const hostNote = helperHostStart(String(stdinObj.session_id || ""), project,
+    { transcript: String(stdinObj.transcript_path || ""), leading: badged && !isPrintRun });
   if (hostNote) {
     process.stdout.write(emit(hostNote, "", `helper host · ${project}`));
     process.exit(0);
@@ -502,6 +504,7 @@ try {
   if (stdinObj.transcript_path) orchMetadata.transcriptPath = String(stdinObj.transcript_path);
   if (claimed && orchOrigin && stdinObj.session_id) writeOrchSession(project, String(stdinObj.session_id), "sessionstart-claim", orchMetadata);
   if (isOrchPane && !isCompact && !isPrintRun && stdinObj.session_id) writeOrchSession(project, String(stdinObj.session_id), "orch-pane-start", orchMetadata);
+  if (isOrchPane && !isPrintRun) recordArrival(project);   // #17989: only now, its inbox is anchored and the map names it
   if (handoff && held) {
     process.stderr.write(`[trantor] pending handoff ${handoff.id} HELD for the orch pane (${Math.round(ageMs / 60000)}m old)\n`);
     const mins = Math.max(1, Math.round((holdMs - ageMs) / 60000));

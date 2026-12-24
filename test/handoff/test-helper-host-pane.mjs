@@ -106,10 +106,10 @@ test("when reopening fails, a session id the map held before is no successor", a
 
 test("when the successor's Claude never starts, the old session gets the project back and hears it", async () => {
   await handedOver({ takeoverMs: 1500 });
-  assert.equal(world.orchPane(), "W1:p2");
+  assert.ok(world.herdr()["W1:p2"], "a pane was opened for it");
   const [message] = await eventually(async () => { const got = await mail(); return got.length && got; }, "word that nobody came");
   assert.match(message.text, /old session leads again/);
-  assert.equal(world.orchPane(), "W1:p1");
+  await eventually(() => world.orchPane() === "W1:p1", "the row to name the old pane again");
   assert.equal(world.herdr()["W1:p1"].name, "orchestrator · sample");
   assert.equal((await world.hook("helper-host", OLD, { tool_name: "Bash" })).stdout, "{}");
   assert.equal(world.running(), true);

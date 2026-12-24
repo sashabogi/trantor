@@ -11,13 +11,13 @@ const working = (over = {}) => ({ agentId: "a", name: "alpha", task: "build it",
 const finished = (over = {}) => working({ state: "completed", finalId: "f1", text: "All done.", lastMs: 2000, ...over });
 
 function desk({ helpers = [working()], maxMs = 12 * HOURS } = {}) {
-  const at = { now: 10_000, helpers, alive: true, leads: true, commands: [], moves: [], operator: [], hubUp: true, turn: "ended", ended: 0, sent: [],
-    host: { state: "hosting", sessionId: "old", project: "sample", projectDir: "/p/sample", pane: "W1:p1", pid: 77, since: 10_000, helpers, reported: {}, stopped: {}, passed: [], handoffAt: 500, settled: true } };
+  const at = { now: 10_000, helpers, alive: true, successor: true, commands: [], moves: [], operator: [], hubUp: true, turn: "ended", ended: 0, sent: [],
+    host: { state: "hosting", sessionId: "old", project: "sample", projectDir: "/p/sample", pane: "W1:p1", pid: 77, since: 10_000, helpers, reported: {}, stopped: {}, passed: [], handoffAt: 500 } };
   const watch = createHelperWatch({
     now: () => at.now, load: () => structuredClone(at.host), save: host => { at.host = host; },
     helpers() { if (!at.helpers) throw new Error("unreadable"); return at.helpers; },
-    alive: () => at.alive, leads: () => at.leads, turn: () => at.turn, commands: () => at.commands, present: async () => {},
-    takenOver() { at.moves.push("taken over"); }, giveBack() { at.moves.push("given back"); }, drop() { at.host = null; },
+    alive: () => at.alive, successor: () => at.successor, turn: () => at.turn, commands: () => at.commands, present: async () => {},
+    waiting() {}, leading() {}, takenOver() { at.moves.push("taken over"); }, giveBack() { at.moves.push("given back"); }, drop() { at.host = null; },
     async tellOperator(report) { at.operator.push(report.text); return { ok: true }; },
     async send(report) { if (!at.hubUp) return { ok: false }; at.sent.push(report.text); return { ok: true }; },
     async end() { at.ended++; return true; },
@@ -67,30 +67,42 @@ test("a report the hub did not take keeps the session open until it does", async
 
 test("nothing is sent before the successor leads: mail from before its start would be backlog to it", async () => {
   const at = desk({ helpers: [finished()] });
-  Object.assign(at, { leads: false });
-  at.host.settled = false;
+  at.successor = false;
+  at.host.state = "opening";
   await at.look(10);
-  assert.deepEqual([at.sent.length, at.ended, at.host.settled], [0, 0, false]);
-  at.leads = true;
+  assert.deepEqual([at.sent.length, at.ended, at.host.state], [0, 0, "opening"]);
+  at.successor = true;
   await at.look(3);
-  assert.deepEqual([at.sent.length, at.host.settled, at.moves], [1, true, ["taken over"]]);
+  assert.deepEqual([at.sent.length, at.host.state, at.moves], [1, "hosting", ["taken over"]]);
 });
 
 test("when nobody takes over the old session leads again, both it and the operator are told, and nothing is ended", async () => {
   const at = desk();
-  at.leads = false;
-  at.host.settled = false;
+  at.successor = false;
+  at.host.state = "opening";
   await at.look(100);
   assert.deepEqual([at.host.state, at.moves, at.sent.length, at.operator.length, at.ended], ["returned", ["given back"], 1, 1, 0]);
   assert.match(at.sent[0], /old session leads again/);
-  at.leads = true;
+  at.successor = true;
   await at.look(2);
   assert.deepEqual([at.host.state, at.moves], ["hosting", ["given back", "taken over"]], "a successor that comes late leads after all");
 });
 
+test("after the lead came back nothing is reported or ended, and a dead process ends the matter before any successor counts", async () => {
+  const at = desk({ helpers: [finished()] });
+  Object.assign(at, { successor: false });
+  at.host.state = "returned";
+  await at.look(100);
+  assert.deepEqual([at.host.state, at.sent.length, at.ended], ["returned", 0, 0]);
+  Object.assign(at, { alive: false, successor: true });
+  assert.equal(await at.look(), "stop");
+  assert.deepEqual([at.host, at.moves, at.sent.length, at.ended], [null, [], 0, 0]);
+});
+
 test("a dead old process and no successor: the operator hears that nobody leads", async () => {
   const at = desk();
-  at.leads = at.alive = at.host.settled = false;
+  at.successor = at.alive = false;
+  at.host.state = "opening";
   await at.look(20);
   assert.equal(at.operator.length, 1);
   assert.match(at.operator[0], /nobody leads/);
@@ -154,8 +166,8 @@ test("the first send registers the name first, also after a crash, and a refused
   const report = { key: "k", text: "long text", short: "short" };
   assert.equal((await sender.send(report)).ok, false);
   assert.equal((await sender.send(report)).ok, true);
-  assert.deepEqual(asked.map(([path]) => path), ["/register", "/send", "/send", "/send"]);
-  assert.equal(new Set(asked.slice(1).map(([, op]) => op)).size, 3);
+  assert.deepEqual(asked.map(([path]) => path), ["/register", "/send", "/send", "/register", "/send"]);
+  assert.equal(new Set(asked.filter(([path]) => path === "/send").map(([, op]) => op)).size, 3);
 });
 
 test("the old session is not ended in the middle of a turn", async () => {

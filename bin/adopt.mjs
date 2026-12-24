@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { join, dirname, basename } from "node:path";
 import { homedir } from "node:os";
 import { resolveProject, writeOrchSession, checkoutFor, localCheckoutFor, devRootFor, readOrchSession } from "../lib/project.mjs";
-import { dropHost } from "../lib/helper-host.mjs";
+import { dropHost, readHost } from "../lib/helper-host.mjs";
 
 const D = "\x1b[2m", B = "\x1b[1m", Y = "\x1b[33m", G = "\x1b[32m", R = "\x1b[0m";
 const args = process.argv.slice(2);
@@ -84,7 +84,8 @@ if (candidates.length > 1) {
 // Record it where `trantor open` looks. One choke point for the map (writeOrchSession) so every
 // rewrite is attributable in orch-sessions.log (SYSTEM-CONTRACT §4). A session that hosted helpers may lead again.
 writeOrchSession(project, chosen, "adopt");
-dropHost(chosen);
+const host = readHost(chosen);
+if (host) dropHost(host.pid);
 console.log(`\n${G}recorded${R} ${chosen} as ${project}'s orchestrator session`);
 
 // Two live claudes on one transcript is the one thing that must not happen: they would interleave

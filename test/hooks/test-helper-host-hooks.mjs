@@ -10,7 +10,8 @@ import { ended, eventually } from "../lib/waits.mjs";
 import { freePort, startTestHub } from "../lib/test-hub.mjs";
 import { asks, calls, helperWorld, launched, LEAD, NEW, OLD, PROJECT, ROOT, turnEnded } from "../lib/helper-world.mjs";
 import { signedGet } from "../../hooks/lib/api.mjs";
-import { provenProcess, readHost, sameProcess, saveHost } from "../../lib/helper-host.mjs";
+import { dropHost, provenProcess, readHost, sameProcess, saveHost } from "../../lib/helper-host.mjs";
+import { ownProcess } from "../../lib/own-process.mjs";
 import { processFamily } from "../../lib/session-instances.mjs";
 import { endSession, shellCommands } from "../../bin/helper-watch.mjs";
 import { resolveRecipientDetailed } from "../../bin/wake-nudge.mjs";
@@ -111,16 +112,37 @@ test("only proof lets a process be signalled, doubt keeps it alive", async () =>
   assert.deepEqual([sameProcess(marked), provenProcess(marked)], [true, false]);
   const other = { pid: world.claude.pid, start: "Thu Jan  1 00:00:00 1970" };
   assert.deepEqual([sameProcess(other), provenProcess(other)], [false, false]);
-  assert.equal(await endSession({ ...marked, pane: "" }, true, { wait: 10 }), false);
+  assert.equal(await endSession({ ...marked, state: "hosting", pane: "" }, true, { wait: 10 }), false);
   assert.equal(world.running(), true);
 });
 
 test("the command in hooks.json skips node without a marker folder and guards with one", () => {
   const { command } = JSON.parse(readFileSync(join(ROOT, "hooks/hooks.json"), "utf8")).hooks.PreToolUse.flatMap(group => group.hooks).find(hook => /helper-host/.test(hook.command));
-  const run = bus => spawnSync("/bin/sh", ["-c", command], { encoding: "utf8", input: JSON.stringify({ session_id: OLD, tool_name: "Bash" }),
-    env: { ...world.env, AGENT_BUS_DIR: bus, CLAUDE_PLUGIN_ROOT: ROOT } });
-  assert.deepEqual([run("/nowhere").status, run("/nowhere").stdout], [0, ""]);
-  assert.equal(verdict(run(world.bus)), "deny");
+  const run = (bus, extra = {}) => spawnSync("/bin/sh", ["-c", command], { encoding: "utf8", input: JSON.stringify({ session_id: OLD, tool_name: "Bash" }),
+    env: { ...world.env, AGENT_BUS_DIR: bus, CLAUDE_PLUGIN_ROOT: ROOT, ...extra } });
+  const silent = result => assert.deepEqual([result.status, result.stdout], [0, ""], "node was not even started");
+  silent(run("/nowhere"));
+  silent(run(world.bus));
+  silent(run(world.bus, { CLAUDE_PID: "1" }));
+  assert.equal(verdict(run(world.bus, { CLAUDE_PID: String(world.claude.pid) })), "deny");
+  // Without the name in the environment the parent process is compared: here that is this test.
+  const mine = { ...readHost(OLD, world.bus), pid: process.pid, start: processFamily(process.pid).start };
+  saveHost(mine, world.bus);
+  try { assert.equal(verdict(run(world.bus)), "deny"); } finally { dropHost(process.pid, world.bus); }
+});
+
+test("a session started inside a helper host, by a helper's own command, is not the host", () => {
+  const known = new Set([world.claude.pid]);
+  assert.equal(ownProcess({ known, env: { CLAUDE_PID: "4242" }, from: world.claude.pid }).pid, 4242);
+  assert.equal(ownProcess({ known, env: {}, from: world.claude.pid }).pid, world.claude.pid);
+});
+
+test("a session asked to leave is looked at again right before the signal", async () => {
+  const marked = { ...readHost(OLD, world.bus), state: "hosting" };
+  for (const now of [() => null, () => ({ ...marked, state: "returned" }), () => ({ ...marked, since: marked.since + 1 })]) {
+    assert.equal(await endSession(marked, true, { now, wait: 10, close: () => assert.fail("no pane may be closed") }), false);
+  }
+  assert.equal(world.running(), true);
 });
 
 test("a wake for the project never goes to the old session", async () => {
@@ -169,7 +191,7 @@ test("the old relay gives the lease up and does not take it back when the new on
   const host = (machine, session, pubkey) => ({ machine, session, pubkey, checkout: world.project, agent: "claude" });
   writeFileSync(policy, JSON.stringify({ projects: { [PROJECT]: { enabled: true, hub: `http://127.0.0.1:${port}`, mode: "ask", concurrency: 1,
     hosts: [host("testbox", LEAD, loadOrCreate(LEAD, "agent").pubkey), host("spare", "spare:sample", "b".repeat(64))] } } }));
-  const leased = await startTestHub({ port, env: { RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu", TRANTOR_ORCHESTRATION_FILE: policy } });
+  const leased = await startTestHub({ port, env: { RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu", RELAY_BURST_LIMIT: "100000", TRANTOR_ORCHESTRATION_FILE: policy } });
   const parent = join(world.home, "session-process.cjs");
   writeFileSync(parent, `const relay = require("node:child_process").spawn(process.execPath, [process.argv[2]], { stdio: ["pipe", "ignore", "inherit"] });
 process.on("SIGTERM", () => { relay.stdin.end(); relay.on("exit", () => process.exit(0)); });`);
@@ -187,7 +209,7 @@ process.on("SIGTERM", () => { relay.stdin.end(); relay.on("exit", () => process.
   try {
     const old = relay();
     const first = await eventually(held, "the first relay to hold the lease");
-    saveHost({ ...readHost(OLD, world.bus), sessionId: "leased", pid: old.pid, start: "", watcher: { pid: process.pid, start: "" }, settled: true }, world.bus);
+    saveHost({ ...readHost(OLD, world.bus), state: "hosting", sessionId: "leased", pid: old.pid, start: "", watcher: { pid: process.pid, start: "" }, settled: true }, world.bus);
     await eventually(gone, "the helper host to give the lease up");
     const next = relay();
     const second = await eventually(held, "the successor to hold the lease");
@@ -202,5 +224,6 @@ process.on("SIGTERM", () => { relay.stdin.end(); relay.on("exit", () => process.
     await eventually(async () => { beats.add((await ask("/peers")).peers.find(row => row.session === "clock:sample")?.lastSeen); return beats.size > 8; }, "eight beats of another relay");
     assert.equal((await lease()).state, "absent");
     assert.equal(old.exitCode, null, "the old relay still runs for its helpers");
+    dropHost(old.pid, world.bus);
   } finally { delete process.env.RELAY_URL; await leased.stop(); }
 });

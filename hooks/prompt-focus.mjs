@@ -48,7 +48,7 @@ function emitAndExit() {
 
 try {
   const input = JSON.parse((await readStdin()) || "{}");
-  if (hostHere(String(input.session_id || ""))) {
+  if (hostHere()) {
     RECAP_CTX = hostContext(resolveProject(input.cwd || process.cwd()));
     emitAndExit();
   }

@@ -13,7 +13,7 @@ import { resolveOrchestratorDir } from "./worktrees.mjs";
 import { herdrBin } from "../herdr-agent.mjs";
 import { ensureHerdrSigned, HERDR_SIGN_IDENTIFIER } from "../../lib/herdr-signing.mjs";
 import { readConfig, resolveHubInfo } from "../../lib/project.mjs";
-import { hostingPane, isHelperHost } from "../../lib/helper-host.mjs";
+import { hostingPane, hostsSession } from "../../lib/helper-host.mjs";
 import { orchestratorAdapter, orchestratorIdentityEnv, orchestratorReadiness, orchestratorSessionsPath, processHasOrchestrator,
   readOrchestratorSession, resolveOrchestratorChoice, writeOrchestratorSession } from "../../lib/orchestrator-agents.mjs";
 
@@ -56,7 +56,7 @@ function parseArgs(args) {
 function sessionId(ctx) {
   if (ctx.env.TRANTOR_SWITCH_FRESH === "1") return ctx.agent === "claude" ? randomUUID() : "";
   const previous = readOrchestratorSession(ctx);
-  if (previous?.agent === ctx.agent && !isHelperHost(previous.id, dirname(orchestratorSessionsPath(ctx)))) return previous.id;
+  if (previous?.agent === ctx.agent && !hostsSession(previous.id, dirname(orchestratorSessionsPath(ctx)))) return previous.id;
   return ctx.agent === "claude" ? randomUUID() : "";
 }
 

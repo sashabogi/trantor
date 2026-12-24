@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { busDir } from "../../lib/project.mjs";
 import { hostHere, keepWatcher, listHosts } from "../../lib/helper-host.mjs";
+import { recordProcessSession, transcriptsOf } from "../../lib/own-process.mjs";
 import { cutOff, helperReader, holdsSession } from "../../lib/helper-watch.mjs";
 
 export const HOST_NOTICE = "This session handed the project over and is now only a helper host. The session that took over leads. "
@@ -13,13 +14,17 @@ export const HOST_NOTICE = "This session handed the project over and is now only
 export const hostContext = project => `<trantor-helper-host project="${project}">${HOST_NOTICE}</trantor-helper-host>\n`;
 
 /** Non-empty when a starting session may not lead because it hosts helpers right now. */
-export const helperHostStart = (sid, project, { bus = busDir() } = {}) => (hostHere(sid, bus) ? hostContext(project) : "");
+export function helperHostStart(sid, project, { bus = busDir(), transcript = "", leading = false } = {}) {
+  // Written down for a leading session, so its helpers are found again after a /clear.
+  if (leading) recordProcessSession(sid, transcript, { bus });
+  return hostHere(bus) ? hostContext(project) : "";
+}
 
 const short = path => (path.startsWith(homedir()) ? join("~", path.slice(homedir().length)) : path);
 
 function linesFor(host) {
   let now = [];
-  try { now = helperReader(host.transcript)(); } catch { now = host.helpers; }
+  try { now = helperReader(transcriptsOf(host))(); } catch { now = host.helpers; }
   const works = helper => holdsSession(helper) && !cutOff(helper, host.bornAt);
   const tracked = now.filter(helper => !helper.nested && (works(helper) || host.helpers.some(one => one.agentId === helper.agentId)));
   return tracked.map(helper => {

@@ -79,7 +79,7 @@ async function main(stdinRaw) {
   const instanceId = String(_in.session_id || "");
   // a sub-agent's tool call must not consume the orchestrator's mail: it would land in the worker's context and be marked read (#15266)
   if (_in.agent_id) return "{}";
-  if (hostHere(instanceId)) return "{}";   // #17989: the mail belongs to the session that took over
+  if (hostHere()) return "{}";   // #17989: the mail belongs to the session that took over
   const projectDir = _in.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
   // Mirror heartbeat.mjs / sessionstart.mjs: a home-directory session isn't project work and
   // isn't on the bus — nothing to deliver. Opt in with RELAY_SESSION / RELAY_PROJECT.

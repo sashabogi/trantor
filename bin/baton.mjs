@@ -12,7 +12,7 @@ import { checkHandoffArgs } from "./baton-args.mjs";
 import { writeHandoff, spawnBaton, resolveHandoffSurface, armBaton, contextUsage, controllingTty, turnInFlight, lastRowMidTurn, armMaxMs, sessionProcessState, stdinCarriesMarkdown } from "../hooks/lib/handoff.mjs";
 import { loadPendingHandoff } from "../hooks/lib/handoff-claims.mjs";
 import { handoffDir } from "../lib/project.mjs";
-import { isHelperHost } from "../lib/helper-host.mjs";
+import { hostsSession } from "../lib/helper-host.mjs";
 
 await checkHandoffArgs();
 
@@ -60,7 +60,7 @@ function findTranscript() {
   for (const d of dirs) {
     let ents = []; try { ents = readdirSync(join(base, d)); } catch {}
     for (const f of ents) {
-      if (!f.endsWith(".jsonl") || isHelperHost(basename(f, ".jsonl"))) continue;
+      if (!f.endsWith(".jsonl") || hostsSession(basename(f, ".jsonl"))) continue;
       try { const m = statSync(join(base, d, f)).mtimeMs; if (m > bestM) { best = join(base, d, f); bestM = m; } } catch {}
     }
   }

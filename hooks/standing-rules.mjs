@@ -12,7 +12,7 @@ const quiet = () => { process.stdout.write("{}"); process.exit(0); };
 
 try {
   const input = JSON.parse((await readStdinWithin(80)) || "{}");
-  if (input.agent_id || !input.session_id || hostHere(String(input.session_id))) quiet();
+  if (input.agent_id || !input.session_id || hostHere()) quiet();
   const project = resolveProject(input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd());
   if (!wantsStandingRules(project)) quiet();
   if (!tickPrompt(busDirFor(), String(input.session_id), everyN())) quiet();

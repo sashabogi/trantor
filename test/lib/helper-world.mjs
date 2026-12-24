@@ -1,5 +1,5 @@
 // A machine in a temp folder: one orchestrator session with helpers, a herdr that keeps panes in a file, a short socket path.
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync, appendFileSync, existsSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync, appendFileSync, existsSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
 import { basename, dirname, join } from "node:path";
@@ -53,7 +53,13 @@ if (verb === "pane split") { const next = "W1:p" + (Object.keys(state.panes).len
 if (verb === "agent list") out({ agents: Object.entries(state.panes).filter(([, p]) => p.agent && (!p.pid || alive(p.pid))).map(([pane_id, p]) => ({ pane_id, agent: "claude", agent_status: "idle" })) });
 if (!pane) { console.log(JSON.stringify({ error: { code: "not_found" } })); process.exit(1); }
 if (verb === "pane rename") { pane.name = args[3]; save(); }
-if (verb === "pane run") { pane.command = args[3]; pane.agent = true; pane.pid = 0; save(); }
+if (verb === "pane run") {
+  const child = require("node:child_process").spawn("claude", [], { detached: true, stdio: "ignore", env: { ...process.env, FAKE_QUIET: "1" } });
+  child.unref();
+  Object.assign(pane, { command: args[3], agent: true, pid: child.pid });
+  state.started = [...(state.started || []), child.pid];
+  save();
+}
 if (verb === "pane close") { delete state.panes[id]; save(); }
 if (verb === "pane process-info") out({ process_info: { shell_pid: 1, foreground_processes: [pane.pid && alive(pane.pid) ? { name: "claude", pid: pane.pid, cmdline: "claude" } : { name: "zsh", pid: 1 }] } });
 if (verb === "agent get") { if (!pane.agent || (pane.pid && !alive(pane.pid))) { console.log(JSON.stringify({ error: { code: "agent_not_found" } })); process.exit(1); } out({ agent: { agent_status: "idle" } }); }
@@ -63,12 +69,12 @@ out({});
 // Stands in for a Claude Code process: it leaves when asked and writes down that it was asked.
 const CLAUDE = `#!/usr/bin/env node
 if (process.argv.includes("--version")) { console.log("2.1.340 (Claude Code)"); process.exit(0); }
-process.on("SIGTERM", () => { require("node:fs").writeFileSync(process.env.HOME + "/asked-to-leave", "yes"); process.exit(0); });
-setInterval(() => {}, 1000);
+process.on("SIGTERM", () => { if (!process.env.FAKE_QUIET) require("node:fs").writeFileSync(process.env.HOME + "/asked-to-leave", "yes"); process.exit(0); });
+setInterval(() => { if (!require("node:fs").existsSync(process.env.HOME)) process.exit(0); }, 1000);
 console.log("up");
 `;
 
-export async function helperWorld({ hub = "http://127.0.0.1:9", takeoverMs = Number(process.env.TRANTOR_HELPER_TAKEOVER_MS) || 30_000 } = {}) {
+export async function helperWorld({ hub = "http://127.0.0.1:9", takeoverMs = Number(process.env.TRANTOR_HELPER_TAKEOVER_MS) || 30_000, pollMs = 100 } = {}) {
   // The socket path must stay short, so this home is not under the suite's own.
   const home = realpathSync(mkdtempSync("/tmp/hh-"));
   const bus = join(home, ".agent-bus"), bin = join(home, "bin"), project = join(home, PROJECT);
@@ -78,7 +84,7 @@ export async function helperWorld({ hub = "http://127.0.0.1:9", takeoverMs = Num
   for (const [name, body] of [["herdr", HERDR], ["claude", CLAUDE]]) { writeFileSync(join(bin, name), body); chmodSync(join(bin, name), 0o755); }
   const env = drillEnv({ HOME: home, AGENT_BUS_DIR: bus, RELAY_DATA_DIR: bus, PATH: `${bin}:${process.env.PATH}`, RELAY_HOST_ID: "testbox", RELAY_URL: hub,
     TRANTOR_NO_UPDATE_CHECK: "1", TRANTOR_NO_BALANCE_CHECK: "1", TRANTOR_NO_SCROOGE_TITLES: "1", TRANTOR_NO_KEYCHAIN: "1", TRANTOR_SECRETS_BACKEND: "file",
-    TRANTOR_HELPER_POLL_MS: "100", TRANTOR_HELPER_QUIET_MS: "300", TRANTOR_HELPER_TAKEOVER_MS: String(takeoverMs), TRANTOR_BATON_AGENT_DROP_MS: "2000", TRANTOR_BATON_REOPEN: `"${process.execPath}" "${join(ROOT, "bin/crew.mjs")}" open ${PROJECT}` });
+    TRANTOR_HELPER_POLL_MS: String(pollMs), TRANTOR_HELPER_QUIET_MS: "300", TRANTOR_HELPER_TAKEOVER_MS: String(takeoverMs), TRANTOR_BATON_AGENT_DROP_MS: "2000", TRANTOR_BATON_REOPEN: `"${process.execPath}" "${join(ROOT, "bin/crew.mjs")}" open ${PROJECT}` });
   delete env.CLAUDE_PID;
   const old = sessionFiles(folder, OLD);
   const read = name => { try { return readFileSync(join(home, name), "utf8"); } catch { return ""; } };
@@ -109,20 +115,29 @@ export async function helperWorld({ hub = "http://127.0.0.1:9", takeoverMs = Num
   const handoff = join(bus, "handoffs", `${PROJECT}-${stamp}.json`);
   writeFileSync(handoff, JSON.stringify({ id: `${PROJECT}-${stamp}`, stamp, projectName: PROJECT, project, machine: "testbox", session_id: OLD, transcript_path: old.transcript, agent: "claude", trigger: "manual-baton", mode: "attended", summary: "TASK: go on", consumed: false, states: [] }));
 
+  const herdrState = () => JSON.parse(read("herdr.json"));
+  const orchPane = () => read(".agent-bus/crew-windows.txt").split("\n").find(line => line.includes("\torch\t"))?.split("\t")[3];
+  // Every hook runs inside one Claude process. NEW lives in the one started last, any other new name in the leading pane's.
+  const processOf = sid => (sid === OLD ? claude.pid : sid === NEW ? herdrState().started?.at(-1) : herdrState().panes[orchPane()]?.pid) || 1;
+
   const orchestrator = { TRANTOR_ORCH: PROJECT, RELAY_PROJECT: PROJECT, RELAY_SESSION: LEAD, CLAUDE_PROJECT_DIR: project };
   return {
     home, bus, project, env, folder, old, claude, handoff, prompts, run, read, orchestrator,
-    herdr: () => JSON.parse(read("herdr.json")).panes,
+    processOf, orchPane,
+    herdr: () => herdrState().panes,
     leads: () => read(".agent-bus/orch-sessions.txt").split("\n").find(line => line.startsWith(PROJECT))?.split("\t")[1],
-    orchPane: () => read(".agent-bus/crew-windows.txt").split("\n").find(line => line.includes("\torch\t"))?.split("\t")[3],
     log: () => read(`.agent-bus/logs/baton-pane-${PROJECT}.log`) + read(".agent-bus/logs/helper-watch.log"),
     running: () => claude.exitCode === null && claude.signalCode === null,
     baton: (args = [], options = {}) => run("bin/baton-pane.mjs", ["--project", project, "--handoff", handoff, ...args], options),
-    hook: (name, sid, input = {}, extra = {}) => run(`hooks/${name}.mjs`, [], { input: JSON.stringify({ session_id: sid, cwd: project, transcript_path: join(folder, `${sid}.jsonl`), ...input }), extra: { ...orchestrator, ...extra } }),
+    hook(name, sid, input = {}, extra = {}) {
+      const transcript = join(folder, `${sid}.jsonl`);
+      if (name === "sessionstart" && !existsSync(transcript)) writeFileSync(transcript, lines([turnEnded()]));
+      return run(`hooks/${name}.mjs`, [], { input: JSON.stringify({ session_id: sid, cwd: project, transcript_path: transcript, ...input }), extra: { ...orchestrator, CLAUDE_PID: String(processOf(sid)), ...extra } });
+    },
     async close() {
-      const marker = join(bus, "helper-hosts", `${OLD}.json`);
-      const watcher = existsSync(marker) ? JSON.parse(readFileSync(marker, "utf8")).watcher?.pid : 0;
-      if (watcher) { try { process.kill(watcher, "SIGKILL"); } catch { /* it is done */ } }
+      const markers = join(bus, "helper-hosts");
+      const watchers = (existsSync(markers) ? readdirSync(markers) : []).filter(name => name.endsWith(".json")).map(name => JSON.parse(readFileSync(join(markers, name), "utf8")).watcher?.pid);
+      for (const pid of [...watchers, ...(herdrState().started || [])].filter(pid => pid && pid !== process.pid)) { try { process.kill(pid, "SIGKILL"); } catch { /* it is done */ } }
       claude.kill("SIGKILL");
       await ended(claude);
       await new Promise(resolve => server.close(resolve));

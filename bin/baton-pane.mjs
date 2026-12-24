@@ -8,7 +8,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createConnection } from "node:net";
 import { readOrchSessionRecord } from "../lib/project.mjs";
 import { transcriptTurn } from "../lib/transcript-turn.mjs";
-import { saveHost, startWatcher, successorLeads } from "../lib/helper-host.mjs";
+import { dropHost, readMarker, sameProcess, saveHost, startWatcher, successorOf } from "../lib/helper-host.mjs";
 import { busSender, nobodyReport } from "../lib/helper-reports.mjs";
 import { abandonHosting, beginHosting, helperVerdict } from "../lib/helper-handoff.mjs";
 import { readOrchestratorChoice } from "../lib/orchestrator-agents.mjs";
@@ -235,25 +235,45 @@ async function handOverBeside(pane, pid, session, info) {
   saveHost(host, busDir);
   if (!ok) log(`the helpers' bus name is not enrolled: ${reason}`);
   herdrJson(["pane", "rename", pane, `helper host · ${projectName}`]);
-  const opened = reopen();
-  const row = orchPane(crewRows(), projectName);
-  const next = opened && row !== pane ? row : null;
-  // A successor that already claimed the project leads, whatever became of its pane row.
-  if (!next && !successorLeads(host)) {
-    abandonHosting(host, row, busDir);
+  // First somebody who can undo it, then the muting: this script can be killed at any line below.
+  if (!await watcherStands(pid)) {
+    dropHost(pid, busDir);
     nameOrchestrator(pane);
-    log(`no successor pane beside ${pane} — the old session leads again, handoff waits on disk`);
-    const report = nobodyReport(host, "Opening its pane failed; see baton-pane in the bus logs.");
-    await sender.send(report);
-    await sender.tellOperator(report);
-    await sender.leave();
+    log("the watcher of the helpers did not start — nothing ended, handoff waits on disk");
     return false;
   }
-  saveHost({ ...host, nextPane: next || row || pane }, busDir);
-  startWatcher(session.id, busDir);
+  const opened = reopen();
+  const row = orchPane(crewRows(), projectName);
+  // The watcher may have taken the row back already, when opening took longer than its limit.
+  const next = row && row !== pane ? row : (opened && readMarker(pid, busDir)?.nextPane) || null;
+  // A successor that already leads in the new pane does, whatever became of the command that opened it.
+  if (!next || (!opened && !successorOf({ ...host, nextPane: next }, processInfo(next) ?? null, busDir))) {
+    await takeBack(host, row);
+    return false;
+  }
   log(`successor in pane ${next}, helper host in pane ${pane}`);
-  if (next) await kickoff(next);
+  await kickoff(next);
   return true;
+}
+
+async function watcherStands(pid) {
+  startWatcher(pid, busDir);
+  for (let i = 0; i < 100; i++) {
+    const { watcher } = readMarker(pid, busDir) || {};
+    if (watcher && sameProcess(watcher)) return true;
+    await sleep(100);
+  }
+  return false;
+}
+
+async function takeBack(host, openedPane) {
+  abandonHosting(host, openedPane, busDir);
+  nameOrchestrator(host.pane);
+  log(`no successor pane beside ${host.pane} — the old session leads again, handoff waits on disk`);
+  const sender = busSender(host), report = nobodyReport(host, "Opening its pane failed; see baton-pane in the bus logs.");
+  await sender.send(report);
+  await sender.tellOperator(report);
+  await sender.leave();
 }
 
 const processInfo = pane => herdrJson(["pane", "process-info", "--pane", pane])?.result?.process_info;
@@ -261,7 +281,7 @@ const processInfo = pane => herdrJson(["pane", "process-info", "--pane", pane])?
 function helpersIn(info) {
   const pid = foregroundPid(info) || 0;
   if (!(pid > 0 && alive(pid))) return { pid, verdict: "none" };
-  return { pid, ...helperVerdict({ info, pid, session: batonSession() }) };
+  return { pid, ...helperVerdict({ info, pid, session: batonSession(), bus: busDir }) };
 }
 
 async function main() {
@@ -287,6 +307,7 @@ async function main() {
   }
   if (process.argv.includes("--only-with-helpers")) { console.log("helpers none"); return; }
 
+  if (pid > 0) dropHost(pid, busDir);   // a host that got its lead back ends here like any other session
   await endPredecessor(pane, pid);
   if (!reopen()) process.exit(1);
   await kickoff(pane);

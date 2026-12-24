@@ -42,7 +42,7 @@ async function main() {
   const raw = await readStdin();
   let input = {};
   try { input = JSON.parse(raw || "{}"); } catch {}
-  if (hostHere(String(input.session_id ?? ""))) return;
+  if (hostHere()) return;
   const event = String(input.hook_event_name ?? "");
   const projectDir = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
   // Mirror the other hooks: a home-directory session isn't project work and isn't on the bus.

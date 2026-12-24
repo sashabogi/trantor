@@ -149,7 +149,7 @@ async function main() {
   try { input = JSON.parse(raw || "{}"); } catch {}
 
   if (process.env.RELAY_STOP_INBOX === "0") return allow();
-  if (hostHere(String(input.session_id || ""))) return allow();   // #17989: nothing keeps a helper host going
+  if (hostHere()) return allow();   // #17989: nothing keeps a helper host going
   const recap = completeHandoffRecap({ sessionId: String(input.session_id || ""), transcriptPath: input.transcript_path || "" });
   if (recap?.missed.length && !input.stop_hook_active
     && markHandoffReadReminder({ sessionId: String(input.session_id || "") })) {

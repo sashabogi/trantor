@@ -135,7 +135,7 @@ async function main(stdinRaw) {
   // input.cwd FIRST — every hook must derive the project the SAME way, or two hooks in one
   // session resolve two projects, two hubs, and half the work records where nobody reads.
   let _in = {}; try { _in = JSON.parse(stdinRaw || "{}"); } catch {}
-  if (hostHere(String(_in.session_id || ""))) return;   // #17989: no presence as lead, no second handoff
+  if (hostHere()) return;   // #17989: no presence as lead, no second handoff
   const projectDir = _in.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
   // Mirror sessionstart.mjs: home-directory sessions aren't project work — don't register
   // them (would spawn a phantom "<username>" board). Opt in with RELAY_SESSION/RELAY_PROJECT.
