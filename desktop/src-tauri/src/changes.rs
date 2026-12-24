@@ -13,12 +13,12 @@ pub(crate) struct ChangeRow {
 }
 
 /// Status + numstat rows for ONE root (the checkout or a single seat worktree).
-pub(crate) fn collect_changes_for_root(root: &Path, seat: Option<&str>) -> Vec<ChangeRow> {
+pub(crate) fn collect_changes_for_root(root: &Path, seat: Option<&str>) -> Result<Vec<ChangeRow>, String> {
     if !root.is_dir() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    let status = git_status_map(root);
-    let counts = git_numstat_vs_head(root);
+    let status = git_status_map(root)?;
+    let counts = git_numstat_vs_head(root)?;
     let mut rows: Vec<ChangeRow> = Vec::new();
     for (path, code) in &status {
         let (plus, minus) = match counts.get(path) {
@@ -45,7 +45,7 @@ pub(crate) fn collect_changes_for_root(root: &Path, seat: Option<&str>) -> Vec<C
             });
         }
     }
-    rows
+    Ok(rows)
 }
 
 pub(crate) fn project_changes_sync(project: &str) -> Result<Vec<ChangeRow>, String> {
@@ -59,11 +59,11 @@ pub(crate) fn project_changes_sync(project: &str) -> Result<Vec<ChangeRow>, Stri
     let checkout = crate::git_scope::project_checkout_in(&dev_root, project).unwrap_or_else(|_| dev_root.join(project));
     let seats_root = desktop_bus_dir().join("worktrees").join(project);
 
-    let mut rows = collect_changes_for_root(&checkout, None);
+    let mut rows = collect_changes_for_root(&checkout, None)?;
     if let Ok(entries) = std::fs::read_dir(&seats_root) {
         for entry in entries.flatten().filter(|e| e.path().is_dir()) {
             let seat = entry.file_name().to_string_lossy().to_string();
-            rows.extend(collect_changes_for_root(&entry.path(), Some(&seat)));
+            rows.extend(collect_changes_for_root(&entry.path(), Some(&seat))?);
         }
     }
     Ok(rows)
@@ -147,7 +147,7 @@ mod project_changes_tests {
         git(&seat_b, &["init", "-q", "-b", "main"]);
         std::fs::write(seat_b.join("new.txt"), "brand new\n");
 
-        let rows = collect_changes_for_root(&seat_a, Some("a"));
+        let rows = collect_changes_for_root(&seat_a, Some("a")).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].seat.as_deref(), Some("a"));
         assert_eq!(rows[0].path, "f.txt");
@@ -155,7 +155,7 @@ mod project_changes_tests {
         assert_eq!(rows[0].plus, Some(1));
         assert_eq!(rows[0].minus, Some(0));
 
-        let rows_b = collect_changes_for_root(&seat_b, Some("b"));
+        let rows_b = collect_changes_for_root(&seat_b, Some("b")).unwrap();
         assert_eq!(rows_b.len(), 1);
         assert_eq!(rows_b[0].seat.as_deref(), Some("b"));
         assert_eq!(rows_b[0].status, "??");
@@ -164,7 +164,7 @@ mod project_changes_tests {
         // a non-git directory is silent, not an error
         let plain = tmp.join("plain");
         std::fs::create_dir_all(&plain).unwrap();
-        assert!(collect_changes_for_root(&plain, Some("plain")).is_empty());
+        assert!(collect_changes_for_root(&plain, Some("plain")).unwrap().is_empty());
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

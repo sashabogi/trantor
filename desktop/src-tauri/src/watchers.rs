@@ -62,6 +62,16 @@ pub(crate) fn chat_pane(target: &str) -> Result<String, String> {
     resolve_chat_pane(target, ChatBinding::current)
 }
 
+/// The pane `target` names, without asking herdr whether it is still the same session: for
+/// putting everything typed into one pane in one line.
+pub(crate) fn pane_behind(target: &str) -> String {
+    target
+        .strip_prefix("chat:")
+        .and_then(|handle| handle.parse().ok())
+        .and_then(|generation| live_chat_binding(generation).ok())
+        .map_or_else(|| target.to_string(), |binding| binding.pane)
+}
+
 fn resolve_chat_pane(target: &str, current: impl FnOnce(&ChatBinding) -> bool) -> Result<String, String> {
     let Some(handle) = target.strip_prefix("chat:") else { return Ok(target.to_string()) };
     let generation = handle.parse().map_err(|_| "Invalid Chat target")?;
@@ -371,7 +381,10 @@ pub(crate) fn spawn_status_watcher(window: tauri::Window, binding: ChatBinding, 
             let reconciled = |st: String| -> String {
                 crate::turn_state::reconcile_orch_status(&st, crate::turn_state::transcript_turn_state(&path))
             };
-            let seeded = reconciled(herdr::agent_status(&pane).unwrap_or_else(|| "unknown".to_string()));
+            let seeded = match herdr::ask_status_and_session(&pane) {
+                Err(error) if herdr::is_late(&error) => crate::panes::SLOW.to_string(),
+                answer => reconciled(answer.unwrap_or_default().0.unwrap_or_else(|| "unknown".to_string())),
+            };
             trace(format!("status: seed pane={pane} st={seeded}"));
             let seeded_suggestion = read_suggestion(&seeded, &pane);
             if !emit(&seeded, &pane, seeded_suggestion, &mut last) {
@@ -583,6 +596,11 @@ mod chat_watcher_tests {
         assert!(pane_keys(handle.clone(), "Escape".into()).is_err());
         assert_eq!(pane_send(handle, "late".into()).outcome, "no_agent");
         assert_eq!(resolve_chat_pane(&format!("chat:{next}"), |b| b == &successor).unwrap(), "w1:p1");
+        let line = |target: &str| {
+            crate::command_lanes::lane("pane_send", |_| Some(pane_behind(target)))
+        };
+        assert_eq!(line(&format!("chat:{next}")), line("w1:p1"), "one pane, one line");
+        assert_ne!(line(&format!("chat:{next}")), line("w1:p2"));
         assert!(resolve_chat_pane(&format!("chat:{next}"), |_| {
             chat_watchers_unwatch(&key, Some(next));
             true

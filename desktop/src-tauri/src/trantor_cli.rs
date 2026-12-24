@@ -1,3 +1,4 @@
+use crate::bounded::Bounded as _;
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
@@ -106,7 +107,7 @@ pub(crate) async fn version() -> Option<String> {
 }
 
 pub(crate) fn version_blocking() -> Option<String> {
-    installed_version(command().arg("--version").output().ok()?)
+    installed_version(command().arg("--version").output_within(crate::bounded::READ).ok()?)
 }
 
 pub(crate) fn incompatibility_reason(installed: Option<&str>) -> Option<String> {
@@ -144,9 +145,9 @@ pub(crate) async fn require_compatible() -> Result<(), String> {
 pub(crate) async fn config_command(args: Vec<String>) -> Result<String, String> {
     require_compatible().await?;
     let mut cmd = async_command();
-    cmd.arg("config").args(args).kill_on_drop(true);
-    let output = tokio::time::timeout(std::time::Duration::from_secs(15), cmd.output())
-        .await.map_err(|_| "Settings command timed out".to_string())?
+    cmd.arg("config").args(args);
+    let _work = crate::slow_work::begin("changing settings");
+    let output = cmd.output().await
         .map_err(|error| error.to_string())?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());

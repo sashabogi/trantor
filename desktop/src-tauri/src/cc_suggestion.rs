@@ -3,6 +3,7 @@
 // screen carries it: the input line is `❯` + NBSP and then the suggestion rendered in SGR 2 (dim),
 // where typed text is not dim. `herdr pane read <pane> --source visible --format ansi` returns that
 // screen with its escapes, and `parse_suggestion` lifts the dim text off the LAST prompt line.
+use crate::bounded::Bounded as _;
 use std::process::Stdio;
 
 const NBSP: char = '\u{a0}';
@@ -158,7 +159,7 @@ fn read_visible(pane: &str) -> Option<String> {
         .args(["pane", "read", pane, "--source", "visible", "--format", "ansi"])
         .env("PATH", crate::hub::terminal_path())
         .stdin(Stdio::null())
-        .output()
+        .output_within(crate::bounded::HERDR)
         .ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }

@@ -6,6 +6,11 @@ import { askCard, captureThread, openQuestion } from "./capture-thread.mjs";
 import { captureKey, findCapture, rememberCapture } from "./capture-keys.mjs";
 import { stampContractDelivery } from "../lib/contract-delivery.mjs";
 import { hasContractText } from "../lib/turn-policy.mjs";
+import { leaveTesting } from "./card-try.mjs";
+import { DISMISSED_TEXT } from "../lib/inbox-question.mjs";
+import { addToQuestion, endQuestion, repeatedAnswer, replyTo } from "./question-answer.mjs";
+import { maySettle } from "./question-rights.mjs";
+import { openQuestionRequest, requestFor, trimMessages } from "./requests.mjs";
 
 const askOptions = z.array(z.string().trim().min(1).max(500)).min(2).max(4).optional();
 
@@ -34,6 +39,9 @@ export function sendCaptureMessage(ctx, auth, b, ask, request = false) {
   if (prior) return { code: 200, payload: { ok: true, id: prior, deduped: true } };
   const thread = captureThread(task, ctx.state.messages);
   const from = auth?.identity?.name || b.from;
+  if (!ask && !maySettle(ctx, auth, { project, to: request ? `person:${task.to?.id}` : "recorder" }, from)) {
+    return { code: 403, payload: { error: "only a person can answer this question" } };
+  }
   let author = "recorder";
   if (request) {
     const recipient = task.to;
@@ -55,7 +63,8 @@ ${by} asks: ${text}` }, recorder);
     text: `${request ? "Request answer" : "Capture reply"} on #${task.id} from ${by}: ${text}` }, recorder);
 }
 
-export function sendMessage(ctx, auth, b, recorder) {
+/// `settleAs` is how a person's reply ends the question it names: answered, declined or dismissed.
+export function sendMessage(ctx, auth, b, recorder, settleAs = "answered") {
   const { state, stripNulText, crossProjectGuard, touch, pushToStreams,
     appendEvent, now, markDirty, assertNoSecrets } = ctx;
   const reply = (code, payload) => ({ code, payload });
@@ -98,8 +107,14 @@ export function sendMessage(ctx, auth, b, recorder) {
   const priorCapture = findCapture(state, project, "message", key, now());
   if (priorCapture) return reply(200, { ok: true, id: priorCapture.id, deduped: true });
   auth?.checkOrchestrator?.();
-  const msg = { id: ++state.seq, ts: now(), from: b.from || "anon", to: person ? `person:${person.id}` : b.to || "all", text, project };
-  if (re) msg.re = re;
+  const named = replyTo(ctx, auth, { re, kind, from: b.from, to: b.to });
+  const answers = named?.does === "answer";
+  const repeated = answers && repeatedAnswer(named.row, { from: b.from, text });
+  if (repeated) return repeated;
+  const to = answers ? named.row.asker : b.to || "all";
+  const msg = { id: ++state.seq, ts: now(), from: b.from || "anon", to: person ? `person:${person.id}` : to, text, project };
+  // Left on, `re` would read as an answer to every client and to the card.
+  if (re && !["nothing", "add"].includes(named?.does)) msg.re = re;
   if (kind) msg.kind = kind;
   if (choices.data) msg.options = choices.data;
   if (b.wake === false) msg.wake = false;
@@ -111,12 +126,20 @@ export function sendMessage(ctx, auth, b, recorder) {
     peer.phaseSince = msg.ts;
   }
   rememberCapture(state, project, "message", key, msg.id, now());
-  state.messages.push(msg); if (state.messages.length > 5000) state.messages.splice(0, 1000);
+  state.messages.push(msg); trimMessages(state);
   markDirty(); pushToStreams(msg);
   const refs = [...new Set((msg.text.match(/#(\d{1,7})(?![0-9])/g) || []).map(s => Number(s.slice(1))))].slice(0, 8);
   appendEvent("message", msg.project, msg.from, { msgId: msg.id, toSession: msg.to, text: msg.text.slice(0, 2000), refs });
+  if (kind === "ask") openQuestionRequest(state, msg, { card: refs[0] ?? null });
   applyAsk(ctx, msg, refs, msg.re, recorder, !!auth?.checkOrchestrator);
+  if (named?.does === "add") addToQuestion(ctx, named.row, msg);
+  if (msg.re && named?.row) {
+    const dismissed = b.wake === false && text === DISMISSED_TEXT;
+    endQuestion(ctx, named.row, { state: answers ? dismissed ? "dismissed" : settleAs : "withdrawn",
+      text, message: msg.id, from: msg.from, by: recorder?.by });
+  }
   const result = { ok: true, id: msg.id };
+  if (answers && b.to !== msg.to) result.to = msg.to;
   if (msg.to !== "all" && msg.wake !== false && (msg.kind === "contract" || hasContractText(msg.text))) {
     const target = state.peers[msg.to];
     if (!target?.lastSeen || target.lastSeen <= msg.ts - ctx.ONLINE_MS || ctx.healthOf?.(target.status) === "down") {
@@ -191,14 +214,14 @@ function applyAsk(ctx, msg, refs, re, recorder, holder) {
     (t.history ||= []).push({ from, to, by: msg.from, ts: kind === "ask" ? msg.ts : now() });
     if (t.history.length > 40) t.history.splice(0, 10);
     t.status = to; t.updated = now();
-    if (to !== "testing") delete t.tryIt;   // #17891: asked about the card as it was in testing
+    leaveTesting(t, { state, now, by: msg.from });
     appendTaskLog(t, msg.from, noteText); appendCardEvent("moved", t, msg.from, from, to); markDirty();
   };
   if (kind === "ask") askCardMove(refs[0] || 0, "blocked", msg.text);
   else if (re) {
     const opened = state.messages.find(m => m.id === re && m.kind === "ask");
     // A recorder question can outlive the rolling bus window.
-    const card = recorder?.card ?? (opened ? askCard(opened.text) : state.tasks.find(t =>
+    const card = recorder?.card ?? (opened ? askCard(opened.text) : requestFor(state, "question", re)?.card ?? state.tasks.find(t =>
       t.project === msg.project && t.captureThread?.some(row => row.id === re && row.to === "recorder"))?.id);
     if (card) {
       askCardMove(card, "doing", `answered: ${text}`);

@@ -1,9 +1,8 @@
 //! The local CLI/plugin upgrade is one explicit click, with fixed argv and a re-probe.
-use std::{future::Future, process::Stdio, time::Duration};
+use std::{future::Future, process::Stdio};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use crate::{hub::{cli_compatibility, TrantorCliCompatibility}, trantor_cli};
 
-const TIMEOUT: Duration = Duration::from_secs(180);
 const CAP: usize = 8 * 1024;
 static UPDATE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -35,32 +34,23 @@ async fn tail(mut reader: impl AsyncRead + Unpin) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&kept).into_owned())
 }
 
+/// Never stopped: half an install is worse than a slow one.
 async fn run(argv: Vec<String>) -> Result<(), String> {
-    run_with_timeout(argv, TIMEOUT).await
-}
-
-async fn run_with_timeout(argv: Vec<String>, timeout: Duration) -> Result<(), String> {
     let label = argv.join(" ");
+    let _work = crate::slow_work::begin(&format!("updating: {label}"));
     let mut child = crate::identity_env::async_command(&argv[0])
         .args(&argv[1..]).env("PATH", crate::terminal_path())
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())
-        .kill_on_drop(true).spawn().map_err(|e| format!("{label}: {e}"))?;
+        .spawn().map_err(|e| format!("{label}: {e}"))?;
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
-    let result = tokio::time::timeout(timeout, async {
-        let (status, out, err) = tokio::join!(child.wait(), tail(stdout), tail(stderr));
-        let status = status.map_err(|e| e.to_string())?;
-        if status.success() { Ok(()) } else {
-            Err(format!("{status}\n{}\n{}", out?, err?))
-        }
-    }).await;
-    match result {
-        Ok(result) => result.map_err(|e| format!("{label}: {e}")),
-        Err(_) => {
-            let _ = child.kill().await;
-            Err(format!("{label}: timed out after {} seconds and was stopped", timeout.as_secs()))
-        }
+    let (status, out, err) = tokio::join!(child.wait(), tail(stdout), tail(stderr));
+    let status = status.map_err(|e| format!("{label}: {e}"))?;
+    if status.success() {
+        return Ok(());
     }
+    let said = |text: Result<String, String>| text.unwrap_or_else(|e| e);
+    Err(format!("{label}: {status}\n{}\n{}", said(out), said(err)))
 }
 
 async fn update_with<P, F, R, G>(probe: P, runner: R) -> UpdateResult
@@ -137,12 +127,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn real_runner_reports_nonzero_spawn_failure_and_timeout() {
+    async fn real_runner_reports_nonzero_and_spawn_failure() {
         assert!(run(vec!["/usr/bin/true".into()]).await.is_ok());
         assert!(run(vec!["/usr/bin/false".into()]).await.unwrap_err().contains("exit status"));
         assert!(run(vec!["/nonexistent/trantor-fixture".into()]).await.is_err());
-        let error = run_with_timeout(vec!["/bin/sleep".into(), "10".into()], Duration::from_millis(20)).await.unwrap_err();
-        assert!(error.contains("timed out"));
     }
 
     #[tokio::test]

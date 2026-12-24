@@ -1,3 +1,4 @@
+use crate::bounded::Bounded as _;
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use std::{
     collections::HashMap,
@@ -63,12 +64,49 @@ const EXIT_CODE_WAIT: Duration = Duration::from_millis(1500);
 struct TerminalSession {
     master: Mutex<Box<dyn MasterPty + Send>>,
     writer: Mutex<Box<dyn Write + Send>>,
+    /// The master's descriptor, open as long as `master` is.
+    fd: Option<std::os::fd::RawFd>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     reaped: Arc<AtomicBool>,
     pid: Option<u32>,
     /// The herdr pane target this child attaches (`w9:p1G`), when it is an agent attach and not a
     /// raw test shell. The registry's kill-first and detach cleanup key off this.
     target: Option<String>,
+}
+
+impl TerminalSession {
+    /// Returns once the pty takes input again. A plain write would sleep in the kernel behind a
+    /// child that reads nothing, and Linux leaves it there even after that child is dead.
+    fn wait_for_room(&self) -> Result<(), String> {
+        let Some(fd) = self.fd else { return Ok(()) };
+        loop {
+            if self.reaped.load(Ordering::SeqCst) {
+                return Err("the terminal has ended".into());
+            }
+            let mut room = libc::pollfd { fd, events: libc::POLLOUT, revents: 0 };
+            // SAFETY: one valid pollfd, and the descriptor is this session's own.
+            let ready = unsafe { libc::poll(&mut room, 1, 100) };
+            if ready > 0 && room.revents & libc::POLLOUT != 0 {
+                return Ok(());
+            }
+            if ready > 0 {
+                return Err("the terminal has closed".into());
+            }
+        }
+    }
+
+    fn kill_hard(&self) {
+        if self.reaped.load(Ordering::SeqCst) {
+            return;
+        }
+        if let Some(pid) = self.pid {
+            // SAFETY: the pid is this session's own child, captured at spawn, and
+            // the waiter thread has not reaped it yet, so the kernel cannot have
+            // reused it. Errors (e.g. the child dying mid-race) are ignored: the
+            // poll loop only ever reports the waiter's own verdict.
+            let _ = unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,6 +138,11 @@ pub struct TerminalManager {
     /// client ("already has an attached client"), so a second request for the same target must
     /// first kill the child this app itself registered. Keyed by the pane target string.
     targets: Mutex<HashMap<String, u64>>,
+    /// Held per pane from the end of one client to the start of the next: a detach runs on its
+    /// own worker, and herdr refuses the new client while the old one is still leaving (#16846).
+    gates: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// Detached children that are not reaped yet, so that a quit still ends them.
+    leaving: Mutex<Vec<Arc<TerminalSession>>>,
 }
 
 /// The wait half of `detach`/`kill_all` (#14637): poll the `reaped` flag the waiter's waitpid
@@ -120,13 +163,7 @@ fn reap_sessions(sessions: &[Arc<TerminalSession>], deadline: Instant) -> bool {
             for (session, sent) in sessions.iter().zip(&mut escalated) {
                 if !*sent && !session.reaped.load(Ordering::SeqCst) {
                     *sent = true;
-                    if let Some(pid) = session.pid {
-                        // SAFETY: the pid is this session's own child, captured at spawn, and
-                        // the waiter thread has not reaped it yet, so the kernel cannot have
-                        // reused it. Errors (e.g. the child dying mid-race) are ignored: the
-                        // poll loop only ever reports the waiter's own verdict.
-                        let _ = unsafe { libc::kill(pid as i32, libc::SIGKILL) };
-                    }
+                    session.kill_hard();
                 }
             }
         }
@@ -216,6 +253,7 @@ impl TerminalManager {
         });
 
         let session = Arc::new(TerminalSession {
+            fd: pair.master.as_raw_fd(),
             master: Mutex::new(pair.master),
             writer: Mutex::new(writer),
             killer: Mutex::new(killer),
@@ -242,9 +280,11 @@ impl TerminalManager {
         // spawn — the window the 14:14 trace fell into. The index guard is bound and dropped in
         // its own statement BEFORE detach runs, because detach cleans the same index and a match
         // scrutinee's guard would be held straight through it (the 60s test hang).
+        let gate = self.gate(target);
+        let _held = crate::lock_or_recover(&gate);
         let existing = crate::lock_or_recover(&self.targets).remove(target);
         let replaced = match existing {
-            Some(old_sub) => self.detach(old_sub).ok(),
+            Some(old_sub) => self.end(old_sub).ok(),
             None => None,
         };
         let sub = self.attach_session(Some(target.to_string()), cmd, size, on_bytes, None)?;
@@ -259,6 +299,7 @@ impl TerminalManager {
         let mut offset = 0;
         let mut chunks = 0usize;
         while offset < bytes.len() {
+            session.wait_for_room().map_err(|e| format!("term write {sub}: {e}"))?;
             let mut end = (offset + WRITE_CHUNK).min(bytes.len());
             end = avoid_splitting_marker(bytes, end);
             writer
@@ -290,10 +331,26 @@ impl TerminalManager {
         result
     }
 
+    fn gate(&self, target: &str) -> Arc<Mutex<()>> {
+        Arc::clone(crate::lock_or_recover(&self.gates).entry(target.to_string()).or_default())
+    }
+
     pub(crate) fn detach(&self, sub: u64) -> Result<DetachReport, String> {
-        let session = crate::lock_or_recover(&self.sessions)
-            .remove(&sub)
-            .ok_or_else(|| format!("unknown terminal subscription {sub}"))?;
+        let gate = self.session(sub)?.target.as_deref().map(|target| self.gate(target));
+        let _held = gate.as_ref().map(|gate| crate::lock_or_recover(gate));
+        self.end(sub)
+    }
+
+    /// `detach` for a caller that holds the pane's gate.
+    fn end(&self, sub: u64) -> Result<DetachReport, String> {
+        let session = {
+            let mut sessions = crate::lock_or_recover(&self.sessions);
+            let session = sessions
+                .remove(&sub)
+                .ok_or_else(|| format!("unknown terminal subscription {sub}"))?;
+            crate::lock_or_recover(&self.leaving).push(Arc::clone(&session));
+            session
+        };
         if let Some(target) = &session.target {
             let mut targets = crate::lock_or_recover(&self.targets);
             if targets.get(target) == Some(&sub) {
@@ -304,36 +361,55 @@ impl TerminalManager {
             let mut killer = crate::lock_or_recover(&session.killer);
             let _ = killer.kill();
         }
-        drop(crate::lock_or_recover(&session.writer));
         // The kill above is a bare SIGHUP (see KILL_ESCALATION_GRACE): reap_sessions escalates a
         // child that defers it, so the 2s window bounds the reap instead of gambling on it.
+        // The writer's lock is never taken here: a write the child does not read holds it until
+        // that child is dead.
         let reaped = reap_sessions(
             std::slice::from_ref(&session),
             Instant::now() + DETACH_REAP_TIMEOUT,
         );
+        self.forget_reaped();
         Ok(DetachReport {
             pid: session.pid,
             reaped,
         })
     }
 
+    fn forget_reaped(&self) {
+        crate::lock_or_recover(&self.leaving).retain(|s| !s.reaped.load(Ordering::SeqCst));
+    }
+
     /// The teardown of last resort, wired to the app's exit (#9811): a webview reload or a quit
     /// never delivers the frontend's `term_detach`, so whatever is still registered dies here —
     /// killed and reaped, bounded by the same timeout a single detach gets. Idempotent.
     pub(crate) fn kill_all(&self) -> KillAllReport {
-        let sessions: Vec<Arc<TerminalSession>> = {
+        let mut sessions: Vec<Arc<TerminalSession>> = {
             let mut map = crate::lock_or_recover(&self.sessions);
             map.drain().map(|(_, session)| session).collect()
         };
+        self.forget_reaped();
+        sessions.extend(crate::lock_or_recover(&self.leaving).iter().cloned());
         crate::lock_or_recover(&self.targets).clear();
         for session in &sessions {
             let mut killer = crate::lock_or_recover(&session.killer);
             let _ = killer.kill();
         }
         let all_reaped = reap_sessions(&sessions, Instant::now() + DETACH_REAP_TIMEOUT);
+        self.forget_reaped();
         KillAllReport {
             killed: sessions.len(),
             all_reaped,
+        }
+    }
+
+    /// For the hang watchdog, which cannot wait: any lock may belong to a stuck thread.
+    pub(crate) fn kill_now(&self) {
+        if let Ok(sessions) = self.sessions.try_lock() {
+            sessions.values().for_each(|session| session.kill_hard());
+        }
+        if let Ok(leaving) = self.leaving.try_lock() {
+            leaving.iter().for_each(|session| session.kill_hard());
         }
     }
 
@@ -385,7 +461,7 @@ pub(crate) fn wake_kickoff_prompt(project: &str, dir: &Path, fallback: &str) -> 
     match crate::trantor_cli::command()
         .args(["genesis-kickoff", project])
         .current_dir(dir)
-        .output()
+        .output_within(crate::bounded::READ)
     {
         Ok(output) => kickoff_from_cli(
             output.status.success(),
@@ -410,7 +486,7 @@ pub fn orchestrator_open(project: String) -> Result<String, String> {
         .arg("open")
         .arg(&project)
         .current_dir(&dir)
-        .output()
+        .output_at_last(&format!("opening {project}"))
         .map_err(|e| format!("trantor open: {e}"))?;
     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
     if !out.status.success() {
@@ -550,6 +626,10 @@ pub fn term_detach(sub: u64, terminals: State<'_, TerminalManager>) -> Result<()
         ))
     }
 }
+
+#[cfg(test)]
+#[path = "terminal_detach_tests.rs"]
+mod detach_tests;
 
 #[cfg(test)]
 mod tests {

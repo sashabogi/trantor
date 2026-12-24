@@ -55,7 +55,7 @@ try {
   await api("/task/update", { id: task.id, status: "blocked", by: "orch:demo", note: "Waiting again" });
   await api("/task/update", { id: task.id, status: "doing", by: "orch:demo", note: "Decision already handled" });
   const moved = (await mailbox("owner")).find(message => message.id === question.id);
-  check("card movement clears the question in both clients' shared response", () => assert.equal(moved.inboxQuestion.state, "resolved"));
+  check("a card moved by somebody else leaves the unanswered question open (#17933)", () => assert.equal(moved.inboxQuestion.state, "open"));
   await api("/send", { from: "hub", to: "owner", project: "demo", kind: "alert", text: "HOLLOW: where is the SHA?" });
   await api("/send", { from: "seat:demo", to: "orch:demo", project: "demo", kind: "ask", text: "Need more scope?" });
   const ownerMail = await mailbox("owner");

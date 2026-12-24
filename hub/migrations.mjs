@@ -2,6 +2,7 @@
 // The saved hub state as numbered steps, recorded as state.stateVersion. The JSON file keeps it at
 // the top level and Postgres in kv `meta`, so both stores run this one list.
 import { latestVersion, pendingSteps, readableFrom } from "../lib/store-steps.mjs";
+import { storeRequests } from "./state-step-requests.mjs";
 
 const LOG_ROWS = 40;
 const LOG_TEXT = 2000;
@@ -80,6 +81,7 @@ export const STATE_STEPS = Object.freeze([
   { version: 3, readableFrom: 1, name: "drop inflated sub-agent costs", run: dropInflatedSubagentCosts },
   { version: 4, readableFrom: 1, name: "events from card history", run: eventsFromCardHistory },
   { version: 5, readableFrom: 1, name: "reviews per project", run: reviewsPerProject },
+  { version: 6, readableFrom: 1, name: "a stored request for everything that waits on a person", run: storeRequests },
 ]);
 
 export const STATE_VERSION = latestVersion(STATE_STEPS);

@@ -37,7 +37,7 @@ impl ProjectRunner for StartRunner {
             .env("RELAY_PROJECT", project).env("RELAY_URL", hub_base(project))
             .stdin(Stdio::null());
         if let Some(cwd) = cwd { command.current_dir(cwd); }
-        run_command(command, COMMAND_TIMEOUT).await
+        run_command(command, None).await
     }
 
     // In the background: the start is already done, and waiting for the prompt would hold its claim.

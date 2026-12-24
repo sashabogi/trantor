@@ -325,15 +325,22 @@ fn kind_and_status_from_agent_get(raw: &str) -> (Option<String>, Option<String>)
 /// every live pane on the UI cadence and needs both, and a second request per pane would double
 /// herdr traffic. `(None, None)` when herdr is unreachable or the reply is not an agent reply.
 pub(crate) fn agent_status_and_session(target: &str) -> (Option<String>, Option<String>) {
+    ask_status_and_session(target).unwrap_or_default()
+}
+
+/// Did herdr answer too late, rather than say no?
+pub(crate) fn is_late(error: &str) -> bool {
+    let error = error.to_ascii_lowercase();
+    error.contains("timed out") || error.contains("resource temporarily unavailable")
+}
+
+pub(crate) fn ask_status_and_session(target: &str) -> Result<(Option<String>, Option<String>), String> {
     let req = serde_json::json!({
         "id": "trantor:agent.get",
         "method": "agent.get",
         "params": { "target": target },
     });
-    match request_within(&req, Duration::from_millis(1500)) {
-        Ok(raw) => status_and_session_from_agent_get(&raw),
-        Err(_) => (None, None),
-    }
+    request_within(&req, Duration::from_millis(1500)).map(|raw| status_and_session_from_agent_get(&raw))
 }
 
 /// Pure extraction over a captured `agent.get` reply. The session half keeps the strict
@@ -706,6 +713,17 @@ mod tests {
     fn unknown_error_codes_surface_their_message_verbatim() {
         let raw = r#"{"error":{"code":"something_new","message":"the server grew a new refusal"}}"#;
         assert_eq!(map_prompt_response(raw).unwrap_err(), "the server grew a new refusal");
+    }
+
+    #[test]
+    fn a_late_answer_is_told_apart_from_a_herdr_that_is_not_there() {
+        let (mut ours, _theirs) = UnixStream::pair().unwrap();
+        ours.set_read_timeout(Some(Duration::from_millis(1))).unwrap();
+        let late = std::io::Read::read(&mut ours, &mut [0u8; 1]).unwrap_err();
+        assert!(is_late(&format!("herdr socket read failed: {late}")), "{late}");
+        let gone = std::io::Error::from_raw_os_error(libc::ECONNREFUSED);
+        assert!(!is_late(&format!("herdr is not reachable ({gone})")));
+        assert!(!is_late("herdr is not reachable (No such file or directory)"));
     }
 
     #[test]

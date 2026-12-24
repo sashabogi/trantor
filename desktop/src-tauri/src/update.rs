@@ -313,9 +313,7 @@ pub(crate) async fn card_code(
         for u in unresolved.iter().take(30) {
             args.push(format!("*{u}"));
         }
-        let out = tokio::process::Command::new("git")
-            .arg("-C")
-            .arg(&dir)
+        let out = crate::git_call::read_io(&dir)
             .args(&args)
             .output()
             .await
@@ -332,9 +330,7 @@ pub(crate) async fn card_code(
     let git = |args: Vec<String>| {
         let dir = dir.clone();
         async move {
-            tokio::process::Command::new("git")
-                .arg("-C")
-                .arg(&dir)
+            crate::git_call::read_io(&dir)
                 .args(&args)
                 .output()
                 .await

@@ -295,6 +295,9 @@ function hostPane(ctx, chosen, id) {
     pane = splitPane(ctx, host, "right", ctx.dir);
   }
   if (!pane) throw new Error("trantor open: could not create the orchestrator pane");
+  // Before the agent starts: an open cut off from here on is found by the next one (#16846).
+  dropState(ctx, ctx.project, "orch");
+  recordState(ctx, ctx.project, "orch", "__orch__", pane);
   herdrCall(ctx, ["pane", "rename", pane, `orchestrator · ${ctx.project}`]);
   const started = herdrCall(ctx, ["pane", "run", pane, orchestratorCommand(ctx, id)]);
   if (!started.ok) throw new Error(`trantor open: could not start the orchestrator in pane ${pane}`);
@@ -392,8 +395,6 @@ export async function openOrchestrator(ctx, args) {
     dropState(ctx, ctx.project, "herdrws");
     recordState(ctx, ctx.project, "herdrws", "__ws__", chosen.workspace);
     const pane = hostPane(ctx, chosen, id);
-    dropState(ctx, ctx.project, "orch");
-    recordState(ctx, ctx.project, "orch", "__orch__", pane);
     await offerRestore(ctx);
     console.log(`herdr:${chosen.workspace}/${pane}`);
     console.error(`— orchestrator pane hosted: herdr:${chosen.workspace}/${pane} (${ctx.agent} in ${ctx.dir}). 'trantor down' spares it. —`);

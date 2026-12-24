@@ -133,12 +133,12 @@ describe("latestCardForSeat and isPendingAskMessage", () => {
   it("treats a question as pending by the Inbox's own rule, question mark or not (#16267)", () => {
     const plain: Message = { id: 9005, ts: Date.now(), from: "trantor-duty:trantor", to: "owner", project: "trantor", kind: "ask", text: "Please choose the next step" };
     const statusQuestion: Message = { id: 9006, ts: Date.now(), from: "codex-8:trantor", to: "owner", project: "trantor", kind: "status", text: "Rebased onto main. Ship it?" };
-    const superseded: Message = { id: 9007, ts: Date.now(), from: "kimi-9:trantor", to: "owner", project: "trantor", kind: "ask", text: "Use the old token" };
+    const settled: Message = { inboxQuestion: { state: "resolved", reason: "Withdrawn" }, id: 9007, ts: Date.now(), from: "kimi-9:trantor", to: "owner", project: "trantor", kind: "ask", text: "Use the old token" };
     const again: Message = { id: 9008, ts: Date.now(), from: "kimi-9:trantor", to: "owner", project: "trantor", kind: "ask", text: "Never mind, use the new token" };
-    const all = [plain, statusQuestion, superseded, again];
+    const all = [plain, statusQuestion, settled, again];
     expect(isPendingAskMessage(plain, all, [])).toBe(true);
     expect(isPendingAskMessage(statusQuestion, all, [])).toBe(false);
-    expect(isPendingAskMessage(superseded, all, [])).toBe(false);
+    expect(isPendingAskMessage(settled, all, [])).toBe(false);
     expect(isPendingAskMessage(again, all, [])).toBe(true);
     // The Inbox's Needs you selection names exactly the same messages.
     const inbox = needsYouItems(makeInboxItems({ messages: all, proposals: [], holds: [], peers: [], cards: [] }));
