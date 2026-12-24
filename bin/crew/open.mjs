@@ -8,7 +8,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { spawn, execSync, execFileSync } from "node:child_process";
 import { call, formatCommand, parseJsonOutput, shellQuote } from "./core.mjs";
 import { createWorkspace, herdrCall, paneAlive, reportOrchestratorSession, splitPane, workspaceGone, workspaceList, workspacePane } from "./herdr.mjs";
-import { dropState, readRows, recordState } from "./state.mjs";
+import { dropState, readRows, replaceState } from "./state.mjs";
 import { resolveOrchestratorDir } from "./worktrees.mjs";
 import { herdrBin } from "../herdr-agent.mjs";
 import { ensureHerdrSigned, HERDR_SIGN_IDENTIFIER } from "../../lib/herdr-signing.mjs";
@@ -296,8 +296,7 @@ function hostPane(ctx, chosen, id) {
   }
   if (!pane) throw new Error("trantor open: could not create the orchestrator pane");
   // Before the agent starts: an open cut off from here on is found by the next one (#16846).
-  dropState(ctx, ctx.project, "orch");
-  recordState(ctx, ctx.project, "orch", "__orch__", pane);
+  replaceState(ctx, ctx.project, "orch", "__orch__", pane);
   herdrCall(ctx, ["pane", "rename", pane, `orchestrator · ${ctx.project}`]);
   const started = herdrCall(ctx, ["pane", "run", pane, orchestratorCommand(ctx, id)]);
   if (!started.ok) throw new Error(`trantor open: could not start the orchestrator in pane ${pane}`);
@@ -392,8 +391,7 @@ export async function openOrchestrator(ctx, args) {
     const chosen = chooseWorkspace(ctx, live, prior.workspace);
     // #7285: ONE herdrws row per project — re-record exactly like the orch row below, never append.
     // The appended duplicate made the next `up` close the "stale" copy of the live workspace.
-    dropState(ctx, ctx.project, "herdrws");
-    recordState(ctx, ctx.project, "herdrws", "__ws__", chosen.workspace);
+    replaceState(ctx, ctx.project, "herdrws", "__ws__", chosen.workspace);
     const pane = hostPane(ctx, chosen, id);
     await offerRestore(ctx);
     console.log(`herdr:${chosen.workspace}/${pane}`);

@@ -1,5 +1,6 @@
 import { createInterface } from "node:readline/promises";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { changeRows, parseRow, rowsIn } from "../../lib/crew-rows.mjs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { seatProcesses, signalProcesses } from "./processes.mjs";
@@ -11,45 +12,33 @@ import { DOWN_HERE_ENV, notRunningHere, stopElsewhere } from "./remote-down.mjs"
 import { signedPost } from "../../hooks/lib/api.mjs";
 import { statePathFor as dockerStatePathFor, sweep as dockerSweep } from "../../lib/docker-janitor.mjs";
 
-export function parseRow(line) {
-  const fields = line.split("\t");
-  if (fields.length >= 4) return { project: fields[0], kind: fields[1], persona: fields[2], agent: fields[4] || fields[2], model: fields[5] || "", handle: fields[3] };
-  if (fields.length === 2) return { project: "", kind: "win", persona: fields[0], model: "", agent: fields[0], handle: fields[1] };
-  return { project: "", kind: "win", persona: fields[0], model: "", agent: fields[0] || "", handle: fields[1] || "" };
+export { parseRow };
+export const readRows = ctx => rowsIn(ctx.statePath);
+
+/** The only way crew commands write the rows: change gets the rows of this moment and returns the new ones. */
+export function editRows(ctx, change) {
+  if (!ctx.dry) changeRows(ctx.statePath, change);
 }
 
-export function readRows(ctx) {
-  if (!existsSync(ctx.statePath)) return [];
-  return readFileSync(ctx.statePath, "utf8").split("\n").filter(Boolean).map(parseRow);
-}
-
-export function writeRows(ctx, rows) {
-  if (ctx.dry) return;
-  if (!rows.length) {
-    try { unlinkSync(ctx.statePath); } catch {}
-    return;
-  }
-  const tmp = `${ctx.statePath}.${process.pid}.tmp`;   // two commands may write at once
-  writeFileSync(tmp, `${rows.map(row => [row.project, row.kind, row.persona || row.agent, row.handle, ...((row.persona && row.persona !== row.agent) || row.model ? [row.agent, row.model || ""] : [])].join("\t")).join("\n")}\n`);
-  renameSync(tmp, ctx.statePath);
-}
+const sameRow = (a, b) => a.project === b.project && a.kind === b.kind && a.persona === b.persona && a.handle === b.handle;
+const matches = (row, project, kind, agent = "", handle = "") => row.project === project && row.kind === kind &&
+  (!agent || row.persona === agent) && (!handle || row.handle === handle);
+const newRow = (project, kind, persona, handle, metadata = {}) => ({ project, kind, persona, agent: metadata.agent || persona, model: metadata.model || "", handle });
 
 export function recordState(ctx, project, kind, persona, handle, metadata = {}) {
-  if (ctx.dry) return;
-  const rows = readRows(ctx);
+  const row = newRow(project, kind, persona, handle, metadata);
   // #7285: an exact duplicate carries no new fact, and a doubled herdrws row is how `up` came to
   // see the live workspace as its own stale copy. One row per fact — refuse the push.
-  if (rows.some(row => row.project === project && row.kind === kind && row.persona === persona && row.handle === handle)) return;
-  rows.push({ project, kind, persona, agent: metadata.agent || persona, model: metadata.model || "", handle });
-  writeRows(ctx, rows);
+  editRows(ctx, rows => (rows.some(one => sameRow(one, row)) ? null : [...rows, row]));
 }
 
 export function dropState(ctx, project, kind, agent = "", handle = "") {
-  const rows = readRows(ctx).filter(row => !(
-    row.project === project && row.kind === kind &&
-    (!agent || row.persona === agent) && (!handle || row.handle === handle)
-  ));
-  writeRows(ctx, rows);
+  editRows(ctx, rows => rows.filter(row => !matches(row, project, kind, agent, handle)));
+}
+
+/** One row of this kind for the project, in one step: nobody ever reads the moment without it. */
+export function replaceState(ctx, project, kind, persona, handle) {
+  editRows(ctx, rows => [...rows.filter(row => !matches(row, project, kind)), newRow(project, kind, persona, handle)]);
 }
 
 // #9778: a seat going down releases the containers its runner recorded — `docker stop` only,
@@ -182,9 +171,9 @@ export async function down(ctx, args, adapters, { unregister = unregisterSeat, p
   const orchProjects = new Set(rows.filter(row => row.kind === "orch").map(row => row.project));
   const tmuxClosed = new Set();
   for (const row of scoped) await closeRow(ctx, row, options.agents, orchProjects, adapters, tmuxClosed);
-  const removed = new Set(scoped.map(row => `${row.project}|${row.kind}|${row.persona}|${row.handle}`));
-  const kept = rows.filter(row => !removed.has(`${row.project}|${row.kind}|${row.persona}|${row.handle}`) || (orchProjects.has(row.project) && ["herdrws", "cmuxws", "orch"].includes(row.kind)));
-  writeRows(ctx, kept);
+  const stays = row => !scoped.some(one => sameRow(one, row)) || (orchProjects.has(row.project) && ["herdrws", "cmuxws", "orch"].includes(row.kind));
+  const kept = rows.filter(stays);
+  editRows(ctx, now => now.filter(stays));
   const seatRows = scoped.filter(row => !["attach", "cmuxws", "herdrws", "orch"].includes(row.kind));
   const failures = [];
   // #14843: a requested seat with no row here may be live on another machine. Stop it there, or
@@ -249,7 +238,11 @@ export function prune(ctx, adapters) {
   if (!rows.length || ctx.dry) return;
   const cmuxLive = adapters.cmux.liveWorkspaces();
   const herdrLive = adapters.herdr.liveWorkspaces();
-  const kept = rows.filter(row => {
+  // Asking each pane takes time, so only what was found dead is taken out of the rows as they are by then.
+  const dead = rows.filter(row => !lives(row));
+  if (dead.length) editRows(ctx, now => now.filter(row => !dead.some(one => sameRow(one, row))));
+
+  function lives(row) {
     if (["win", "attach"].includes(row.kind)) return terminalAlive(row);
     if (row.kind === "tmux") return call("tmux", ["has-session", "-t", `trantor:${row.project}`]).ok;
     if (row.kind === "cmuxws") return !cmuxLive.proven || cmuxLive.ids.has(row.handle);
@@ -263,8 +256,7 @@ export function prune(ctx, adapters) {
       return herdrLive.names.has(`trantor:${row.project}`) && (!adapters.herdr.paneAlive || adapters.herdr.paneAlive(row.handle));
     }
     return true;
-  });
-  writeRows(ctx, kept);
+  }
 }
 
 export function reapSeat(ctx, agent) {

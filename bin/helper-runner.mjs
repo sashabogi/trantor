@@ -3,7 +3,7 @@ import { isMain } from "../lib/is-main.mjs";
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { readRows, writeRows, dropState } from "./crew/state.mjs";
+import { editRows, readRows, dropState } from "./crew/state.mjs";
 import { closePane, herdrCall } from "./crew/herdr.mjs";
 import { herdrReportArgs } from "../lib/herdr-integration.mjs";
 
@@ -17,11 +17,10 @@ export async function runHelper(pane, command, env = process.env, retentionMs = 
   });
   const summary = `exit ${result} · ${Math.round((Date.now() - started) / 1000)}s`;
   console.log(`\nhelper finished, ${summary}`);
-  const rows = readRows(ctx);
-  const row = rows.find(r => r.kind === "helper" && r.handle === pane);
+  const mine = r => r.kind === "helper" && r.handle === pane;
+  const row = readRows(ctx).find(mine);
   if (!row) return;
-  row.persona = `${row.persona} · ${summary}`;
-  writeRows(ctx, rows);
+  editRows(ctx, rows => rows.map(r => (mine(r) ? { ...r, persona: `${r.persona} · ${summary}` } : r)));
   herdrCall(ctx, herdrReportArgs({ pane, agent: "helper", state: "idle" }));
   await new Promise(resolve => setTimeout(resolve, retentionMs));
   if (closePane(ctx, pane)) dropState(ctx, row.project, "helper", "", pane);
