@@ -4,13 +4,32 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
-## Trantor 2.1.149 (2026-12-23)
+## Trantor 2.1.149 (2026-12-24)
 
+- Chat shows messages from helpers and other sessions as one short line with the sender's name. Click it to read the rest. Before this they showed up as raw text that looked like you typed it.
+- Slow commands no longer freeze the window. If something takes more than 10 seconds, Trantor says what's still running.
+- A commit or any other change always runs to its end. Trantor used to cut slow ones off, and then every later commit failed.
+- The words you typed just before a freeze are still there after a restart.
+- Before you end a session, Trantor tells you if helpers are still working in it.
 - Letters no longer go missing in the terminal. If it ever happens again, "Redraw terminal" in the menu brings them back.
 - The browser keeps your page, and what you typed into it, when you leave the Workspace and come back.
 - Design Mode waits until the page has loaded, so it no longer stops with "no page in this project's browser".
 - The usage bar no longer gets stuck on old or missing numbers after a start.
 - Search in Settings finds every setting by its name and its page.
+
+## CLI 0.18.259 (2026-12-24)
+
+- Helpers keep working when an orchestrator hands off. The old session stays open beside the new one until they're done, and their reports go to the new session.
+- Opening a project twice at the same moment starts one orchestrator, not two. If its pane was moved, Trantor finds it again.
+- Codex and Kimi sessions no longer stay on an empty prompt because macOS dropped a long start command.
+- An agent that was restarted picks up the work it still owes and doesn't repeat what it finished. Messages that came in while it was down now wake it.
+- A message only counts as sent once the server has saved it.
+- Only a person can approve requests, let people in or hand over a name. Agents with owner rights could do that too.
+- Your answer to a question reaches the session right away. It used to take up to two minutes.
+- Disk warnings arrive again, and usage no longer jumps back to old numbers when an idle session redraws.
+- On a busy Mac, Trantor's test reminder no longer blocks harmless commands.
+- Reminders about finished work name the agent that did it.
+- Update the server before the CLI. New agents on an old server can repeat work they already finished.
 
 ## CLI 0.18.258 (2026-12-23)
 
