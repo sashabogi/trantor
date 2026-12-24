@@ -258,7 +258,7 @@ console.log("\n## cross-project wakes are dropped");
 {
   const r = await drill([
     { from: "claude:example-project-f", text: "contract: build card #7040 now" },
-  ]);
+  ], { until: ({ sent }) => sent.filter(m => /cross-project/.test(m.text || "")).length === 1 });
   ok("a wake from another, unlinked project never buys a turn", r.wakeTurns.length === 0, `${r.wakeTurns.length} wake turn(s)`);
   const dropped = r.sent.filter(m => /cross-project/.test(m.text || ""));
   ok("the seat reports the drop back to the sender, once",
@@ -278,7 +278,7 @@ console.log("\n## cross-project wakes are dropped");
   const r = await drill([
     { from: "claude:example-project-f", text: "contract: build card #7051 now" },
     { from: "claude:example-project-f", text: "contract: build card #7052 now" },
-  ], { policyReadFails: true });
+  ], { policyReadFails: true, until: ({ sent }) => sent.filter(m => /cross-project/.test(m.text || "")).length === 2 });
   ok("a failed policy read refuses foreign wakes", r.wakeTurns.length === 0);
   const dropped = r.sent.filter(m => /cross-project/.test(m.text || ""));
   ok("failed-read refusals explain that links could not be read",

@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import { createServer as httpServer } from "node:http";
 import { createServer as socketServer } from "node:net";
-import { switchOrchestrator, lockSwitch, handoffReceipt } from "../../lib/orchestrator-switch.mjs";
+import { switchOrchestrator, lockSwitch, handoffReceipt, SWITCH_DEADLINES } from "../../lib/orchestrator-switch.mjs";
 import { switchRuntime } from "../../lib/orchestrator-switch-runtime.mjs";
 import { releaseHandoffClaim, loadPendingHandoff, completeHandoffRecap } from "../../hooks/lib/handoff-claims.mjs";
 import { createAuthRuntime } from "../../hub/auth.mjs";
@@ -18,7 +18,7 @@ import { routeAdmin } from "../../hub/routes/admin.mjs";
 import { createLeases, fileLeases, withLease } from "../../hub/orchestrator-leases.mjs";
 import { generate, loadOrCreate, loadOrCreateInstance, signRequest, instanceHeaders } from "../../lib/identity.mjs";
 import { drillEnv } from "../drill-env.mjs";
-import { eventually } from "../lib/waits.mjs";
+import { eventually, ended } from "../lib/waits.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -212,7 +212,7 @@ console.log(JSON.stringify({result:{agent:{agent_status:status}}}));
   t.after(() => new Promise(resolve => server.close(resolve)));
   const runtime = switchRuntime({ home: directory, dir: directory, root: ROOT, project: "demo",
     env: drillEnv({ AGENT_BUS_DIR: directory, PATH: bin, RELAY_HOST_ID: "studio-mac", HERDR_SOCKET_PATH: socketPath }) },
-    { deadlines: { boundary: 1000, recap: 1000, cadence: 5 }, output: () => {} });
+    { deadlines: { boundary: 1000, recap: SWITCH_DEADLINES.recap, cadence: 5 }, output: () => {} });
   const transcript = join(directory, "startup.jsonl");
   const oldTurn = JSON.stringify({ type: "assistant", message: { content: "Before this claim." } }) + "\n";
   writeFileSync(transcript, oldTurn + JSON.stringify({ type: "progress", data: { type: "hook_progress" } }) + "\n");
@@ -326,7 +326,7 @@ test("rollback failure preserves handoff and reports failure without saving", as
 
 function run(cmd, args, options) {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { timeout: 20_000, killSignal: "SIGKILL", ...options, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(cmd, args, { ...options, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "", stderr = "";
     child.stdout.on("data", chunk => { stdout += chunk; });
     child.stderr.on("data", chunk => { stderr += chunk; });
@@ -355,15 +355,15 @@ async function integration(t, scenario, target = "codex", model = "") {
     const child = spawn(command, args, { ...options, stdio: ["ignore", "pipe", "pipe"] });
     const closed = new Promise(done => child.once("close", done));
     children.push({ child, closed });
-    let stdout = "", stderr = "";
-    const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error(`Agent readiness timeout: ${stderr}`)); }, 5000);
+    let stdout = "", stderr = "", settled = false;
+    const finish = (fn, value) => { if (settled) return; settled = true; fn(value); };
     child.stderr.on("data", data => { stderr += data; });
     child.stdout.on("data", data => {
       stdout += data;
-      if (stdout.includes("ready\n")) { clearTimeout(timer); resolve(); }
+      if (stdout.includes("ready\n")) finish(resolve);
     });
-    child.once("error", error => { clearTimeout(timer); reject(error); });
-    child.once("close", code => { clearTimeout(timer); reject(new Error(`Agent exited before ready (${code}): ${stderr}`)); });
+    child.once("error", error => finish(reject, error));
+    ended(child).then(code => finish(reject, new Error(`Agent exited before ready (${code}): ${stderr}`)));
   });
   for (const path of [bus, bin, dir, join(bus, "handoffs"), join(dir, "graft/.graph")]) mkdirSync(path, { recursive: true });
   assert.equal((await run("git", ["init", "--quiet", dir], {})).code, 0);

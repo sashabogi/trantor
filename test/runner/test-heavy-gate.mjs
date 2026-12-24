@@ -21,12 +21,12 @@ function workspace(t, slots) {
   symlinkSync("/usr/bin/dirname", join(pathBin, "dirname"));
   writeFileSync(join(bus, "config.json"), JSON.stringify({ heavyGateSlots: slots }));
   const fixture = join(dir, "fixture.mjs");
-  writeFileSync(fixture, `import { writeFileSync } from "node:fs";
+  writeFileSync(fixture, `import { writeFileSync, existsSync } from "node:fs";
 const [id, duration] = process.argv.slice(2);
 writeFileSync(new URL(id + ".start", import.meta.url), JSON.stringify({ pid: process.pid, at: Date.now() }));
-setTimeout(() => {
-  writeFileSync(new URL(id + ".end", import.meta.url), JSON.stringify({ at: Date.now() }));
-}, Number(duration));
+const finish = () => { writeFileSync(new URL(id + ".end", import.meta.url), JSON.stringify({ at: Date.now() })); process.exit(0); };
+if (duration === "hold") setInterval(() => { if (existsSync(new URL(id + ".release", import.meta.url))) finish(); }, 20);
+else setTimeout(finish, Number(duration));
 `);
   t.after(() => {
     for (const name of readdirSync(dir).filter(name => name.endsWith(".start"))) {
@@ -57,10 +57,19 @@ function timing(dir, id, kind) {
   return JSON.parse(readFileSync(join(dir, `${id}.${kind}`), "utf8"));
 }
 
+const release = (dir, id) => writeFileSync(join(dir, `${id}.release`), "");
+
 test("two slots run three commands at most two at once and queue the third", async t => {
   const w = workspace(t, 2);
-  const runs = ["a", "b", "c"].map(id => gated(w, id, 500));
-  const results = await Promise.all(runs.map(run => run.done));
+  const a = gated(w, "a", "hold"), b = gated(w, "b", "hold");
+  await Promise.all([waitFor(join(w.dir, "a.start")), waitFor(join(w.dir, "b.start"))]);
+  const c = gated(w, "c", 50);
+  await eventually(() => c.output().includes("waiting for a heavy-gate slot (2 in use)"), "the third command to queue behind two held slots");
+  assert.equal(existsSync(join(w.dir, "c.start")), false, "the third command starts only once a holder releases its slot");
+  release(w.dir, "a");
+  await waitFor(join(w.dir, "c.start"));
+  release(w.dir, "b");
+  const results = await Promise.all([a, b, c].map(run => run.done));
   assert.ok(results.every(result => result.code === 0), JSON.stringify(results));
   const events = ["a", "b", "c"].flatMap(id => [
     { at: timing(w.dir, id, "start").at, delta: 1 },
@@ -111,7 +120,7 @@ const id = "cargo-" + (process.argv.includes("build") ? "build" : "check");
 writeFileSync(new URL("../" + id + ".start", import.meta.url), JSON.stringify({ pid: process.pid, at: Date.now() }));
 setTimeout(() => writeFileSync(new URL("../" + id + ".end", import.meta.url), JSON.stringify({ at: Date.now() })), 100);
 `, { mode: 0o755 });
-  const holder = gated(w, "cargo-holder", 900);
+  const holder = gated(w, "cargo-holder", "hold");
   await waitFor(join(w.dir, "cargo-holder.start"));
   const env = { ...w.env, PATH: `${join(ROOT, "bin", "heavy-gate-shim")}:${fakeBin}:${w.env.PATH}` };
   const cargo = (...args) => {
@@ -124,7 +133,9 @@ setTimeout(() => writeFileSync(new URL("../" + id + ".end", import.meta.url), JS
   const check = cargo("check");
   const build = cargo("--manifest-path", "ignored", "build");
   await waitFor(join(w.dir, "cargo-check.start"));
+  await eventually(() => build.output().includes("waiting for a heavy-gate slot (1 in use)"), "cargo build to queue behind the heavy holder");
   assert.equal(existsSync(join(w.dir, "cargo-build.start")), false, "cargo build waits for the heavy holder");
+  release(w.dir, "cargo-holder");
   assert.equal((await check.done).code, 0);
   assert.equal((await holder.done).code, 0);
   assert.equal((await build.done).code, 0);
@@ -141,7 +152,7 @@ import { writeFileSync } from "node:fs";
 writeFileSync(new URL("../npx-vitest.start", import.meta.url), JSON.stringify({ pid: process.pid, at: Date.now() }));
 setTimeout(() => writeFileSync(new URL("../npx-vitest.end", import.meta.url), JSON.stringify({ at: Date.now() })), 100);
 `, { mode: 0o755 });
-  const holder = gated(w, "npx-holder", 700);
+  const holder = gated(w, "npx-holder", "hold");
   await waitFor(join(w.dir, "npx-holder.start"));
   const env = { ...w.env, PATH: `${join(ROOT, "bin", "heavy-gate-shim")}:${fakeBin}:${w.env.PATH}` };
   const child = spawn(join(ROOT, "bin", "heavy-gate-shim", "npx"), ["vitest", "run"], { env, stdio: ["ignore", "pipe", "pipe"] });
@@ -149,7 +160,9 @@ setTimeout(() => writeFileSync(new URL("../npx-vitest.end", import.meta.url), JS
   child.stdout.on("data", chunk => { output += chunk; });
   child.stderr.on("data", chunk => { output += chunk; });
   const done = new Promise(resolve => child.on("close", code => resolve(code)));
+  await eventually(() => output.includes("waiting for a heavy-gate slot (1 in use)"), "npx vitest to queue behind the held slot");
   assert.equal(existsSync(join(w.dir, "npx-vitest.start")), false);
+  release(w.dir, "npx-holder");
   assert.equal((await holder.done).code, 0);
   assert.equal(await done, 0);
   assert.ok(timing(w.dir, "npx-vitest", "start").at >= timing(w.dir, "npx-holder", "end").at);
@@ -179,15 +192,18 @@ test("queued gates move the watchdog deadline and do not count as silence", asyn
   t.after(() => { try { watchdog.kill("SIGKILL"); } catch {} });
   const record = join(waitDir, "wait.json");
   const waitStart = Date.now();
-  await eventually(() => {   // waits longer than the box and three silence windows
-    writeFileSync(record, JSON.stringify({ pid: process.pid, waiting: true, updatedAt: Date.now(), totalMs: Date.now() - waitStart }));
-    return existsSync(stall) || Date.now() - waitStart >= 1400;
-  }, "the queued gate to outlast the box");
+  const beat = () => writeFileSync(record, JSON.stringify({ pid: process.pid, waiting: true, updatedAt: Date.now(), totalMs: Date.now() - waitStart }));
+  beat();
+  const heartbeat = setInterval(beat, 100);
+  try {
+    await eventually(() => {
+      let deadline = 0;
+      try { deadline = Number(readFileSync(deadlineFile, "utf8")) * 1000; } catch { return false; }
+      return !existsSync(stall) && deadline >= startedAt + 1000 + 1400;
+    }, "the heavy wait to move the box deadline past the box without a stall");
+  } finally { clearInterval(heartbeat); }
   assert.equal(existsSync(stall), false, "a queued gate must not trip the stall watchdog");
-  const waitedMs = Date.now() - waitStart;
-  writeFileSync(record, JSON.stringify({ pid: process.pid, waiting: false, updatedAt: Date.now(), totalMs: waitedMs }));
-  const deadline = Number(readFileSync(deadlineFile, "utf8")) * 1000;
-  assert.ok(deadline >= startedAt + 1000 + waitedMs - 1100, `deadline ${deadline}, start ${startedAt}, wait ${waitedMs}`);
+  writeFileSync(record, JSON.stringify({ pid: process.pid, waiting: false, updatedAt: Date.now(), totalMs: Date.now() - waitStart }));
   await waitFor(stall);
 });
 
@@ -218,13 +234,19 @@ for (const [tool, args] of [["npm", ["--prefix", "desktop", "run", "build"]], ["
 import { writeFileSync } from "node:fs";
 writeFileSync(${JSON.stringify(join(w.dir, "package.start"))}, JSON.stringify({ at: Date.now() }));
 `, { mode: 0o755 });
-    const holder = gated(w, "package-holder", 700);
+    const holder = gated(w, "package-holder", "hold");
     await waitFor(join(w.dir, "package-holder.start"));
     const child = spawn(join(ROOT, "bin", "heavy-gate-shim", tool), args, {
-      env: { ...w.env, PATH: `${join(ROOT, "bin", "heavy-gate-shim")}:${fakeBin}:${w.env.PATH}` }, stdio: "ignore",
+      env: { ...w.env, PATH: `${join(ROOT, "bin", "heavy-gate-shim")}:${fakeBin}:${w.env.PATH}` }, stdio: ["ignore", "pipe", "pipe"],
     });
+    let output = "";
+    child.stdout.on("data", chunk => { output += chunk; });
+    child.stderr.on("data", chunk => { output += chunk; });
     const done = new Promise(resolve => child.on("close", resolve));
     t.after(() => child.kill("SIGKILL"));
+    await eventually(() => output.includes("waiting for a heavy-gate slot (1 in use)"), `${tool} to queue behind the held slot`);
+    assert.equal(existsSync(join(w.dir, "package.start")), false, `${tool} does not start before the holder releases`);
+    release(w.dir, "package-holder");
     assert.equal((await holder.done).code, 0);
     assert.equal(await done, 0);
     assert.ok(timing(w.dir, "package", "start").at >= timing(w.dir, "package-holder", "end").at);
