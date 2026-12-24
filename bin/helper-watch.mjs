@@ -7,7 +7,7 @@ import { busDir } from "../lib/project.mjs";
 import { processFamily } from "../lib/session-instances.mjs";
 import { dropHost, listHosts, provenProcess, readHost, readMarker, sameProcess, successorOf, updateHost } from "../lib/helper-host.mjs";
 import { orchestratorPane, pointOrchestratorTo } from "../lib/helper-handoff.mjs";
-import { transcriptsOf } from "../lib/own-process.mjs";
+import { shellCommands, transcriptsOf } from "../lib/own-process.mjs";
 import { leaderProcesses, paneOfProcess } from "../lib/leader.mjs";
 import { openAtWork } from "../lib/open-lock.mjs";
 import { STATES } from "../lib/helper-states.mjs";
@@ -37,17 +37,6 @@ function turnOf(host, bus) {
   if (turn !== null) return turn;
   const status = herdr(["agent", "get", host.pane])?.result?.agent?.agent_status;
   return status === "working" || status === "busy" ? "working" : "ended";
-}
-
-/** Shell commands Claude Code itself started and that still run: its direct children under a shell snapshot. */
-export function shellCommands(host, list = () => execFileSync("ps", ["-axo", "pid=,ppid=,command="], { encoding: "utf8", timeout: 5000, maxBuffer: 16 * 1024 * 1024 })) {
-  let rows;
-  try { rows = list().split("\n"); } catch { return [{ pid: 0, command: "unknown, the process list could not be read" }]; }
-  return rows.flatMap(row => {
-    const [, pid, ppid, command] = /^\s*(\d+)\s+(\d+)\s+([\s\S]+)$/.exec(row) || [];
-    if (Number(ppid) !== Number(host.pid) || !command.includes("shell-snapshots")) return [];
-    return [{ pid: Number(pid), command: (/eval '([\s\S]*)/.exec(command)?.[1] || command).slice(0, 200) }];
-  });
 }
 
 /** The pane still shows the marked session, or the shell it left behind. Pane ids are used again. */
@@ -128,7 +117,7 @@ async function main() {
     alive: sameProcess,
     successor: host => !!successorOf(host, host.nextPane ? infoOf(host.nextPane) : null, bus),
     opening: host => !!openAtWork(host.project, bus),
-    helpers: helperReader(() => transcriptsOf(first, bus)),
+    helpers: helperReader(() => transcriptsOf(first, bus), () => shellCommands(first)),
     turn: host => turnOf(host, bus),
     commands: shellCommands,
     end: (host, alive) => endSession(host, alive, { now: mine }),

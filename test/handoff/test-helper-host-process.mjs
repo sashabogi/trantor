@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { ended, eventually } from "../lib/waits.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
-import { asks, calls, helperWorld, launched, NEW, OLD, ROOT, says, sessionFiles, turnEnded } from "../lib/helper-world.mjs";
+import { answers, asks, calls, helperWorld, launched, LEAD, NEW, OLD, ROOT, says, sessionFiles, turnEnded } from "../lib/helper-world.mjs";
 import { readHost } from "../../lib/helper-host.mjs";
 
 scrubIdentityEnv();
@@ -138,6 +138,17 @@ test("helpers started before a /clear still count at the next handoff", async ()
   writeFileSync(join(world.home, ".claude", "sessions", `${world.claude.pid}.json`), JSON.stringify({ pid: world.claude.pid, sessionId: "cleared" }));
   assert.equal((await world.baton()).code, 0, world.log());
   assert.equal(world.running(), true, "the helper lives in this process, whatever the session is called now");
+});
+
+test("a helper that works on after /clear in the host reports once, and then the host ends", async () => {
+  await handedOver("hosting");
+  await world.hook("sessionstart", "cleared", { source: "clear" }, { CLAUDE_PID: String(world.claude.pid) });
+  const next = sessionFiles(world.folder, "cleared");
+  next.parent([turnEnded()]);
+  next.helper("alpha", [answers("t1", "ok"), says("ALPHA-LAST")]);
+  await eventually(() => stateNow() === "ended", "the host to end");
+  const { messages } = await (await fetch(`${hub.base}/inbox?session=${encodeURIComponent(LEAD)}&since=0&peek=1`)).json();
+  assert.equal(messages.filter(message => /ALPHA-LAST/.test(message.text)).length, 1);
 });
 
 const partly = async (after, extra = {}) => {

@@ -5,7 +5,8 @@ import { isMain } from "../lib/is-main.mjs";
 import { readFileSync, existsSync, statSync } from "node:fs";
 import { execSync } from "node:child_process";
 import { subagentsActive } from "../hooks/lib/handoff.mjs";
-import { helpersAtWork } from "../lib/helper-watch.mjs";
+import { helpersAtWork, processAtWork } from "../lib/helper-watch.mjs";
+import { sessionProcesses } from "../lib/leader.mjs";
 
 const [, , handoffFile, windowId, originalTty] = process.argv;
 const POLL_MS = 1500, TIMEOUT_MS = 180_000;
@@ -63,7 +64,8 @@ export function originalStillWorking(rec, { quietMs = ORIG_QUIET_MS, subWithinMs
     if (!tp || !existsSync(tp)) return false;
     try { if (Date.now() - statSync(tp).mtimeMs < quietMs) return true; } catch {}
     // #17989: a helper silent in a long tool call still works; its transcript says so, its age does not.
-    return subagentsActive(tp, subWithinMs) || helpersAtWork(tp).working.length > 0;
+    const [own] = sessionProcesses(rec.session_id);
+    return subagentsActive(tp, subWithinMs) || (own ? processAtWork(own.pid, tp) : helpersAtWork(tp)).working.length > 0;
   } catch { return false; }
 }
 

@@ -236,6 +236,17 @@ test("background work a helper waits for holds the session, its answer so far go
   assert.equal(at.ended, 0);
 });
 
+test("helpers that wait only for commands leave it to the process list, and what still runs is named", async () => {
+  const at = desk({ helpers: [finished({ state: "waiting", reason: "background", onlyCommands: true })] });
+  at.commands = [{ pid: 9, command: "npm run serve" }];
+  await at.look(50);
+  assert.deepEqual([at.sent.length, at.ended], [2, 0]);
+  assert.match(at.sent[1], /npm run serve/);
+  at.commands = [];
+  await at.look(20);
+  assert.deepEqual([at.sent.length, at.ended], [2, 1]);
+});
+
 test("at the upper bound the successor is told once and nothing is ended", async () => {
   const at = desk({ maxMs: HOURS });
   await at.look(3, HOURS);
