@@ -27,23 +27,29 @@ export function createKeyChanges({ state, markDirty, stored }) {
   }
 
   /// One change at a time. make() changes the state without waiting and returns { code, payload }, and for a change
-  /// also the keys it touches, undo() and holds(), which tells whether it is still there.
+  /// also the keys it touches, undo() and holds(), which tells whether it is still there. unheard() runs when it was
+  /// saved after the caller had been told 503.
   async function change(make) {
     const until = Date.now() + ANSWER_MS, busy = { code: 503, payload: { error: KEY_BUSY } };
     while (book.open) if (await within(book.open.done, until - Date.now()) === "late") return busy;
     const made = make();
     if (!made.undo) return made;
-    let close;
+    let close, late = false;
     book.open = { keys: new Set(made.keys), done: new Promise(resolve => { close = resolve; }) };
     markDirty();
     // Answered late or not, the change stays open until it is known whether it was saved.
-    const saved = stored({ limitMs: FOREVER_MS }).then(() => made.holds(), error => {
+    const saved = stored({ limitMs: FOREVER_MS }).then(() => {
+      if (late && made.holds()) made.unheard?.();
+      return made.holds();
+    }, error => {
       made.undo();
       markDirty();
       process.stderr.write(`[trantor] a key change could not be saved and was undone: ${error.message}\n`);
       return false;
     }).finally(() => { book.open = null; close(); });
-    return await within(saved, until - Date.now()) === true ? made : busy;
+    const answer = await within(saved, until - Date.now());
+    late = answer === "late";
+    return answer === true ? made : busy;
   }
 
   return { settled, change };

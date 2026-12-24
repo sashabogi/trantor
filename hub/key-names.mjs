@@ -35,11 +35,11 @@ function losesOwner(state, replaced, { person, invite }) {
   return owners.length > 0 && owners.every(owner => replaced.includes(owner)) && !(person && owns(invite));
 }
 
-/// { name, replaced: [identity] } or { error }.
-export function claimName(state, { wanted, pubkey, invite, person }) {
+/// unheard: a key that is about to end because its owner never got it. { name, replaced: [identity] } or { error }.
+export function claimName(state, { wanted, pubkey, invite, person, unheard = null }) {
   if (invite?.name && invite.name !== wanted) return { error: `this invite is for ${invite.name}: trantor enroll <token> --name ${invite.name}` };
   if (HUBS_OWN.test(wanted)) return { error: `the name ${wanted} belongs to the hub` };
-  const live = Object.entries(state.identities).filter(([key, identity]) => key !== pubkey && !identity.revoked).map(([, identity]) => identity);
+  const live = Object.entries(state.identities).filter(([key, identity]) => key !== pubkey && !identity.revoked && identity !== unheard).map(([, identity]) => identity);
   const holders = live.filter(identity => identity.name === wanted);
   // The duty name reads every project, so it takes the owner's own word even while no key holds it.
   const duty = wanted === state.dutySession;
