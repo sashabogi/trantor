@@ -21,6 +21,20 @@ class TaskInfo(c.Structure):
     _fields_ += [(f'counter_{n}', c.c_int32) for n in range(12)]
 
 
+class RusageInfo(c.Structure):
+    _fields_ = [('uuid', c.c_uint8 * 16)] + [(name, c.c_uint64) for name in (
+        'user_time', 'system_time', 'pkg_idle_wkups', 'interrupt_wkups', 'pageins', 'wired_size',
+        'resident_size', 'phys_footprint', 'proc_start_abstime', 'proc_exit_abstime')]
+
+
+def footprint(libproc, pid):
+    """What the process holds, with its compressed and swapped pages, which resident size leaves out."""
+    info = RusageInfo()
+    if libproc.proc_pid_rusage(pid, 0, c.byref(info)) != 0:
+        return None
+    return info.phys_footprint
+
+
 def process_arguments(raw):
     argc = struct.unpack_from('i', raw)[0]
     end = raw.index(b'\0', 4)
@@ -41,7 +55,7 @@ def marker_environment(raw, offset=None):
         _, _, offset = process_arguments(raw)
     markers = {}
     allowed = {'TRANTOR_AGENT_IDENTITY', 'RELAY_SESSION', 'CLAUDE_CODE_SESSION_ID',
-               'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SSE_PORT'}
+               'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SSE_PORT', 'TRANTOR_RUN_MARKS'}
     for item in raw[offset:].split(b'\0'):
         key, sep, value = item.partition(b'=')
         name = key.decode('utf-8', 'replace')
@@ -82,8 +96,9 @@ def row_for(libproc, libc, pid, known, data):
         return None
     if (bsd.start_sec, bsd.start_usec) != (after.start_sec, after.start_usec):
         return None
+    held = footprint(libproc, pid)
     return {'pid': pid, 'ppid': bsd.ppid, 'start': start, 'startedAt': bsd.start_sec * 1000,
-            'rss': task.resident, 'command': (bsd.name or bsd.comm).decode('utf-8', 'replace'), **metadata}
+            'rss': task.resident if held is None else held, 'command': (bsd.name or bsd.comm).decode('utf-8', 'replace'), **metadata}
 
 
 def main():
