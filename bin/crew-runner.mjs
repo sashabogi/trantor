@@ -1438,7 +1438,7 @@ exit $turn_exit`;
   if (cli.pinned && OC_SEAT_CONFIG) spawnEnv.OPENCODE_CONFIG_CONTENT = OC_SEAT_CONFIG;
   // #14889: and its global rules and skills come from the seat profile, not the operator's ~/.claude.
   if (cli.pinned) Object.assign(spawnEnv, opencodeSeatProfileEnv());
-  const tree = markedEnv(spawnEnv);
+  const tree = markedEnv(spawnEnv, { turn: true });
   spawnOpts.env = tree.env;
   spawnOpts.maxBuffer = 16 * 1024 * 1024;
   const r = spawnSeat(shell, spawnOpts);

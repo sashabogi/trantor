@@ -35,7 +35,10 @@ Merge this section into `~/.agent-bus/config.json` (or `$AGENT_BUS_DIR/config.js
     "pressureMinBytes": 1073741824,
     "stopIntervalMs": 30000,
     "psiSomeAvg10": 10,
-    "graceMs": 10000
+    "graceMs": 10000,
+    "idleOrphanMs": 3600000,
+    "idleWindowMs": 600000,
+    "idleCpuMs": 6000
   }
 }
 ```
@@ -56,8 +59,9 @@ sessions. Recognized `CLAUDE_CODE_*` markers also identify agent-started work; i
 session is available, the operator gets the episode with that limitation stated.
 Only selected environment fields leave the sampler; tokens and unrelated variables do not.
 Command names and command arguments never establish ownership. Executable and argument
-metadata are used only to deny stops of protected programs. Only the executable basename
-and protection classification are retained; arbitrary arguments are not persisted.
+metadata are used only to deny stops of protected programs. Only the executable basename,
+the protection classification and, for a `node` or `python` script, its package or file name are
+retained; arbitrary arguments are not persisted.
 
 The first owner is persisted with PID and process start identity. Reparenting to init or
 launchd preserves it; a reused PID does not. Unmarked work orphaned before the guardian
@@ -83,6 +87,10 @@ and `tailscaled`. Configured names extend these defaults; they never establish o
 * A tree whose root is reparented to PID 1 is eligible only after ten minutes of process age
   **and** when summed RSS exceeds `orphanBytes` (1 GiB by default). Small long-lived daemons
   do not qualify merely because their normal parent is PID 1.
+* Such a tree is also eligible, at any size, when a turn, gate or test run that started it is
+  over (`TRANTOR_RUN_MARKS`).
+* Neither orphan rule, nor the pressure rule on an orphan, takes what the turn end spares (see
+  below). The memory cap still applies to it.
 * A tree is eligible when summed resident memory exceeds 8 GiB, including a single large process.
 * Pressure requires a live signal sustained for at least 30 seconds. On macOS this is the
   kernel warning or critical level from `kern.memorystatus_vm_pressure_level`. On Linux it
@@ -130,6 +138,43 @@ to keep it in future; a protected report says to quit the app yourself. Enforced
 this is not a claim about physical memory freed or swap reclamation. Repeated samples of
 the same unresolved episode do not send more messages. Recovery rearms detection.
 A durable outbox retries unavailable hub deliveries with stable operation IDs.
+
+## What a turn end spares
+
+A seat's turn end stops everything the turn started, with a few exceptions. The guardian spares
+the same programs by the same rule (`lib/spared.mjs`):
+
+* machine services: `colima`, `limactl`, `lima`, `dockerd`, `com.docker.backend`,
+  `qemu-system-aarch64`, `vfkit`, `ssh-agent`, `gpg-agent`, `ollama`, `tailscaled`, `herdr`.
+  The `docker` command line client is not a service.
+* database servers: `postgres`, `redis-server`, `mysqld`, `mongod`.
+* Trantor's helpers, such as `hub.mjs`, `handoff-now.mjs` and `summarize.mjs`.
+
+Spared means started by the turn itself: the last run mark is the turn's own
+(`TRANTOR_TURN_MARK`). The same program started by a test run inside the turn carries a further
+mark and is stopped. A database server is spared only when the turn's mark can be read on it.
+Postgres writes its workers' titles over their environment, so they follow their server.
+
+## What the status counts and names
+
+`trantor capacity` shows per machine how much is left over, and names the largest five by
+program, size and owner. A `node` or `python` script is named by its package or file name:
+
+* orphans of ended runs;
+* database servers a finished run left, which are never stopped;
+* idle orphans of an agent session: owner known from the session markers, older than
+  `idleOrphanMs` (60 minutes) and with at most `idleCpuMs` (6 seconds) of processor time over
+  `idleWindowMs` (10 minutes). They are counted and named, never stopped, because their session
+  may still want them. Services and protected programs are left out. The count needs ten
+  minutes of samples before it shows such an orphan.
+
+## Known gaps
+
+* On Linux, a service running under `systemd --user` becomes the parent of the orphans below it,
+  instead of PID 1. The guardian does not see those as orphans.
+* A program that writes over its own environment shows no run mark. This is verified for
+  Postgres workers; Redis renames itself the same way but has not been checked. A Redis server
+  a turn started may therefore still be stopped at the turn end.
 
 ## State and manual inspection
 

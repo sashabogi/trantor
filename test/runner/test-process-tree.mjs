@@ -74,6 +74,7 @@ async function turn({ maxMs, stay }) {
   fs.mkdirSync(bin);
   const { script, pidFile } = leaver(work, { stay: false });
   fs.writeFileSync(join(bin, "kimi"), `#!/bin/sh
+echo "$TRANTOR_TURN_MARK $TRANTOR_RUN_MARKS" > '${join(work, "marks")}'
 echo 'To resume this session: kimi -r tree-drill-session'
 echo 'turn work complete: the drill card is finished, the CLI printed its result, and a process it'
 echo 'started in a group of its own is still running, which the runner has to end with the turn.'
@@ -85,12 +86,15 @@ ${stay ? "sleep 30" : "exit 0"}
     { telemetry: row => rows.push(row) });
   evalRunTurn(context);
   await runInContext('runTurn("finish this drill", true)', context);
-  return { rows, logs, pidFile };
+  const [own, marks] = fs.readFileSync(join(work, "marks"), "utf8").trim().split(" ");
+  return { rows, logs, pidFile, own, marks };
 }
 
 test("a turn end stops what left the turn's group", async () => {
   const r = await turn({ maxMs: 30_000, stay: false });
   assert.equal(r.rows[0].outcome, "completed");
+  // The guardian spares by this: the turn says which run mark is its own.
+  assert.equal(r.own, r.marks.split(",").at(-1));
   await gone(r.pidFile);
 });
 

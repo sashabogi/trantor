@@ -29,7 +29,7 @@ test('a dry-run guardian reports what is left and what it holds', async t => {
   const runtime = createGuardianRuntime({ bus: dir, now: () => HOUR, snapshot: () => [{ ...orphan }], health: () => ({}), log: () => {} });
   await runtime.tick();
   assert.deepEqual(guardianBeat({ bus: dir, now: HOUR }),
-    { mode: 'dry-run', leftovers: 1, leftoverBytes: 50 * MB, stopped24h: 0 });
+    { mode: 'dry-run', leftovers: 1, leftoverBytes: 50 * MB, stopped24h: 0, named: ['node ×1 (0.0 GiB, Trantor run aa)'] });
 });
 
 test('processes stopped in the last 24 hours are counted, older ones are not', async () => {
