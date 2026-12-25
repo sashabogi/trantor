@@ -20,7 +20,7 @@ import { helperHostStart, keepProjectWatchers, runningHelpersBlock } from "./lib
 import { maybeCheckBalances } from "./lib/balance-check.mjs";
 import { getJSON, signedGet, signedPost, loadIdentity } from "./lib/api.mjs";
 import { ledgerPaths, ensureStart, anchorCursor, readCursor, writeCursor } from "./lib/inbox-ledger.mjs";
-import { ensureEnrolled } from "../lib/enroll.mjs";
+import { enrollSocket, ensureEnrolled } from "../lib/enroll.mjs";
 import { HUB_DOWN_LINE, loopbackUrl, shouldWarnUnpinned, wantsBuildDoctrine } from "./lib/start-gates.mjs";
 import { memoryStartLine } from "./lib/memory-start.mjs";
 import { staleResumeLine } from "./lib/cc-signals.mjs";
@@ -190,13 +190,16 @@ try {
     : { ok: false, reason: "no-identity" };
   if (!enrolment.ok && enrolment.reason !== "hub-unreachable") {
     const O = "\x1b[1;38;5;208m", R = "\x1b[0m";
+    // An account that runs seats through the service must not be told to fetch an owner key (#18255).
+    const fix = enrollSocket() ? "This account enrols through the enrolment service, which lets in seats only. The account that runs it can look with `trantor enroll-service status`."
+      : "";
     const line = `🟠 ${O}Not enrolled on ${url}${R} (${enrolment.reason}) — reads/writes may 401. `
-      + `Fix: set an owner key (RELAY_OWNER_IDENTITY or ~/.agent-bus/config.json ownerIdentity) that can mint invites on this hub.`;
+      + (fix || `Fix: set an owner key (RELAY_OWNER_IDENTITY or ~/.agent-bus/config.json ownerIdentity) that can mint invites on this hub.`);
     userBanner = userBanner ? `${userBanner}\n${line}` : line;
     additionalContext += `<trantor-not-enrolled hub="${sanitize(url)}" reason="${sanitize(enrolment.reason)}">\n`;
     additionalContext += `⚠️ **This session's identity (\`${sanitize(session)}\`) is NOT enrolled on \`${sanitize(url)}\`** (reason: ${sanitize(enrolment.reason)}). `;
     additionalContext += `On an enforce hub this means board reads/writes will 401 until enrolment succeeds. This is not "the hub is down" — the hub is answering, it just does not recognize this identity yet. `;
-    additionalContext += `Tell the user: the operator's owner key needs to be able to mint invites on this hub (RELAY_OWNER_IDENTITY env or \`ownerIdentity\` in ~/.agent-bus/config.json), then restart this session.\n`;
+    additionalContext += fix ? `Tell the user: ${fix}\n` : `Tell the user: the operator's owner key needs to be able to mint invites on this hub (RELAY_OWNER_IDENTITY env or \`ownerIdentity\` in ~/.agent-bus/config.json), then restart this session.\n`;
     additionalContext += `</trantor-not-enrolled>\n`;
     process.stderr.write(`[trantor] WARNING: ${session} not enrolled on ${url} (${enrolment.reason})\n`);
   }

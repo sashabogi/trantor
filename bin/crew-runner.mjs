@@ -207,8 +207,8 @@ if (IN_SEAT_WORKTREE && !TEST_SANDBOX) {
   }).catch(() => {});
 }
 // On an authenticated hub a freshly-created seat keypair is an UNKNOWN identity, so every call 401s
-// and the seat goes silently quiet (we fail open by design). Self-enrol first, using the operator's
-// owner key to mint a short-lived project-scoped invite the seat immediately spends.
+// and the seat goes silently quiet (we fail open by design). Self-enrol first, with a short-lived
+// project-scoped invite from the operator's owner key or from the enrolment service (enrollSocket).
 const enrolment = await ensureEnrolled(HUB, identity, PROJ);
 if (!enrolment.ok && enrolment.reason !== "hub-unreachable") {
   console.log(`\x1b[33m[runner]\x1b[0m not enrolled on ${HUB} (${enrolment.reason}) — cards may not record`);
