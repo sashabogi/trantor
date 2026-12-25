@@ -8,6 +8,7 @@ import { createContext, runInContext } from 'node:vm';
 import { test } from 'node:test';
 import { drillEnv } from '../drill-env.mjs';
 import { eventually } from '../lib/waits.mjs';
+import { keptAtTurnEnd, markedEnv, stopTreeSync } from '../../lib/process-tree.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const source = fs.readFileSync(join(root, 'bin/crew-runner.mjs'), 'utf8');
@@ -55,11 +56,13 @@ const fs = require('fs');
 })();
 `);
   const logs = [];
+  const tree = markedEnv(drillEnv(), { turn: true });
   const context = createContext({
     runTurn: {},
     opts: { state }, cmd: `${quote(process.execPath)} ${quote(fixture)}`,
     SCRUB: `${process.execPath} ${join(root, 'lib/redact.mjs')}`,
     ERRF: join(work, 'err'), ENVF: join(work, 'envelope'), DRAINF: join(work, 'drained'),
+    CUTF: join(work, 'cut'), STALLF: join(work, 'stalled'), tree, keptAtTurnEnd, stopTreeSync,
     TURN_DIR: work, box: '\nboxpid=', backstop: '', cut: false,
     spawnSync, process, setTimeout, existsSync: fs.existsSync, unlinkSync: fs.unlinkSync,
     log: message => logs.push(message),
@@ -69,13 +72,14 @@ const fs = require('fs');
   assert.equal(context.launch.spawnOpts.detached, true);
   assert.deepEqual(Array.from(context.launch.spawnOpts.stdio), ['ignore', 'inherit', 'inherit']);
   result = spawnSync('/bin/bash', ['-c', context.launch.shell], {
-    ...context.launch.spawnOpts, env: drillEnv(), timeout: 10000,
+    ...context.launch.spawnOpts, env: tree.env, timeout: 10000,
   });
   assert.equal(result.status, 0);
   context.r = result;
-  await runInContext(`(async () => { ${drainSource} })()`, context);
   const pid = fs.existsSync(pidFile) ? Number(fs.readFileSync(pidFile, 'utf8')) : null;
-  return { output: fs.readFileSync(context.ERRF, 'utf8'), pid, logs,
+  const pgid = pid && Number(spawnSync('ps', ['-o', 'pgid=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim());
+  await runInContext(`(async () => { ${drainSource} })()`, context);
+  return { output: fs.readFileSync(context.ERRF, 'utf8'), pid, pgid, logs,
     envelope: state ? fs.readFileSync(context.ENVF, 'utf8') : null, group: result.pid };
 }
 
@@ -91,11 +95,12 @@ test('leaked stdout descriptor must not discard the CLI final sid (#14214)', asy
   assert.equal(result.output, hint, 'bounded drain kills redactor with its partial line still in carry');
 });
 
-test('a new-session descendant is left for the resource janitor (#14214)', async t => {
+test('a new-session descendant of the turn is ended with it (#14214, #17965)', async t => {
   const result = await turn(t, { tail: 'finished\n', leak: true, detached: true });
-  const pgid = Number(spawnSync('ps', ['-o', 'pgid=', '-p', String(result.pid)], { encoding: 'utf8' }).stdout.trim());
-  assert.notEqual(pgid, result.group, 'detached child has escaped the turn group');
-  assert.equal(running(result.pid), true, 'own-session service is deliberately outside turn-group cleanup');
+  assert.equal(result.pgid, result.pid, 'the detached child leads a group of its own while the turn ends');
+  assert.notEqual(result.pgid, result.group, 'detached child has escaped the turn group');
+  await eventually(() => !running(result.pid), 'the marked child to be ended outside the turn group');
+  assert.ok(result.logs.some(line => line.includes(String(result.pid))), 'the report names the ended child');
 });
 
 test('state envelope survives reap and unrelated group remains alive (#14214)', async t => {
