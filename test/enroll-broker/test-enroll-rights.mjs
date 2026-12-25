@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { askBroker, enrollRequest, signedPart } from "../../lib/enroll-broker/client.mjs";
+import { createIssuer } from "../../lib/enroll-broker/issue.mjs";
 import { signRequest } from "../../lib/identity.mjs";
 import { drillEnv } from "../drill-env.mjs";
 import { enrollWorld, seatKey } from "../lib/enroll-world.mjs";
@@ -138,6 +139,20 @@ test("an account that asks too often has to wait", async t => {
   assert.equal(code(await ask("codex:demo")), "rate");
   assert.equal((await ask("kimi:demo")).ok, true);
   assert.equal(code(await ask("glm:demo")), "rate");
+});
+
+test("a request over the limit leaves nothing behind, and an unsigned one uses up nobody's share", async t => {
+  const w = await enrollWorld(t);
+  let at = Date.now();
+  const issuer = createIssuer({ ...w.settings, limits: [{ ms: 1000, name: 1, all: 5 }] }, { now: () => at });
+  const refused = (request, want) => assert.rejects(issuer.enroll(request), error => error.code === want, want);
+  const first = enrollRequest(seatKey("codex:demo"), "demo"), waiting = enrollRequest(seatKey("codex:demo"), "demo");
+  for (let i = 0; i < 3; i++) await refused({ ...first, proof: waiting.proof }, "proof");
+  assert.ok((await issuer.enroll(first)).token);
+  await refused(first, "proof");
+  for (let i = 0; i < 3; i++) await refused(waiting, "rate");
+  at += 1001;
+  assert.ok((await issuer.enroll(waiting)).token, "it was never taken note of, so it is no replay");
 });
 
 test("neither the owner's key nor a token shows up in an answer or in the log", async t => {
