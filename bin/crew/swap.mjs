@@ -14,7 +14,7 @@ import { lookup } from "../../lib/model-catalog.mjs";
 import { resolveKeys } from "../../lib/provider-keys.mjs";
 import { resolveSecrets } from "../../lib/secrets.mjs";
 import { signedGet, signedPost } from "../../hooks/lib/api.mjs";
-import { resolveProjectSigner } from "../../lib/identity.mjs";
+import { projectSigner } from "../../lib/enroll.mjs";
 import { openSeatState } from "../../lib/seat-state.mjs";
 import { takeMachine } from "./remote-up.mjs";
 import { SWAP_HERE_ENV } from "./remote-swap.mjs";
@@ -83,7 +83,7 @@ const byId = messages => [...new Map(messages.map(m => [m.id, m])).values()];
 // machine's host key is often not enrolled on the hub, so it signs as a local human key the hub
 // accepts for the project. "" = sign as usual. The name is passed per call and never put in the
 // environment: the replacement runner spawned by this swap keeps its own session.
-export async function swapSigner(ctx, resolve = resolveProjectSigner) {
+export async function swapSigner(ctx, resolve = projectSigner) {
   if (ctx.env?.[SWAP_HERE_ENV] !== "1" || ctx.env?.RELAY_SESSION) return "";
   try { return (await resolve(ctx.hub, ctx.project)).name; }
   catch (error) { throw new Error(`${error.message}; old seat unchanged`); }

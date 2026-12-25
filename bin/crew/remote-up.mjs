@@ -1,4 +1,4 @@
-import { resolveProjectSigner } from "../../lib/identity.mjs";
+import { projectSigner } from "../../lib/enroll.mjs";
 import { spawnSync } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { busConfig } from "./remote-down.mjs";
@@ -35,12 +35,12 @@ async function projectPeers(ctx, get, signer, refusal) {
 }
 const nameOf = (ctx, peer) => peer.session.slice(0, -ctx.project.length - 1);
 /** Seat names other machines hold, so a seat started here never takes one of them. */
-export async function namesElsewhere(ctx, { config = busConfig(ctx), get = signedGet, signer = resolveProjectSigner } = {}) {
+export async function namesElsewhere(ctx, { config = busConfig(ctx), get = signedGet, signer = projectSigner } = {}) {
   if (!Object.keys(config.machines ?? {}).length || LOOPBACK_HUB.test(ctx.hub)) return [];
   const peers = await projectPeers(ctx, get, signer, "Cannot read the seat names on other machines from the hub; no seat started here.");
   return peers.filter(peer => peer.machine && !isLocalMachine(peer.machine, config)).map(peer => nameOf(ctx, peer));
 }
-export async function remoteOccupied(ctx, get = signedGet, signer = resolveProjectSigner) {
+export async function remoteOccupied(ctx, get = signedGet, signer = projectSigner) {
   const peers = await projectPeers(ctx, get, signer, "Cannot read occupied seat names from the hub; no remote seat started.");
   return peers
     .filter(peer => !(ctx.requested && peer.session === `${ctx.requested}:${ctx.project}` && peer.machine && peer.machine === ctx.env.TRANTOR_EXPECT_MACHINE))
@@ -67,7 +67,7 @@ export async function upElsewhere(ctx, machine, args, {
   placements = placementMachines,
   run,
   get = signedGet,
-  signer = resolveProjectSigner,
+  signer = projectSigner,
   sync = syncLeakDeny,
   pause = sleep,
   now = Date.now,
