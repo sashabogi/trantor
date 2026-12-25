@@ -6,8 +6,9 @@ use crate::bounded::Bounded as _;
 #[allow(unused_imports)]
 use super::*;
 
-/// How often the process tree may be re-read, whichever project asks.
-pub(crate) const REFRESH: Duration = Duration::from_secs(10);
+/// How long a read snapshot is served before the next call re-reads: about half the poll beat,
+/// so a row never waits two full cycles.
+pub(crate) const REFRESH: Duration = Duration::from_secs(5);
 /// An "unknown pane" answer is re-asked after this long, not every beat.
 pub(crate) const UNKNOWN_RETRY: Duration = Duration::from_secs(600);
 
@@ -55,7 +56,8 @@ pub(crate) fn agent_name(comm: &str) -> Option<&'static str> {
     if base.is_empty() || matches!(base, "trantor" | "scrooge" | "herdr") {
         return None;
     }
-    let low = base.to_ascii_lowercase();
+    // Windows spells its executables claude.exe and opencode.exe
+    let low = base.strip_suffix(".exe").unwrap_or(base).to_ascii_lowercase();
     if low.contains("mcp") || low.contains("code-mode") || low.ends_with("-host") {
         return None;
     }
@@ -66,7 +68,8 @@ pub(crate) fn agent_name(comm: &str) -> Option<&'static str> {
     Some(match low.as_str() {
         "codex" => "codex",
         "claude" => "claude",
-        "kimi" => "kimi",
+        // the CLI binary is ~/.kimi-code/bin/kimi but the process names itself "kimi-code"
+        "kimi" | "kimi-code" => "kimi",
         "opencode" => "opencode",
         "qwen" | "qwen-code" => "qwen",
         "gemini" => "gemini",
@@ -85,22 +88,31 @@ const CODEX_VALUE_OPTIONS: &[&str] = &[
 ];
 
 /// The subcommand of a codex argv: skips flags and the values of value-taking options.
-pub(crate) fn codex_subcommand(args: &str) -> Option<&str> {
-    let mut tokens = args.split_whitespace().skip(1);
-    while let Some(token) = tokens.next() {
+/// Returns the token index too, so `codex review` can tell a bare subcommand from one followed
+/// by a prompt.
+fn find_subcommand<'a>(tokens: &[&'a str], values: &[&str]) -> Option<(usize, &'a str)> {
+    let mut i = 0;
+    while i < tokens.len() {
+        let token = tokens[i];
         if token == "--" {
-            return tokens.next();
+            return tokens.get(i + 1).map(|sub| (i + 1, *sub));
         }
-        if CODEX_VALUE_OPTIONS.contains(&token) {
-            tokens.next();
+        if values.contains(&token) {
+            i += 2;
             continue;
         }
         if token.starts_with('-') {
+            i += 1;
             continue;
         }
-        return Some(token);
+        return Some((i, token));
     }
     None
+}
+
+pub(crate) fn codex_subcommand(args: &str) -> Option<&str> {
+    let tokens: Vec<&str> = args.split_whitespace().skip(1).collect();
+    find_subcommand(&tokens, CODEX_VALUE_OPTIONS).map(|(_, sub)| sub)
 }
 
 /// The headless print flag, as a word: -p, --print, --prompt, each also spelled `--flag=value`.
@@ -113,19 +125,30 @@ fn has_headless_flag(args: &str) -> bool {
     })
 }
 
-/// A name-matched process is a direct agent only in its headless form: `codex exec|e|review`,
-/// `opencode run`, or claude/kimi/qwen/gemini with a print flag; dsh is headless by
-/// construction. Interactive runs — the orchestrator itself, TUIs, app-servers, `claude mcp`,
-/// `--help` — fail this check, so no pid list is needed to hide the pane's own agent.
+/// A name-matched process is a direct agent only in its headless form: `codex exec|e`, a bare
+/// `codex review`, `opencode run`, or claude/kimi/qwen/gemini with a print flag; dsh is
+/// headless by construction. Interactive runs — the orchestrator itself, TUIs, app-servers,
+/// `claude mcp`, `--help` — fail this check, so no pid list hides the pane's own agent.
 pub(crate) fn headless_confirmed(candidate: &str, args: &str) -> bool {
+    let help_or_version = || {
+        args.split_whitespace()
+            .take_while(|t| *t != "--")
+            .skip(1)
+            .any(|t| matches!(t, "--help" | "-h" | "--version" | "-V"))
+    };
     match candidate {
-        "dsh" => true,
+        "dsh" => !help_or_version(),
         "codex" => {
-            let tokens: Vec<&str> = args.split_whitespace().collect();
-            if tokens.iter().take_while(|t| **t != "--").any(|t| matches!(*t, "--help" | "-h" | "--version" | "-V")) {
+            if help_or_version() {
                 return false;
             }
-            matches!(codex_subcommand(args), Some("exec" | "e" | "review"))
+            let tokens: Vec<&str> = args.split_whitespace().skip(1).collect();
+            match find_subcommand(&tokens, CODEX_VALUE_OPTIONS) {
+                Some((_, "exec" | "e")) => true,
+                // words after review are a prompt: no row, never a false one
+                Some((i, "review")) => i == tokens.len() - 1,
+                _ => false,
+            }
         }
         "opencode" => {
             let mut tokens = args.split_whitespace().skip(1);
@@ -137,29 +160,46 @@ pub(crate) fn headless_confirmed(candidate: &str, args: &str) -> bool {
     }
 }
 
-/// qwen and gemini run as node: the CLI name appears in the arguments, and only the
-/// print-flagged form counts — an interactive one is missed on purpose, being otherwise
-/// indistinguishable from any node script. The flag may sit behind a wrapper's `--`
-/// (`npm exec gemini -- -p`), so the whole argv is scanned.
+/// node processes carry the CLI in their script path, not their name: dsh, and CLIs installed
+/// through npm. A path component must name the package — `gemini-app/server.js` is not
+/// gemini-cli, and its `-p 3000` is a port, not a print flag. Mirrors the package map in
+/// lib/direct-agent.mjs (#18106); the headless rules of the found agent then apply as usual.
+const NODE_PACKAGES: &[(&str, &str)] = &[
+    ("claude-code", "claude"),
+    ("gemini-cli", "gemini"),
+    ("qwen-code", "qwen"),
+    ("opencode-ai", "opencode"),
+    ("kimi-code", "kimi"),
+    ("dsh", "dsh"),
+];
+
+/// node flags that consume the next word, so the script is not mistaken for them.
+const NODE_VALUE_OPTIONS: &[&str] = &["-r", "--require", "--import", "-e", "--eval", "-p", "--print"];
+
 pub(crate) fn node_carried_agent(args: &str) -> Option<&'static str> {
-    let flagged = args.split_whitespace().any(|token| {
-        matches!(token, "-p" | "--print" | "--prompt")
-            || token.starts_with("--print=")
-            || token.starts_with("--prompt=")
-            || token.starts_with("-p=")
-    });
-    if !flagged {
-        return None;
+    let tokens: Vec<&str> = args.split_whitespace().collect();
+    // argv[0] is node itself; skip its flags and their values to reach the script (argv[1]).
+    let mut i = 1;
+    while i < tokens.len() {
+        let token = tokens[i];
+        if token.starts_with('-') {
+            if NODE_VALUE_OPTIONS.contains(&token) {
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        break;
     }
-    let low = args.to_ascii_lowercase();
-    if low.contains("qwen") {
-        Some("qwen")
-    } else if low.contains("gemini") {
-        Some("gemini")
-    } else {
-        None
-    }
+    let script = tokens.get(i)?;
+    let agent = NODE_PACKAGES.iter()
+        .find(|(package, _)| script.split('/').any(|component| component == *package))
+        .map(|(_, agent)| *agent)?;
+    headless_confirmed(agent, args).then_some(agent)
 }
+
+
 
 /// An orchestrator pane's process tree: everything under `root_pid` is the pane's own work.
 #[derive(Debug, Clone, PartialEq)]
@@ -367,10 +407,11 @@ pub(crate) fn refresh_panes(
 // ── the snapshot ───────────────────────────────────────────────────────────────────────────────
 
 /// What a fresh read of the process tree produced: the snapshot, or Slow when a read hit its
-/// time limit — the last known snapshot stands then (TOO_SLOW), never an empty guess.
+/// time limit. `Slow(Some(pids))` means a fresh ps WAS read, so agents whose pid is gone drop
+/// out of the stale snapshot instead of freezing the list; `Slow(None)` keeps it whole.
 pub(crate) enum FreshRead {
     Ok(DirectAgentsSnapshot),
-    Slow,
+    Slow(Option<Vec<u32>>),
 }
 
 pub(crate) struct Snap {
@@ -392,13 +433,35 @@ pub(crate) fn snapshot_body(
     }
     let snapshot = match read() {
         FreshRead::Ok(snapshot) => snapshot,
-        FreshRead::Slow => match cache {
-            Some(snap) => snap.snapshot.clone(),
-            None => return Err(crate::panes::SLOW.into()),
-        },
+        FreshRead::Slow(alive) => {
+            let Some(snap) = cache else { return Err(crate::panes::SLOW.into()) };
+            let mut served = snap.snapshot.clone();
+            if let Some(alive) = alive {
+                // A fresh ps exists: the gone stay gone even while herdr is slow. The cache
+                // keeps its old stamp, so the next call retries the slow read.
+                served.agents.retain(|agent| alive.contains(&agent.pid));
+            }
+            return Ok(served);
+        }
     };
     *cache = Some(Snap { at: Instant::now(), snapshot: snapshot.clone() });
     Ok(snapshot)
+}
+
+/// gemini re-execs itself as a child with the same arguments: one run would be two rows. The
+/// parent and the child carry the same agent name — keep the parent, drop the re-exec.
+pub(crate) fn dedupe_respawns(rows: &[ProcRow], agents: &mut Vec<DirectAgent>) {
+    let ppid_of: std::collections::HashMap<u32, u32> =
+        rows.iter().map(|r| (r.pid, r.ppid)).collect();
+    // The confirmed agents themselves, keyed by (pid, name): an agent whose parent is the same
+    // agent is a re-exec, not a second run.
+    let confirmed: std::collections::HashSet<(u32, String)> = agents.iter()
+        .map(|a| (a.pid, a.agent.clone()))
+        .collect();
+    agents.retain(|agent| {
+        let Some(parent) = ppid_of.get(&agent.pid) else { return true };
+        !confirmed.contains(&(*parent, agent.agent.clone()))
+    });
 }
 
 /// The one process-tree read behind every project: ps once, herdr only for panes the cache
@@ -413,10 +476,11 @@ fn read_fresh() -> FreshRead {
     }
     let ps = match ps_tree() {
         Ok(raw) => raw,
-        Err(error) if error.kind() == std::io::ErrorKind::TimedOut => return FreshRead::Slow,
+        Err(error) if error.kind() == std::io::ErrorKind::TimedOut => return FreshRead::Slow(None),
         Err(_) => return FreshRead::Ok(DirectAgentsSnapshot { agents: Vec::new() }),
     };
     let rows = parse_ps_tree(&ps);
+    let alive_pids: Vec<u32> = rows.iter().map(|r| r.pid).collect();
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -436,7 +500,7 @@ fn read_fresh() -> FreshRead {
         })
     } {
         Ok(found) => found,
-        Err(()) => return FreshRead::Slow,
+        Err(()) => return FreshRead::Slow(Some(alive_pids)),
     };
     let candidates = candidates_in_tree(&rows, &roots, &skips.iter().copied().collect());
     if candidates.is_empty() {
@@ -444,7 +508,7 @@ fn read_fresh() -> FreshRead {
     }
     let args_raw = match ps_args(&candidates.iter().map(|(pid, _, _)| *pid).collect::<Vec<_>>()) {
         Ok(raw) => raw,
-        Err(error) if error.kind() == std::io::ErrorKind::TimedOut => return FreshRead::Slow,
+        Err(error) if error.kind() == std::io::ErrorKind::TimedOut => return FreshRead::Slow(Some(alive_pids)),
         Err(_) => return FreshRead::Ok(DirectAgentsSnapshot { agents: Vec::new() }),
     };
     let args = parse_ps_args(&args_raw);
@@ -472,6 +536,7 @@ fn read_fresh() -> FreshRead {
             started_ms: row.and_then(|r| r.elapsed_ms.and_then(|e| now_ms.checked_sub(e))),
         }
     }).collect();
+    dedupe_respawns(&rows, &mut agents);
     // Folders from one batched lsof; a slow lsof keeps the rows with an empty folder.
     let folders: std::collections::HashMap<u32, String> = match agent_folders(&agents) {
         Ok(raw) => crate::local_sessions::parse_lsof_pid_cwds(&raw).into_iter().collect(),
@@ -707,6 +772,8 @@ mod tests {
             ("codex", "codex exec resume yeva", true),
             ("codex", "codex e review the diff", true),
             ("codex", "codex review", true),
+            ("codex", "codex review the diff", false),
+            ("codex", "codex review --full", false),
             ("codex", "codex mcp-server", false),
             ("codex", "codex app-server", false),
             ("codex", "codex", false),
@@ -722,9 +789,16 @@ mod tests {
             ("opencode", "opencode run ./prompt.txt", true),
             ("opencode", "opencode", false),
             ("dsh", "dsh anything", true),
+            ("dsh", "dsh --help", false),
         ] {
             assert_eq!(headless_confirmed(candidate, args), shown, "{candidate} '{args}'");
         }
+    }
+
+    #[test]
+    fn windows_exe_names_match_too() {
+        assert_eq!(agent_name("claude.exe"), Some("claude"));
+        assert_eq!(agent_name("opencode.exe"), Some("opencode"));
     }
 
     #[test]
@@ -738,12 +812,45 @@ mod tests {
     }
 
     #[test]
-    fn qwen_and_gemini_show_through_node_only_with_a_print_flag() {
+    fn node_carried_names_come_from_the_script_path_not_any_word() {
+        // dsh is a node script on this Mac (its comm is "node"), and so are npm-installed CLIs.
+        assert_eq!(node_carried_agent("node /opt/homebrew/bin/dsh seat list"), Some("dsh"), "dsh needs no print flag");
         assert_eq!(node_carried_agent("node /usr/local/lib/node_modules/@google/gemini-cli/dist/index.js -p"), Some("gemini"));
         assert_eq!(node_carried_agent("node /usr/local/lib/node_modules/qwen-code/dist/cli.js --prompt x"), Some("qwen"));
         assert_eq!(node_carried_agent("node /opt/qwen-code/dist/cli.js"), None, "interactive node-carried runs are missed on purpose");
+        assert_eq!(node_carried_agent("node /srv/gemini-app/server.js -p 3000"), None, "-p 3000 is a port, gemini-app is not gemini-cli");
         assert_eq!(node_carried_agent("node server.js"), None);
-        assert_eq!(node_carried_agent("npm exec gemini -- -p"), Some("gemini"));
+        assert_eq!(node_carried_agent("node --max-old-space-size=4096 /opt/homebrew/bin/dsh run"), Some("dsh"), "node flags before the script are skipped");
+        // npm exec is the wrapper's own process; the real CLI shows up as its own process.
+        assert_eq!(node_carried_agent("node /opt/homebrew/lib/node_modules/npm/bin/npm-cli.js exec gemini -- -p"), None);
+    }
+
+    #[test]
+    fn kimi_codes_real_process_name_matches() {
+        assert_eq!(agent_name("kimi-code"), Some("kimi"));
+        assert_eq!(agent_name("kimi"), Some("kimi"));
+    }
+
+    #[test]
+    fn a_gemini_that_reexecs_itself_is_one_row() {
+        // gemini respawns as a child with the same arguments: keep the parent of the run.
+        let rows = parse_ps_tree("\
+            100     90     30:00 zsh\n\
+            201    101     15:00 gemini\n\
+            301    201     14:00 gemini\n");
+        let mut agents = vec![
+            DirectAgent { project: "demo".into(), agent: "gemini".into(), pid: 201, folder: String::new(), started_ms: None },
+            DirectAgent { project: "demo".into(), agent: "gemini".into(), pid: 301, folder: String::new(), started_ms: None },
+        ];
+        dedupe_respawns(&rows, &mut agents);
+        assert_eq!(agents.iter().map(|a| a.pid).collect::<Vec<_>>(), vec![201], "the re-exec child drops");
+        // A different agent under the agent is not a respawn.
+        let mut mixed = vec![
+            DirectAgent { project: "demo".into(), agent: "gemini".into(), pid: 201, folder: String::new(), started_ms: None },
+            DirectAgent { project: "demo".into(), agent: "codex".into(), pid: 301, folder: String::new(), started_ms: None },
+        ];
+        dedupe_respawns(&rows, &mut mixed);
+        assert_eq!(mixed.len(), 2, "a different agent on the child pid stays");
     }
 
     #[test]
@@ -931,7 +1038,7 @@ mod tests {
         // Cached: the read fn is not called again while the snapshot is fresh.
         let cached = snapshot_body(&mut cache, || {
             reads += 1;
-            FreshRead::Slow
+            FreshRead::Slow(None)
         })
         .unwrap();
         assert_eq!(cached, empty);
@@ -939,9 +1046,59 @@ mod tests {
     }
 
     #[test]
+    fn a_snapshot_is_served_for_about_five_seconds() {
+        let mut cache = Some(Snap {
+            at: Instant::now() - Duration::from_secs(4),
+            snapshot: DirectAgentsSnapshot { agents: Vec::new() },
+        });
+        let mut reads = 0;
+        let served = snapshot_body(&mut cache, || {
+            reads += 1;
+            FreshRead::Ok(DirectAgentsSnapshot { agents: Vec::new() })
+        })
+        .unwrap();
+        assert!(served.agents.is_empty());
+        assert_eq!(reads, 0, "a 4-second-old snapshot is still served");
+        let mut stale = Some(Snap {
+            at: Instant::now() - Duration::from_secs(6),
+            snapshot: DirectAgentsSnapshot { agents: Vec::new() },
+        });
+        snapshot_body(&mut stale, || {
+            reads += 1;
+            FreshRead::Ok(DirectAgentsSnapshot { agents: Vec::new() })
+        })
+        .unwrap();
+        assert_eq!(reads, 1, "a 6-second-old snapshot is re-read");
+    }
+
+    #[test]
+    fn a_slow_read_still_drops_agents_whose_pid_is_gone() {
+        let agent = |pid: u32| DirectAgent {
+            project: "demo".into(), agent: "codex".into(), pid, folder: String::new(), started_ms: None,
+        };
+        let mut cache = Some(Snap {
+            at: Instant::now() - Duration::from_secs(6),
+            snapshot: DirectAgentsSnapshot { agents: vec![agent(104), agent(105)] },
+        });
+        // herdr stayed slow but ps answered: the gone pid drops out of the served snapshot...
+        let served = snapshot_body(&mut cache, || FreshRead::Slow(Some(vec![104, 300]))).unwrap();
+        assert_eq!(served.agents.iter().map(|a| a.pid).collect::<Vec<_>>(), vec![104]);
+        // ...and the cache keeps its old stamp, so the next call retries the slow read.
+        let again = snapshot_body(&mut cache, || FreshRead::Ok(DirectAgentsSnapshot { agents: vec![agent(104)] })).unwrap();
+        assert_eq!(again.agents.len(), 1);
+        // With no fresh ps there is nothing to prune by: the stale rows stay.
+        let mut whole = Some(Snap {
+            at: Instant::now() - Duration::from_secs(6),
+            snapshot: DirectAgentsSnapshot { agents: vec![agent(104)] },
+        });
+        let kept = snapshot_body(&mut whole, || FreshRead::Slow(None)).unwrap();
+        assert_eq!(kept.agents.len(), 1, "no fresh ps, no pruning");
+    }
+
+    #[test]
     fn slow_with_no_snapshot_yet_is_the_slow_sentinel() {
         let mut cache = None;
-        let answer = snapshot_body(&mut cache, || FreshRead::Slow);
+        let answer = snapshot_body(&mut cache, || FreshRead::Slow(None));
         assert_eq!(answer, Err(crate::panes::SLOW.to_string()));
         assert!(cache.is_none(), "nothing known is nothing shown");
     }

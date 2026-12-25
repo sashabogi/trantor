@@ -413,6 +413,29 @@ describe("the sidebar", () => {
     expect(localStorage.getItem(`${SCM_KEY_PREFIX}.changes`)).toBe("true");
   });
 
+  it("#18107: a direct agent opens Branches and seats and joins the count", async () => {
+    const directAgents = [{ project: "trantor", agent: "codex", pid: 104, folder: "/Users/alice/3d/codex-yeva", started_ms: Date.now() - 60_000 }];
+    await act(async () => {
+      root.render(<ScmSidebar project="trantor" scope={null} scopeName="project checkout" state={state} seats={SEATS} directAgents={directAgents}
+        onPickScope={() => {}} onMutated={() => {}} onOpenFile={() => {}} onOpenChange={() => {}} onOpenCommit={() => {}} />);
+    });
+    await flush(); await flush();
+    expect(sectionBody("branches")).not.toBeNull();
+    expect(host.querySelector('[data-section="branches"] [data-count]')?.textContent).toBe("4");
+    expect(host.querySelector("[data-direct-agent]")).not.toBeNull();
+  });
+
+  it("#18107: a direct agent does not reopen a group the operator closed by hand", async () => {
+    localStorage.setItem("trantor.v2.scm.branches", "false");
+    const directAgents = [{ project: "trantor", agent: "codex", pid: 104, folder: "/Users/alice/3d/codex-yeva", started_ms: Date.now() - 60_000 }];
+    await act(async () => {
+      root.render(<ScmSidebar project="trantor" scope={null} scopeName="project checkout" state={state} seats={SEATS} directAgents={directAgents}
+        onPickScope={() => {}} onMutated={() => {}} onOpenFile={() => {}} onOpenChange={() => {}} onOpenCommit={() => {}} />);
+    });
+    await flush(); await flush();
+    expect(sectionBody("branches")).toBeNull();
+  });
+
   it("a changed file, a commit and a file each reach the host", async () => {
     await render();
     await click(host.querySelector('button[title="Show the diff for bin/a.mjs"]'));
