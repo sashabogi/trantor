@@ -4,6 +4,12 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.265 (2026-12-25)
+
+- New: `trantor run -- <command>` runs a heavy job on your default machine, with the files you have right now. You see the output live, `--get <path>` brings a report or a screenshot back, and Ctrl+C or a lost connection ends everything it started there. If that machine can't take the job, it runs here and one line says why.
+- Agents know about it: test suites, builds and hidden browsers that don't need your machine go through `trantor run`.
+- When an agent's runner crashed in the middle of a job, the leftover part could cut off the next job of that agent. That's fixed.
+
 ## Trantor 2.1.153 (2026-12-25)
 
 - New in Settings, under Machines: "New agents start on". Pick the computer new agents should start on, for everything or for one project. If an agent can't start there, it starts on this machine and Trantor tells you why.
