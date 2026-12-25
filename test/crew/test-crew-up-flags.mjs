@@ -2,7 +2,7 @@
 // for real. An unknown flag is refused before anything launches; --dry-run prints the launch and
 // starts nothing. Every launcher here is a stub that records its call, so no seat can ever start.
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,6 +27,8 @@ function fixture() {
     HOME: dir, PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`, RELAY_PROJECT: "up-flags",
     CREW_HUB: "http://127.0.0.1:1", RELAY_URL: "http://127.0.0.1:1", AGENT_BUS_DIR: join(dir, ".agent-bus"),
     TRANTOR_NO_KEYCHAIN: "1", CREW_NO_PROC_KILL: "1", CREW_MUX: "tmux",
+    // The full run keeps its temporary folders inside a checkout, which would answer for this folder.
+    GIT_CEILING_DIRECTORIES: realpathSync(dirname(dir)),
   };
   const spawn = (script, args) => spawnSync(process.execPath, [join(root, script), ...args], { env, cwd: dir, encoding: "utf8", timeout: 120000 });
   const state = join(dir, ".agent-bus");

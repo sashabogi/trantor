@@ -52,7 +52,7 @@ ok("8-10 rules", ruleCount >= 8 && ruleCount <= 10, String(ruleCount));
 ok("orchestratorBrief carries the shared crew rule", orchestratorBrief().includes(CREW_ORDER_RULE));
 ok("the rules carry the same crew rule", standingRules().includes(CREW_ORDER_RULE));
 ok("rule 2 says every coding agent runs as a seat",
-  standingRules().split("\n")[1].startsWith("2. Every coding agent runs as a Trantor seat, never started directly."));
+  standingRules().split("\n")[1].startsWith("2. Every coding agent runs as a Trantor seat, never directly."));
 for (const must of ["trantor capacity", "Verify from the commit", "verified at <sha>", "worker limit", "relay_inbox"])
   ok(`rules name: ${must}`, standingRules().includes(must));
 
