@@ -38,7 +38,7 @@ beforeEach(() => {
     const args = (payload as { args: string[] }).args;
     if (command === "config_command") {
       const key = args[3];
-      const value = key === "machineLabel" ? "my-laptop" : true;
+      const value = key === "machineLabel" ? "my-laptop" : key.endsWith("eatMachine") ? "" : true;
       return JSON.stringify({ key, value, default: value, configured: false, doc: key });
     }
     calls.push(args);
@@ -53,7 +53,7 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); host.remove(); clearMocks(); vi.restoreAllMocks(); });
 
 async function openAdd() {
-  await act(async () => root.render(<MachinesPage />)); await flush();
+  await act(async () => root.render(<MachinesPage project="demo" projects={["demo"]} />)); await flush();
   await click("Add a machine"); await click("Choose a device");
   expect(button("laptop · linux").getAttribute("aria-disabled")).toBe("true");
   await click("studio · macOS"); input("Machine name", "Julian's Studio"); input("SSH destination", "julian@studio");
@@ -68,7 +68,7 @@ describe("machine setup", () => {
     expect(host.textContent).toContain("julian@studio");
   });
   it("defaults to the Tailscale IPv4 and keeps DNS available", async () => {
-    await act(async () => root.render(<MachinesPage />)); await flush();
+    await act(async () => root.render(<MachinesPage project="demo" projects={["demo"]} />)); await flush();
     await click("Add a machine"); await click("Choose a device"); await click("studio · macOS");
     const destination = () => [...host.querySelectorAll<HTMLInputElement>("input")].find(field => field.value === "192.0.2.45" || field.value === "studio.tail.test")?.value;
     expect(destination()).toBe("192.0.2.45");
@@ -79,7 +79,7 @@ describe("machine setup", () => {
   });
   it("prefers the matching SSH config alias and keeps IP and DNS alternatives", async () => {
     sshConfigHost = "studio-mini";
-    await act(async () => root.render(<MachinesPage />)); await flush();
+    await act(async () => root.render(<MachinesPage project="demo" projects={["demo"]} />)); await flush();
     await click("Add a machine"); await click("Choose a device"); await click("studio · macOS");
     expect(host.textContent).toContain("Using Host studio-mini from your SSH config");
     expect([...host.querySelectorAll("input")].some(field => field.value === "studio-mini")).toBe(true);
@@ -98,7 +98,7 @@ describe("machine setup", () => {
     failure = ""; await click("Check and add"); expect(rows[0].name).toBe("Julian's Studio");
   });
   it("requires confirmation to remove and never asks the crew to stop", async () => {
-    rows = [machine]; await act(async () => root.render(<MachinesPage />)); await flush();
+    rows = [machine]; await act(async () => root.render(<MachinesPage project="demo" projects={["demo"]} />)); await flush();
     await click("Remove Julian's Studio");
     expect(calls.some(args => args[1] === "remove")).toBe(false);
     await click("Cancel"); expect(rows).toHaveLength(1);

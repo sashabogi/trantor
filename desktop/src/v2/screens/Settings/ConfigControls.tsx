@@ -7,6 +7,7 @@ import {
 } from "../../../shared/api/trantorCliCompatibility";
 import { Button } from "../../ui/Button";
 import { Input, Textarea } from "../../ui/Input";
+import { Select } from "../../ui/Select";
 import { DialRow } from "./DialRow";
 
 export type SettingsConfigApi = ReturnType<typeof config.createConfigApi>;
@@ -34,9 +35,10 @@ function useConfigEntry(api: SettingsConfigApi, setting: string) {
     setError("");
     if (!entry) setAttempt(n => n + 1);
   });
-  const save = async (value: ConfigValue) => {
+  /** Without a value the setting goes back to its default. */
+  const save = async (value?: ConfigValue) => {
     setBusy(true); setError("");
-    try { setEntry(await api.configSet(setting, value)); }
+    try { setEntry(await (value === undefined ? api.configUnset(setting) : api.configSet(setting, value))); }
     catch (e) { setError(String(e)); }
     finally { setBusy(false); }
   };
@@ -54,6 +56,36 @@ export function ConfigToggle({ setting, title, api = settingsConfigApi, choices 
     value={state.entry.value === true ? "on" : "off"} changed={state.entry.configured} busy={state.busy}
     onPick={value => void state.save(value === "on")} />
     {state.error && <p role="alert" className="px-3 text-[var(--v2-bad)]">{state.error}</p>}</>;
+}
+
+type ConfigSelectProps = { setting: string; title: string; doc?: ReactNode; api?: SettingsConfigApi; children?: ReactNode;
+  options: readonly { value: string; label: string }[]; shown: (entry: ConfigEntry) => string;
+  /** The label of a saved value that is no option any more. */
+  lost: (value: string) => string };
+/** Picking the option with an empty value removes the setting. */
+export function ConfigSelect({ setting, title, doc, api = settingsConfigApi, children, options, shown, lost }: ConfigSelectProps) {
+  const state = useConfigEntry(api, setting);
+  const [saved, setSaved] = useState(false);
+  if (!state.entry) return <ConfigStatus title={title} state={state} />;
+  const value = shown(state.entry);
+  const all = options.some(option => option.value === value) ? options : [...options, { value, label: lost(value) }];
+  const pick = async (next: string) => {
+    if (state.busy) return;
+    setSaved(false);
+    await state.save(next || undefined);
+    setSaved(true);
+  };
+  return <ConfigRow title={title} doc={doc ?? state.entry.doc} configKey={setting}>
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      {children}
+      {/* Never disabled while it saves: that would take the keyboard focus away. */}
+      <Select aria-label={title} aria-busy={state.busy} value={value} onChange={event => void pick(event.target.value)}>
+        {all.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+      </Select>
+      {state.error ? <span role="alert" className="text-v2-body text-[var(--v2-bad)]">Not saved: {state.error}</span>
+        : saved && !state.busy && <span role="status" className="text-v2-body text-[var(--v2-ok)]">Saved.</span>}
+    </div>
+  </ConfigRow>;
 }
 
 export function ConfigNumber({ setting, title, api = settingsConfigApi, scale = 1, min = 0, max }: { setting: string; title: string; api?: SettingsConfigApi; scale?: number; min?: number; max?: number }) {

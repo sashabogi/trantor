@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 export const CREW_PREFERENCES_KEY = "trantor.v2.crew.preferences";
+/** `machine` was the default machine before the CLI had one (#18236). It counts only while seatMachine is unset. */
 export type CrewPreferences = { visible: boolean; machine: string };
 const changed = "trantor:crew-preferences";
 function stored(): string | null {

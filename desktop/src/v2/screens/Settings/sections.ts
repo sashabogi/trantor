@@ -41,7 +41,7 @@ const PAGES: readonly SectionDef[] = [
   { id: "source", group: "Code and git", label: "Source control", desc: "who may land and push in each mode", rows: ["git policy", "land", "push", "integrate", "orchestrator", "mixed", "developer", "override", "review-gated", "click"] },
   { id: "extensions", group: "Code and git", label: "Extensions and tools", desc: "opens its own screen", rows: ["mcp", "open vsx"] },
   { id: "hub", group: "System", label: "Hub", desc: "Project connections", rows: ["hub", "pins", "reachable"] },
-  { id: "machines", group: "System", label: "Machines", desc: "Computers, names and seat placement", rows: ["tailnet", "tailscale", "ssh", "add a machine", "publish runner this local hostname load meter refresh interval poll per core"] },
+  { id: "machines", group: "System", label: "Machines", desc: "Computers, names and seat placement", rows: ["tailnet", "tailscale", "ssh", "add a machine", "publish runner this local hostname load meter refresh interval poll per core", "new agents start on where agents start this machine per project"] },
   { id: "identity", group: "System", label: "Identity and keys", desc: "signed requests, keychain", rows: ["signed", "key", "identity"] },
   { id: "privacy", group: "System", label: "Privacy", desc: "Names blocked from commits", rows: ["leak deny list name to block masking reveal add remove leak-deny.txt"] },
   { id: "guardian", group: "System", label: "Resource guardian", desc: "Runaway workers and memory limits", rows: ["report only (dry run) stop runaway workers", "per tree GiB bytes", "executables exemptions", "remaining thresholds read only"] },

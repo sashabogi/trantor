@@ -94,11 +94,7 @@ it("persists settings and updates mounted crew consumers", async () => {
   await act(async () => root.render(<><CrewSettings /><Harness /></>));
   await click("Show crew controls in Workspace");
   expect(host.textContent).toContain("Controls hidden");
-  const select = host.querySelector<HTMLSelectElement>('select[aria-label="Default machine for new seats"]');
-  expect(select).not.toBeNull();
-  await act(async () => { select!.value = "buildbox"; select!.dispatchEvent(new Event("change", { bubbles: true })); });
-  await click("Add a seat"); await click("Codex");
-  expect(commands).toContainEqual(["up", "codex", "--json", "--machine", "buildbox", "--difficulty", "medium"]);
+  expect(host.querySelector("select"), "the machine is chosen in Settings, Machines").toBeNull();
 });
 it("describes exhausted quota with the latest blocking reset and ignores scoped windows", () => {
   const reset = "2027-01-02T10:00:00Z";

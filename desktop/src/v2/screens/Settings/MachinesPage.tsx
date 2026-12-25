@@ -9,6 +9,7 @@ import { ErrorState } from "../../ui/ErrorState";
 import { Section } from "../../ui/Section";
 
 import { LocalMachineSettings } from "./OperatorSettings";
+import { NewAgentMachine } from "./NewAgentMachine";
 
 function AddMachine({ onClose, onAdded }: { onClose: () => void; onAdded: () => void }) {
   const [devices, setDevices] = useState<TailnetDevice[]>([]);
@@ -56,8 +57,9 @@ function AddMachine({ onClose, onAdded }: { onClose: () => void; onAdded: () => 
   </Dialog>;
 }
 
-export function MachinesPage({ query = "" }: { query?: string }) {
+export function MachinesPage({ query = "", project, projects }: { query?: string; project: string; projects: string[] }) {
   const [machines, setMachines] = useState<Machine[]>([]);
+  const [local, setLocal] = useState("");
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<Machine | null>(null);
   const [busy, setBusy] = useState(false);
@@ -65,7 +67,7 @@ export function MachinesPage({ query = "" }: { query?: string }) {
   const [error, setError] = useState<string | null>(null);
   const reload = useCallback(async () => {
     setLoading(true); setError(null);
-    try { setMachines((await machineApi.list()).machines); }
+    try { const listed = await machineApi.list(); setMachines(listed.machines); setLocal(listed.local); }
     catch (e) { setError(String(e)); }
     finally { setLoading(false); }
   }, []);
@@ -78,7 +80,7 @@ export function MachinesPage({ query = "" }: { query?: string }) {
     catch (e) { setError(String(e)); }
     finally { setBusy(false); }
   };
-  return <><LocalMachineSettings query={query} /><Section title="Machines" sub="Name the computers where your seats run.">
+  return <><Section title="Machines" sub="Name the computers where your seats run.">
     <div className="flex flex-col gap-3">
       <div><Button variant="primary" onClick={() => setAdding(true)}>Add a machine</Button></div>
       {loading && <p role="status">Reading machines…</p>}
@@ -88,5 +90,7 @@ export function MachinesPage({ query = "" }: { query?: string }) {
     </div>
     {adding && <AddMachine onClose={() => setAdding(false)} onAdded={() => { setAdding(false); changed(); }} />}
     {removing && <Dialog title={`Remove ${removing.name}?`} destructive onClose={() => { if (!busy) setRemoving(null); }} footer={<><Button disabledReason={busy ? "Removing the saved route" : null} onClick={() => setRemoving(null)}>Cancel</Button><Button variant="danger-confirm" busy={busy} onClick={() => void remove()}>Remove machine</Button></>}><p>This removes its saved SSH route from this app. Running seats keep running; their remote controls need the route. Stop those seats first if you no longer need them.</p>{error && <ErrorState title="Machine could not be removed" detail={error} />}</Dialog>}
-  </Section></>;
+  </Section>
+  {!loading && <NewAgentMachine query={query} machines={machines} local={local} project={project} projects={projects} />}
+  <LocalMachineSettings query={query} /></>;
 }
