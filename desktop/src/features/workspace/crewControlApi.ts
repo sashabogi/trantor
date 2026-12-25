@@ -3,7 +3,7 @@ import { reportIfTrantorCliCompatibilityError } from "../../shared/api/trantorCl
 import type { AgentSettingsStatus, AgentStatus } from "../settings/agents/agentSettings";
 
 export type SeatWhy = { state: string; why: string; advice: string };
-type CrewResult = { ok: boolean; action: string; seat: string; to?: string; reason?: string };
+type CrewResult = { ok: boolean; action: string; seat: string; to?: string; reason?: string; fallbackReason?: string };
 type CrewAction = "up" | "down" | "swap";
 export type Balance = { provider: string; ok: boolean; remaining?: number; remainingPct?: number; currency?: string; error?: string; resetTime?: string | number; windows?: { usedPct: number; resetsAt?: string | number; locked?: string | null; scoped?: boolean }[] };
 export type CrewCatalog = { agents: AgentStatus[]; balances: Balance[] };

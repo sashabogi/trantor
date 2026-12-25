@@ -35,7 +35,7 @@ trantor machine list --json
 
 ## Start a seat there
 
-Open **Add a seat → Machine**, choose the saved name, then choose an agent. The picker requires a configured SSH route and a fresh health report. When no runner has reported yet, Trantor samples health over SSH and sends that real sample to the hub; this makes the first seat possible. A failed probe leaves the machine unavailable with a reason.
+Open **Add a seat → Machine**, choose the saved name, then choose an agent. **Default machine** is chosen for you, with the machine's name behind it when one is set. A seat that can't start there starts on this machine, and a line under the seats says why. **This machine** always means the computer the app runs on. A machine you choose by name never falls back. The picker requires a configured SSH route and a fresh health report. When no runner has reported yet, Trantor samples health over SSH and sends that real sample to the hub; this makes the first seat possible. A failed probe leaves the machine unavailable with a reason.
 
 Trantor starts the seat in the remote project's checkout through herdr and verifies that it joined the hub on the selected machine. The seat's location caption uses your saved name. Its agent must be installed, enabled and signed in on that computer. Starting remotely does not copy a checkout or credentials.
 

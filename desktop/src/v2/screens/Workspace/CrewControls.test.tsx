@@ -16,8 +16,9 @@ const agent = { id: "codex", label: "Codex", launch: "codex", cli: "codex", inst
 let host: HTMLDivElement;
 let root: Root;
 let commands: string[][];
-type CliResult = { ok: boolean; reason?: string };
+type CliResult = { ok: boolean; reason?: string; seat?: string; fallbackReason?: string };
 let result: CliResult;
+let config: Map<string, string>;
 function Harness() {
   const crew = useCrew("trantor", () => undefined);
   return <><SeatPicker crew={crew} trigger={props => <button {...props}>Add a seat</button>} /><CrewNotice crew={crew} /><span>{crew.controlsVisible ? "Controls shown" : "Controls hidden"}</span></>;
@@ -27,10 +28,12 @@ beforeEach(() => {
   vi.stubGlobal("localStorage", { getItem: (key: string) => memory.get(key) ?? null, setItem: (key: string, value: string) => memory.set(key, value) });
   commands = [];
   result = { ok: true };
+  config = new Map();
   mockIPC((command, payload) => {
     if (command === "app_log") return null;
     // SAFETY: the tested CLI bridges pass an argument array in their IPC payload.
     const { args } = payload as { args: string[] };
+    if (command === "config_command") return JSON.stringify({ key: args[3], value: config.get(args[3]) ?? "", configured: config.has(args[3]) });
     if (command === "machine_cli") return JSON.stringify({ ok: true, local: "mac", machines: [{ label: "buildbox", name: "Build server", available: true }] });
     commands.push(args);
     if (args[0] === "agent-settings") return JSON.stringify({ agents: [agent] });
@@ -46,7 +49,31 @@ async function click(label: string) {
   expect(button, label).toBeDefined();
   await act(async () => button!.click());
 }
-it("starts the selected agent with the default machine and chosen difficulty through workspace_cli", async () => {
+it("preselects the default machine by name and leaves the place to the CLI", async () => {
+  config.set("projects.trantor.seatMachine", "buildbox");
+  await act(async () => root.render(<Harness />));
+  await click("Add a seat");
+  await click("Machine: default (Build server)");
+  const chosen = [...host.querySelectorAll('[role="menuitemradio"][aria-checked="true"]')].map(item => item.textContent);
+  expect(chosen).toContain("Default machine (Build server)");
+  await click("Codex");
+  expect(commands).toContainEqual(["up", "codex", "--json", "--difficulty", "medium"]);
+});
+it("offers the default machine without a name when none is set", async () => {
+  await act(async () => root.render(<Harness />));
+  await click("Add a seat"); await click("Machine: default"); await click("Default machine");
+  await click("Codex");
+  expect(commands).toContainEqual(["up", "codex", "--json", "--difficulty", "medium"]);
+});
+it("keeps saying where a seat started and why when it could not start on the default machine", async () => {
+  config.set("seatMachine", "buildbox");
+  result = { ok: true, seat: "codex-2", fallbackReason: "codex (codex is signed out on this machine)" };
+  await act(async () => root.render(<Harness />));
+  await click("Add a seat"); await click("Codex");
+  const notice = host.querySelector('[role="status"]');
+  expect(notice?.textContent).toBe("codex-2 started on this machine and not on the default machine: codex is signed out there.");
+});
+it("starts on a machine chosen in an older app with the chosen difficulty", async () => {
   saveCrewPreferences({ visible: true, machine: "buildbox" });
   await act(async () => root.render(<Harness />));
   await click("Add a seat");
@@ -56,11 +83,11 @@ it("starts the selected agent with the default machine and chosen difficulty thr
   expect(host.textContent).toContain("codex · done");
 });
 it("lets this machine override the remote default and shows a CLI refusal", async () => {
-  saveCrewPreferences({ visible: true, machine: "buildbox" });
+  config.set("seatMachine", "buildbox");
   result = { ok: false, reason: "Policy refused this machine" };
   await act(async () => root.render(<Harness />));
-  await click("Add a seat"); await click("Machine: Build server"); await click("This machine"); await click("Codex");
-  expect(commands).toContainEqual(["up", "codex", "--json", "--difficulty", "medium"]);
+  await click("Add a seat"); await click("Machine: default (Build server)"); await click("This machine"); await click("Codex");
+  expect(commands).toContainEqual(["up", "codex", "--json", "--machine", "here", "--difficulty", "medium"]);
   expect(host.querySelector('[role="alert"]')?.textContent).toContain("Policy refused this machine");
 });
 it("persists settings and updates mounted crew consumers", async () => {

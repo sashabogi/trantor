@@ -120,7 +120,7 @@ it("offers only healthy routed machines for adding a seat and passes its ID", as
   rows = [{ ...machine, available: true }, { label: "offline", name: "Office laptop", ssh: "laptop", available: false, reason: "SSH timed out" }];
   const controls = crew();
   await act(async () => root.render(<SeatPicker crew={controls} trigger={props => <button {...props}>Start seat</button>} />));
-  await click("Start seat"); await click("Machine: this machine");
+  await click("Start seat"); await click("Machine: default");
   expect(button("Office laptop").getAttribute("aria-disabled")).toBe("true");
   await click("Julian's Studio"); await click("Codex");
   expect(controls.start).toHaveBeenCalledWith("codex", "Office-Mac", "medium");
