@@ -4,6 +4,16 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.152 (2026-12-24)
+
+- The Workspace shows a coding agent that runs outside Trantor, for example a Codex your orchestrator started by itself. You see its name, its folder and how long it has been running, under "Branches and seats".
+- New in Settings, under Autonomy and permissions: "Direct agents". Choose what happens when an orchestrator starts an agent outside Trantor: block, warn or allow. It starts on block.
+
+## CLI 0.18.261 (2026-12-24)
+
+- An orchestrator can no longer start Codex, Claude, Kimi or another coding agent by itself, also not from a script. Trantor stops it and says how to start a seat instead, so all work has a card, a branch and its usage. Only you can loosen this. Orchestrators that run on Codex or opencode get the rule, but not the block yet.
+- `trantor up` tells you how to turn a folder without git into a project.
+
 ## Trantor 2.1.151 (2026-12-24)
 
 - Dropping an image into the chat or the terminal works again after you've used the browser. A browser page you had closed was still there, invisible, and took the drop.
