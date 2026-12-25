@@ -21,7 +21,7 @@ async function begin() {
   world = await helperWorld({ hub: hub.base });
   rmSync(world.handoff);
   tool("fake-ps", `#!/bin/sh\ncase "$*" in *-axo*) cat "$HOME/ps.txt";; *) echo claude;; esac\n`);
-  tool("fake-lsof", `#!/bin/sh\nfor last; do :; done\nprintf 'p1\\nn%s\\n' "${world.project}"\n`);
+  tool("fake-lsof", `#!/bin/sh\nfor a; do [ "$was" = -p ] && list=$a; was=$a; done\nfor p in $(echo "$list" | tr , ' '); do printf 'p%s\\nn%s\\n' "$p" "${world.project}"; done\n`);
 }
 // Rows: pid ppid pgid tty comm.
 const processes = (...rows) => writeFileSync(join(world.home, "ps.txt"), rows.map(row => row.join(" ")).join("\n") + "\n");

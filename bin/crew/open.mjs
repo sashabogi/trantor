@@ -37,9 +37,12 @@ function parseArgs(args) {
   let permissions = "";
   let agent;
   let model;
+  let check = false;
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
     if (arg === "--help" || arg === "-h") return { help: true };
+    // For takeover: would this open be refused? Nothing is started or written.
+    if (arg === "--check") { check = true; continue; }
     if (arg === "--permissions") {
       permissions = args[++index] || "";
       if (permissions !== "ask") throw new Error("trantor open: --permissions accepts only ask");
@@ -55,7 +58,7 @@ function parseArgs(args) {
     if (arg.startsWith("--")) throw new Error(`trantor open: unknown flag '${arg}'`);
     project = arg;
   }
-  return { project, permissions, agent, model };
+  return { project, permissions, agent, model, check };
 }
 
 const busOf = ctx => dirname(orchestratorSessionsPath(ctx));
@@ -429,8 +432,9 @@ export async function openOrchestrator(ctx, args) {
     Object.assign(ctx, resolveOrchestratorChoice(ctx, parsed), { explicitAgent: !!parsed.agent });
     const config = ctx.config ?? readConfig(ctx.env, ctx.home);
     ctx.hub = config.hubs?.[ctx.project] || ctx.env.CREW_HUB || ctx.hub || resolveHubInfo(ctx.project, ctx.env).url;
-    if (!ctx.dry) maybeBuildGraft(ctx.dir);
     if (!ctx.have.herdr) throw new Error("trantor open needs herdr (the pane host) — install: curl -fsSL https://herdr.dev/install.sh | sh");
+    if (parsed.check) { await checkLaunch(ctx); return 0; }
+    if (!ctx.dry) maybeBuildGraft(ctx.dir);
     ensureHerdrSignedForOpen({ dry: ctx.dry });
     // One open at a time: the next one finds the pane this one made. A question to a person comes after it.
     if (ctx.dry) await openPane(ctx);
