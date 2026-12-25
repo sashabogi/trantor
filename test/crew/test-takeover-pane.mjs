@@ -79,7 +79,8 @@ test("takeover ends an idle pane session and resumes the Terminal conversation t
 test("takeover leaves both alone while the pane's session works", async () => {
   await begin();
   processes([world.claude.pid, 1, world.claude.pid, "ttys001", "claude"], runsInTerminal());
-  transcript("old-session", 1);
+  // Dated ahead, so it counts as just written however long a loaded machine takes to get to it.
+  transcript("old-session", -600);
   transcript(NEWER, 60);
   const ran = await takeover();
   assert.equal(ran.code, 2, ran.stdout);

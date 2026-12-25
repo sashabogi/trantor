@@ -38,11 +38,18 @@ function parseArgs(args) {
   let agent;
   let model;
   let check = false;
+  let kickoffFile = "";
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
     if (arg === "--help" || arg === "-h") return { help: true };
     // For takeover: would this open be refused? Nothing is started or written.
     if (arg === "--check") { check = true; continue; }
+    // For `trantor new --start`: the first prompt of the session this open starts.
+    if (arg === "--kickoff") {
+      kickoffFile = args[++index] || "";
+      if (!kickoffFile) throw new Error("trantor open: --kickoff requires a file");
+      continue;
+    }
     if (arg === "--permissions") {
       permissions = args[++index] || "";
       if (permissions !== "ask") throw new Error("trantor open: --permissions accepts only ask");
@@ -58,7 +65,7 @@ function parseArgs(args) {
     if (arg.startsWith("--")) throw new Error(`trantor open: unknown flag '${arg}'`);
     project = arg;
   }
-  return { project, permissions, agent, model, check };
+  return { project, permissions, agent, model, check, kickoffFile };
 }
 
 const busOf = ctx => dirname(orchestratorSessionsPath(ctx));
@@ -164,6 +171,7 @@ export function orchestratorCommand(ctx, id) {
   const transcript = adapter.transcript(ctx, id);
   const resume = !!transcript && existsSync(transcript);
   let argv = resume ? adapter.resume(options) : adapter.launch(options);
+  if (!resume && ctx.kickoff) argv = [...argv, ctx.kickoff];
   if ((adapter.agent === "codex" && !resume) || isOpenCodeAgent(adapter.agent) || adapter.agent === "kimi") {
     const recorder = { home: ctx.home, dir: ctx.dir, project: ctx.project, agent: ctx.agent, model: ctx.model, permissions: options.permissions, id: resume ? id : "",
       resumeArgv: orchestratorResumeArgv(ctx, "%SESSION%") };
@@ -258,6 +266,12 @@ function refuseBeside(ctx) {
   throw new Error(`trantor open: ${describeSession(one)} already runs in this folder outside Trantor. Nothing was started. ${way}`);
 }
 
+// The heading keeps the text from being read as an option or a subcommand.
+function kickoffPrompt(agent, file) {
+  if (agent !== "claude") throw new Error(`trantor open: --kickoff is for claude, and this project uses ${agent}`);
+  return `Kickoff for this new project:\n\n${readFileSync(file, "utf8").trim()}`;
+}
+
 // A launch typed a moment ago shows nothing while the pane's shell still loads. Typing it again would start two.
 async function launchShows(ctx, pane) {
   const typed = launchAge(ctx.project, busOf(ctx), pane);
@@ -314,6 +328,7 @@ async function reattach(ctx, workspace, pane, id) {
     reportOrchestrator(ctx, pane, id);
     console.error(`— orchestrator pane was empty: started ${ctx.agent}${id ? ` session ${id}` : ""} in herdr:${workspace || "?"}/${pane} —`);
   } else {
+    if (ctx.kickoff) throw new Error("trantor open: an orchestrator already runs for this project, so the kickoff was not delivered");
     launchArrived(ctx.project, busOf(ctx));
     if (ctx.agent !== active) ctx.model = "";
     ctx.agent = active;
@@ -430,6 +445,7 @@ export async function openOrchestrator(ctx, args) {
     Object.assign(ctx, resolveOrchestratorDir(ctx, parsed.project), { permissions: parsed.permissions });
     if (ctx.env.TRANTOR_SWITCH_FRESH === "1") parsed.model ||= "";
     Object.assign(ctx, resolveOrchestratorChoice(ctx, parsed), { explicitAgent: !!parsed.agent });
+    if (parsed.kickoffFile) ctx.kickoff = kickoffPrompt(ctx.agent, parsed.kickoffFile);
     const config = ctx.config ?? readConfig(ctx.env, ctx.home);
     ctx.hub = config.hubs?.[ctx.project] || ctx.env.CREW_HUB || ctx.hub || resolveHubInfo(ctx.project, ctx.env).url;
     if (!ctx.have.herdr) throw new Error("trantor open needs herdr (the pane host) — install: curl -fsSL https://herdr.dev/install.sh | sh");

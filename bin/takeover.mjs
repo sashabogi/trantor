@@ -7,8 +7,7 @@ import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { execFileSync, spawnSync } from "node:child_process";
 import { resolveProject, localCheckoutFor, devRootFor, readOrchSession } from "../lib/project.mjs";
-import { folderSessions } from "../lib/outside-sessions.mjs";
-import { herdrBin } from "./herdr-agent.mjs";
+import { folderSessions, herdr } from "../lib/outside-sessions.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -67,8 +66,7 @@ function recentCandidates(dir) {
 
 function paneStatus(pane) {
   try {
-    const out = execFileSync(herdrBin() || "herdr", ["agent", "list"], { encoding: "utf8", timeout: 6000 });
-    return JSON.parse(out.slice(out.search(/[[{]/))).result.agents.find(one => one.pane_id === pane)?.agent_status ?? "";
+    return herdr(["agent", "list"]).result.agents.find(one => one.pane_id === pane)?.agent_status ?? "";
   } catch { return ""; }
 }
 

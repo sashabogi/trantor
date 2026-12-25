@@ -50,7 +50,7 @@ const WRITERS = {
   sweep: "trantor sweep [--yes] [--older 30m] [--all-projects]",
   reconcile: "trantor reconcile [--yes] [--older 2h] [--difficulty medium]",
   "init-hooks": "trantor init-hooks [--since <date>] [--uninstall]",
-  new: "trantor new <name> [--from <git-url>] [--brief <file>] [--dir <parent>] [--adopt] [--permissions ask|bypass] [--json]",
+  new: "trantor new <name> [--from <git-url>] [--brief <file>] [--dir <parent>] [--adopt] [--start <kickoff file>] [--permissions ask|bypass] [--json]\n  --start: new projects only. Starts its orchestrator in Trantor with the file as first prompt. The kickoff may name input files (absolute paths) for that orchestrator to copy, so no second start is needed. From an agent shell it always asks before acting.",
   recost: "trantor recost [--dry-run] [--json]",
   "capture-handoff": "trantor capture-handoff <project> <bundle-path> --json | --unassigned <bundle-path> --json | --status <bundle-path> [<bundle-path> ...] --json | (--ask | --reply) <bundle-path> <ticket-id> --text-file <path> --by <name> --key <uuid> --json | --list --json | --version --json",
   card: "trantor card live <id> --where <place> --sha <7-64 hex> [--note <text>]",
@@ -445,7 +445,7 @@ switch (cmd) {
   trantor gates       verification gates: "must verify before shipping" claims that survive handoffs — [--all] [--json]
   trantor backfill    card past GIT work onto the board (solo commits that were never carded) — [--since "14 days ago"] [--dry-run]
   trantor init-hooks  install a git post-commit hook so EVERY commit auto-cards on the board (reliable solo-work backstop) — [--uninstall]
-  trantor new         project genesis: new <name> [--from <git-url>] [--brief <file>] [--dir <parent>] [--adopt] [--json] — creates <parent>/<name>, git main, docs/PRD.md + small CLAUDE.md, hooks, hub brief + first card (never spawns a session)
+  trantor new         project genesis: new <name> [--from <git-url>] [--brief <file>] [--dir <parent>] [--adopt] [--start <kickoff file>] [--json] — creates <parent>/<name>, git main, docs/PRD.md + small CLAUDE.md, hooks, hub brief + first card. --start (new projects only) also starts its orchestrator in Trantor with the file as first prompt; the kickoff may name input files for it to copy
   trantor genesis-kickoff  internal wake prompt selector from the checkout + signed project board
   trantor balances    how much credit is left on each CONFIGURED provider (from your profile) — refill before you stall — [--json]
   trantor machine     add, list or remove named machines; list --tailnet discovers devices
