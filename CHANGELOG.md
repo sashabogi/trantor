@@ -4,6 +4,13 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.262 (2026-12-25)
+
+- When an agent finishes or runs out of time, everything it started now stops too. Test programs used to stay behind and could fill the memory of your Mac. Databases and services an agent starts on purpose keep running.
+- The resource guardian measures memory correctly now and also finds small leftovers. `trantor capacity` shows them for each machine, with the session they belong to.
+- An agent can't open Claude or another coding agent in a Terminal window anymore. If it wants a new project, `trantor new <name> --start <file>` creates one and starts its orchestrator inside Trantor.
+- Trantor won't start a second session in a folder where one is already running. `trantor takeover` brings the running one in, with its conversation.
+
 ## Trantor 2.1.152 (2026-12-24)
 
 - The Workspace shows a coding agent that runs outside Trantor, for example a Codex your orchestrator started by itself. You see its name, its folder and how long it has been running, under "Branches and seats".
