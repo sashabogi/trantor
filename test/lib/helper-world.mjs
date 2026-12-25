@@ -6,6 +6,7 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { drillEnv } from "../drill-env.mjs";
 import { ended, eventually } from "./waits.mjs";
+import { cleanUpWhenGone } from "./outlive-guard.mjs";
 
 export const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
 export const PROJECT = "sample", LEAD = "testbox:sample", OLD = "old-session", NEW = "new-session";
@@ -75,7 +76,8 @@ out({});
 const CLAUDE = `#!/usr/bin/env node
 if (process.argv.includes("--version")) { console.log("2.1.340 (Claude Code)"); process.exit(0); }
 process.on("SIGTERM", () => { if (!process.env.FAKE_QUIET) require("node:fs").writeFileSync(process.env.HOME + "/asked-to-leave", "yes"); process.exit(0); });
-setInterval(() => { if (!require("node:fs").existsSync(process.env.HOME)) process.exit(0); }, 1000);
+const owned = () => { try { process.kill(Number(process.env.HH_OWNER), 0); return true; } catch { return false; } };
+setInterval(() => { if (!require("node:fs").existsSync(process.env.HOME) || !owned()) process.exit(0); }, 1000);
 // Hooks run beneath their Claude: whoever connects names a script, and this process starts it.
 require("node:net").createServer({ allowHalfOpen: true }, socket => {
   let asked = "";
@@ -95,13 +97,14 @@ console.log("up");
 export async function helperWorld({ hub = "http://127.0.0.1:9", takeoverMs = Number(process.env.TRANTOR_HELPER_TAKEOVER_MS) || 30_000, pollMs = 100 } = {}) {
   // The socket path must stay short, so this home is not under the suite's own.
   const home = realpathSync(mkdtempSync("/tmp/hh-"));
+  cleanUpWhenGone({ folder: home });
   const bus = join(home, ".agent-bus"), bin = join(home, "bin"), project = join(home, PROJECT);
   const folder = join(home, ".claude", "projects", project.replace(/[^A-Za-z0-9]/g, "-"));
   for (const path of [join(bus, "handoffs"), bin, project, folder, join(home, ".claude", "sessions"), join(home, ".config", "herdr")]) mkdirSync(path, { recursive: true });
   spawnSync("git", ["init", "-q"], { cwd: project });
   for (const [name, body] of [["herdr", HERDR], ["claude", CLAUDE]]) { writeFileSync(join(bin, name), body); chmodSync(join(bin, name), 0o755); }
   const env = drillEnv({ HOME: home, AGENT_BUS_DIR: bus, RELAY_DATA_DIR: bus, PATH: `${bin}:${process.env.PATH}`, RELAY_HOST_ID: "testbox", RELAY_URL: hub,
-    TRANTOR_NO_UPDATE_CHECK: "1", TRANTOR_NO_BALANCE_CHECK: "1", TRANTOR_NO_SCROOGE_TITLES: "1", TRANTOR_NO_KEYCHAIN: "1", TRANTOR_SECRETS_BACKEND: "file",
+    HH_OWNER: String(process.pid), TRANTOR_NO_UPDATE_CHECK: "1", TRANTOR_NO_BALANCE_CHECK: "1", TRANTOR_NO_SCROOGE_TITLES: "1", TRANTOR_NO_KEYCHAIN: "1", TRANTOR_SECRETS_BACKEND: "file",
     TRANTOR_HELPER_POLL_MS: String(pollMs), TRANTOR_HELPER_QUIET_MS: "300", TRANTOR_HELPER_TAKEOVER_MS: String(takeoverMs), TRANTOR_BATON_AGENT_DROP_MS: "2000", TRANTOR_BATON_REOPEN: `"${process.execPath}" "${join(ROOT, "bin/crew.mjs")}" open ${PROJECT}` });
   delete env.CLAUDE_PID;
   const old = sessionFiles(folder, OLD);

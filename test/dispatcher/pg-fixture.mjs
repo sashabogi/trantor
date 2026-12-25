@@ -17,6 +17,7 @@ import {
 import { basename, delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { freePort } from '../lib/test-hub.mjs';
+import { cleanUpWhenGone } from '../lib/outlive-guard.mjs';
 
 const REQUIRED_BINARIES = ['postgres', 'initdb', 'pg_ctl'];
 const LINUX_PG_ROOT = '/usr/lib/postgresql';
@@ -378,6 +379,9 @@ async function startPostgres() {
   const data = join(cluster, 'pg-data');
   const logFile = join(cluster, 'pg.log');
   const env = cleanPgEnv(discovery.binDir, user ? { tempDir: '/tmp', homeDir: cluster } : {});
+  const stopArgs = ['-D', data, '-m', 'immediate', 'stop'];
+  const stopper = user ? buildRootCommand(user.name, discovery.bins.pg_ctl, stopArgs) : { command: discovery.bins.pg_ctl, args: stopArgs };
+  cleanUpWhenGone({ folder: cluster, other: socket, stop: [stopper.command, ...stopper.args], env });
   try {
     runPgCommand(discovery.bins.initdb, ['-D', data, '-U', 'trantor', '-A', 'trust', '--no-locale', '-E', 'UTF8'], {
       user,
