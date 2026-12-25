@@ -1,9 +1,10 @@
 import { Icon as UIIcon } from "../../ui/Icon";
 // The Dashboard's project sidebar: Active now, Interrupted, Projects (#13986).
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Calendar, GripVertical, Play, Plus, Search, X } from "lucide-react";
 import { computeProjectActivity, activityLine, activityRank, activityTitle } from "../../../app/projectActivity";
-import { orchestratorOpen, type RestorableSession } from "../../../features/workspace/herdr";
+import type { RestorableSession } from "../../../features/workspace/herdr";
+import { OpenRefused } from "../../../features/chat/OpenRefused";
 import { dismissedSessionsApi } from "../../../features/workspace/dismissedSessions";
 import type { Card, LocalSession, Peer } from "../../../shared/api/client";
 import type { Navigate } from "../../routes";
@@ -11,10 +12,10 @@ import { landingLens } from "../../shell/shellMode";
 import type { Interrupted } from "./useDashboardData";
 import { Button } from "../../ui/Button";
 import { IconButton } from "../../ui/IconButton";
-import { ErrorState } from "../../ui/ErrorState";
 import { ProjectTile } from "../../ui/ProjectTile";
 import type { Presence } from "../../ui/identity";
 import { activeProjects } from "./model";
+import { useResume } from "./useResume";
 import { persistOpenOrder, readOpen } from "../../shell/openProjects";
 import { formatPpm, localScheduleClient, usePrioritySchedule, weightTitle, type PriorityRow, type ScheduleClient } from "../../dispatcher/priority";
 import { CapacityPanel, type CapacitySnapshot } from "../../dispatcher/CapacityPanel";
@@ -144,7 +145,7 @@ export function ProjectSidebar({ projects, cards, open, peers, interrupted, onNa
   const priority = usePrioritySchedule(localClient, openOrder, nowMs, persistOpenOrder);
   const [filter, setFilter] = useState("");
   const [showAll, setShowAll] = useState(savedShowAll);
-  const [error, setError] = useState("");
+  const { opening, refused, resume, broughtIn } = useResume(interrupted.drop);
   const activity = useMemo(() => computeProjectActivity(open, peers), [open, peers]);
   const active = useMemo(() => activeProjects(projects, cards, activity.keys()), [projects, cards, activity]);
   const match = (p: string) => p.toLowerCase().includes(filter.trim().toLowerCase());
@@ -156,11 +157,6 @@ export function ProjectSidebar({ projects, cards, open, peers, interrupted, onNa
     const next = !showAll;
     setShowAll(next);
     try { localStorage.setItem(SHOW_ALL_KEY, String(next)); } catch { /* storage blocked: keep the session choice */ }
-  };
-  const resume = async (project: string) => {
-    setError("");
-    try { await orchestratorOpen(project); interrupted.drop(project); }
-    catch (e) { setError(`Could not resume ${project}: ${e instanceof Error ? e.message : String(e)}`); }
   };
   const dismiss = (r: RestorableSession) => {
     interrupted.drop(r.project);
@@ -175,7 +171,6 @@ export function ProjectSidebar({ projects, cards, open, peers, interrupted, onNa
         <input id="v2-dash-filter" value={filter} onChange={e => setFilter(e.target.value)} onKeyDown={e => { if (e.key === "Escape" && filter) { e.preventDefault(); setFilter(""); } }} placeholder={`Filter ${projects.length} projects`}
           className="min-w-0 flex-1 bg-transparent text-v2-body text-[var(--v2-text)] outline-none placeholder:text-[var(--v2-muted)]" />
       </div>
-      {error && <ErrorState title="Project could not resume" detail={error} />}
       <Heading label="Active now" count={live.length} />
       {live.map(p => {
         const act = activity.get(p);
@@ -194,12 +189,13 @@ export function ProjectSidebar({ projects, cards, open, peers, interrupted, onNa
       <PriorityList rows={priority.rows} nowMs={nowMs} saving={priority.saving} notice={priority.notice} move={priority.move} setDeadline={priority.setDeadline} />
       {interrupted.rows.length > 0 && <Heading label="Interrupted" count={interrupted.rows.length} />}
       {interrupted.rows.map(r => (
-        <div key={`${r.project}:${r.sessionId}`} className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-v2-base">
+        <Fragment key={`${r.project}:${r.sessionId}`}><div className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-v2-base">
           <ProjectTile name={r.project} size={22} />
           <span className="min-w-0 flex-1 truncate text-[var(--v2-text-2)]">{r.project}</span>
-          <Button size="sm" onClick={() => void resume(r.project)} icon={<UIIcon icon={Play} size={14} aria-hidden />}>Resume</Button>
+          <Button size="sm" busy={opening === r.project} busyLabel="Starting…" onClick={() => void resume(r.project)} icon={<UIIcon icon={Play} size={14} aria-hidden />}>Resume</Button>
           <IconButton label={`Dismiss ${r.project}`} title="Dismiss: it stays wakeable from its project row" size={24} onClick={() => dismiss(r)}><UIIcon icon={X} size={16} aria-hidden /></IconButton>
         </div>
+        {refused?.project === r.project && <OpenRefused project={r.project} refusal={refused.refusal} onBroughtIn={broughtIn} />}</Fragment>
       ))}
       <Heading label="Projects" action={onStartProject && (
         <IconButton label="Start a project" title="Start a project (⌘N)" size={24} onClick={onStartProject}><UIIcon icon={Plus} size={16} aria-hidden /></IconButton>

@@ -3,7 +3,7 @@ import { MachineName } from "../../../features/machines/MachineName";
 import { Icon as UIIcon } from "../../ui/Icon";
 // The Dashboard's smaller panels: stat tiles, Your move, Collisions, Machines (#13986).
 import { Flame, Server, Wallet } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import type { Economics, FileHold, MachinesHealthReport, Peer } from "../../../shared/api/client";
 import { machineHealthLine, machineStale } from "../../../features/fleet/MachineHealth";
 import { setInboxProject } from "../../shell/inboxIntent";
@@ -45,7 +45,10 @@ export function StatTiles({ econ, projects, cards, live }: { econ: Economics | n
   );
 }
 
-export type Move = { key: string; project: string; title: string; sub: string; action: string; go: () => void };
+export type Move = { key: string; project: string; title: string; sub: string; action: string; go: () => void;
+  busy?: boolean;
+  /** Stands under the row, such as why its action did not go through. */
+  note?: ReactNode };
 
 /** What is yours to do whenever you like: interrupted sessions to resume, idle seats with no card. */
 export function YourMove({ moves }: { moves: Move[] }) {
@@ -53,13 +56,16 @@ export function YourMove({ moves }: { moves: Move[] }) {
     <Section title="Your move, when you're ready" sub={`${moves.length} item${moves.length === 1 ? "" : "s"}`} flush>
       {moves.length === 0 && <p className="m-0 px-3.5 py-3 text-v2-base text-[var(--v2-muted)]">Nothing is waiting for you to start.</p>}
       {moves.map(m => (
-        <div key={m.key} className="flex items-center gap-2.5 border-b border-[var(--v2-edge)] px-3.5 py-2 last:border-b-0">
-          <ProjectTile name={m.project} size={22} />
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-v2-base text-[var(--v2-text)]">{m.title}</span>
-            <span className="block truncate text-v2-small text-[var(--v2-muted)]">{m.project} · {m.sub}</span>
-          </span>
-          <Button onClick={m.go}>{m.action}</Button>
+        <div key={m.key} className="border-b border-[var(--v2-edge)] last:border-b-0">
+          <div className="flex items-center gap-2.5 px-3.5 py-2">
+            <ProjectTile name={m.project} size={22} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-v2-base text-[var(--v2-text)]">{m.title}</span>
+              <span className="block truncate text-v2-small text-[var(--v2-muted)]">{m.project} · {m.sub}</span>
+            </span>
+            <Button busy={m.busy} busyLabel="Starting…" onClick={m.go}>{m.action}</Button>
+          </div>
+          {m.note}
         </div>
       ))}
     </Section>

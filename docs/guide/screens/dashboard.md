@@ -9,7 +9,7 @@ The column on the left lists projects in groups. **Filter projects** at the top 
 
 - **Active now**: projects with a live orchestrator, with its state (mid-turn, idle).
 - **Priority**: projects in the order you want them worked. Drag a row (or press Alt with an arrow key) to reorder. **Set deadline** adds a due date. The order and deadlines set each project's weight, shown as `×1`, `×0.25` and so on, which the dispatcher uses to share crew time.
-- **Interrupted**: orchestrator sessions that died, for example when the Mac restarted. **Resume** brings the session back with its conversation. The **×** dismisses the row.
+- **Interrupted**: orchestrator sessions that died, for example when the Mac restarted. **Resume** brings the session back with its conversation. If it can't start, the reason shows under the row. When Claude already runs in that folder outside Trantor, **Bring it in** closes it there and goes on with its conversation here. The **×** dismisses the row.
 - **Projects**: the rest, with **Show all** for the full list. The **+** next to the heading starts a new project.
 - **Dispatcher**: the dispatcher's capacity, its recent decisions and its controls.
 

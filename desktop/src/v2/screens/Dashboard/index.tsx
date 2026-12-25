@@ -1,7 +1,7 @@
 // The 2.0 Dashboard: needs-you queue, working seats (list and grid), collisions, machines (#13986).
 import { useMemo, useState } from "react";
 import { computeProjectActivity } from "../../../app/projectActivity";
-import { orchestratorOpen } from "../../../features/workspace/herdr";
+import { OpenRefused } from "../../../features/chat/OpenRefused";
 import type { ScreenProps } from "../../routes";
 import { ErrorState } from "../../ui/ErrorState";
 import { Skeleton } from "../../ui/Skeleton";
@@ -15,6 +15,7 @@ import { RecentPanels } from "./RecentPanels";
 import { ProjectSidebar } from "./ProjectSidebar";
 import { useDashboardData } from "./useDashboardData";
 import { useDecisions } from "./useDecisions";
+import { useResume } from "./useResume";
 import { WorkingNow } from "./WorkingNow";
 import { StartCard } from "../Projects/StartCard";
 
@@ -39,6 +40,7 @@ export function DashboardScreen({ client, onNavigate, onStartProject }: ScreenPr
   const data = useDashboardData(client);
   const d = useDecisions(client);
   const [layout, setLayout] = useState<Layout>(savedLayout);
+  const { opening, refused, resume, broughtIn } = useResume(data.interrupted.drop);
   const queue = useMemo(
     () => buildQueue({ cards: data.cards, holds: data.holds, proposals: data.proposals, messages: data.messages, allMessages: data.allMessages, decided: d.decided }),
     [data.cards, data.holds, data.proposals, data.messages, data.allMessages, d.decided]);
@@ -55,7 +57,8 @@ export function DashboardScreen({ client, onNavigate, onStartProject }: ScreenPr
   const moves: Move[] = [
     ...data.interrupted.rows.map(r => ({
       key: `resume:${r.project}`, project: r.project, title: `Resume ${r.project}`, sub: "session died with the machine", action: "Resume",
-      go: () => { void orchestratorOpen(r.project).then(() => data.interrupted.drop(r.project)).catch(() => {}); },
+      busy: opening === r.project, go: () => void resume(r.project),
+      note: refused?.project === r.project ? <OpenRefused project={r.project} refusal={refused.refusal} onBroughtIn={broughtIn} /> : undefined,
     })),
     ...idleMoves(seats, onNavigate),
   ];

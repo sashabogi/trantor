@@ -259,11 +259,11 @@ export function ShellV2({ startDeps, recovery }: {
     void hubForProject(project).then(hub => putGitPolicyMode(new HubClient(hub), project, "orchestrator"))
       .catch(() => {}).finally(() => setStartingProject(current => current === project ? null : current));
   }, [start, onNavigate]);
-  const wake = { wakes: start.wakes, start: wakeProject };
+  const wake = { wakes: start.wakes, start: wakeProject, bringIn: (project: string) => void start.bringIn(project) };
   const props: ScreenProps = { client: data.client, project: data.active, onNavigate, onStartProject: start.startProject, wake, orchestratorLive: data.live.includes(data.active) };
   const notice = data.active ? (
     <WakeLine project={data.active} state={start.wakes.get(data.active)} startedAt={start.wakeStarts.get(data.active)}
-      hint={start.planHint === data.active} onRetry={p => void start.retry(p)} onDismiss={start.dismissWake}
+      hint={start.planHint === data.active} onRetry={p => void start.retry(p)} onBringIn={p => void start.bringIn(p)} onDismiss={start.dismissWake}
       onDismissHint={start.dismissHint} onNavigate={onNavigate} />
   ) : null;
   useEffect(() => keepInputsPlain(document.body), []);

@@ -62,7 +62,7 @@ describe("startup folder trust", () => {
   it("shows the question and both choices in the Workspace banner instead of the idle wait", async () => {
     mocks.invoke.mockResolvedValue(prompt);
     await act(async () => root.render(<WakeLine trustInvoke={mocks.invoke} trustListen={mocks.listen} project="alpha" state={{ phase: "kickoff", step: "pending" }}
-      startedAt={0} hint={false} onRetry={() => {}} onDismiss={() => {}} onDismissHint={() => {}} onNavigate={() => {}} />));
+      startedAt={0} hint={false} onRetry={() => {}} onBringIn={() => {}} onDismiss={() => {}} onDismissHint={() => {}} onNavigate={() => {}} />));
     expect(host.textContent).toContain(`Trust this folder? ${prompt.folder}`);
     expect(host.textContent).not.toContain("Waiting for it to take its first prompt");
     expect(buttons()).toHaveLength(2);
@@ -95,7 +95,7 @@ describe("Claude model confirmation", () => {
     await act(async () => root.render(<>
       <ChatTrust />
       <WakeLine trustInvoke={mocks.invoke} trustListen={mocks.listen} project="alpha" state={undefined}
-        startedAt={undefined} hint={false} onRetry={() => {}} onDismiss={() => {}} onDismissHint={() => {}} onNavigate={() => {}} />
+        startedAt={undefined} hint={false} onRetry={() => {}} onBringIn={() => {}} onDismiss={() => {}} onDismissHint={() => {}} onNavigate={() => {}} />
     </>));
     expect(buttons()).toHaveLength(2);
   });
@@ -105,7 +105,7 @@ describe("Claude model confirmation", () => {
     mocks.invoke.mockResolvedValue(permission);
     await act(async () => root.render(<><ChatTrust />
       <WakeLine trustInvoke={mocks.invoke} trustListen={mocks.listen} project="alpha" state={undefined}
-        startedAt={undefined} hint={false} onRetry={() => {}} onDismiss={() => {}} onDismissHint={() => {}} onNavigate={() => {}} /></>));
+        startedAt={undefined} hint={false} onRetry={() => {}} onBringIn={() => {}} onDismiss={() => {}} onDismissHint={() => {}} onNavigate={() => {}} /></>));
     expect(host.textContent).toContain("touch scratch-marker.txt");
     expect(buttons().map(b => b.getAttribute("aria-label"))).toEqual(
       ["Permission: Yes", "Permission: Yes, and don't ask again", "Permission: No"]);

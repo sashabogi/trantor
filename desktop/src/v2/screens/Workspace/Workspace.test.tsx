@@ -677,7 +677,7 @@ describe("reopen state", () => {
 
 it("offers Start inside Workspace with crew seats but no hosted orchestrator", async () => {
   const start = vi.fn();
-  const props = { client: fakeClient([]), project: "trantor", onNavigate: vi.fn(), wake: { wakes: new Map(), start } };
+  const props = { client: fakeClient([]), project: "trantor", onNavigate: vi.fn(), wake: { wakes: new Map(), start, bringIn: vi.fn() } };
   await act(async () => { root.render(withPanes(<WorkspaceScreen {...props} orchestratorLive={false} />)); });
   const button = [...host.querySelectorAll("button")].find(b => b.textContent === "Start orchestrator");
   expect(button).toBeDefined();

@@ -31,7 +31,7 @@ const client = new HubClient("http://hub.test", async ({ path }) => ({ status: 2
   path.startsWith("/peers") ? { peers: [{ session: "MacBook-Example:demo", online: true }] }
     : path.startsWith("/tasks") ? { tasks: [] } : path.startsWith("/holds") ? { holds: [] } : { proposals: [], messages: [] },
 ) }));
-const wake = { wakes: new Map(), start: vi.fn() };
+const wake = { wakes: new Map(), start: vi.fn(), bringIn: vi.fn() };
 function Replay({ project, face }: { project: string; face: Face }) {
   const { seats } = useWorkspaceData(client, project);
   const { run } = useSwitchRuns(project, true);

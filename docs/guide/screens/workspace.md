@@ -112,7 +112,7 @@ The composer at the bottom says **Message the orchestrator (⇧⏎ new line)**. 
 
 ## When no orchestrator is running
 
-The middle and the chat both show **No orchestrator is running for this project.** with a **Start orchestrator** button. You can also start one from the project's icon on the rail.
+The middle and the chat both show **No orchestrator is running for this project.** with a **Start orchestrator** button. You can also start one from the project's icon on the rail. If an agent already runs in the project's folder outside Trantor, nothing new starts. For Claude, **Bring it in** closes that session and goes on with its conversation here, once it's done with what it's doing. Any other agent has to be closed there first.
 
 ## Sub-agents
 

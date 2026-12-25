@@ -7,6 +7,7 @@ import { PLAIN_WAKE_KICKOFF } from "../../../features/genesis/genesis";
 import { classifyWakeOutcome, wakeOutcomeIsTransient, WAKE_OUTCOME_MS, type WakeRowState } from "../../../features/genesis/wakeRow";
 import { applyWakeProgress, WAKE_PROGRESS_EVENT, wakeProgressRowState, type WakeProgress } from "../../../features/genesis/wakeProgress";
 import { guardedWake } from "../../../app/wakeGuard";
+import { takeoverProblem } from "../../../features/chat/openRefusal";
 import { STALLED_TEXT, WAKE_DEADLINE_MS, wakeInFlight } from "./wakeModel";
 
 export type ListenWake = (handler: (p: WakeProgress) => void) => Promise<() => void>;
@@ -14,6 +15,8 @@ export type Invoke = GenesisSheetDeps["invoke"];
 
 export const listenTauriWake: ListenWake = handler => listen<WakeProgress>(WAKE_PROGRESS_EVENT, e => handler(e.payload));
 
+/** An opened session needs this long to show up in the list of live ones, so its note stays that long. */
+const APPEAR_MS = 20_000;
 type Timers = Map<string, ReturnType<typeof setTimeout>>;
 
 function drop(map: Timers, p: string) {
@@ -30,12 +33,12 @@ export function useWakeStatus(invokeFn: Invoke, listenWake: ListenWake) {
   const fades = useRef<Timers>(new Map());
   const deadlines = useRef<Timers>(new Map());
 
-  const fade = useCallback((p: string) => {
+  const fade = useCallback((p: string, after = WAKE_OUTCOME_MS) => {
     drop(fades.current, p);
     fades.current.set(p, setTimeout(() => {
       fades.current.delete(p);
       setWakes(prev => { const m = new Map(prev); if (m.get(p)?.phase === "outcome") m.delete(p); return m; });
-    }, WAKE_OUTCOME_MS));
+    }, after));
   }, []);
   const settle = useCallback((p: string, state: WakeRowState) => {
     drop(deadlines.current, p);
@@ -108,6 +111,21 @@ export function useWakeStatus(invokeFn: Invoke, listenWake: ListenWake) {
     await track(p, invokeFn<string>("project_wake", args)).catch(() => {});
   }), [invokeFn, begin, track]);
 
+  /** Carry a session that runs outside Trantor over: the CLI ends it there and opens its conversation here. */
+  const bringIn = useCallback((p: string) => guardedWake(inflight.current, p, async () => {
+    const before = wakes.get(p);
+    begin(p);
+    try {
+      await invokeFn<string>("takeover_now", { project: p });
+      drop(deadlines.current, p);
+      setWakes(prev => new Map(prev).set(p, { phase: "outcome", kind: "woken", text: "The session is open here now" }));
+      fade(p, APPEAR_MS);
+    } catch (reason) {
+      const problem = takeoverProblem(reason instanceof Error ? reason.message : String(reason));
+      settle(p, before?.phase === "outcome" && before.kind === "outside" ? { ...before, problem } : { phase: "outcome", kind: "error", text: problem });
+    }
+  }), [wakes, invokeFn, begin, settle, fade]);
+
   useEffect(() => {
     const blocked = [...wakes].filter(([, state]) => state.phase === "outcome" && state.kind === "blocked").map(([p]) => p);
     if (!blocked.length) return;
@@ -129,5 +147,5 @@ export function useWakeStatus(invokeFn: Invoke, listenWake: ListenWake) {
     return () => { alive = false; clearInterval(timer); };
   }, [wakes, invokeFn, retry, dismiss]);
 
-  return { wakes, wakeStarts: wakeStarts.current, begin, track, retry, dismiss };
+  return { wakes, wakeStarts: wakeStarts.current, begin, track, retry, bringIn, dismiss };
 }

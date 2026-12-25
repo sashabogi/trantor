@@ -2,6 +2,8 @@ import { TerminalSelectionHint } from "./TerminalSelectionHint";
 import { TerminalScrollbar, trackScrollback, type PaneScroll, type TermScroll } from "./TerminalScrollbar";
 import { attachTerminalInteraction, copyTerminalSelection, terminalDataAllowed, TERMINAL_SELECTION_OPTIONS } from "./terminalInteraction";
 import { Button } from "../../v2/ui/Button";
+import { OpenRefused } from "../chat/OpenRefused";
+import { openRefusal, type OpenRefusal } from "../chat/openRefusal";
 import { useChatContextEnabled } from "../../v2/ui/chatContextSettings";
 import { addSelectionToChat, selectionContext } from "../../v2/screens/Workspace/selectionDraft";
 // The seat's live terminal: a client pty attached to herdr, so xterm sees raw bytes and its
@@ -354,7 +356,7 @@ function SeatTerminal({
   const [remoteError, setRemoteError] = useState<string | null>(null);
   const [remoteMissing, setRemoteMissing] = useState(false);
   const [opening, setOpening] = useState(false);
-  const [openError, setOpenError] = useState<string | null>(null);
+  const [refused, setRefused] = useState<OpenRefusal | null>(null);
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
   const [attachError, setAttachError] = useState<string | null>(null);
   // A file is being dragged over THIS pane (#5949) — the composer's calm ring, borrowed.
@@ -367,7 +369,7 @@ function SeatTerminal({
     setSurface(undefined);
     setSurfaceMachine(null);
     setLatencyMs(null);
-    setOpenError(null);
+    setRefused(null);
     setAttachError(null);
     setRemoteError(null);
     setRemoteMissing(false);
@@ -393,11 +395,11 @@ function SeatTerminal({
 
   const attachOpenSession = useCallback(async () => {
     setOpening(true);
-    setOpenError(null);
+    setRefused(null);
     try {
       setSurface(await deps.orchestratorOpen(project));
     } catch (err) {
-      setOpenError(err instanceof Error ? err.message : String(err));
+      setRefused(openRefusal(err instanceof Error ? err.message : String(err)));
     } finally {
       setOpening(false);
     }
@@ -666,7 +668,7 @@ function SeatTerminal({
               >
                 {opening ? "Waking…" : "Wake session"}
               </button>
-              {openError && <div className="mt-2 text-v2-small text-[var(--v2-bad,#E58A8A)]">{openError}</div>}
+              {refused && <OpenRefused project={project} refusal={refused} onBroughtIn={() => setRefused(null)} />}
             </>
           ) : (
             <>

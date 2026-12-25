@@ -26,7 +26,7 @@ export type ScreenProps = {
   orchestratorLive?: boolean;
 };
 
-export type WakeApi = { wakes: Map<string, WakeRowState>; start: (project: string) => void };
+export type WakeApi = { wakes: Map<string, WakeRowState>; start: (project: string) => void; bringIn: (project: string) => void };
 
 export const LENS_LABEL = {
   workspace: "Workspace", graph: "Graph", board: "Board", feed: "Feed", bus: "Bus",

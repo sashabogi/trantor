@@ -1,7 +1,6 @@
-// The takeover offer as one strip: the why, the button, and the CLI's refusal verbatim (#5495).
+// The takeover offer as one strip: the why, the button, and the reason it was refused (#5495).
 // Shared by the composer's locked state and the Workspace empty state (#5479) so both surfaces
-// offer the SAME action from one tested implementation. The refusal renders word for word next to
-// the button, since a takeover that failed silently is a trap set for the next conversation.
+// offer the SAME action from one tested implementation. The refusal renders next to the button, since a takeover that failed silently is a trap set for the next conversation.
 import { useState } from "react";
 import { takeoverNow, type TakeoverAction } from "./takeover";
 
@@ -17,7 +16,7 @@ export function TakeoverStrip({ project, action, bare }: {
     setBusy(true);
     setError(null);
     takeoverNow(project)
-      .catch(e => setError(String(e)))
+      .catch(e => setError(e instanceof Error ? e.message : String(e)))
       .finally(() => setBusy(false));
   };
   return (

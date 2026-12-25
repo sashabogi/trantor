@@ -1,4 +1,5 @@
 import { useSwitchRuns } from "../../../features/chat/switch/state";
+import { OutsideSession } from "../../../features/chat/OpenRefused";
 import { useWorkspaceProvider } from "./liveProvider";
 import { Icon as UIIcon } from "../../ui/Icon";
 // #14271: the chat panel's empty state when no orchestrator runs: one primary button on the shared wake.
@@ -34,6 +35,11 @@ export function StartOrchestrator({ project, wake, onNavigate }: { project: stri
   if (state?.phase === "outcome" && state.kind === "blocked") return (
     <div role="alert" className="flex flex-wrap items-center gap-2 text-v2-body text-[var(--v2-bad)]">
       <span>{line?.text}</span><OpenWakeTerminal project={project} onNavigate={onNavigate} />
+    </div>
+  );
+  if (state?.phase === "outcome" && state.kind === "outside" && state.bringIn) return (
+    <div className="rounded-lg border border-dashed border-[var(--v2-edge-2)]">
+      <OutsideSession text={state.text} problem={state.problem} onBringIn={() => wake.bringIn(project)} />
     </div>
   );
   return (

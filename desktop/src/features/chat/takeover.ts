@@ -3,6 +3,7 @@
 // heartbeats, no hub. Branches mirror the CLI chain (`trantor takeover`) exactly, so the button
 // can never offer what the chain would refuse.
 import { invoke } from "@tauri-apps/api/core";
+import { takeoverProblem } from "./openRefusal";
 
 /** One row of the session inventory. `kind` is the source of evidence: "pane" = the hosted
  *  orchestrator (crew-windows orch row + herdr agent state), "terminal" = an interactive claude
@@ -95,8 +96,9 @@ export async function projectSessions(project: string): Promise<ProjectSessions>
 }
 
 /** Run the takeover chain in the pane (Rust `takeover_now` shells `trantor takeover --json`).
- *  A refusal — mid-turn, ambiguity — rejects with the CLI's one-line reason, which the caller
- *  shows VERBATIM: never retried, never forced from the app. */
+ *  A refusal — mid-turn, ambiguity — rejects with the reason in plain words, which the caller
+ *  shows: never retried, never forced from the app. */
 export async function takeoverNow(project: string): Promise<string> {
-  return invoke<string>("takeover_now", { project });
+  try { return await invoke<string>("takeover_now", { project }); }
+  catch (error) { throw new Error(takeoverProblem(error instanceof Error ? error.message : String(error))); }
 }

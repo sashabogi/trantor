@@ -2,6 +2,8 @@
 // state and then its OUTCOME for a few seconds (woken, kickoff sent, busy, or error); other
 // rows stay untouched. Pure state + classification, no React, directly unit-testable.
 
+import { openRefusal } from "../chat/openRefusal";
+
 export type WakeRowState =
   | { phase: "trust"; folder: string }
   | { phase: "running" }
@@ -10,7 +12,9 @@ export type WakeRowState =
   // send (retries included) until the chain lands.
   | { phase: "kickoff"; step: "pending" | "sent" }
   // #6842 — unseatable: the checkout is a folder of projects; a retry cannot help, the fix can.
-  | { phase: "outcome"; kind: "woken" | "sent" | "busy" | "blocked" | "error" | "unseatable"; text: string };
+  | { phase: "outcome"; kind: "woken" | "sent" | "busy" | "blocked" | "error" | "unseatable"; text: string }
+  // #18233: an agent already runs in the folder outside Trantor; `problem` is why bringing it in failed.
+  | { phase: "outcome"; kind: "outside"; text: string; bringIn: boolean; problem?: string };
 
 export type WakeOutcome = Extract<WakeRowState, { phase: "outcome" }>;
 
@@ -24,7 +28,7 @@ export const WAKE_SENT_LINE = "kickoff sent — waiting on the session";
 export const WAKE_OUTCOME_MS = 4000;
 
 export function wakeOutcomeIsTransient(state: WakeRowState): boolean {
-  return !(state.phase === "outcome" && (state.kind === "error" || state.kind === "blocked" || state.kind === "unseatable"));
+  return !(state.phase === "outcome" && (state.kind === "error" || state.kind === "blocked" || state.kind === "unseatable" || state.kind === "outside"));
 }
 
 export const wakeBlockedAtDialog = (text: string): boolean => text.includes("blocked at a dialog");
@@ -40,6 +44,8 @@ export function classifyWakeOutcome(ok: string | null, err: string | null): Wake
     return { phase: "outcome", kind: ok.startsWith("kickoff sent") ? "sent" : "woken", text: ok };
   }
   const text = err ?? "wake failed";
+  const refusal = openRefusal(text);
+  if (refusal.outside) return { phase: "outcome", kind: "outside", text: refusal.text, bringIn: refusal.bringIn };
   const kind = /busy in pane/.test(text) ? "busy" : /folder of projects/.test(text) ? "unseatable" : "error";
   return { phase: "outcome", kind, text };
 }
@@ -66,6 +72,7 @@ export function wakeRowLine(state: WakeRowState | undefined): { text: string; to
     case "busy": return { text: "busy — the orchestrator is mid-turn", tone: "muted", title: state.text };
     case "blocked": return { text: "Waiting for you to answer a dialog in Terminal", tone: "danger", title: state.text };
     case "error": return { text: "wake failed — click Wake to retry", tone: "danger", title: state.text };
+    case "outside": return { text: state.text, tone: "muted", title: state.text };
     case "unseatable": return { text: unseatableFix(state.text), tone: "danger", title: state.text };
   }
 }

@@ -29,7 +29,7 @@ const show = (state: WakeRowState = DELIVERED, activeProject = "trantor", starte
   root.render(<>
     <WakeNotice wakes={new Map([["example-project-k", state]])} wakeStarts={new Map([["example-project-k", startedAt]])} activeProject={activeProject} />
     {withLine && <WakeLine project="example-project-k" state={state} startedAt={startedAt} hint={false}
-      onRetry={NOOP} onDismiss={NOOP} onDismissHint={NOOP} onNavigate={NOOP} />}
+      onRetry={NOOP} onBringIn={NOOP} onDismiss={NOOP} onDismissHint={NOOP} onNavigate={NOOP} />}
   </>);
 });
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });

@@ -24,10 +24,14 @@ let wakeCalls: unknown[];
 let wakeAnswer: () => Promise<string>;
 let progress: (event: WakeProgress) => void;
 let paneStatus: string;
+let takeovers: unknown[];
+let takeoverAnswer: () => Promise<string>;
 beforeEach(() => {
   wakeCalls = [];
   wakeAnswer = async () => "woken";
   paneStatus = "blocked";
+  takeovers = [];
+  takeoverAnswer = async () => JSON.stringify({ ok: true, stages: ["pane hosted: demo/w1:p1"], sid: "s1" });
   progress = () => {};
   takeWorkspaceSeat("alpha");
   const mem = new Map<string, string>();
@@ -37,6 +41,7 @@ beforeEach(() => {
   });
   mockIPC(async (command, args) => {
     if (command === "project_wake") { wakeCalls.push(args); return wakeAnswer(); }
+    if (command === "takeover_now") { takeovers.push(args); return takeoverAnswer(); }
     if (command === "orchestrator_status") return paneStatus;
     if (command === "herdr_seats") return "[]";
     if (command === "plugin:event|listen") return 1;
@@ -58,10 +63,10 @@ afterEach(async () => {
 const noListen = async (handler: (event: WakeProgress) => void) => { progress = handler; return () => {}; };
 function Harness({ live }: { live: string[] }) {
   const w = useWakeStatus(invoke, noListen);
-  const wake = { wakes: w.wakes, start: (p: string) => void w.retry(p) };
+  const wake = { wakes: w.wakes, start: (p: string) => void w.retry(p), bringIn: (p: string) => void w.bringIn(p) };
   return (
     <>
-      <WakeLine project="alpha" state={w.wakes.get("alpha")} startedAt={undefined} hint={false}
+      <WakeLine project="alpha" state={w.wakes.get("alpha")} startedAt={undefined} hint={false} onBringIn={wake.bringIn}
         onRetry={wake.start} onDismiss={w.dismiss} onDismissHint={() => {}} onNavigate={() => {}} />
       <RightPanel project="alpha" seat={undefined} orchestrator={undefined} onPickBranch={() => {}} onNavigate={() => {}} onClose={() => {}} wake={wake} />
       <Rail screen="workspace" project="alpha" live={live} needsYou={0} update={null} onNavigate={() => {}} onWake={wake.start} />
@@ -162,6 +167,60 @@ describe("chat panel empty state", () => {
     wakeAnswer = async () => "woken";
     await click(startButton());
     expect(wakeCalls).toHaveLength(2);
+  });
+});
+
+describe("a session that runs outside Trantor", () => {
+  const OUTSIDE = "trantor open failed: trantor open: claude (process 4242 on ttys003) already runs in this folder outside Trantor. Nothing was started. Bring that conversation in with `trantor takeover alpha`, or end it first.";
+  const settle = () => act(async () => { await new Promise(r => setTimeout(r, 10)); });
+  const bringIn = () => [...host.querySelectorAll<HTMLButtonElement>("button")].filter(b => b.textContent === "Bring it in");
+  beforeEach(() => { wakeAnswer = async () => { throw new Error(OUTSIDE); }; });
+
+  it("says so in the chat, offers to bring it in, and opens it here", async () => {
+    await mount();
+    await click(startButton());
+    await settle();
+    expect(host.textContent).toContain("Claude is already running in this folder outside Trantor");
+    expect(host.textContent).not.toContain("trantor takeover");
+    expect(startButton()).toBeNull();
+    let release: () => void = () => {};
+    const done = takeoverAnswer;
+    takeoverAnswer = async () => { await new Promise<void>(r => { release = r; }); return done(); };
+    await click(bringIn()[0]);
+    expect(host.textContent).toContain("Starting…");
+    expect(bringIn()).toHaveLength(0);
+    await act(async () => { release(); });
+    await settle();
+    expect(takeovers).toEqual([{ project: "alpha" }]);
+    expect(host.textContent).toContain("The orchestrator is open. Loading its chat…");
+  });
+
+  it("answers a Start from the rail too", async () => {
+    await mount([]);
+    await click(host.querySelector('nav button[aria-label="Start alpha"]'));
+    await settle();
+    expect(bringIn().length).toBeGreaterThan(0);
+  });
+
+  it("keeps the button and says why the session was not brought in", async () => {
+    takeoverAnswer = async () => { throw JSON.stringify({ ok: false, stages: [], reason: "looks MID-TURN (transcript written 4s ago, gate 15s)" }); };
+    await mount();
+    await click(startButton());
+    await settle();
+    await click(bringIn()[0]);
+    await settle();
+    expect(host.textContent).toContain("That session is working right now. Wait until it's done, then try again.");
+    expect(bringIn().length).toBeGreaterThan(0);
+  });
+
+  it("offers only Start again for a session that can't be brought in", async () => {
+    wakeAnswer = async () => { throw new Error("trantor open failed: trantor open: codex (process 77 on ttys001) already runs in this folder outside Trantor. Nothing was started. End it first."); };
+    await mount();
+    await click(startButton());
+    await settle();
+    expect(host.textContent).toContain("Codex is already running in this folder outside Trantor");
+    expect(bringIn()).toHaveLength(0);
+    expect(startButton()).not.toBeNull();
   });
 });
 

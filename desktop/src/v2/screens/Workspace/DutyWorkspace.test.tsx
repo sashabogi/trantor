@@ -13,7 +13,7 @@ let peers: Peer[];
 let commands: string[];
 let failPeers: boolean;
 let action: (command: string) => Promise<string>;
-const wake = { wakes: new Map(), start: vi.fn() };
+const wake = { wakes: new Map(), start: vi.fn(), bringIn: vi.fn() };
 const duty: Peer = { session: "claude:trantor-duty", project: "trantor-duty", kind: "agent", online: true,
   machine: "MacBook-Example", status: "idle", lastSeen: 1_800_000_000_000 };
 const client = new HubClient("http://hub.test", async ({ path }) => {

@@ -30,6 +30,7 @@ export function wakeStatusLine(state: WakeRowState | undefined, elapsedSeconds?:
     case "woken": return { text: "Orchestrator opened.", tone: "ok", title: state.text, retry: false };
     case "busy": return { text: "The orchestrator is mid-turn, so the first prompt was held.", tone: "muted", title: state.text, retry: true };
     case "blocked": return { text: "The orchestrator is waiting for you to answer a dialog in Terminal.", tone: "danger", title: state.text, retry: false };
+    case "outside": return { text: state.text, tone: "muted", retry: !state.bringIn };
     case "unseatable": return { text: state.text, tone: "danger", title: state.text, retry: false };
     case "error": return { text: `Could not open the orchestrator: ${state.text}`, tone: "danger", title: state.text, retry: true };
   }
