@@ -17,6 +17,7 @@ import { hostingPane, hostsSession, provenProcess } from "../../lib/helper-host.
 import { forgetCommand, launchAge, launchArrived, noteLaunch, withOpenLock } from "../../lib/open-lock.mjs";
 import { leadingPane } from "./living.mjs";
 import { namedLeader, onlyItsShell } from "../../lib/leader.mjs";
+import { describeSession, folderSessions } from "../../lib/outside-sessions.mjs";
 import { typedCommand, unreadCommand } from "../../lib/typed-command.mjs";
 import { orchestratorAdapter, orchestratorIdentityEnv, orchestratorReadiness, orchestratorSessionsPath, processHasOrchestrator,
   readOrchestratorSession, resolveOrchestratorChoice, writeOrchestratorSession } from "../../lib/orchestrator-agents.mjs";
@@ -245,6 +246,15 @@ function findLeader(ctx, pane) {
   return found;
 }
 
+// #18151: never a second session beside one that runs in this folder outside Trantor's panes.
+function refuseBeside(ctx) {
+  if (ctx.dry) return;
+  const [one] = folderSessions(ctx.dir, ctx.project, { statePath: ctx.statePath, bus: busOf(ctx), env: ctx.env }).outside;
+  if (!one) return;
+  const way = one.agent === "claude" ? `Bring that conversation in with \`trantor takeover ${ctx.project}\`, or end it first.` : "End it first.";
+  throw new Error(`trantor open: ${describeSession(one)} already runs in this folder outside Trantor. Nothing was started. ${way}`);
+}
+
 // A launch typed a moment ago shows nothing while the pane's shell still loads. Typing it again would start two.
 async function launchShows(ctx, pane) {
   const typed = launchAge(ctx.project, busOf(ctx), pane);
@@ -294,6 +304,7 @@ async function reattach(ctx, workspace, pane, id) {
     throw new Error(`trantor open: ${active} is still running in ${pane}; finish its turn and retire it before opening ${ctx.agent}`);
   }
   if (!active) {
+    refuseBeside(ctx);
     const started = typeLaunch(ctx, pane, id);
     if (!started.ok) throw new Error(`trantor open: could not start the orchestrator in pane ${pane}`);
     recordSession(ctx, id);
@@ -447,6 +458,7 @@ async function openPane(ctx) {
   const live = ctx.dry ? { proven: false, ids: new Set(), names: new Set(), items: [] } : workspaceList(ctx);
   const prior = tracked(ctx, live);
   if (await reattach(ctx, prior.workspace, findLeader(ctx, prior.pane), id)) return;
+  refuseBeside(ctx);
   await checkLaunch(ctx);
   const chosen = chooseWorkspace(ctx, live, prior.workspace);
   // #7285: ONE herdrws row per project — re-record exactly like the orch row below, never append.
