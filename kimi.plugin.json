@@ -29,7 +29,7 @@
     {
       "event": "PreToolUse",
       "matcher": "Bash",
-      "command": "[ -n \"$TRANTOR_ORCH\" ] && [ -z \"$TRANTOR_SEAT\" ] || exit 0; i=$(cat); c=${i#*\\\"command\\\":}; w=${c#*\\\"}; case ${w%%[ \\\"]*} in */*) ;; *) case $c in *codex*|*claude*|*kimi*|*qwen*|*gemini*|*opencode*|*dsh*|*sh\\ *|*sh\\\\*|*source\\ *|*.\\ *|*./*|*.sh*|*.bash*|*.zsh*) ;; *) exit 0;; esac;; esac; printf '%s' \"$i\" | RELAY_AGENT=kimi-orch node ./kimi/bridge.mjs PreToolUse ../hooks/direct-agent.mjs",
+      "command": "[ -n \"$TRANTOR_ORCH$TRANTOR_SEAT\" ] || exit 0; i=$(cat); c=${i#*\\\"command\\\":}; w=${c#*\\\"}; if [ -n \"$TRANTOR_SEAT\" ]; then case $c in *osascript*|*open\\ *|*tmux*|*screen*|*ghostty*|*kitty*|*alacritty*|*wezterm*) ;; *) exit 0;; esac; fi; case ${w%%[ \\\"]*} in */*) ;; *) case $c in *osascript*|*open\\ *|*.command*|*.tool*|*codex*|*claude*|*kimi*|*qwen*|*gemini*|*opencode*|*dsh*|*sh\\ *|*sh\\\\*|*source\\ *|*.\\ *|*./*|*.sh*|*.bash*|*.zsh*) ;; *) exit 0;; esac;; esac; printf '%s' \"$i\" | RELAY_AGENT=kimi-orch node ./kimi/bridge.mjs PreToolUse ../hooks/direct-agent.mjs",
       "timeout": 10
     },
     {
