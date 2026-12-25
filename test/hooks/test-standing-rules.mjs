@@ -53,7 +53,8 @@ ok("orchestratorBrief carries the shared crew rule", orchestratorBrief().include
 ok("the rules carry the same crew rule", standingRules().includes(CREW_ORDER_RULE));
 ok("rule 2 says every coding agent runs as a seat",
   standingRules().split("\n")[1].startsWith("2. Every coding agent runs as a Trantor seat, never directly."));
-for (const must of ["trantor capacity", "Verify from the commit", "verified at <sha>", "worker limit", "relay_inbox"])
+ok("the brief for harnesses without the hook sends heavy jobs through trantor run", orchestratorBrief().split("trantor run [--get").length === 2);
+for (const must of ["trantor capacity", "trantor run", "Verify from the commit", "verified at <sha>", "worker limit", "relay_inbox"])
   ok(`rules name: ${must}`, standingRules().includes(must));
 
 ok("only the orchestrator merges and closes; no secrets on the bus", /only you merge and close/.test(standingRules()) && /No keys or tokens in messages, cards or commits/.test(standingRules()));

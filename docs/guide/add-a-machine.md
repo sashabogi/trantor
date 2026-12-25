@@ -51,6 +51,27 @@ To start new seats there without naming it each time, set it as the [default mac
 
 Running seats send health reports every 30 seconds by default. An explicit `healthHeartbeat: false` in that computer's config opts out of the periodic reports. Reports older than 90 seconds require another successful SSH health probe for placement.
 
+## Run heavy jobs there
+
+`trantor run` runs one command on another machine with the files you have right now, uncommitted and new ones included:
+
+```sh
+trantor run -- npm test
+trantor run --get playwright-report --timeout 1h -- npx playwright test
+```
+
+It goes to the [default machine](../reference/config-files.md#default-machine-for-new-seats), or to the one you name with `--machine <routing-id>`. `--machine here` keeps it on this one. You see the output live, the exit code is the command's own, and Ctrl+C ends the job there with everything it started. The same happens when the connection breaks or the time limit is over (30 minutes unless you set `--timeout`).
+
+If the default machine doesn't answer or is short of memory, the command runs here and one line says why. That only happens before anything has started there. A machine you name never falls back.
+
+- **Files.** Git decides what travels: every file in the checkout that git doesn't ignore. Environment files such as `.env` never travel, even if git tracks them. Pass a single variable with `--env NAME`. The folder there has no git history, so a command that asks git for something needs `--machine here`.
+- **Packages.** With a lockfile for pnpm, npm or yarn, packages are installed on the first run and again when the lockfile or the Node version changes. `node_modules` and caches stay for the next run.
+- **Results.** `--get <path>` brings a file or folder back to the same place here, also after a failure. After a failed command you only get files that this run wrote. If a command succeeds but a named result is missing, the exit code is 1.
+- **Two runs at once.** Runs of the same checkout take turns, because they share one folder. Different checkouts run side by side, as many as the machine has [heavy job slots](harness.md).
+- **Old folders.** They sit in `runs` in the other machine's bus folder. The next run removes those that nobody used for 14 days.
+
+The other machine needs rsync and Node. Its Trantor version doesn't matter, because the part that runs the job is copied with your files. How much free memory it needs is the setting `runMinFreeMb` (2048). A Mac doesn't report its free memory in a usable way, so there the check is skipped.
+
 ## Remove it
 
 In Settings → Machines, choose **Remove** beside its name and confirm. This deletes the saved route on the computer running the app; it neither stops remote seats nor deletes their work. Stop seats first if you no longer need them. Remote controls require the route, so add it again to regain access.

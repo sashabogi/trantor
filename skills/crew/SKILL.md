@@ -96,6 +96,10 @@ Cards go `todo → doing → testing → done`; `failed` shows red until you bou
 tests, plus `node bin/slop-gate.mjs` where the repo has one, because full suites collide across seats. The
 full suite is yours, at integration, with a worker limit and a timeout.
 
+Test suites, builds and headless browsers that don't need this machine go through
+`trantor run [--get <path>] -- <command>`: your present files, uncommitted ones included, run on the default
+machine, or here with the reason, and `--get` brings results such as a report or a screenshot back.
+
 **The seat that wrote the code never closes its own card to done.** `testing` is the seat's
 last move; `done` is yours, after you ran the card's drill on the built artifact (the installed app, the
 live hub, the real CLI) from the seat's commit and wrote the result on the card. The hub refuses a drill-less done, your
