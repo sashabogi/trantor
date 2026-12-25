@@ -4,6 +4,18 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.153 (2026-12-25)
+
+- New in Settings, under Machines: "New agents start on". Pick the computer new agents should start on, for everything or for one project. If an agent can't start there, it starts on this machine and Trantor tells you why.
+- Settings, Machines shows how each computer is doing: memory, load, agents, programs that were left behind, and how many the watcher stopped in the last day.
+- When a session is already running outside Trantor, the Start buttons say so and offer to bring it in. Before, a click seemed to do nothing.
+
+## CLI 0.18.264 (2026-12-25)
+
+- `trantor up` starts new agents on your default machine. Set it with `trantor config set seatMachine <machine>`, or for one project with `projects.<project>.seatMachine`. `--machine here` keeps an agent on this one.
+- If an agent can't start on that machine, it starts here and one line says why. If it isn't clear whether it started there, nothing starts twice.
+- Claude agents are refused on a machine where Trantor runs as root, because Claude Code doesn't run unattended there.
+
 ## CLI 0.18.263 (2026-12-25)
 
 - When an agent finishes or runs out of time, everything it started now stops too. Test programs used to stay behind and could fill the memory of your Mac. Databases and services an agent starts on purpose keep running.
