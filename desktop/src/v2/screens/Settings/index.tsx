@@ -127,7 +127,7 @@ function Page({ id, props, data, query, onNavigate }: PageProps) {
         <Button onClick={() => onNavigate("extensions")}>Open Extensions</Button>
       </div>
     );
-    case "machines": return <MachinesPage query={query} project={props.project} projects={data.projects} />;
+    case "machines": return <MachinesPage client={props.client} query={query} project={props.project} projects={data.projects} />;
     case "hub": return <HubPage onStartProject={props.onStartProject} />;
     case "identity": return <IdentityPage me={data.me} />;
     case "privacy": return <PrivacyPage query={query} />;

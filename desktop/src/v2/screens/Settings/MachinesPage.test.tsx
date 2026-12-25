@@ -8,6 +8,7 @@ import { SeatPicker } from "../Agents/SeatPicker";
 import { MachineName } from "../../../features/machines/MachineName";
 import { machineApi, type Machine } from "../../../features/machines/api";
 import { crewApi } from "../../../features/workspace/crewControlApi";
+import type { CapacityMachine, SwitchCapacityReport } from "../../../shared/api/capacity";
 import type { Crew } from "../Workspace/useCrew";
 import { seatMenuItems } from "../Workspace/SeatBar";
 import { seatViews } from "../Workspace/seatModel";
@@ -20,6 +21,8 @@ let calls: string[][];
 let rows: Machine[];
 let failure: string;
 let sshConfigHost: string | undefined;
+let capacity: () => Promise<SwitchCapacityReport>;
+const client = { capacity: () => capacity() };
 const machine = { label: "Office-Mac", name: "Julian's Studio", ssh: "julian@studio", versions: "node 22 · trantor 0.18.175 · herdr 1" };
 const flush = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 const button = (name: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find(element => element.textContent === name)!;
@@ -32,7 +35,7 @@ function input(label: string, value: string) {
 }
 beforeEach(() => {
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-  calls = []; rows = []; failure = ""; sshConfigHost = undefined;
+  calls = []; rows = []; failure = ""; capacity = async () => ({ ts: Date.now(), budgets: { providers: [] }, machines: [] }); sshConfigHost = undefined;
   mockIPC((command, payload) => {
     // SAFETY: these args are passed by machineCommand/crewApi in this test's Tauri boundary.
     const args = (payload as { args: string[] }).args;
@@ -53,7 +56,7 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); host.remove(); clearMocks(); vi.restoreAllMocks(); });
 
 async function openAdd() {
-  await act(async () => root.render(<MachinesPage project="demo" projects={["demo"]} />)); await flush();
+  await act(async () => root.render(<MachinesPage client={client} project="demo" projects={["demo"]} />)); await flush();
   await click("Add a machine"); await click("Choose a device");
   expect(button("laptop · linux").getAttribute("aria-disabled")).toBe("true");
   await click("studio · macOS"); input("Machine name", "Julian's Studio"); input("SSH destination", "julian@studio");
@@ -68,7 +71,7 @@ describe("machine setup", () => {
     expect(host.textContent).toContain("julian@studio");
   });
   it("defaults to the Tailscale IPv4 and keeps DNS available", async () => {
-    await act(async () => root.render(<MachinesPage project="demo" projects={["demo"]} />)); await flush();
+    await act(async () => root.render(<MachinesPage client={client} project="demo" projects={["demo"]} />)); await flush();
     await click("Add a machine"); await click("Choose a device"); await click("studio · macOS");
     const destination = () => [...host.querySelectorAll<HTMLInputElement>("input")].find(field => field.value === "192.0.2.45" || field.value === "studio.tail.test")?.value;
     expect(destination()).toBe("192.0.2.45");
@@ -79,7 +82,7 @@ describe("machine setup", () => {
   });
   it("prefers the matching SSH config alias and keeps IP and DNS alternatives", async () => {
     sshConfigHost = "studio-mini";
-    await act(async () => root.render(<MachinesPage project="demo" projects={["demo"]} />)); await flush();
+    await act(async () => root.render(<MachinesPage client={client} project="demo" projects={["demo"]} />)); await flush();
     await click("Add a machine"); await click("Choose a device"); await click("studio · macOS");
     expect(host.textContent).toContain("Using Host studio-mini from your SSH config");
     expect([...host.querySelectorAll("input")].some(field => field.value === "studio-mini")).toBe(true);
@@ -98,7 +101,7 @@ describe("machine setup", () => {
     failure = ""; await click("Check and add"); expect(rows[0].name).toBe("Julian's Studio");
   });
   it("requires confirmation to remove and never asks the crew to stop", async () => {
-    rows = [machine]; await act(async () => root.render(<MachinesPage project="demo" projects={["demo"]} />)); await flush();
+    rows = [machine]; await act(async () => root.render(<MachinesPage client={client} project="demo" projects={["demo"]} />)); await flush();
     await click("Remove Julian's Studio");
     expect(calls.some(args => args[1] === "remove")).toBe(false);
     await click("Cancel"); expect(rows).toHaveLength(1);
@@ -110,6 +113,40 @@ describe("machine setup", () => {
   it("shows the saved operator name for a seat location without changing its route ID", async () => {
     rows = [machine]; await act(async () => root.render(<MachineName label="Office-Mac" />)); await flush();
     expect(host.textContent).toBe("Julian's Studio");
+  });
+});
+
+describe("how each machine is doing", () => {
+  const GiB = 1024 ** 3;
+  const beat = (over: Partial<CapacityMachine>): CapacityMachine => ({ machine: "Office-Mac", cpuPct: 41, memUsed: 35 * GiB, memTotal: 63 * GiB, ts: Date.now() - 5000, stale: false, seatsOnline: 2, ...over });
+  const answer = (...machines: CapacityMachine[]) => { capacity = async () => ({ ts: Date.now(), budgets: { providers: [] }, machines }); };
+  const card = (label: string) => host.querySelector(`[data-machine="${label}"]`)?.textContent ?? "";
+  const show = async () => { await act(async () => root.render(<MachinesPage client={client} project="demo" projects={["demo"]} />)); await flush(); };
+
+  it("shows memory, load, seats and leftovers for this machine and an added one", async () => {
+    rows = [machine];
+    answer(beat({ guardian: { mode: "enforcing", leftovers: 2, leftoverBytes: 3 * GiB, stopped24h: 4, named: ["node ×2 (3.0 GiB, demo seat)"] } }),
+      beat({ machine: "my-laptop", cpuPct: 120, seatsOnline: 1, guardian: { mode: "off" } }));
+    await show();
+    expect(card("Office-Mac")).toContain("Memory 35 of 63 GB · 2 seats online");
+    expect(card("Office-Mac")).toContain("Leftovers: 2 processes using 3.0 GB: node ×2 (3.0 GB, demo seat). 4 stopped in the last day.");
+    expect(host.querySelector('[data-machine="Office-Mac"] [role="meter"]')?.getAttribute("aria-valuetext")).toBe("41%");
+    expect(card("my-laptop")).toContain("This machine");
+    expect(card("my-laptop")).toContain("Leftovers: not watched");
+    expect(button("Remove This machine")).toBeUndefined();
+  });
+  it("says how long a machine has been silent and keeps its last numbers", async () => {
+    rows = [machine]; answer(beat({ ts: Date.now() - 3 * 3_600_000, stale: true }));
+    await show();
+    expect(card("Office-Mac")).toContain("No report for 3 h. These are the last known numbers.");
+    expect(card("Office-Mac")).toContain("Memory 35 of 63 GB");
+  });
+  it("keeps the machines and one line when the hub can't be read", async () => {
+    rows = [machine]; capacity = async () => { throw new Error("hub down"); };
+    await show();
+    expect(card("Office-Mac")).toContain("Julian's Studio");
+    expect(card("Office-Mac")).not.toContain("Leftovers");
+    expect(host.textContent).toContain("Can't read how the machines are doing: hub down");
   });
 });
 

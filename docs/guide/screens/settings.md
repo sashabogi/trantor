@@ -122,6 +122,7 @@ Opens the [Extensions](extensions.md) screen.
 ### Machines
 
 - Add a computer from your Tailscale network, name it, verify its SSH connection and installed tools (`node`, `trantor`, `herdr`), or remove its saved route. See [Add a machine](../add-a-machine.md).
+- Each machine shows its load, memory used of total and seats online. **Leftovers** are programs an agent started that kept running after it ended: how many, how much memory they use, which ones, and how many were stopped in the last day. It says **not watched** when the [resource guardian](#resource-guardian) doesn't run there or its state isn't known. A machine that stopped reporting says for how long and keeps its last numbers.
 - **New agents start on** (`seatMachine`): the machine where agents start when you don't name one, this one or a computer you added. The row below it sets a different machine for one project (`projects.<project>.seatMachine`); **Same as every project** removes that choice. A seat that can't start there starts on this machine and says why. The CLI reads the same settings: `trantor config set seatMachine <id>`, where `here` means this computer.
 - **This machine**: displays `machineLabel` (read-only local machine ID; runners use the hostname when unset) and a toggle for **Health heartbeat** (`healthHeartbeat`, default On — runners publish CPU and memory to the hub every 30 seconds).
 

@@ -8,6 +8,7 @@ import { Menu, MenuItem } from "../../ui/Menu";
 import { ErrorState } from "../../ui/ErrorState";
 import { Section } from "../../ui/Section";
 
+import { MachineCards, type MachinesClient } from "./MachineCards";
 import { LocalMachineSettings } from "./OperatorSettings";
 import { NewAgentMachine } from "./NewAgentMachine";
 
@@ -57,7 +58,7 @@ function AddMachine({ onClose, onAdded }: { onClose: () => void; onAdded: () => 
   </Dialog>;
 }
 
-export function MachinesPage({ query = "", project, projects }: { query?: string; project: string; projects: string[] }) {
+export function MachinesPage({ client, query = "", project, projects }: { client: MachinesClient; query?: string; project: string; projects: string[] }) {
   const [machines, setMachines] = useState<Machine[]>([]);
   const [local, setLocal] = useState("");
   const [adding, setAdding] = useState(false);
@@ -80,13 +81,13 @@ export function MachinesPage({ query = "", project, projects }: { query?: string
     catch (e) { setError(String(e)); }
     finally { setBusy(false); }
   };
-  return <><Section title="Machines" sub="Name the computers where your seats run.">
+  return <><Section title="Machines" sub="The computers where your seats run. Leftovers are programs an agent started that kept running after it ended.">
     <div className="flex flex-col gap-3">
       <div><Button variant="primary" onClick={() => setAdding(true)}>Add a machine</Button></div>
       {loading && <p role="status">Reading machines…</p>}
       {error && !removing && <ErrorState title="Machines could not be updated" detail={error} onRetry={() => void reload()} />}
-      {!loading && !error && !machines.length && <p>No machines added yet.</p>}
-      {machines.map(row => <div key={row.label} className="flex items-center gap-3 rounded-lg border border-[var(--v2-edge)] p-3"><div className="min-w-0 flex-1"><strong>{row.name}</strong><div className="text-v2-body text-[var(--v2-muted)]">{row.ssh}</div><div className="text-v2-small text-[var(--v2-muted)]">{row.versions}</div></div><Button variant="danger" onClick={() => { setError(null); setRemoving(row); }}>Remove {row.name}</Button></div>)}
+      {!loading && !error && !machines.length && <p>No other machines added yet.</p>}
+      {!loading && <MachineCards client={client} machines={machines} local={local} action={row => <Button variant="danger" onClick={() => { setError(null); setRemoving(row); }}>Remove {row.name}</Button>} />}
     </div>
     {adding && <AddMachine onClose={() => setAdding(false)} onAdded={() => { setAdding(false); changed(); }} />}
     {removing && <Dialog title={`Remove ${removing.name}?`} destructive onClose={() => { if (!busy) setRemoving(null); }} footer={<><Button disabledReason={busy ? "Removing the saved route" : null} onClick={() => setRemoving(null)}>Cancel</Button><Button variant="danger-confirm" busy={busy} onClick={() => void remove()}>Remove machine</Button></>}><p>This removes its saved SSH route from this app. Running seats keep running; their remote controls need the route. Stop those seats first if you no longer need them.</p>{error && <ErrorState title="Machine could not be removed" detail={error} />}</Dialog>}

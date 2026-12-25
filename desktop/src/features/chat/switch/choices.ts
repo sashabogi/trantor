@@ -1,7 +1,7 @@
 import catalog from "../../../../../configs/model-catalog.json";
 import type { AgentStatus } from "../../settings/agents/agentSettings";
 import type { ProviderStatus } from "../../settings/providers/providerStatus";
-import type { SwitchCapacityProvider, SwitchCapacityReport } from "../../../shared/api/client";
+import type { SwitchCapacityProvider, SwitchCapacityReport } from "../../../shared/api/capacity";
 import { epochMs, untilLong } from "../../fleet/balanceChips";
 import type { SwitchSettings } from "./state";
 
