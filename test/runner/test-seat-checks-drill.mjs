@@ -313,6 +313,20 @@ test("killed during the repair, back after the card went stale: the repair goes 
   } finally { await s.stop(); }
 });
 
+// The killed runner's turn shell ends its turn by itself. The next runner of the seat reads the same
+// cut marker, so one written then would cut a turn that has only just started.
+test("#18244: the turn a killed runner leaves behind is ended without marking a turn as cut", async () => {
+  const tag = `orphan-${process.pid}`;
+  const s = await scenario("orphan", { turns: [["never", `node -e 'setInterval(()=>{},1000)//${tag}'`]] });
+  try {
+    await s.contract();
+    await s.until("running turn", () => processes(tag).some(l => l.startsWith("node")));
+    s.runner.kill("SIGKILL");
+    await s.until("ended turn", () => !processes(tag).length);
+    assert.equal(existsSync(join(BUS, "turncut-codex-orphan")), false);
+  } finally { await s.stop(); }
+});
+
 test("a runner started as orchestrator may choose checks, a runner started as seat may not", async () => {
   const s = await scenario("roles", { runnerEnv: { RUNNER_SESSION: "codex-orch:roles" } });
   const t = await scenario("seated", {});

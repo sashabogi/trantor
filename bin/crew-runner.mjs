@@ -1380,7 +1380,9 @@ ${sweep}
   [ -f "${STALLF}" ] || reason=box
   ${snapshotCmd} "$reason" 2>> ${ERRF}
   kill -0 $job 2>/dev/null || exit 0
-  [ -f "${STALLF}" ] || : > ${CUTF}
+  # #18244: with the runner dead the turn still ends, unmarked. The marker is read by whichever runner
+  # of this seat is up, so one written now would cut the next runner's turn.
+  [ -f "${STALLF}" ] || ! kill -0 $PPID 2>/dev/null || : > ${CUTF}
   sweep $job
   exit 137
 ) >/dev/null 2>&1 & boxpid=$!` : "\nboxpid=";
@@ -1389,7 +1391,7 @@ ${sweep}
 backstop() {
   [ -n "$boxpid" ] && kill $boxpid 2>/dev/null
   ${snapshotCmd} box 2>> ${ERRF}
-  : > ${CUTF}
+  ! kill -0 $PPID 2>/dev/null || : > ${CUTF}
   sweep $job
   exit 137
 }
