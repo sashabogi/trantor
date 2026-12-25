@@ -17,6 +17,7 @@ import { hostingPane, hostsSession, provenProcess } from "../../lib/helper-host.
 import { forgetCommand, launchAge, launchArrived, noteLaunch, withOpenLock } from "../../lib/open-lock.mjs";
 import { leadingPane } from "./living.mjs";
 import { namedLeader, onlyItsShell } from "../../lib/leader.mjs";
+import { describeSession, folderSessions } from "../../lib/outside-sessions.mjs";
 import { typedCommand, unreadCommand } from "../../lib/typed-command.mjs";
 import { orchestratorAdapter, orchestratorIdentityEnv, orchestratorReadiness, orchestratorSessionsPath, processHasOrchestrator,
   readOrchestratorSession, resolveOrchestratorChoice, writeOrchestratorSession } from "../../lib/orchestrator-agents.mjs";
@@ -36,9 +37,19 @@ function parseArgs(args) {
   let permissions = "";
   let agent;
   let model;
+  let check = false;
+  let kickoffFile = "";
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
     if (arg === "--help" || arg === "-h") return { help: true };
+    // For takeover: would this open be refused? Nothing is started or written.
+    if (arg === "--check") { check = true; continue; }
+    // For `trantor new --start`: the first prompt of the session this open starts.
+    if (arg === "--kickoff") {
+      kickoffFile = args[++index] || "";
+      if (!kickoffFile) throw new Error("trantor open: --kickoff requires a file");
+      continue;
+    }
     if (arg === "--permissions") {
       permissions = args[++index] || "";
       if (permissions !== "ask") throw new Error("trantor open: --permissions accepts only ask");
@@ -54,7 +65,7 @@ function parseArgs(args) {
     if (arg.startsWith("--")) throw new Error(`trantor open: unknown flag '${arg}'`);
     project = arg;
   }
-  return { project, permissions, agent, model };
+  return { project, permissions, agent, model, check, kickoffFile };
 }
 
 const busOf = ctx => dirname(orchestratorSessionsPath(ctx));
@@ -160,6 +171,7 @@ export function orchestratorCommand(ctx, id) {
   const transcript = adapter.transcript(ctx, id);
   const resume = !!transcript && existsSync(transcript);
   let argv = resume ? adapter.resume(options) : adapter.launch(options);
+  if (!resume && ctx.kickoff) argv = [...argv, ctx.kickoff];
   if ((adapter.agent === "codex" && !resume) || isOpenCodeAgent(adapter.agent) || adapter.agent === "kimi") {
     const recorder = { home: ctx.home, dir: ctx.dir, project: ctx.project, agent: ctx.agent, model: ctx.model, permissions: options.permissions, id: resume ? id : "",
       resumeArgv: orchestratorResumeArgv(ctx, "%SESSION%") };
@@ -245,6 +257,21 @@ function findLeader(ctx, pane) {
   return found;
 }
 
+// #18151: never a second session beside one that runs in this folder outside Trantor's panes.
+function refuseBeside(ctx) {
+  if (ctx.dry) return;
+  const [one] = folderSessions(ctx.dir, ctx.project, { statePath: ctx.statePath, bus: busOf(ctx), env: ctx.env }).outside;
+  if (!one) return;
+  const way = one.agent === "claude" ? `Bring that conversation in with \`trantor takeover ${ctx.project}\`, or end it first.` : "End it first.";
+  throw new Error(`trantor open: ${describeSession(one)} already runs in this folder outside Trantor. Nothing was started. ${way}`);
+}
+
+// The heading keeps the text from being read as an option or a subcommand.
+function kickoffPrompt(agent, file) {
+  if (agent !== "claude") throw new Error(`trantor open: --kickoff is for claude, and this project uses ${agent}`);
+  return `Kickoff for this new project:\n\n${readFileSync(file, "utf8").trim()}`;
+}
+
 // A launch typed a moment ago shows nothing while the pane's shell still loads. Typing it again would start two.
 async function launchShows(ctx, pane) {
   const typed = launchAge(ctx.project, busOf(ctx), pane);
@@ -294,12 +321,14 @@ async function reattach(ctx, workspace, pane, id) {
     throw new Error(`trantor open: ${active} is still running in ${pane}; finish its turn and retire it before opening ${ctx.agent}`);
   }
   if (!active) {
+    refuseBeside(ctx);
     const started = typeLaunch(ctx, pane, id);
     if (!started.ok) throw new Error(`trantor open: could not start the orchestrator in pane ${pane}`);
     recordSession(ctx, id);
     reportOrchestrator(ctx, pane, id);
     console.error(`— orchestrator pane was empty: started ${ctx.agent}${id ? ` session ${id}` : ""} in herdr:${workspace || "?"}/${pane} —`);
   } else {
+    if (ctx.kickoff) throw new Error("trantor open: an orchestrator already runs for this project, so the kickoff was not delivered");
     launchArrived(ctx.project, busOf(ctx));
     if (ctx.agent !== active) ctx.model = "";
     ctx.agent = active;
@@ -416,10 +445,12 @@ export async function openOrchestrator(ctx, args) {
     Object.assign(ctx, resolveOrchestratorDir(ctx, parsed.project), { permissions: parsed.permissions });
     if (ctx.env.TRANTOR_SWITCH_FRESH === "1") parsed.model ||= "";
     Object.assign(ctx, resolveOrchestratorChoice(ctx, parsed), { explicitAgent: !!parsed.agent });
+    if (parsed.kickoffFile) ctx.kickoff = kickoffPrompt(ctx.agent, parsed.kickoffFile);
     const config = ctx.config ?? readConfig(ctx.env, ctx.home);
     ctx.hub = config.hubs?.[ctx.project] || ctx.env.CREW_HUB || ctx.hub || resolveHubInfo(ctx.project, ctx.env).url;
-    if (!ctx.dry) maybeBuildGraft(ctx.dir);
     if (!ctx.have.herdr) throw new Error("trantor open needs herdr (the pane host) — install: curl -fsSL https://herdr.dev/install.sh | sh");
+    if (parsed.check) { await checkLaunch(ctx); return 0; }
+    if (!ctx.dry) maybeBuildGraft(ctx.dir);
     ensureHerdrSignedForOpen({ dry: ctx.dry });
     // One open at a time: the next one finds the pane this one made. A question to a person comes after it.
     if (ctx.dry) await openPane(ctx);
@@ -447,6 +478,7 @@ async function openPane(ctx) {
   const live = ctx.dry ? { proven: false, ids: new Set(), names: new Set(), items: [] } : workspaceList(ctx);
   const prior = tracked(ctx, live);
   if (await reattach(ctx, prior.workspace, findLeader(ctx, prior.pane), id)) return;
+  refuseBeside(ctx);
   await checkLaunch(ctx);
   const chosen = chooseWorkspace(ctx, live, prior.workspace);
   // #7285: ONE herdrws row per project — re-record exactly like the orch row below, never append.

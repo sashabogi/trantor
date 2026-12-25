@@ -1,19 +1,18 @@
 #!/usr/bin/env node
-// trantor new — project genesis, the CLI half (#5862): one command stands a project up:
-//   trantor new <name> [--from <git-url>] [--brief <file>] [--dir <parent>] [--adopt] [--permissions ask|bypass] [--json]
-// It makes <parent>/<name>, starts git, seeds docs/PRD.md + CLAUDE.md + the auto-card hook, posts
-// the brief + first card to the hub, and asks once whether the agents ask before acting (#14563).
+// trantor new (#5862): stands a project up at <parent>/<name>: git, PRD, CLAUDE.md, hooks, hub brief and card.
+//   trantor new <name> [--from <git-url>] [--brief <file>] [--dir <parent>] [--adopt] [--start <kickoff file>]
+//                      [--permissions ask|bypass] [--json]     (--start, #18151: also starts its orchestrator)
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, appendFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
-import { ensureEnrolled as enrollTofu, loadIdentity, signedPost } from "../hooks/lib/api.mjs";
-import { ensureEnrolled as enrollViaOwnerInvite } from "../lib/enroll.mjs";
+import { signedPost } from "../hooks/lib/api.mjs";
 import { setAutonomy } from "../lib/autonomy.mjs";
 import { trustCreatedClaudeProject } from "../lib/claude-project-trust.mjs";
 import { resolveHub, setProjectHub, writeProjectId, isProjectId, devRootFor } from "../lib/project.mjs";
+import { agentShell, enrollGenesis, startOrchestrator, startRefusal } from "../lib/new-start.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -45,12 +44,15 @@ const args = process.argv.slice(2);
 const flag = (n) => { const i = args.indexOf("--" + n); return i >= 0 ? args[i + 1] : null; };
 const has = (n) => args.includes("--" + n);
 const json = has("json");
-const name = args.find(a => !a.startsWith("--"));
-if (!name) die("usage: trantor new <name> [--from <git-url>] [--brief <file>] [--dir <parent>] [--adopt] [--permissions ask|bypass] [--json] — project lands at <parent>/<name>");
+const VALUED = ["--from", "--brief", "--dir", "--permissions", "--start"];
+const name = args.find((a, i) => !a.startsWith("--") && !VALUED.includes(args[i - 1]));
+if (!name) die("usage: trantor new <name> [--from <git-url>] [--brief <file>] [--dir <parent>] [--adopt] [--start <kickoff file>] [--permissions ask|bypass] [--json] — project lands at <parent>/<name>");
 if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) die(`invalid project name "${name}" — letters, digits, dot, dash, underscore`);
 const from = flag("from");
 const briefFile = flag("brief");
 const adopt = has("adopt");
+const starting = has("start");
+const kickoffFile = flag("start") ? resolve(flag("start")) : "";
 // The brief is read BEFORE anything is created: a refused genesis must leave no directory behind.
 let brief = "";
 if (briefFile) {
@@ -65,6 +67,12 @@ const devRoot = dirArg
   : resolve(devRootFor());
 if (dirArg && !isAbsolute(dirArg)) { /* relative --dir is allowed; resolved above */ }
 const dir = isAbsolute(name) ? name : join(devRoot, name);
+
+// --start is refused before anything is created, and before the question about permissions.
+if (starting) {
+  const refused = await startRefusal({ name, dir, hub: resolveHub(name), kickoffFile, adopt, permissions: flag("permissions") });
+  if (refused) die(refused);
+}
 
 const existed = existsSync(dir);
 const occupied = existed && readdirSync(dir).length > 0;
@@ -81,6 +89,8 @@ if (permissionsArg != null && permissionsArg !== "ask" && permissionsArg !== "by
 let permissions;
 if (permissionsArg != null) {
   permissions = permissionsArg;
+} else if (starting && agentShell()) {
+  permissions = "ask";
 } else if (process.stdin.isTTY) {
   const say = json ? console.error : console.log;
   const rl = createInterface({ input: process.stdin, output: json ? process.stderr : process.stdout });
@@ -157,8 +167,8 @@ const hub = resolveHub(name);
 // session in the dir falls back to the global default and wears the "not pinned to a hub"
 // warning even though genesis chose this hub deliberately. Same persistence as `trantor hub set`.
 setProjectHub(name, hub);
-const session = process.env.RELAY_SESSION || `genesis:${name}`;
-const identity = loadIdentity(session);
+// With --start the caller's identity is left out: it must not gain a place in the new project.
+const session = (!starting && process.env.RELAY_SESSION) || `genesis:${name}`;
 let card = null;
 let hubError = null;
 try {
@@ -166,9 +176,7 @@ try {
   // enforce hub refuses it (403) and the genesis silently records nothing (#6049). Enroll like
   // crew seats: the owner key mints a project-scoped write invite, the genesis spends it; plain
   // TOFU only when no owner key is configured (a loopback hub with no owner identity).
-  const viaOwner = await enrollViaOwnerInvite(hub, identity, name, { timeoutMs: 8000, kind: "tool" });
-  if (!viaOwner.ok && viaOwner.reason === "no-owner-key") await enrollTofu(session, identity, name, { kind: "tool" });
-  else if (!viaOwner.ok) console.error(`genesis: enrollment via owner invite failed: ${viaOwner.reason}`);
+  await enrollGenesis(hub, session, name);
   // #6068: say WHAT this session is. The genesis identity exists to post the brief — without a
   // kind on its peer row the app's seat strip renders it as a seat ("no terminal pane — start it
   // with trantor up genesis"). /register is presence, not speech: no message rides it, nobody
@@ -191,11 +199,13 @@ try {
   console.error(`trantor new: hub unreachable or refusing (${hubError}) — the project exists locally; the brief and first card were NOT posted.`);
 }
 
+const started = starting ? startOrchestrator({ name, dir, kickoffFile, permissions }) : null;
+
 // ── report ──────────────────────────────────────────────────────────────────────────────────────
 // dir is the created project directory <parent>/<name>; parent is the --dir (or default) root the
 // name was appended under — the two together state the parent contract explicitly.
 if (json) {
-  console.log(JSON.stringify({ name, parent: devRoot, dir, branch, hub, card, permissions }));
+  console.log(JSON.stringify({ name, parent: devRoot, dir, branch, hub, card, permissions, ...(started && { started: started.ok }) }));
 } else {
   // #14563: the artboard's confirmation — states the choice and the way to change it.
   console.log(`✓ ${name} created · agents ${permissions === "bypass" ? "act without asking" : "ask before acting"} · change it with:`);
@@ -207,5 +217,11 @@ if (json) {
   console.log(`✓ auto-card hook installed (trantor init-hooks)`);
   if (card !== null) console.log(`✓ hub ${hub}: brief posted, card #${card} ("genesis: ${name}")`);
   else if (hubError) console.log(`! hub ${hub}: brief/card not posted (${hubError})`);
-  console.log(`\nNext: cd ${dir} && claude — or fire the crew with \`trantor up\`. No session was spawned.`);
+  console.log(started?.ok ? `✓ ${name}'s orchestrator started in Trantor with your kickoff as its first prompt`
+    : started ? "" : `\nNext: cd ${dir} && claude — or fire the crew with \`trantor up\`. No session was spawned.`);
+}
+if (started && !started.ok) {
+  console.error(`trantor new: ${name} was created, but its orchestrator did not start: ${started.reason}`);
+  console.error(`  Open ${name} in the Trantor app and give it the kickoff from ${kickoffFile}. Running --start again is refused, the project exists now.`);
+  process.exitCode = 1;
 }

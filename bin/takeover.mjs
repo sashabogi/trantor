@@ -2,11 +2,12 @@
 // Terminal-to-pane takeover shares the app's idle gate, graceful end, adoption and open path.
 // Refuse ambiguous or active sessions; report the resume command if opening the pane fails.
 import { readdirSync, statSync, existsSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { basename, join, dirname } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { execFileSync, spawnSync } from "node:child_process";
-import { resolveProject, checkoutFor, localCheckoutFor, devRootFor } from "../lib/project.mjs";
+import { resolveProject, localCheckoutFor, devRootFor, readOrchSession } from "../lib/project.mjs";
+import { folderSessions, herdr } from "../lib/outside-sessions.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -44,30 +45,12 @@ export function decide({ terminalPids, candidates, sessionFlag, force, idleGateS
 }
 
 // ---- inventory (process + filesystem truth only) ----------------------------------------------
-function paneForegroundPgid(project) {
-  try {
-    const rows = execFileSync("cat", [join(process.env.AGENT_BUS_DIR || join(homedir(), ".agent-bus"), "crew-windows.txt")], { encoding: "utf8" });
-    const pane = rows.split("\n").map(l => l.split("\t")).find(f => f[0] === project && f[1] === "orch")?.[3];
-    if (!pane) return 0;
-    const info = execFileSync("herdr", ["pane", "process-info", "--pane", pane], { encoding: "utf8", timeout: 6000 });
-    return Number(JSON.parse(info.slice(info.search(/[[{]/)))?.result?.process_info?.foreground_process_group_id) || 0;
-  } catch { return 0; }
-}
+const busDir = () => process.env.AGENT_BUS_DIR || process.env.RELAY_DATA_DIR || join(homedir(), ".agent-bus");
 
-function terminalClaudePids(dir, project) {
-  let pids = [];
-  try { pids = execFileSync("/usr/bin/pgrep", ["-x", "claude"], { encoding: "utf8" }).split("\n").filter(Boolean); } catch { return []; }
-  const panePgid = paneForegroundPgid(project);
-  const mine = [];
-  for (const pid of pids) {
-    if (Number(pid) === panePgid) continue;   // the pane's own claude is not a "terminal session"
-    try {
-      const cwd = execFileSync("/usr/sbin/lsof", ["-a", "-d", "cwd", "-p", pid, "-Fn"], { encoding: "utf8" })
-        .split("\n").find(l => l.startsWith("n"))?.slice(1);
-      if (cwd === dir) mine.push(Number(pid));
-    } catch { /* raced away */ }
-  }
-  return mine;
+/** The claude processes of this folder outside Trantor's panes, and what runs in the project's own pane. */
+function inventory(dir, project) {
+  const { outside, inPane } = folderSessions(dir, project, { statePath: join(busDir(), "crew-windows.txt"), bus: busDir() });
+  return { terminalPids: outside.filter(one => one.agent === "claude").map(one => one.pid), pane: inPane.find(one => one.kind === "orch") ?? null };
 }
 
 function recentCandidates(dir) {
@@ -81,40 +64,80 @@ function recentCandidates(dir) {
     .sort((a, b) => a.ageSec - b.ageSec);
 }
 
-// Keep resolution and lifecycle actions behind the entrypoint guard so imports are inert.
-import { basename as _bn } from "node:path";
-if (process.argv[1] && _bn(process.argv[1]) === "takeover.mjs") {
+function paneStatus(pane) {
+  try {
+    return herdr(["agent", "list"]).result.agents.find(one => one.pane_id === pane)?.agent_status ?? "";
+  } catch { return ""; }
+}
+
+// The pane's session makes way for the adopted one, so it has to be a claude that waits.
+function paneRefusal(pane, sid, candidates) {
+  if (!pane) return "";
+  if (pane.agent !== "claude") return `${pane.agent} runs in the project's pane ${pane.pane} — end it first`;
+  if (flag("--force")) return "";
+  const status = paneStatus(pane.pane);
+  const written = candidates.find(one => one.id === sid)?.ageSec;
+  if (["idle", "done"].includes(status) && !(written < IDLE_GATE_SEC)) return "";
+  return `the session in the project's pane is busy (${status || "herdr does not say what it does"}) — wait for its turn to finish, or --force`;
+}
+
+// `open` can refuse for reasons of its own, such as this shell's badge: ask before anything is ended.
+function openRefusal(project, dir) {
+  const asked = spawnSync(process.execPath, [join(HERE, "crew.mjs"), "open", project, "--check"], { cwd: dir, encoding: "utf8", timeout: 60000 });
+  return asked.status === 0 ? "" : (asked.stderr || "open refused").trim().slice(0, 300);
+}
+
+function endProcess(pid) {
+  try { process.kill(pid, "SIGTERM"); } catch {}
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline) {
+    try { process.kill(pid, 0); spawnSync("sleep", ["0.3"]); } catch { return say("session ended cleanly"); }
+  }
+  try { process.kill(pid, "SIGKILL"); } catch {}
+  say("did not exit in 8s — killed");
+}
+
+function takeOver(project, dir, d, pane, paneSid, candidates) {
+  const refused = openRefusal(project, dir) || paneRefusal(pane, paneSid, candidates);
+  if (refused) { say(`nothing was ended: ${refused}`); out(false, { reason: refused }); }
+  say(`ending Terminal session pid ${d.pid} (idle ${IDLE_GATE_SEC}s gate passed)`);
+  endProcess(d.pid);
+  if (pane) {
+    say(`ending the idle session in pane ${pane.pane}, pid ${pane.pid}${paneSid ? ` (claude --resume ${paneSid} brings it back)` : ""}`);
+    endProcess(pane.pid);
+  }
+  const adopt = spawnSync(process.execPath, [join(HERE, "adopt.mjs"), project, "--session", d.sid], { encoding: "utf8", timeout: 20000 });
+  if (adopt.status !== 0) { say(`adopt failed: ${(adopt.stderr || adopt.stdout || "").trim().slice(0, 200)}`); out(false, { reason: "adopt-failed", sid: d.sid }); }
+  say(`adopted ${d.sid} as ${project}'s orchestrator thread`);
+}
+
+function host(project, dir, sid) {
+  const open = spawnSync(process.execPath, [join(HERE, "crew.mjs"), "open", project], { cwd: dir, encoding: "utf8", timeout: 120000 });
+  if (open.status !== 0) {
+    say(`open failed: ${(open.stderr || "").trim().slice(0, 200)}`);
+    if (sid) say(`the conversation is safe on disk — recover by hand: claude --resume ${sid}`);
+    out(false, { reason: "open-failed", sid: sid || null });
+  }
+  say(`pane hosted: ${(open.stdout || "").trim().split("\n").pop()}`);
+  out(true, { sid: sid || null });
+}
+
+function run() {
   const project = args.find(a => !a.startsWith("--") && args[args.indexOf(a) - 1] !== "--session")
     || resolveProject(process.cwd());
   // By the project's id, so a renamed directory still answers (#6724).
   const dir = localCheckoutFor(project);
   if (!dir) { say(`no local checkout for ${project} (looked in ${devRootFor()})`); out(false, { reason: "no-checkout" }); }
-  const d = decide({ terminalPids: terminalClaudePids(dir, project), candidates: recentCandidates(dir), sessionFlag: opt("--session"), force: flag("--force") });
+  const { terminalPids, pane } = inventory(dir, project);
+  const recent = recentCandidates(dir), paneSid = pane ? readOrchSession(project) : "";
+  // The pane's own conversation is not one to choose from.
+  const candidates = recent.filter(one => opt("--session") || one.id !== paneSid);
+  const d = decide({ terminalPids, candidates, sessionFlag: opt("--session"), force: flag("--force") });
   if (flag("--dry-run")) { say(`dry-run: ${d.action}${d.reason ? ` — ${d.reason}` : ""}${d.sid ? ` (sid ${d.sid}, pid ${d.pid})` : ""}`); out(true, { decision: d }); }
   if (d.action === "refuse") { say(d.reason); out(false, { reason: d.reason }); }
-
-  if (d.action === "takeover") {
-    say(`ending Terminal session pid ${d.pid} (idle ${IDLE_GATE_SEC}s gate passed)`);
-    try { process.kill(d.pid, "SIGTERM"); } catch {}
-    const deadline = Date.now() + 8000;
-    let alive = true;
-    while (alive && Date.now() < deadline) {
-      try { process.kill(d.pid, 0); spawnSync("sleep", ["0.3"]); } catch { alive = false; }
-    }
-    if (alive) { try { process.kill(d.pid, "SIGKILL"); } catch {} say("did not exit in 8s — killed"); }
-    else say("session ended cleanly");
-
-    const adopt = spawnSync(process.execPath, [join(HERE, "adopt.mjs"), project, "--session", d.sid], { encoding: "utf8", timeout: 20000 });
-    if (adopt.status !== 0) { say(`adopt failed: ${(adopt.stderr || adopt.stdout || "").trim().slice(0, 200)}`); out(false, { reason: "adopt-failed", sid: d.sid }); }
-    say(`adopted ${d.sid} as ${project}'s orchestrator thread`);
-  }
-
-  const open = spawnSync(process.execPath, [join(HERE, "crew.mjs"), "open", project], { cwd: dir, encoding: "utf8", timeout: 120000 });
-  if (open.status !== 0) {
-    say(`open failed: ${(open.stderr || "").trim().slice(0, 200)}`);
-    if (d.sid) say(`the conversation is safe on disk — recover by hand: claude --resume ${d.sid}`);
-    out(false, { reason: "open-failed", sid: d.sid || null });
-  }
-  say(`pane hosted: ${(open.stdout || "").trim().split("\n").pop()}`);
-  out(true, { sid: d.sid || null });
+  if (d.action === "takeover") takeOver(project, dir, d, pane, paneSid, recent);
+  host(project, dir, d.sid);
 }
+
+// Keep resolution and lifecycle actions behind the entrypoint guard so imports are inert.
+if (process.argv[1] && basename(process.argv[1]) === "takeover.mjs") run();
