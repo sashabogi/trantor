@@ -74,6 +74,7 @@ const WRITERS = {
   invite: "trantor invite --name <name> --scope <project>:<role> [--replace]",
   pair: "trantor pair [--role owner] [--sim] [--tailnet] [--json]",
   enroll: "trantor enroll <token> [--name <name>]",
+  "enroll-service": "trantor enroll-service install --group <group> --projects <a,b> [--seats <name,name>] | status | uninstall",
   duty: "trantor duty up [--hub <url>] [--agent claude] [--model M] [--window] | down | status",
   state: "trantor state <show|validate|reset|gc> [args] [--project P] [--json] [--force] [--apply] [--older 14d]",
   helper: "trantor helper run [--project P] [--label L] [--cwd DIR] -- <command…> | list | stop <pane>",
@@ -378,6 +379,7 @@ switch (cmd) {
     break;
   }
   case "pair":    run("bin/pair.mjs"); break;
+  case "enroll-service": run("bin/enroll-service.mjs"); break;
   case "enroll": {
     const token = args[0];
     if (!token) { console.error("usage: trantor enroll <token> [--name <name>]"); process.exit(1); }
@@ -441,6 +443,7 @@ switch (cmd) {
   trantor prune       drop dead crew-window tracking rows (ghost workspaces/panes) without spawning anything
   trantor restore     after a reboot, reopen only the orchestrators you opted in: restore [--dry-run] · restore enable|disable <project>
   trantor ui          open the live dashboard (board + flow views)
+  trantor enroll-service   lets crew seats run in a Linux account without an owner key: install --group <group> --projects <a,b> | status | uninstall
   trantor pair        pair a phone: mint a trantor://enroll link for the companion app — [--role owner] [--sim] [--json]
   trantor app         the DESKTOP app: status | install | update | screenshot — install releases or capture the app window
   trantor catchup     "where are we?" — the continuous board + git, with a synthesized brief
