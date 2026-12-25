@@ -45,6 +45,8 @@ From the CLI, use the routing ID printed by `machine list`:
 trantor up codex --machine <routing-id> --json
 ```
 
+To start new seats there without naming it each time, set it as the [default machine](../reference/config-files.md#default-machine-for-new-seats).
+
 **Swap agent** shows the machine as fixed and keeps the replacement there. Moving a seat and its worktree to a different computer is not part of swapping.
 
 Running seats send health reports every 30 seconds by default. An explicit `healthHeartbeat: false` in that computer's config opts out of the periodic reports. Reports older than 90 seconds require another successful SSH health probe for placement.

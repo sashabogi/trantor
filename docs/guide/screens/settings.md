@@ -122,6 +122,7 @@ Opens the [Extensions](extensions.md) screen.
 ### Machines
 
 - Add a computer from your Tailscale network, name it, verify its SSH connection and installed tools (`node`, `trantor`, `herdr`), or remove its saved route. See [Add a machine](../add-a-machine.md).
+- **Default machine for new seats** (`seatMachine`): where `trantor up` starts seats when you name no machine. **This project's machine for new seats** (`projects.<project>.seatMachine`) overrides it for one project. Set them with `trantor config set seatMachine <id>`; `here` means this computer. A seat that cannot start there starts here and says why.
 - **This machine**: displays `machineLabel` (read-only local machine ID; runners use the hostname when unset) and a toggle for **Health heartbeat** (`healthHeartbeat`, default On — runners publish CPU and memory to the hub every 30 seconds).
 
 ### Hub

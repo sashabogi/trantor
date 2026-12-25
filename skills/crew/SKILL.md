@@ -46,9 +46,10 @@ Every coding agent runs as a seat started here, never with `codex exec`, `claude
 
 1. `relay_peers` first. A live seat needs a contract, not a restart: `trantor up` over it kills its context.
 2. `trantor capacity` and `trantor balances`. Spend flat subscriptions first, metered API last. Don't
-   start a provider at 0%: it stalls quietly instead of failing. Short on memory here: `--machine <name>`.
+   start a provider at 0%: it stalls quietly instead of failing.
 3. Start all seats in one call, using each card's `launch` spec verbatim:
-   `trantor up <launch> <launch> --task <kind> --difficulty <diff>`.
+   `trantor up <launch> <launch> --task <kind> --difficulty <diff>`. Seats start on the default machine
+   (`seatMachine`), or here with the reason; `--machine <id>` or `--machine here` decides it yourself.
 4. Read the output. Never assign work to a seat it did not verify; `trantor doctor` names the fix.
 
 | seat | launch spec | notes |

@@ -48,7 +48,7 @@ test("validation rejects wrong types, bounds, malformed identities and unknown p
   for (const [key, value] of [
     ["publishUsage", "false"], ["lowQuotaPct", 101], ["lowBalance.USD", -1],
     ["contextWarnFrac", 0], ["contextWarnFrac", 0.95], ["contextWindow", 1.2],
-    ["seatRetirement.idleHours", -1], ["paneRetireHours", Infinity], ["handoffPromptTimeout", 0],
+    ["seatMachine", "two words"], ["seatMachine", ""], ["projects.demo.seatMachine", "-x"], ["seatRetirement.idleHours", -1], ["paneRetireHours", Infinity], ["handoffPromptTimeout", 0],
     ["codeModeProjects", ["../escape"]], ["operatorNames", ["Alice\nBob"]],
     ["machineLabel", "My Machine"], ["resourceGuardian.keep", ["/usr/bin/worker"]],
     ["resourceGuardian.pressureMs", 29999], ["resourceGuardian.treeBytes", 0],

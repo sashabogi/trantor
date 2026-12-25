@@ -21,6 +21,7 @@ Paths below use the normal home-directory layout. Consult the source column for 
 | `config.json`: `resumeOnRestore`, `frozenProjects`, `dismissedSessions` | Restore opt-in and exclusions. `trantor restore enable/disable PROJECT` edits the opt-in. | [bin/crew/restore.mjs:44](../../bin/crew/restore.mjs#L44) |
 | `config.json`: `ownerIdentity` | Desktop owner identity selection; explicit `TRANTOR_IDENTITY` or `RELAY_OWNER_IDENTITY` takes precedence. | [desktop/src-tauri/src/identity.rs:23](../../desktop/src-tauri/src/identity.rs#L23), [identity.rs:46](../../desktop/src-tauri/src/identity.rs#L46) |
 | `config.json`: `lowBalance`, `lowQuotaPct` | Balance warning thresholds read by the hub's balance view. | [hub/routes/admin.mjs:436](../../hub/routes/admin.mjs#L436) |
+| `config.json`: `seatMachine`, `projects[project].seatMachine` | Machine where `trantor up` starts new seats; see [below](#default-machine-for-new-seats). | [lib/seat-placement.mjs](../../lib/seat-placement.mjs) |
 | `config.json`: `healthHeartbeat` | Opts a runner into machine-health heartbeats when machine identity is valid. | [bin/crew-runner.mjs:1818](../../bin/crew-runner.mjs#L1818) |
 | `config.json`: `dispatcherBridgeGrant` | Selects the evidence bridge's grant; `RELAY_DISPATCHER_BRIDGE_GRANT` overrides it. | [hub/store.mjs:472](../../hub/store.mjs#L472) |
 | `~/.agent-bus/profile.json` | Declared plans/tier per provider, written by `trantor profile set`; consumed by the Advisor. It does not prove current provider quota. | [bin/profile.mjs:20](../../bin/profile.mjs#L20), [bin/profile.mjs:43](../../bin/profile.mjs#L43), [bin/advise.mjs:62](../../bin/advise.mjs#L62) |
@@ -55,6 +56,14 @@ For Linux deployment, the installer writes bind address, enrollment settings, bo
 `configs/dispatcher-policy.json` and `configs/model-catalog.json` must accompany the hub package: startup checks they exist before importing dispatcher code. These are shipped inputs, while active dispatcher policies and evidence are managed by the durable service. Source: [hub/startup-config.mjs:4](../../hub/startup-config.mjs#L4), [lib/dispatcher/policy.mjs:22](../../lib/dispatcher/policy.mjs#L22), [lib/dispatcher/operations.mjs:119](../../lib/dispatcher/operations.mjs#L119).
 
 Legacy lesson migration supplements discovered project names with the comma-separated `TRANTOR_LEGACY_PROJECTS` environment setting. No deployment-specific project names are built in. Source: [lib/lessons.mjs:10](../../lib/lessons.mjs#L10). See [release and deploy](release-and-deploy.md) for service lifecycle.
+
+### Default machine for new seats
+
+`trantor up` picks the machine in this order: `--machine`, `TRANTOR_UP_HERE=1` (this machine), a named seat that already lives here, `projects[project].seatMachine`, `seatMachine`, then this machine. The value is a routing ID from `trantor machine list`, or `here`. For example, `trantor config set seatMachine buildbox`.
+
+When the machine surely started nothing, the seat starts here and one line on stderr says why. That covers a machine that does not answer or has no fresh health report, a project without a checkout there, an agent CLI that is missing or signed out there, and a Claude seat on a machine where the user is root, because Claude Code does not run unattended as root. Of several agents, only those that cannot start there start here.
+
+When it is unclear whether a seat started there, nothing starts here and the error stays. The other machine reports the difference in two fields of its `trantor up --json` answer, `nothingStarted` and `notStarted`, so it needs a Trantor CLI that has them. A start with `--machine` never falls back.
 
 ### Crew seat retirement
 
