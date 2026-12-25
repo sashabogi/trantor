@@ -3,19 +3,14 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { constants } from "node:os";
 import { join } from "node:path";
+import { markedEnv, stopTree } from "../../lib/process-tree.mjs";
 
 const GRACE_MS = Number(process.env.RUN_SUITE_STOP_GRACE_MS || 5_000);
 const live = new Set();
 
-function signalGroup(kid, signal) {
-  try { process.kill(-kid.pid, signal); } catch { try { kid.kill(signal); } catch {} }
-}
-
-/// SIGTERM lets a suite say what it was waiting for; SIGKILL ends whatever is left.
-function stopGroup(kid) {
-  signalGroup(kid, "SIGTERM");
-  return setTimeout(() => signalGroup(kid, "SIGKILL"), GRACE_MS);
-}
+/// SIGTERM lets a suite say what it was waiting for; SIGKILL ends whatever is left, in the suite's
+/// group or out of it (#17965).
+const stopSuite = (kid, mark) => stopTree({ group: kid.pid, mark }, { graceMs: GRACE_MS });
 
 /// Suites sit in their own groups, so a signal to the runner has to be passed on.
 export function stopSuitesOnSignal() {
@@ -49,21 +44,23 @@ export function runSuite(s, { root, timeoutMs }) {
   return new Promise((resolveRun) => {
     const started = Date.now();
     const { home, env } = suiteEnv(root, s.env);
-    const kid = spawn(cmd, args, { cwd: root, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
-    let out = "", timedOut = false, hardKill = null, stopped = null;
-    const run = { stop: (then) => { stopped = then; hardKill ??= stopGroup(kid); } };
+    const tree = markedEnv(env);
+    const kid = spawn(cmd, args, { cwd: root, env: tree.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "", timedOut = false, stopping = null, stopped = null;
+    const stop = () => (stopping ??= stopSuite(kid, tree.mark));
+    const run = { stop: (then) => { stopped = then; stop(); } };
     live.add(run);
-    const timer = setTimeout(() => { timedOut = true; hardKill ??= stopGroup(kid); }, s.timeoutMs || timeoutMs);
+    const timer = setTimeout(() => { timedOut = true; stop(); }, s.timeoutMs || timeoutMs);
     kid.stdout.on("data", d => (out += d));
     kid.stderr.on("data", d => (out += d));
-    kid.on("close", (code, signal) => {
+    // A descendant holding the output pipe would delay "close" until the time limit.
+    kid.on("exit", () => stop());
+    kid.on("close", async (code, signal) => {
       clearTimeout(timer);
-      clearTimeout(hardKill);
-      // Reap the WHOLE process group on every exit, not only on timeout (#6447 CI bounce): a
-      // suite that throws leaves its spawned hubs alive, holding their fixed ports, and the
-      // NEXT run's suite on that port talks to a poisoned orphan. Suites that cleaned up lose
-      // nothing (their group is already gone; ESRCH is swallowed).
-      try { process.kill(-kid.pid, "SIGKILL"); } catch {}
+      // Reap the WHOLE tree on every exit, not only on timeout (#6447 CI bounce): a suite that
+      // throws leaves its spawned hubs alive, holding their fixed ports, and the NEXT run's
+      // suite on that port talks to a poisoned orphan.
+      await stop();
       rmSync(home, { recursive: true, force: true });
       live.delete(run);
       if (stopped) { if (!live.size) stopped(); return; }

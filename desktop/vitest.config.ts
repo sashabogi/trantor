@@ -17,6 +17,10 @@ export default defineConfig({
     // the CI Mac runs a whole screen test in several seconds
     testTimeout: process.env.CI ? 20_000 : 5_000,
     environment: "node",
+    // #17965: unbounded workers reached 4.5 GB each and filled the machine's memory.
+    maxWorkers: 4,
+    minWorkers: 1,
+    poolOptions: { forks: { execArgv: ["--max-old-space-size=2048"] } },
     setupFiles: [fileURLToPath(new URL("./src/testSetup.ts", import.meta.url))],
     include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
   },

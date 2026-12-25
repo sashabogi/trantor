@@ -54,6 +54,7 @@ import { effortName, isInfraFailure, providerForModel } from "../lib/fitness.mjs
 import { capConfig, capDecision, capHandoffPrompt, capPointerLine, capExhaustedNote } from "../lib/context-cap.mjs";
 import { ocCompactionContent, ocCompactionLogLine, opencodeSeatProfileEnv, readOpencodeUserConfig, seatMcpOverlay, seatPermissionOverlay, seatConfigContent } from "../lib/seat-compaction.mjs";
 import { runSeatTurnSync, seatMemoryPlan } from "../lib/seat-memory.mjs";
+import { keptAtTurnEnd, markedEnv, stopTreeSync } from "../lib/process-tree.mjs";
 import { seatSignalPrefix } from "../lib/seat-signal-guard.mjs";
 import { providerMismatch } from "../lib/seat-provider.mjs";
 import { burnCeiling, afterTurn, burnVerdict, budgetRelease, budgetHeldNotice, budgetHeldStatus, heldNoticeKey, cardMovedSince } from "../lib/burn-guard.mjs";
@@ -1352,7 +1353,10 @@ async function runTurn(prompt, isFirst, trigger = "kickoff", opts = {}) {
   } catch {}
   // #6134: the box fires from INSIDE the shell, walking its own descendants bottom-up with `pgrep -P`
   // (setsid escapes a group signal, never its parent). The marker file tells node "cut", not "crashed".
-  const sweep = `sweep() { local p; for p in $(pgrep -P $1 2>/dev/null); do sweep $p; done; kill -KILL $1 2>/dev/null; }`;
+  const sweep = `tree() { local p; for p in $(pgrep -P $1 2>/dev/null); do tree $p; done; echo $1; }
+sweep() { local all n=0; all=$(tree $1); kill -TERM $all 2>/dev/null
+  while [ $n -lt 30 ] && ps -o state= -p $(echo $all | tr ' ' ,) 2>/dev/null | grep -qv '^Z'; do sleep 0.1; n=$((n+1)); done
+  kill -KILL $all $(tree $1) 2>/dev/null; }`;
   // #7742: the box must neither hold the sid capture pipe nor orphan its sleep on turn exit.
   // #7752: the box POLLS instead of one long sleep — the watchdog's stall marker (a silent
   // turn) breaks the loop at the stall window, the deadline breaks it at the full box, and only
@@ -1365,6 +1369,7 @@ ${sweep}
   deadline=$(( $(date +%s) + ${Math.ceil(TURN_MAX_MS / 1000)} ))
   while :; do
     kill -0 $job 2>/dev/null || exit 0
+    kill -0 $PPID 2>/dev/null || break
     [ -f "${STALLF}" ] && break
     d=$(cat "${DEADLINEF}" 2>/dev/null); case "$d" in ""|*[!0-9]*) ;; *) deadline=$d;; esac
     [ "$(date +%s)" -ge "$deadline" ] && break
@@ -1392,25 +1397,17 @@ trap backstop TERM` : "";
 { ${inner} ; } 2> >(${SCRUB} --tee2 ${ERRF}; : >> "${DRAINF}") &
 job=$!${box}${backstop}
 wait $job; turn_exit=$?
-[ -n "$boxpid" ] && kill $boxpid 2>/dev/null
+if [ -f "${CUTF}" ] || [ -f "${STALLF}" ]; then turn_exit=137; else [ -n "$boxpid" ] && kill $boxpid 2>/dev/null; fi
 [ -n "$boxpid" ] && wait $boxpid 2>/dev/null
 exit $turn_exit`;
-  // #14214: reaps the turn's group once the CLI's exit ended the turn. The group survives
-  // reparenting (pgid == bash pid, detached spawn), so the kill reaches scrubbers AND the
-  // grandchildren holding their fds; the ps listing names what is reaped in the turn's report.
-  // Soft-fails everywhere: a ps error or a kill with nothing left (ESRCH) is never a turn failure.
-  function reapTurnGroup(pgid) {
+  // #14214, #17965: ends what the turn left once the CLI's exit ended it: its group (pgid == bash pid,
+  // detached spawn) and whatever left the group but carries the turn's mark. TERM, then KILL, and the
+  // report names what was ended. A turn that could not be listed still has its group killed.
+  function reapTurnGroup(pgid, mark) {
     if (!pgid) return;
-    try {
-      const ps = spawnSync("ps", ["axo", "pid,pgid,command"], { encoding: "utf8", timeout: 5000 });
-      const left = [];
-      for (const line of String(ps.stdout || "").split("\n")) {
-        const m = /^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line);
-        if (m && Number(m[2]) === pgid && Number(m[1]) !== pgid) left.push(`${m[1]} ${m[3]}`);
-      }
-      if (left.length) log(`\x1b[33mturn ended at the CLI's exit; reaping ${left.length} leftover process(es) from the turn group: ${left.slice(0, 5).join("; ")}${left.length > 5 ? " …" : ""}\x1b[0m`);
-      process.kill(-pgid, "SIGKILL");
-    } catch {}
+    const { stopped } = stopTreeSync({ group: pgid, mark, keep: keptAtTurnEnd });
+    const left = stopped.filter(p => p.pid !== pgid).map(p => `${p.pid} ${p.command.slice(0, 80)}`);
+    if (left.length) log(`\x1b[33mturn ended at the CLI's exit; reaping ${left.length} leftover process(es) of the turn: ${left.slice(0, 5).join("; ")}${left.length > 5 ? " …" : ""}\x1b[0m`);
   }
   const spawnOpts = {
     // detached: bash leads its own process group so the box can kill the CLI and everything it
@@ -1441,7 +1438,8 @@ exit $turn_exit`;
   if (cli.pinned && OC_SEAT_CONFIG) spawnEnv.OPENCODE_CONFIG_CONTENT = OC_SEAT_CONFIG;
   // #14889: and its global rules and skills come from the seat profile, not the operator's ~/.claude.
   if (cli.pinned) Object.assign(spawnEnv, opencodeSeatProfileEnv());
-  spawnOpts.env = spawnEnv;
+  const tree = markedEnv(spawnEnv, { turn: true });
+  spawnOpts.env = tree.env;
   spawnOpts.maxBuffer = 16 * 1024 * 1024;
   const r = spawnSeat(shell, spawnOpts);
   runTurn.memoryFailure = r.memoryFailure || null;
@@ -1472,7 +1470,7 @@ exit $turn_exit`;
     }
   }
   try { unlinkSync(DRAINF); } catch {}
-  reapTurnGroup(r.pid);                  // #14214: the turn ended on the CLI's exit — no fd holder may keep the seat busy
+  reapTurnGroup(r.pid, tree.mark);       // #14214: the turn ended on the CLI's exit — no fd holder may keep the seat busy
   r.releaseMemoryScope?.();
   killWatchdog();                        // #6206: turn over — the watchdog dies NOW, it does not sleep on
   try { unlinkSync(STAMPF); } catch {}   // disarm any survivor: the stamp is gone

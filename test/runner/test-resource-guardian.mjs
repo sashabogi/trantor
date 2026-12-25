@@ -218,6 +218,8 @@ m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 raw = struct.pack('i', 2) + b'/usr/local/bin/node\\0\\0node\\0/repo/node_modules/vitest/vitest.mjs\\0RELAY_SESSION=seat-a:example\\0'
 class FakeKernel:
+    def proc_pid_rusage(self, *_):
+        return -1
     def sysctl(self, mib, count, data, size, *_):
         assert list(mib) == [1, 49, 42]
         m.c.memmove(data, raw, len(raw))

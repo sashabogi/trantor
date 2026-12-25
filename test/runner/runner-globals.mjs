@@ -15,6 +15,7 @@ import { capDecision, capExhaustedNote, capHandoffPrompt } from "../../lib/conte
 import { CREW_ADAPTER_VERSION } from "../../lib/dispatcher/harness/contract.mjs";
 import { newContainers, recordContainers } from "../../lib/docker-janitor.mjs";
 import * as fitness from "../../lib/fitness.mjs";
+import { keptAtTurnEnd, markedEnv, stopTreeSync } from "../../lib/process-tree.mjs";
 import { codexSessionId, geminiSessionId } from "../../lib/herdr-integration.mjs";
 import { projectCommitAuthor, withEnvFiles } from "../../lib/project.mjs";
 import { redactKeys } from "../../lib/redact.mjs";
@@ -780,6 +781,9 @@ export function runnerGlobals(
     busMessagesSince: async () => [],
     turnDelivered: () => false,
     listContainers: () => null,
+    keptAtTurnEnd,
+    markedEnv,
+    stopTreeSync,
     newContainers,
     recordContainers,
     snapshotBeforeCut,
