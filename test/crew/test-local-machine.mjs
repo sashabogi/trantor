@@ -20,7 +20,7 @@ writeFileSync(join(home, "config.json"), JSON.stringify(config));
 const ctx = { home, statePath: join(home, "windows"), env: { AGENT_BUS_DIR: home }, project: "drill", hub: "http://fixture" };
 
 test("up consumes a local label or host ID while retaining remote placement", () => {
-  for (const id of ["studio-mac", "Studio-Host", "studio-host"]) {
+  for (const id of ["studio-mac", "Studio-Host", "studio-host", "here"]) {
     const placement = takeMachine(["--machine", id, "codex", "--await-contract"]);
     assert.equal(placement.machine, "");
     assert.deepEqual(placement.args, ["codex", "--await-contract"]);
@@ -36,7 +36,7 @@ test("the parked swap suggestion launches locally and transfers to the idle repl
   const result = await continueParkedSeat(ctx, options, {
     get: async () => ({ ok: true, json: { peers } }),
     run: async args => {
-      assert.deepEqual(args, ["up", "codex", "--await-contract", "--difficulty", "hard"]);
+      assert.deepEqual(args, ["up", "codex", "--await-contract", "--difficulty", "hard", "--machine", "here"]);
       peers.push({ session: "codex-2:drill", phase: "idle", online: true });
       return { seat: "codex-2" };
     },

@@ -37,8 +37,8 @@ export async function continueParkedSeat(ctx, options, { run = runCrewCommand, g
     const target = roster.json.peers.find(p => p.session === `${persona}:${ctx.project}`);
     if (!target?.online || target.phase !== 'idle' || target.card || target.session === from) throw new Error('replacement must be an idle seat without a card');
   } else {
-    const args = ['up', options.replacement, '--await-contract', '--difficulty', options.difficulty];
-    if (options.machine) args.push('--machine', options.machine);
+    // Without a machine this swap means here, not the default machine for new seats.
+    const args = ['up', options.replacement, '--await-contract', '--difficulty', options.difficulty, '--machine', options.machine || 'here'];
     const started = await run(args, { cwd: ctx.dir, env: ctx.env });
     persona = started.seat;
     if (!persona || persona.includes(',')) throw new Error('up did not return one replacement seat');
