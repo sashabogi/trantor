@@ -25,6 +25,7 @@ import { dutyRunnerPid } from "../lib/canary/probes.mjs";
 import { diskTimerStatus } from "../lib/disk-schedule.mjs";
 import { slotCount } from "../lib/heavy-gate.mjs";
 import { relayDoctorRow, relayStatus } from "../lib/relay-service.mjs";
+import { enrollDoctorRow } from "../lib/enroll-broker/doctor.mjs";
 
 import { collectorDoctorRow } from "../lib/collector-health.mjs";
 import { guardianStatus } from "../lib/guardian/service.mjs";
@@ -98,6 +99,10 @@ if (process.platform === "linux") {
   const system = process.getuid() === 0;
   if (diskTimerStatus(undefined, { system })) ok(`disk janitor: hourly systemd ${system ? "system" : "user"} timer active`);
   else warn(`disk janitor: hourly systemd ${system ? "system" : "user"} timer inactive`, system ? "trantor disk install" : "trantor disk install; loginctl enable-linger $(id -un)");
+}
+{
+  const row = await enrollDoctorRow({ seatsCanRun: ["claude", "codex", "kimi", "opencode"].some(has) });
+  if (row) row.level === "ok" ? ok(row.message) : warn(row.message, row.fix);
 }
 // The hub THIS directory's project actually routes to — pins first. Reading only the global
 // default meant the doctor could report a healthy local hub while every session in the project

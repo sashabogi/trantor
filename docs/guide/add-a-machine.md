@@ -11,6 +11,57 @@ A machine is a computer that runs seats: a laptop, a desktop in your office, or 
 5. Pin the project to the same hub with `trantor hub set <project> <hub-url>`. Use a URL reachable from both computers, rather than a loopback address. Run `trantor connect` from the remote checkout to wire its agent tools.
 6. For an invite-only hub, the remote computer needs an authorized human key that can enroll its seats. If it has none, run `trantor invite --name office-computer --scope <project>:owner` on your authorized computer. On the remote computer, set `url` in `~/.agent-bus/config.json` to that hub (enrollment reads the global URL), run `trantor enroll <token>`, then set `ownerIdentity` to `human` in that config. Preserve its other config fields. The invite grants ownership only for the named project; the runners enroll with their own project write keys.
 
+On Linux you can keep that human key away from the agents: see [run seats under an ordinary account](#run-seats-under-an-ordinary-account).
+
+## Run seats under an ordinary account
+
+A seat that starts for the first time needs an invite from the hub. Normally Trantor makes it with the owner key in the same account. Every agent in that account can read this key, and with it approve its own requests, change the rules or invite new owners.
+
+On a Linux machine with systemd, two accounts keep them apart. One holds the owner key and runs the enrolment service. The other runs the seats and has no owner key. It reaches the service over a Unix socket and gets nothing from it but invites for seats.
+
+1. Create the account for the seats and a group for the socket. Add only the seats' account to the group:
+
+   ```sh
+   sudo groupadd trantor-seats
+   sudo useradd --create-home --groups trantor-seats seats
+   ```
+
+2. In the account that holds the owner key, set `ownerIdentity` and the hub in `~/.agent-bus/config.json`, then install the service. Name every project; there is no "all":
+
+   ```sh
+   sudo trantor enroll-service install --group trantor-seats --projects <project>,<other-project>
+   ```
+
+   If `sudo` doesn't find `trantor` or `node`, use `sudo env "PATH=$PATH" trantor …`. Seats with a name of your own (`trantor up --as reviewer …`) need `--seats reviewer` as well. To change the projects or names, run the install again. Install Node and Trantor where the seats' account can't change them. The installer refuses if it can.
+
+3. In the seats' account, set up Trantor, the agent CLIs and the checkouts as above, but no owner key. Then point it to the service:
+
+   ```sh
+   trantor config set enrollSocket /run/trantor-enroll/enroll.sock
+   ```
+
+4. Check it with `trantor enroll-service status` in the first account and `trantor doctor` in the second. If the seats ran in the first account before, stop them there.
+
+### What the service gives out
+
+An invite for one seat name in one listed project. It is for an agent, may read and write in that project, lasts five minutes and works once. The service refuses people, other roles, other projects, names that aren't `<seat>:<project>`, the duty seat and the names of orchestrators. It takes at most 5 requests for a name and 40 in total in 10 minutes, and 40 and 300 in a day. The caller has to sign with the key it wants to enrol. The owner key never leaves the service, and neither it nor an invite is written to the log.
+
+A name that is in use stays with its key. Only when the service itself let in the old key, for example because a seat lost its key file, does a new key take over the name, and the old key ends. Such an invite lasts 30 seconds. If the name belongs to a seat on another machine, or to one that enrolled before the service was there, the owner has to hand it over: `trantor invite --name codex:<project> --scope <project>:write --replace`.
+
+If the service or the hub is away, the seat starts and says that it isn't enrolled, as it does without an owner key.
+
+### What it doesn't protect against
+
+- **Seats of the same account.** They share its files, so one can read the key of another, act as that seat, or replace its key. Seats that must not trust each other need separate machines.
+- **Who is calling.** Node can't ask the kernel for the user behind a connection. The folder `/run/trantor-enroll` (0750) and the socket (0660) decide it: every account in the group can use the service, and all of them count as one. Root can too.
+- **A token passed on.** The hub ties an invite to the name, not to the key. Another program in the group could spend it, but gets no more than it could have asked for.
+- **A name that moves at the wrong moment.** If the owner gives a name to another machine within the 30 seconds of a replacement invite, that invite can still end the new key.
+- **A seat that calls itself an orchestrator.** The hub believes what a session says about its kind when it registers. A key that never ran a seat can then do what an orchestrator may, such as choosing how a card is checked. It still can't approve anything, change the rules or invite.
+- **A flood of requests.** An agent in the group can use up the limit, so that no other new seat gets in for a while. Enrolled seats aren't affected.
+- **A hub on the same machine that lets everyone in.** With `RELAY_ENROLL=tofu` on a loopback address, any local account enrols without an invite. Use `RELAY_ENROLL=invite`.
+
+Remove it with `sudo trantor enroll-service uninstall`. Enrolled seats stay enrolled.
+
 ## Keep an idle machine visible
 
 On the remote computer, run `trantor machine heartbeat install --project <project>` to send signed health readings to that project's hub every 30 seconds, even with no seats. The service tries the host's project key first. If the key is missing or refused, it tries the configured owner or discovers local human identities when no owner is set. One service runs per account. Reinstall to change the project. Setting `healthHeartbeat` to `false` pauses reporting.
