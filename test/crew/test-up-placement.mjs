@@ -10,6 +10,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { namesElsewhere, upElsewhere } from "../../bin/crew/remote-up.mjs";
 import { seatLivingHere, surelyUnstarted, upArgs, upThereOrHere } from "../../bin/crew/placed-up.mjs";
+import { claudeAsRootProblem } from "../../lib/agent-cli-compatibility.mjs";
 import { drillEnv } from "../drill-env.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -256,6 +257,21 @@ test("the other half says that nothing started only while that is certain", asyn
     const broken = await f.run(["codex"], { CREW_MUX: "herdr" });
     assert.equal(broken.code, 1);
     assert.equal("nothingStarted" in broken.row, false, "a launch was attempted, so a seat may run");
+  });
+});
+
+test("a claude seat is refused before the start where the user is root", async () => {
+  assert.equal(claudeAsRootProblem(["codex", "claude"], 0), "Claude Code does not run unattended as root.");
+  assert.equal(claudeAsRootProblem(["claude"], 501), "");
+  assert.equal(claudeAsRootProblem(["codex"], 0), "");
+  await withFixture({ config: {} }, async f => {
+    writeFileSync(join(f.dir, "bin", "claude"), "#!/bin/sh\necho '2.1.300 (Claude Code)'\n", { mode: 0o755 });
+    const asRoot = { NODE_OPTIONS: "--import data:text/javascript,process.getuid=()=>0" };
+    const { code, row } = await f.run(["claude"], asRoot);
+    assert.equal(code, 1);
+    assert.equal(row.reason, "Claude Code does not run unattended as root.");
+    assert.equal(row.nothingStarted, true);
+    assert.deepEqual(f.launches(), []);
   });
 });
 

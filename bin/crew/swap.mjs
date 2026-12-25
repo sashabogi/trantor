@@ -8,6 +8,7 @@ import { call, commandExists } from "./core.mjs";
 import { resolveSpec } from "./models.mjs";
 import { runnerRecord, seatProcesses, signalProcesses } from "./processes.mjs";
 import { down, editRows, readRows, unregisterSeat } from "./state.mjs";
+import { claudeAsRootProblem } from "../../lib/agent-cli-compatibility.mjs";
 import { providerStatus } from "../../lib/providers.mjs";
 import { lookup } from "../../lib/model-catalog.mjs";
 import { resolveKeys } from "../../lib/provider-keys.mjs";
@@ -50,6 +51,8 @@ export async function validateReplacement(ctx, options, status = providerStatus)
   const provider = native ? options.agent : (explicit || field.split("/")[0] || (options.agent === "glm" ? "zai-coding-plan" : options.agent));
   const binary = native ? options.agent : "opencode";
   if (!commandExists(binary, ctx.env)) throw new Error(`${binary} CLI not found on PATH; old seat unchanged`);
+  const asRoot = native ? claudeAsRootProblem([options.agent]) : "";
+  if (asRoot) throw new Error(`${asRoot} Old seat unchanged.`);
   const registryName = provider === "zai-coding-plan" ? "zai" : provider;
   const env = resolveKeys(ctx.env, [join(ctx.home, ".token-scrooge/.env"), join(ctx.home, ".agent-bus/.env")], resolveSecrets(ctx.env));
   const rows = await status({ env, path: env.PATH, only: [registryName] });
