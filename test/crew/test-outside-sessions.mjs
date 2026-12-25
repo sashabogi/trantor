@@ -20,7 +20,7 @@ async function begin() {
   hub = await startTestHub();
   world = await helperWorld({ hub: hub.base });
   rmSync(world.handoff);
-  tool("fake-ps", `#!/bin/sh\ncase "$*" in *-axo*) cat "$HOME/ps.txt";; *) echo claude;; esac\n`);
+  tool("fake-ps", `#!/bin/sh\ncase "$*" in *-axo*) cat "$HOME/ps.txt";; *) for pid; do :; done; cat "$HOME/cmd.$pid" 2>/dev/null || echo claude;; esac\n`);
   tool("fake-lsof", `#!/bin/sh\nfor a; do [ "$was" = -p ] && list=$a; was=$a; done\nfor p in $(echo "$list" | tr , ' '); do printf 'p%s\\nn%s\\n' "$p" "${world.project}"; done\n`);
 }
 // Rows: pid ppid pgid tty comm.
@@ -64,4 +64,36 @@ test("a headless run and the pane's own processes are no reason to refuse", asyn
   const ran = await open();
   assert.equal(ran.code, 0, ran.stderr);
   assert.equal(started(), 1);
+});
+
+const commandOf = (pid, line) => writeFileSync(join(world.home, `cmd.${pid}`), `${line}\n`);
+// Settings > Accounts: the pane runs `trantor provider login claude`, which runs claude to sign in.
+const under = command => {
+  const claude = runsInTerminal();
+  claude[1] = 9002;
+  processes([9001, 1, 9001, "ttys009", "node"], [9002, 9001, 9001, "ttys009", "node"], claude);
+  commandOf(9001, command);
+  commandOf(9002, "node /opt/homebrew/lib/node_modules/trantor/bin/helper.mjs");
+};
+
+test("Trantor's own sign-in window is no outside session", async () => {
+  await begin();
+  await noLeader();
+  for (const command of ["node /opt/homebrew/bin/trantor provider login claude", "/opt/homebrew/bin/node /x/trantor/bin/provider.mjs login claude"]) {
+    under(command);
+    const ran = await open();
+    assert.equal(ran.code, 0, `${command}\n${ran.stderr}`);
+    terminal.kill("SIGKILL");
+    await ended(terminal);
+    emptyPane();
+  }
+});
+
+test("a parent that only mentions the sign-in command in its prompt does not hide a session", async () => {
+  await begin();
+  await noLeader();
+  under("claude -p Leave trantor provider login alone");
+  const ran = await open();
+  assert.equal(ran.code, 1, ran.stdout);
+  assert.equal(started(), 0);
 });
