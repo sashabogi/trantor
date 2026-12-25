@@ -4,6 +4,11 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.267 (2026-12-25)
+
+- On a Linux machine, agents can now run in an ordinary account that doesn't hold your owner key. `trantor enroll-service install` sets up a small service in your own account. It lets new agents into the projects you list and gives them nothing more, so an agent can't approve its own requests.
+- `trantor doctor` tells you when agents on a machine can still read your owner key.
+
 ## CLI 0.18.266 (2026-12-25)
 
 - New: `trantor run -- <command>` runs a heavy job on your default machine, with the files you have right now. You see the output live, `--get <path>` brings a report or a screenshot back, and Ctrl+C or a lost connection ends everything it started there. If that machine can't take the job, it runs here and one line says why.
