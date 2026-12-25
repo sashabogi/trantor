@@ -7,6 +7,7 @@
 // balances (same sources `trantor balances` reads) and says it is local-only — machines, seats and
 // burn rate print unknown, never a guess.
 // Usage: trantor capacity [--json] [--version 1 [--snapshot <id>]]
+import { guardianLine } from "../lib/guardian/summary.mjs";
 import { signedGet, sessionContext, relayUrl } from "../hooks/lib/api.mjs";
 import { fetchBalances, fmtBalance, keptReadingExpired } from "../lib/balances.mjs";
 import { loadProfile } from "./profile.mjs";
@@ -123,6 +124,7 @@ for (const m of machines) {
   console.log(`  ${m.machine}  · ${beat}`);
   console.log(`    load ${m.cpuPct != null ? m.cpuPct + "%" : "unknown"}${m.cores ? ` on ${m.cores} cores` : ""} · mem ${m.memUsed != null ? `${fmtBytes(m.memUsed)}/${fmtBytes(m.memTotal)} (${Math.round((m.memUsed / m.memTotal) * 100)}%)` : "unknown"} · pressure ${m.memPressurePct != null ? m.memPressurePct + "%" : "unknown"}`);
   console.log(`    swap ${m.swapUsed != null ? `${fmtBytes(m.swapUsed)}/${fmtBytes(m.swapTotal)}` : "unknown"} · disk free ${m.diskFree != null ? `${fmtBytes(m.diskFree)}/${fmtBytes(m.diskTotal)}` : "unknown"} · seats ${m.seatsOnline != null ? `${m.seatsOnline}/${m.seats} online` : "unknown"}`);
+  console.log(`    ${guardianLine(m.guardian)}`);
 }
 
 console.log("\nSEATS");
