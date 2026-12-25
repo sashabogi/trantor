@@ -2,7 +2,7 @@ import { Icon as UIIcon } from "../Icon";
 // The source control sidebar (#14044): the one column the Workspace's left side and Code's sidebar share.
 // #14344: one header row, a Changes / Files switch, one scroller, what needs the operator first, history folded.
 // Every git mutation reuses the Code screen's scoped bridge.
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { LockKeyhole, RefreshCw } from "lucide-react";
 import { Avatar } from "../Avatar";
 import { Button } from "../Button";
@@ -31,7 +31,7 @@ import { StashesSection } from "./StashesSection";
 import { GitBar } from "./GitBar";
 import { HealthLine } from "./HealthLine";
 import type { Navigate } from "../../routes";
-import { readLandedSeen, readScmView, writeLandedSeen, writeScmView, type ScmView } from "./sectionState";
+import { readLandedSeen, readScmSectionOpen, readScmView, revealBranches, writeLandedSeen, writeScmView, type ScmView } from "./sectionState";
 import { SearchPane } from "../../screens/Code/SearchPane";
 import { useShellMode } from "../../shell/shellMode";
 import { seatLabel } from "../identity";
@@ -340,6 +340,15 @@ function HistorySections(p: ViewProps & { snap: ScopeSnapshot | null; contained?
   const layout: SidebarLayout = sidebarLayout(mode);
   const policy = useGitPolicy(p.project);
   const canLand = landOffered(layout, { source: policy.source, effective: effectivePolicy(policy, mode) });
+  // #18107: a direct agent is easy to miss inside a closed group, so the section opens when one
+  // appears — unless the operator closed it himself, which the stored choice records.
+  const directCount = p.directAgents?.length ?? 0;
+  const sawAgents = useRef(false);
+  useEffect(() => {
+    const appeared = directCount > 0 && !sawAgents.current;
+    sawAgents.current = directCount > 0;
+    if (appeared && readScmSectionOpen("branches", true)) revealBranches();
+  }, [directCount]);
   return (
     <>
       {!remoteSeat && snap && <CollapsibleSection section="commits" title="Recent commits" count={snap.log.length} defaultOpen={false} contained={contained}>
@@ -348,7 +357,7 @@ function HistorySections(p: ViewProps & { snap: ScopeSnapshot | null; contained?
       {!remoteSeat && layout.manualGit && <CollapsibleSection section="stashes" title="Stashes" defaultOpen={false} contained={contained}>
         <StashesSection project={p.project} scope={p.scope} onMutated={p.onMutated} />
       </CollapsibleSection>}
-      <CollapsibleSection section="branches" title="Branches and seats" count={1 + p.seats.length} defaultOpen={false} contained={contained}>
+      <CollapsibleSection section="branches" title="Branches and seats" count={1 + p.seats.length + directCount} defaultOpen={false} contained={contained}>
         <BranchesSection project={p.project} scope={p.scope} seats={p.seats} onPickScope={p.onPickScope} onOpenRemoteFile={p.onOpenRemoteFile}
           directAgents={p.directAgents}
           land={canLand && p.landClient ? { client: p.landClient, onLanded: p.onMutated } : undefined} />
