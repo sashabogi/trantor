@@ -148,7 +148,7 @@ Configures the background watcher that stops runaway worker processes started by
   - **Dry run** (`resourceGuardian.dryRun`, default On) — logs what it would stop without signalling processes.
   - **Tree memory cap** (`resourceGuardian.treeBytes`, default 8 GiB) — maximum RSS for one owned worker tree.
   - **Keep list** (`resourceGuardian.keep`) — extra executable basenames the guardian must never stop (in addition to built-in protections for agent sessions, ancestors, `colima`, `docker`, and `postgres`).
-- **Thresholds** *(read-only)*: displays the remaining guardian parameters (`sampleMs`, `orphanMs`, `orphanBytes`, `swapGrowthBytes`, `swapWindowMs`, `pressureMs`, `pressureMinBytes`, `stopIntervalMs`, `psiSomeAvg10`, and `graceMs`).
+- **Thresholds** *(read-only)*: displays the remaining guardian parameters (`sampleMs`, `orphanMs`, `orphanBytes`, `swapGrowthBytes`, `swapWindowMs`, `pressureMs`, `pressureMinBytes`, `stopIntervalMs`, `psiSomeAvg10`, `graceMs`, `idleOrphanMs`, `idleWindowMs`, and `idleCpuMs`).
 
 See the [resource guardian reference](../../reference/resource-guardian.md).
 
