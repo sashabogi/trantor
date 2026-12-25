@@ -263,7 +263,7 @@ export function ShellV2({ startDeps, recovery }: {
   const props: ScreenProps = { client: data.client, project: data.active, onNavigate, onStartProject: start.startProject, wake, orchestratorLive: data.live.includes(data.active) };
   const notice = data.active ? (
     <WakeLine project={data.active} state={start.wakes.get(data.active)} startedAt={start.wakeStarts.get(data.active)}
-      hint={start.planHint === data.active} onRetry={p => void start.retry(p)} onBringIn={p => void start.bringIn(p)} onDismiss={start.dismissWake}
+      hint={start.planHint === data.active} onRetry={p => void start.retry(p)} onDismiss={start.dismissWake}
       onDismissHint={start.dismissHint} onNavigate={onNavigate} />
   ) : null;
   useEffect(() => keepInputsPlain(document.body), []);

@@ -1,6 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
 import { StartupTrust, isChoiceDialog, useStartupTrust, type TrustListen } from "../../../features/genesis/StartupTrust";
-import { OutsideSession } from "../../../features/chat/OpenRefused";
 import { Icon as UIIcon } from "../../ui/Icon";
 // The wake, said plainly: a Workspace status line and a one-line shell notice (#13984).
 import { useEffect, useState } from "react";
@@ -24,11 +23,11 @@ export function OpenWakeTerminal({ project, onNavigate }: { project: string; onN
   }}>Open Terminal</Button>;
 }
 
-export function WakeLine({ project, state, startedAt, hint, onRetry, onBringIn, onDismiss, onDismissHint, onNavigate, trustInvoke = invoke, trustListen }: {
+export function WakeLine({ project, state, startedAt, hint, onRetry, onDismiss, onDismissHint, onNavigate, trustInvoke = invoke, trustListen }: {
   onNavigate: Navigate;
   trustInvoke?: typeof invoke; trustListen?: TrustListen;
   project: string; state: WakeRowState | undefined; startedAt: number | undefined; hint: boolean;
-  onRetry: (p: string) => void; onBringIn: (p: string) => void; onDismiss: (p: string) => void; onDismissHint: () => void;
+  onRetry: (p: string) => void; onDismiss: (p: string) => void; onDismissHint: () => void;
 }) {
   const trust = useStartupTrust(project, trustInvoke, trustListen);
   const flying = wakeInFlight(state);
@@ -43,11 +42,8 @@ export function WakeLine({ project, state, startedAt, hint, onRetry, onBringIn, 
   const line = wakeStatusLine(state, flying ? elapsed : undefined);
   if (trust && !isChoiceDialog(trust)) return <div role="status" aria-label={`${project} start status`}><StartupTrust key={trust.id} prompt={trust} invokeFn={trustInvoke} /></div>;
   if (!line && !hint) return null;
-  if (state?.phase === "outcome" && state.kind === "outside" && state.bringIn) return (
-    <div aria-label={`${project} start status`} className="shrink-0 border-b border-[var(--v2-edge)] bg-[var(--v2-panel)] px-2">
-      <OutsideSession text={state.text} problem={state.problem} onBringIn={() => onBringIn(project)} />
-    </div>
-  );
+  // The Start panel below says this itself, with the same button.
+  if (state?.phase === "outcome" && state.kind === "outside" && state.bringIn) return null;
   return (
     <div role="status" aria-label={`${project} start status`}
       className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--v2-edge)] bg-[var(--v2-panel)] px-5 py-2 text-v2-body">

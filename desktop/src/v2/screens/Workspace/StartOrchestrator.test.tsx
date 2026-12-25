@@ -66,7 +66,7 @@ function Harness({ live }: { live: string[] }) {
   const wake = { wakes: w.wakes, start: (p: string) => void w.retry(p), bringIn: (p: string) => void w.bringIn(p) };
   return (
     <>
-      <WakeLine project="alpha" state={w.wakes.get("alpha")} startedAt={undefined} hint={false} onBringIn={wake.bringIn}
+      <WakeLine project="alpha" state={w.wakes.get("alpha")} startedAt={undefined} hint={false}
         onRetry={wake.start} onDismiss={w.dismiss} onDismissHint={() => {}} onNavigate={() => {}} />
       <RightPanel project="alpha" seat={undefined} orchestrator={undefined} onPickBranch={() => {}} onNavigate={() => {}} onClose={() => {}} wake={wake} />
       <Rail screen="workspace" project="alpha" live={live} needsYou={0} update={null} onNavigate={() => {}} onWake={wake.start} />
@@ -183,6 +183,7 @@ describe("a session that runs outside Trantor", () => {
     expect(host.textContent).toContain("Claude is already running in this folder outside Trantor");
     expect(host.textContent).not.toContain("trantor takeover");
     expect(startButton()).toBeNull();
+    expect(bringIn()).toHaveLength(1);
     let release: () => void = () => {};
     const done = takeoverAnswer;
     takeoverAnswer = async () => { await new Promise<void>(r => { release = r; }); return done(); };
@@ -199,7 +200,7 @@ describe("a session that runs outside Trantor", () => {
     await mount([]);
     await click(host.querySelector('nav button[aria-label="Start alpha"]'));
     await settle();
-    expect(bringIn().length).toBeGreaterThan(0);
+    expect(bringIn()).toHaveLength(1);
   });
 
   it("keeps the button and says why the session was not brought in", async () => {
