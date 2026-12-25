@@ -4,7 +4,7 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
-## CLI 0.18.265 (2026-12-25)
+## CLI 0.18.266 (2026-12-25)
 
 - New: `trantor run -- <command>` runs a heavy job on your default machine, with the files you have right now. You see the output live, `--get <path>` brings a report or a screenshot back, and Ctrl+C or a lost connection ends everything it started there. If that machine can't take the job, it runs here and one line says why.
 - Agents know about it: test suites, builds and hidden browsers that don't need your machine go through `trantor run`.

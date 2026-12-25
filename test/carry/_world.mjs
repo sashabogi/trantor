@@ -38,7 +38,7 @@ export function world({ remote } = {}) {
     const home = join(root, name), bus = join(home, ".agent-bus"), projects = join(home, "projects");
     mkdirSync(bus, { recursive: true }); mkdirSync(projects, { recursive: true });
     writeFileSync(join(bus, "config.json"), JSON.stringify({ machineLabel: name, carryRemote: setting }));
-    writeFileSync(join(home, ".gitconfig"), "[user]\n\tname = fixture\n\temail = fixture@example.test\n[init]\n\tdefaultBranch = main\n[protocol \"file\"]\n\tallow = always\n");
+    writeFileSync(join(home, ".gitconfig"), "[user]\n\tname = fixture\n\temail = fixture@example.test\n[init]\n\tdefaultBranch = main\n[protocol \"file\"]\n\tallow = always\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n");
     const env = { ...process.env, HOME: home, AGENT_BUS_DIR: bus, TRANTOR_DEV_ROOT: projects, GIT_CONFIG_GLOBAL: join(home, ".gitconfig"), GIT_CONFIG_NOSYSTEM: "1",
       PATH: `${bin}:${process.env.PATH}`, CARRY_TEST_SSH_LOG: join(root, "ssh.log"), CARRY_TEST_HOSTNAME: "" };
     delete env.RELAY_DATA_DIR; delete env.RELAY_PROJECT;
