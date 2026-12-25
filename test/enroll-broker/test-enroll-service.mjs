@@ -1,18 +1,27 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, chownSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { askBroker, enrollRequest } from "../../lib/enroll-broker/client.mjs";
-import { changeableBy, install, parseOptions, status, uninstall, unitText, UNIT } from "../../lib/enroll-broker/service.mjs";
+import { install, parseOptions, status, uninstall, unitText, UNIT } from "../../lib/enroll-broker/service.mjs";
+import { changeableBy } from "../../lib/enroll-broker/trusted-code.mjs";
 import { drillEnv } from "../drill-env.mjs";
 import { enrollWorld, seatKey } from "../lib/enroll-world.mjs";
 import { ended, eventually } from "../lib/waits.mjs";
 
 const at = path => fileURLToPath(new URL("../../" + path, import.meta.url));
 const { uid, gid } = { uid: process.getuid(), gid: process.getgid() };
+
+/// A package as npm leaves it, with one dependency inside and one beside it. Returns the service's script.
+function fakePackage(folder) {
+  for (const path of ["bin", "lib/deep", "node_modules/zod/lib", "../beside/lib"]) mkdirSync(join(folder, path), { recursive: true, mode: 0o755 });
+  for (const path of ["bin/enroll-broker.mjs", "lib/deep/x.mjs", "node_modules/zod/lib/index.js", "../beside/lib/index.js"]) writeFileSync(join(folder, path), "", { mode: 0o644 });
+  writeFileSync(join(folder, "package.json"), JSON.stringify({ dependencies: { zod: "1", beside: "1", missing: "1" } }), { mode: 0o644 });
+  return join(folder, "bin/enroll-broker.mjs");
+}
 
 // The hub, the owner and the service are real. Only systemd and the group list are played.
 async function linux(t, { group = "seats:x:4711:" } = {}) {
@@ -22,9 +31,10 @@ async function linux(t, { group = "seats:x:4711:" } = {}) {
   process.env.RELAY_URL = "http://127.0.0.1:9";
   t.after(() => { delete process.env.RELAY_URL; });
   writeFileSync(join(w.ownerBus, "config.json"), JSON.stringify({ url: w.hub.base, ownerIdentity: "sam" }));
-  const calls = [], unitDir = join(w.dir, "units"), node = join(w.dir, "node"), script = join(w.dir, "broker.mjs");
+  const calls = [], unitDir = join(w.dir, "units"), node = join(w.dir, "node");
   chmodSync(w.dir, 0o755);
-  for (const file of [node, script]) writeFileSync(file, "", { mode: 0o755 });
+  writeFileSync(node, "", { mode: 0o755 });
+  const script = fakePackage(join(w.dir, "lib", "node_modules", "trantor"));
   let service = null;
   const stopService = async () => { if (service) { service.kill(); await ended(service); service = null; } };
   t.after(stopService);
@@ -70,7 +80,7 @@ test("install refuses what would give the key away or can't work", async t => {
   mkdirSync(open);
   chmodSync(open, 0o777);
   writeFileSync(join(open, "node"), "");
-  await refused({ node: join(open, "node") }, /another account can change/);
+  await refused({ node: join(open, "node") }, /another account could change/);
   const key = join(m.ownerBus, "keys", "sam.json");
   chmodSync(key, 0o640);
   await refused({}, /other accounts can read/);
@@ -80,6 +90,38 @@ test("install refuses what would give the key away or can't work", async t => {
   writeFileSync(join(m.ownerBus, "config.json"), JSON.stringify({ url: m.hub.base }));
   await refused({}, /no owner key/);
   assert.equal(existsSync(m.unitDir), false, "nothing was written");
+});
+
+test("install names the one path in the package or its dependencies that another account could change", async t => {
+  const m = await linux(t);
+  const folder = join(m.dir, "lib", "node_modules", "trantor");
+  const refused = path => assert.rejects(install(m.options, m.host), error => error.message.includes("could change " + realpathSync(path) + ","), path);
+  for (const path of ["lib/deep/x.mjs", "lib/deep", "package.json", "node_modules", "node_modules/zod/lib/index.js", "../beside/lib", "../beside/lib/index.js"]) {
+    const target = join(folder, path), { mode } = statSync(target);
+    for (const extra of [0o002, 0o1002]) {
+      chmodSync(target, mode | extra);
+      await refused(target);
+    }
+    chmodSync(target, mode);
+  }
+  const store = join(m.dir, "store");
+  mkdirSync(store, { mode: 0o755 });
+  writeFileSync(join(store, "index.js"), "");
+  chmodSync(join(store, "index.js"), 0o666);
+  symlinkSync(store, join(folder, "node_modules", "linked"));
+  await refused(join(store, "index.js"));
+  chmodSync(join(store, "index.js"), 0o644);
+  symlinkSync(join(m.dir, "gone"), join(folder, "node_modules", "broken"));
+  symlinkSync(folder, join(folder, "node_modules", "loop"));
+
+  const shared = join(folder, "lib/deep/x.mjs"), group = statSync(shared).gid;
+  chmodSync(shared, 0o664);
+  const mine = { ...m.host, account: { ...m.host.account, gid: group } };
+  // Root's own group always counts as root's, so root has to hand the file to another one.
+  if (!uid) chownSync(shared, 0, 4712);
+  await assert.rejects(install(m.options, { ...m.host, account: { ...m.host.account, gid: uid ? 4712 : 0 } }), /could change .*x\.mjs/, "a group that isn't the account's own");
+  if (!uid) chownSync(shared, 0, group);
+  assert.match((await install(m.options, mine)).join(), /runs as keeper/, "the account's own group is no other account");
 });
 
 test("the options name a group and single projects", () => {
@@ -105,12 +147,15 @@ test("code only root or the service's account can change is accepted", t => {
   chmodSync(dir, 0o755);
   const file = join(dir, "x.mjs");
   writeFileSync(file, "");
-  assert.equal(changeableBy(file, { uid, gid: 4711 }), "");
+  const own = statSync(file).gid, seats = 4711;
+  assert.equal(changeableBy(file, { uid, gid: own, seats }), "");
   // Root's own files are fine for every account, so root can't play the stranger.
-  if (uid) assert.notEqual(changeableBy(file, { uid: uid + 1, gid: 4711 }), "", "it belongs to someone else");
+  if (uid) assert.notEqual(changeableBy(file, { uid: uid + 1, gid: own, seats }), "", "it belongs to someone else");
   chmodSync(file, 0o664);
-  assert.equal(changeableBy(file, { uid, gid: 4711 }), "");
-  assert.notEqual(changeableBy(file, { uid, gid: statSync(file).gid }), "", "the seats' group may write");
+  assert.equal(changeableBy(file, { uid, gid: own, seats }), "");
+  assert.notEqual(changeableBy(file, { uid, gid: own, seats: own }), "", "the seats' group may write");
+  // Root's files belong to root's group, whoever runs the service.
+  if (uid) assert.notEqual(changeableBy(file, { uid, gid: own + 1, seats }), "", "some other group may write");
 });
 
 test("the command says what it needs", async () => {

@@ -32,7 +32,7 @@ On a Linux machine with systemd, two accounts keep them apart. One holds the own
    sudo trantor enroll-service install --group trantor-seats --projects <project>,<other-project>
    ```
 
-   If `sudo` doesn't find `trantor` or `node`, use `sudo env "PATH=$PATH" trantor …`. Seats with a name of your own (`trantor up --as reviewer …`) need `--seats reviewer` as well. To change the projects or names, run the install again. Install Node and Trantor where the seats' account can't change them. The installer refuses if it can.
+   If `sudo` doesn't find `trantor` or `node`, use `sudo env "PATH=$PATH" trantor …`. Seats with a name of your own (`trantor up --as reviewer …`) need `--seats reviewer` as well. To change the projects or names, run the install again. Install Node and Trantor where only root or this account can write. The installer checks Node, the whole Trantor package and its dependencies, and names the path if another account or group could change it.
 
 3. In the seats' account, set up Trantor, the agent CLIs and the checkouts as above, but no owner key. Then point it to the service:
 
@@ -57,7 +57,7 @@ If the service or the hub is away, the seat starts and says that it isn't enroll
 - **A token passed on.** The hub ties an invite to the name, not to the key. Another program in the group could spend it, but gets no more than it could have asked for.
 - **A name that moves at the wrong moment.** If the owner gives a name to another machine within the 30 seconds of a replacement invite, that invite can still end the new key.
 - **A seat that calls itself an orchestrator.** The hub believes what a session says about its kind when it registers. A key that never ran a seat can then do what an orchestrator may, such as choosing how a card is checked. It still can't approve anything, change the rules or invite.
-- **A flood of requests.** An agent in the group can use up the limit, so that no other new seat gets in for a while. Enrolled seats aren't affected.
+- **A flood of requests.** An agent in the group can use up the limit or keep all 32 connections busy, so that no other new seat gets in for a while. Enrolled seats aren't affected.
 - **A hub on the same machine that lets everyone in.** With `RELAY_ENROLL=tofu` on a loopback address, any local account enrols without an invite. Use `RELAY_ENROLL=invite`.
 
 Remove it with `sudo trantor enroll-service uninstall`. Enrolled seats stay enrolled.
