@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, rmSync } from 'node:fs';
 import { test } from 'node:test';
+import { discoverPostgresBinaries } from '../dispatcher/pg-fixture.mjs';
 
 const url = path => JSON.stringify(new URL(path, import.meta.url).href);
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -41,6 +42,8 @@ console.log(JSON.stringify({ fixture: true, pid: world.claude.pid, home: world.h
 });
 
 test('a killed suite leaves no Postgres server', async t => {
+  const found = discoverPostgresBinaries();
+  if (found.status === 'missing') return t.skip(found.reason);
   const got = await cutOff(`import { postgresConnection } from ${url('../dispatcher/pg-fixture.mjs')};
 const { host } = await postgresConnection();
 const { readdirSync, readFileSync } = await import('node:fs');

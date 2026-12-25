@@ -4,7 +4,7 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
-## CLI 0.18.262 (2026-12-25)
+## CLI 0.18.263 (2026-12-25)
 
 - When an agent finishes or runs out of time, everything it started now stops too. Test programs used to stay behind and could fill the memory of your Mac. Databases and services an agent starts on purpose keep running.
 - The resource guardian measures memory correctly now and also finds small leftovers. `trantor capacity` shows them for each machine, with the session they belong to.
