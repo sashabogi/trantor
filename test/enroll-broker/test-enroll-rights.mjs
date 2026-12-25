@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -94,6 +94,23 @@ test("a seat that lost its key gets its name back, also after the service restar
   assert.equal((await w.call(first, "GET", "/tasks?project=demo")).status, 401, "the old key ended");
   await w.restartBroker();
   assert.deepEqual(await w.enroll(third), { ok: true, reason: "enrolled" });
+});
+
+test("requests nobody spends don't push the key that holds the name off the list", async t => {
+  const w = await enrollWorld(t, { broker: { limits: [{ ms: 60_000, name: 100, all: 100 }] } });
+  assert.equal((await w.enroll(seatKey("codex:demo"))).ok, true);
+  for (let i = 0; i < 9; i++) assert.equal((await askBroker(w.socket, enrollRequest(seatKey("codex:demo"), "demo"))).ok, true, "request " + i);
+  assert.deepEqual(await w.enroll(seatKey("codex:demo")), { ok: true, reason: "enrolled" });
+});
+
+test("a full list drops names nobody uses before one that is in use", async t => {
+  const w = await enrollWorld(t, { broker: { names: 3, limits: [{ ms: 60_000, name: 100, all: 100 }] } });
+  assert.equal((await w.enroll(seatKey("codex:demo"))).ok, true);
+  for (let i = 2; i < 8; i++) assert.equal((await askBroker(w.socket, enrollRequest(seatKey(`kimi-${i}:demo`), "demo"))).ok, true);
+  assert.equal((await w.enroll(seatKey("glm-swap-0a1b2c3d:demo"))).ok, true);
+  const listed = Object.keys(JSON.parse(readFileSync(join(w.settings.state, "issued.json"), "utf8")).names);
+  assert.deepEqual(listed, ["codex:demo", "kimi-6:demo", "kimi-7:demo"], "a swap's name is never used again, so it takes no place");
+  assert.deepEqual(await w.enroll(seatKey("codex:demo")), { ok: true, reason: "enrolled" });
 });
 
 test("a seat of another machine keeps its name, whether it was there first or came later", async t => {
