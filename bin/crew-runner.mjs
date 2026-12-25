@@ -1376,12 +1376,13 @@ ${sweep}
     sleep 1 & sleeppid=$!
     wait "$sleeppid"
   done
-  kill -0 $job 2>/dev/null || exit 0
   reason=stall
   [ -f "${STALLF}" ] || reason=box
   ${snapshotCmd} "$reason" 2>> ${ERRF}
+  kill -0 $job 2>/dev/null || exit 0
   [ -f "${STALLF}" ] || : > ${CUTF}
   sweep $job
+  exit 137
 ) >/dev/null 2>&1 & boxpid=$!` : "\nboxpid=";
   const backstop = TURN_MAX_MS ? `
 ${sweep}
@@ -1393,12 +1394,14 @@ backstop() {
   exit 137
 }
 trap backstop TERM` : "";
+  // #17965: only the box knows whether it cut the turn. A stall marker alone does not say so: the CLI
+  // may end by itself before the box acts on it, and then its own exit code stands.
   const shell = `set -o pipefail
 { ${inner} ; } 2> >(${SCRUB} --tee2 ${ERRF}; : >> "${DRAINF}") &
 job=$!${box}${backstop}
 wait $job; turn_exit=$?
-if [ -f "${CUTF}" ] || [ -f "${STALLF}" ]; then turn_exit=137; else [ -n "$boxpid" ] && kill $boxpid 2>/dev/null; fi
-[ -n "$boxpid" ] && wait $boxpid 2>/dev/null
+[ -f "${CUTF}" ] || [ -f "${STALLF}" ] || { [ -n "$boxpid" ] && kill $boxpid 2>/dev/null; }
+[ -n "$boxpid" ] && { wait $boxpid 2>/dev/null; [ $? -eq 137 ] && turn_exit=137; }
 exit $turn_exit`;
   // #14214, #17965: ends what the turn left once the CLI's exit ended it: its group (pgid == bash pid,
   // detached spawn) and whatever left the group but carries the turn's mark. TERM, then KILL, and the

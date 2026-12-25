@@ -12,7 +12,7 @@ const ROOT = new URL("../../", import.meta.url).pathname.replace(/\/$/, "");
 const outputDir = join(ROOT, ".agent-bus-out");
 fs.mkdirSync(outputDir, { recursive: true });
 
-async function drill(t, maxMs, slow = false, inheritBoxOutput = false) {
+async function drill(t, maxMs, slow = false, inheritBoxOutput = false, ending = `/bin/sleep ${slow ? 30 : 0.2}`) {
   const work = fs.mkdtempSync(join(outputDir, "turn-box-"));
   const bus = join(work, ".agent-bus");
   const bin = join(work, "bin");
@@ -36,7 +36,7 @@ echo 'To resume this session: kimi -r box-drill-session'
 echo 'turn work complete: the drill card is finished, the box sleep was reaped, the session id'
 echo 'was captured from the resume line, and the telemetry row records a completed turn, so'
 echo 'the runner can move on to its next wake without a redelivery ladder or a park (#7759).'
-/bin/sleep ${slow ? 30 : 0.2}
+${ending}
 `, { mode: 0o755 });
   const rows = [], logs = [];
   let sawMarker = false, spawnResult;
@@ -88,6 +88,19 @@ test("a real box cut writes the marker and records a cut outcome", async t => {
   assert.equal(r.context.lastTurnCut, true);
   assert.ok(r.rows[0].duration_ms < 5000);
   assert.equal(r.spawnResult.error, undefined);
+});
+
+const STALL_MARKER = '"$HOME/.agent-bus/turnstall-kimi-box-drill"';
+
+test("a turn that ends by itself after the stall marker keeps its own exit code (#17965)", async t => {
+  const r = await drill(t, 10000, false, false, `: > ${STALL_MARKER}`);
+  assert.equal(r.spawnResult.status, 0);
+});
+
+test("a turn the box ends at the stall marker exits 137, also when the CLI stops politely (#17965)", async t => {
+  const r = await drill(t, 20000, false, false, `trap 'exit 0' TERM; : > ${STALL_MARKER}; /bin/sleep 30 & wait`);
+  assert.equal(r.spawnResult.status, 137);
+  assert.equal(r.context.lastTurnStalled, true);
 });
 
 test("a disabled box still captures the sid without creating a timer", async t => {
