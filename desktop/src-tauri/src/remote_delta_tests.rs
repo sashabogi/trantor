@@ -134,3 +134,86 @@ async fn rebind_publishes_new_session_before_transcript_exists() {
     assert_eq!(payload["total"], 0);
     assert!(m.published.is_empty());
 }
+
+
+// The phone receives only these result facts on each ordinary tool block:
+// {"kind":"tool","tool":"Bash","tool_id":"b","text":"check",
+//  "say":"Checking the app file","done":true,"failed":true,"error":"Permission denied"}
+
+// Pending calls omit done/failed/error; successful calls omit error. AskUserQuestion
+// additionally keeps its existing answer field. No preview or full output is sent.
+#[tokio::test]
+async fn late_tool_result_republishes_its_turn_with_only_completion_facts() {
+    use std::io::Write;
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.agent-bus-out")
+        .join(format!("chat-result-{}-{}", std::process::id(), epoch_millis()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("transcript.jsonl");
+    let call = json!({"type":"assistant", "message":{"role":"assistant", "content":[
+        {"type":"tool_use", "id":"b", "name":"Bash", "input":{"command":"check", "description":"Checking the app file"}}
+    ]}});
+    std::fs::write(&path, format!("{call}\n")).unwrap();
+    let hub = TestHub::new(vec![json!({"have":1}), json!({"have":1})]);
+    let mut m = Mirror::default();
+    let on = AtomicBool::new(true);
+    m.read("sid", &path).unwrap();
+    m.publish("demo", &hub, &on).await.unwrap();
+    assert!(m.turns[0]["blocks"][0].get("done").is_none());
+    let result = json!({"type":"user", "message":{"role":"user", "content":[
+        {"type":"tool_result", "tool_use_id":"b", "is_error":false, "content":"Exit code 1\n\nPermission denied\nprivate output stays here"}
+    ]}});
+    writeln!(std::fs::OpenOptions::new().append(true).open(&path).unwrap(), "{result}").unwrap();
+    m.read("sid", &path).unwrap();
+    m.publish("demo", &hub, &on).await.unwrap();
+    let calls = hub.calls.lock().unwrap();
+    let sent = &calls[1].1.as_ref().unwrap()["turns"];
+    assert_eq!(sent.as_array().unwrap().len(), 1);
+    assert_eq!(sent[0]["idx"], 0);
+    assert_eq!(sent[0]["blocks"][0], json!({"kind":"tool", "tool":"Bash", "tool_id":"b", "text":"check",
+        "tool_kind":"command", "say":"Checking the app file", "done":true, "failed":true, "error":"Permission denied"}));
+    assert!(!sent.to_string().contains("private output"));
+    assert!(!m.dirty);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn completion_facts_cover_success_failure_limits_and_redaction() {
+    let mut block = json!({"kind":"tool", "tool":"REPL", "tool_id":"r"});
+    let mut result = chat::ChatToolResult { tool_id:"r".into(), ok:false,
+        preview:format!("\nExit code 1\n  {}\nmore output", "界".repeat(350)), exit_code:None, duration_ms:None };
+    attach_result(&mut block, &result);
+    assert_eq!(block["error"].as_str().unwrap().chars().count(), 300);
+    result.preview = format!("Access refused: {}{}", "sk-", "a".repeat(30));
+    attach_result(&mut block, &result);
+    assert!(block["error"].as_str().unwrap().contains("[REDACTED:"));
+    assert!(!block.to_string().contains(&"a".repeat(30)));
+    result.ok = true;
+    result.exit_code = Some(7);
+    attach_result(&mut block, &result);
+    assert_eq!(block["failed"], true);
+    result.exit_code = Some(0);
+    attach_result(&mut block, &result);
+    assert_eq!(block["failed"], false);
+    assert_eq!(block["done"], true);
+    assert!(block.get("error").is_none());
+    assert!(block.get("preview").is_none());
+    result.ok = false;
+    result.preview = "\n Exit code 1\n".into();
+    attach_result(&mut block, &result);
+    assert!(block.get("error").is_none());
+    block["tool"] = json!("AskUserQuestion");
+    result.preview = "Option A".into();
+    attach_result(&mut block, &result);
+    assert_eq!(block["answer"], "Option A");
+}
+
+
+#[test]
+fn mirrored_descriptions_and_nested_inputs_use_the_existing_secret_check() {
+    let secret = format!("{}{}", "ghp_", "b".repeat(30));
+    let mut turn = json!({"blocks":[{"kind":"tool", "say": format!("Checking {secret}"),
+        "text": format!("curl {secret}"), "ask":[{"question": format!("Use {secret}?")}]}]});
+    redact_mirror_text(&mut turn);
+    assert!(!turn.to_string().contains(&secret));
+    assert!(turn["blocks"][0]["say"].as_str().unwrap().contains("[REDACTED:"));
+}

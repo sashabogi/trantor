@@ -92,7 +92,7 @@ pub(crate) struct ChatBlock {
     /// for every other block.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) path: Option<String>,
-    /// Tool-call facts (#14327): kind, absolute paths, changed-line counts and a diff preview.
+    /// Tool-call facts: description (`say`), kind, absolute paths, counts and a diff preview.
     #[serde(flatten)]
     pub(crate) facts: crate::transcript_facts::ToolFacts,
 }
@@ -1621,6 +1621,20 @@ mod timeline_facts_tests {
         let json = serde_json::to_value(&blocks[0]).unwrap();
         assert_eq!(json["tool_kind"], "commit", "facts flatten onto the block");
         assert!(json.get("diff").is_none(), "absent facts are not serialized");
+    }
+
+    #[test]
+    fn bash_and_repl_descriptions_are_flattened_as_say() {
+        let row = serde_json::json!({"type":"assistant", "message":{"role":"assistant", "content":[
+            {"type":"tool_use", "id":"b", "name":"Bash", "input":{"command":"check", "description":"  Checking\n the app file  "}},
+            {"type":"tool_use", "id":"r", "name":"REPL", "input":{"code":"1", "description":"  Reading the page  "}},
+            {"type":"tool_use", "id":"n", "name":"Bash", "input":{"command":"pwd"}}
+        ]}}).to_string();
+        let snap = decode_chat_lines_with_context_window([row], 1, 200_000);
+        let blocks = serde_json::to_value(&snap.turns[0].blocks).unwrap();
+        assert_eq!(blocks[0]["say"], "Checking the app file");
+        assert_eq!(blocks[1]["say"], "Reading the page");
+        assert!(blocks[2].get("say").is_none());
     }
 
     /// A result whose call arrived in an earlier batch has no start time: duration stays absent.

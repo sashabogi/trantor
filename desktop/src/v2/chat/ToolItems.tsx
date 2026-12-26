@@ -1,10 +1,10 @@
 import { Icon as UIIcon } from "../ui/Icon";
 // The transcript's tool rows (#14327): a run of calls folds into one quiet summary row, a lone call
-// is a verb and what it acted on, a failed call opens itself, an edit is a small diff card. All the
+// is a verb and what it acted on, a failed call stays closed, an edit is a small diff card. All the
 // wording and grouping comes from toolGroups.ts; this file only draws it.
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, FilePlus, Folder, GitCommitHorizontal, ListChecks, Pencil, Terminal, TimerOff, Wrench, X, type LucideIcon } from "lucide-react";
-import { singleRow, summary, type Call, type Item } from "../../features/chat/toolGroups";
+import { firstError, singleRow, summary, type Call, type Item } from "../../features/chat/toolGroups";
 import type { Block, ToolKind, ToolResult } from "../../features/chat/streaming";
 import type { Link } from "../../shared/linkify";
 import { FadeBox } from "./bits";
@@ -32,6 +32,18 @@ function duration(ms: number): string {
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
   const s = Math.round(ms / 1000);
   return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
+}
+
+function RunningLabel({ call, fallback }: { call?: Call; fallback: string }) {
+  const [now, setNow] = useState(Date.now);
+  const started = call?.running ? call.block.started_at : undefined;
+  useEffect(() => {
+    if (started === undefined) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [started]);
+  return <>{call?.block.say || fallback}{started !== undefined && ` · ${Math.max(0, Math.floor((now - started) / 1000))}s`}</>;
 }
 
 // ---- one call ----------------------------------------------------------------
@@ -74,31 +86,32 @@ function ToolDetail({ call, timedOut }: { call: Call; timedOut: boolean }) {
   );
 }
 
-/** One call: a verb and what it acted on; running pulses, failed shows its output at once. */
-function ToolRow({ call, open: opensItself }: { call: Call; open: boolean }) {
+/** A call stays closed until asked; failures keep their first useful error on the row. */
+function ToolRow({ call, open: initiallyOpen }: { call: Call; open: boolean }) {
   const [toggled, setToggled] = useState<boolean | null>(null);
-  const open = toggled ?? opensItself;
+  const open = toggled ?? initiallyOpen;
   const toggle = () => setToggled(!open);
   const row = singleRow(call);
   const label = call.running ? summary([call]) : row.verb;
   const timedOut = call.failed && /\btimed out\b/i.test(call.result?.preview ?? "");
-  const timeoutDetail = timedOut ? call.result?.preview.trim().replace(/\s+/g, " ") : "";
-  const shownObject = [row.object || call.block.tool, timeoutDetail].filter(Boolean).join(" · ");
+  const error = call.failed ? firstError(call.result?.preview ?? "") : "";
+  const shownObject = [call.block.say ? "" : row.object || call.block.tool, error].filter(Boolean).join(" · ");
   const path = call.block.paths?.[0];
-  const linked = !timedOut && path !== undefined && (call.kind === "explore" || call.kind === "edit" || call.kind === "write") && call.block.tool !== "Bash";
+  const linked = !call.block.say && !timedOut && path !== undefined && (call.kind === "explore" || call.kind === "edit" || call.kind === "write") && call.block.tool !== "Bash";
   const object = linked ? row.object : null;
   const Icon = timedOut ? TimerOff : call.failed ? X : KIND_ICON[call.kind];
   return (
-    <div data-testid="tool-row" data-state={call.running ? "running" : timedOut ? "timeout" : call.failed ? "failed" : "ok"}>
+    <div data-testid="tool-row" data-failed={call.failed || undefined} data-state={call.running ? "running" : timedOut ? "timeout" : call.failed ? "failed" : "ok"}>
       <div className={ROW}>
         <button type="button" aria-expanded={open} onClick={toggle} className={`v2-control flex min-w-0 items-center gap-2 rounded-md border-0 bg-transparent text-left hover:bg-[var(--v2-raised)] ${object === null ? "flex-1" : "shrink-0"}`}>
-          <Glyph icon={Icon} tone={call.failed && !timedOut ? "bad" : "muted"} pulse={call.running} />
-          <span className="shrink-0 text-v2-body text-[var(--v2-muted)]">{label}</span>
+          <Glyph icon={Icon} tone={call.failed ? "bad" : "muted"} pulse={call.running} />
+          <span className={`min-w-0 truncate text-v2-body ${call.failed ? "text-[var(--v2-bad)]" : "text-[var(--v2-muted)]"}`}><RunningLabel call={call} fallback={label} /></span>
           {object === null && <span className="v2-mono min-w-0 truncate text-v2-body font-medium text-[var(--v2-text-2)]">{shownObject}</span>}
         </button>
         {object !== null && path !== undefined && (
           <>
             <LinkAnchor link={pathLink(path, object)} className="v2-mono min-w-0 truncate text-v2-body font-medium">{object}</LinkAnchor>
+            {error && <span className="min-w-0 truncate text-v2-body text-[var(--v2-bad)]">{error}</span>}
             <span aria-hidden className="h-full min-h-[22px] flex-1 cursor-pointer" onClick={toggle} />
           </>
         )}
@@ -160,16 +173,31 @@ const dominant = (calls: Call[]): ToolKind => {
 /** A summary row that opens onto its contents, closed until asked; the shared body of group and fold. */
 function Collapsible({ calls, text, running, trail, children }: { calls: Call[]; text: string; running: boolean; trail?: boolean; children: ReactNode }) {
   const [open, setOpen] = useState(false);
+  const [jump, setJump] = useState(0);
+  const body = useRef<HTMLDivElement>(null);
+  const failures = calls.filter(c => c.failed).length;
+  const current = [...calls].reverse().find(c => c.running);
+  const label = failures && !running ? text.replace(/(?:, )?\d+ failed$/, "") || `${calls.length} steps` : text;
+  useEffect(() => {
+    if (!jump || !open) return;
+    const failed = body.current?.querySelector<HTMLElement>('[data-failed="true"] button');
+    failed?.focus();
+    failed?.scrollIntoView?.({ block: "nearest" });
+  }, [jump, open]);
   return (
-    <div className="flex flex-col">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(o => !o)} className={`${ROW} v2-control w-full border-0 bg-transparent text-left hover:bg-[var(--v2-raised)]`}>
-        <Glyph icon={KIND_ICON[dominant(calls)]} pulse={running} />
-        <span className="text-v2-body text-[var(--v2-muted)]">{text}</span>
-        <span className="flex-1" />
-        <UIIcon icon={ChevronRight} size={12} aria-hidden className="shrink-0 text-[var(--v2-muted)] opacity-55 transition-transform duration-[var(--v2-dur-1)] ease-[var(--v2-ease)]"
-          style={{ transform: open ? "rotate(90deg)" : undefined }} />
-      </button>
-      {open && <div className="ml-2 mt-0.5 border-l border-[var(--v2-edge)] pl-2.5"><FadeBox max={360} className="flex flex-col gap-0.5">{children}</FadeBox></div>}
+    <div className="flex flex-col" data-testid="tool-group">
+      <div className="flex min-w-0 items-center gap-2">
+        <button type="button" aria-expanded={open} onClick={() => setOpen(o => !o)} className={`${ROW} v2-control min-w-0 flex-1 border-0 bg-transparent text-left hover:bg-[var(--v2-raised)]`}>
+          <Glyph icon={KIND_ICON[dominant(calls)]} pulse={running} />
+          <span className="min-w-0 truncate text-v2-body text-[var(--v2-muted)]"><RunningLabel call={current} fallback={label} /></span>
+          <span className="flex-1" />
+          <UIIcon icon={ChevronRight} size={12} aria-hidden className="shrink-0 text-[var(--v2-muted)] opacity-55" style={{ transform: open ? "rotate(90deg)" : undefined }} />
+        </button>
+        {failures > 0 && <button type="button" aria-label={`Show ${failures} failed steps`} aria-expanded={open}
+          onClick={() => { setOpen(true); setJump(n => n + 1); }}
+          className="v2-control shrink-0 rounded-sm border-0 bg-transparent px-1 text-v2-body text-[var(--v2-bad)] hover:bg-[var(--v2-raised)]">{failures} failed</button>}
+      </div>
+      {open && <div ref={body} className="ml-2 mt-0.5 border-l border-[var(--v2-edge)] pl-2.5"><FadeBox max={360} className="flex flex-col gap-0.5">{children}</FadeBox></div>}
       {trail && <div aria-hidden data-testid="fold-trail" className="mb-1.5 mt-1 h-px" style={{ background: "var(--v2-hairline-fade)" }} />}
     </div>
   );
@@ -192,16 +220,26 @@ function FoldRow({ calls, text, items }: { calls: Call[]; text: string; items: I
   );
 }
 
-/** Reasoning the model wrote, quiet and closed until asked. */
+/** Transcript thinking stays visible, with long passages limited to four lines. */
 function ThinkingRow({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
+  const [clipped, setClipped] = useState(false);
+  const content = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const node = content.current;
+    if (!node || open) return;
+    const measure = () => setClipped(node.scrollHeight > node.clientHeight || (node.clientHeight === 0 && text.split("\n").length > 4));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [text, open]);
+  if (!text.trim()) return null;
   return (
-    <div>
-      <button type="button" aria-expanded={open} onClick={() => setOpen(o => !o)} className={`${ROW} v2-control border-0 bg-transparent text-left text-v2-body text-[var(--v2-muted)] hover:bg-[var(--v2-raised)]`}>
-        <UIIcon icon={ChevronRight} size={12} aria-hidden className="shrink-0 transition-transform duration-[var(--v2-dur-1)] ease-[var(--v2-ease)]" style={{ transform: open ? "rotate(90deg)" : undefined }} />
-        Thinking
-      </button>
-      {open && <div className="my-1 ml-3 whitespace-pre-wrap break-words rounded-md bg-[var(--v2-sunken)] px-2.5 py-2 text-v2-body leading-relaxed text-[var(--v2-muted)]">{text}</div>}
+    <div data-testid="thinking-text" className="text-v2-body leading-relaxed text-[var(--v2-muted)]">
+      <div ref={content} className={`whitespace-pre-wrap break-words ${open ? "" : "line-clamp-4"}`}>{text}</div>
+      {(clipped || open) && <button type="button" aria-expanded={open} onClick={() => setOpen(o => !o)}
+        className="v2-control rounded-sm border-0 bg-transparent p-0 text-v2-small text-[var(--v2-accent-text)] hover:underline">{open ? "Less" : "More"}</button>}
     </div>
   );
 }

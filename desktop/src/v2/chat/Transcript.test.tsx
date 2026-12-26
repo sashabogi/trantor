@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // #14327: the 2.0 transcript: the user bubble and its prompt attributes, tool groups closed until asked,
-// failed rows that open themselves, edit cards, a finished turn's fold, worked time, reply copy, the Latest pill.
+// failed rows that stay closed, edit cards, a finished turn's fold, worked time, reply copy, the Latest pill.
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -181,13 +181,16 @@ describe("tool rows", () => {
     expect(host.querySelector('[data-testid="tool-detail"]')?.textContent).toContain("1.5s");
   });
 
-  it("opens a failed command by itself with its exit chip, time and output, and a Show output button when it is long", async () => {
+  it("keeps a failed command closed with its first error, then opens its output on demand", async () => {
     const long = Array.from({ length: 20 }, (_, i) => `out ${i}`).join("\n");
     const failed = tool("b2", "Bash", "pnpm test --filter hub", { tool_kind: "command" });
     await show(<Transcript turns={[user("go"), agent([failed])]} results={results({ tool_id: "b2", ok: false, preview: long, exit_code: 1, duration_ms: 14_200 })} working />);
     const row = host.querySelector('[data-testid="tool-row"]');
     expect(row?.getAttribute("data-state")).toBe("failed");
     expect(row?.textContent).toContain("Couldn't run");
+    expect(row?.textContent).toContain("out 0");
+    expect(host.querySelector('[data-testid="tool-detail"]')).toBeNull();
+    await click(row?.querySelector("button") ?? null);
     const chip = host.querySelector('[data-testid="exit-chip"]');
     expect(chip?.textContent).toBe("exit 1");
     expect(chip?.getAttribute("data-ok")).toBeNull();
@@ -198,14 +201,16 @@ describe("tool rows", () => {
     expect(host.querySelector('[data-testid="tool-detail"]')?.textContent).toContain("out 19");
   });
 
-  it("renders a REPL timeout as a neutral timed-out row instead of a red failure", async () => {
+  it("keeps a REPL timeout closed and marks it as a failure", async () => {
     const repl = tool("repl-timeout", "REPL", "", { tool_kind: "other" });
     await show(<Transcript turns={[user("go"), agent([repl])]} results={results({ tool_id: "repl-timeout", ok: false, preview: "Timed out after 10m", exit_code: 124 })} working />);
     const row = host.querySelector<HTMLElement>('[data-testid="tool-row"]');
     expect(row?.getAttribute("data-state")).toBe("timeout");
     expect(row?.textContent).toContain("Couldn't use");
     expect(row?.textContent).toContain("REPL · Timed out after 10m");
-    expect(row?.innerHTML).not.toContain("var(--v2-bad)");
+    expect(row?.innerHTML).toContain("var(--v2-bad)");
+    expect(host.querySelector('[data-testid="tool-detail"]')).toBeNull();
+    await click(row?.querySelector("button") ?? null);
     expect(host.querySelector('[data-testid="tool-detail"]')?.textContent).toContain("Timed out after 10m");
   });
 
@@ -225,12 +230,12 @@ describe("tool rows", () => {
     expect(link?.classList.contains("min-w-0")).toBe(true);
     expect(link?.classList.contains("truncate")).toBe(true);
     expect(link?.textContent).toBe(path);
-    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
     await click(link ?? null);
     expect(opened).toEqual([path]);
-    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
     await click(toggle ?? null);
-    expect(row?.querySelector('[data-testid="tool-detail"]')).toBeNull();
+    expect(row?.querySelector('[data-testid="tool-detail"]')).not.toBeNull();
   });
 
   it("pulses the icon of a call still running and words it from the summary", async () => {
@@ -250,6 +255,7 @@ describe("tool rows", () => {
       diff: [{ op: "-", text: "old()" }, { op: "+", text: "new()" }],
     });
     await show(<LinkProvider value={links}><Transcript turns={[user("go"), agent([edit])]} results={results(ok("e2"))} working /></LinkProvider>);
+    await click(host.querySelector('[data-testid="tool-group"] button'));
     const card = host.querySelector('[data-testid="edit-card"]');
     expect(card?.textContent).toContain("Composer2.tsx");
     expect(host.querySelector('[data-testid="edit-added"]')?.textContent).toBe("+12");
@@ -272,6 +278,7 @@ describe("tool rows", () => {
       tool_kind: "write", path: "/private/tmp/scratch/chat-fix1.md", paths: ["/private/tmp/scratch/chat-fix1.md"], added: 51, removed: 0,
     });
     await show(<LinkProvider value={links}><Transcript turns={[user("go"), agent([edit])]} results={results(ok("e9"))} working /></LinkProvider>);
+    await click(host.querySelector('[data-testid="tool-group"] button'));
     await act(async () => { await Promise.resolve(); });
     expect(asked).toEqual(["/private/tmp/scratch/chat-fix1.md"]);
     const label = host.querySelector('[data-testid="edit-outside"]');
@@ -410,5 +417,90 @@ describe("LatestPill", () => {
     await show(<LatestPill unseen={3} onClick={() => {}} />);
     expect(pill()?.textContent).toBe("3 new");
     expect(pill()?.getAttribute("aria-label")).toBe("Jump to latest — new messages below");
+  });
+});
+
+describe("#18378 chat explains its steps", () => {
+  it("folds thirty assistant messages into one row and gives failures their own keyboard button", async () => {
+    const calls = Array.from({ length: 30 }, (_, i) => tool(`step-${i}`, "Bash", `check ${i}`, { say: `Checking file ${i}` }));
+    const rs = calls.map((b, i) => ok(b.tool_id!, { ok: i !== 4 && i !== 20, preview: i === 4 ? "\nExit code 1\nMissing file\nprivate details" : "" }));
+    await show(<Transcript turns={[user("go"), ...calls.map(b => agent([b]))]} results={results(...rs)} working />);
+    expect(host.querySelectorAll('[data-testid="tool-group"]')).toHaveLength(1);
+    expect(host.querySelectorAll('[data-testid="tool-detail"]')).toHaveLength(0);
+    const failures = host.querySelector<HTMLButtonElement>('[aria-label="Show 2 failed steps"]');
+    expect(failures?.textContent).toBe("2 failed");
+    expect(failures?.tagName).toBe("BUTTON");
+    expect(failures?.tabIndex).toBe(0);
+    await click(failures);
+    expect(document.activeElement).toBe(host.querySelector('[data-failed="true"] button'));
+    expect(host.textContent).toContain("Missing file");
+    expect(host.textContent).toContain("Checking file 4");
+    expect(host.textContent).not.toContain("private details");
+    expect(host.querySelectorAll('[data-testid="tool-detail"]')).toHaveLength(0);
+    await click(document.activeElement);
+    expect(host.textContent).toContain("private details");
+  });
+
+  it("shows thinking in a finished turn, with four lines and More for a long passage", async () => {
+    const thought: Block = { kind: "thinking", text: "First\nSecond\nThird\nFourth\nFifth" };
+    await show(<Transcript turns={[agent([reads[0], thought, reads[1], text("Done")])]} results={readResults} />);
+    expect(host.querySelectorAll('[data-testid="tool-group"]')).toHaveLength(2);
+    const thinking = host.querySelector('[data-testid="thinking-text"]');
+    expect(thinking?.firstElementChild?.className).toContain("line-clamp-4");
+    expect(thinking?.textContent).toContain("First");
+    expect(thinking?.querySelector("button")?.textContent).toBe("More");
+    await click(thinking?.querySelector("button") ?? null);
+    expect(thinking?.firstElementChild?.className).not.toContain("line-clamp-4");
+    expect(thinking?.querySelector("button")?.textContent).toBe("Less");
+  });
+
+  it("empty thinking does not split runs, but text, thinking, questions and user turns do", async () => {
+    const ask = tool("q", "AskUserQuestion", "Pick");
+    await show(<Transcript turns={[agent([reads[0]]), agent([{ kind: "thinking", text: " " }, reads[1]]),
+      agent([text("Next"), reads[2], { kind: "thinking", text: "Considering" }, reads[0], ask, reads[1]]),
+      user("continue"), agent([reads[2]])]} results={readResults} working />);
+    expect(host.querySelectorAll('[data-testid="thinking-text"]')).toHaveLength(1);
+    expect(host.querySelectorAll('[data-testid="tool-group"]')).toHaveLength(1);
+    expect(host.querySelectorAll('[data-testid="tool-row"]')).toHaveLength(4);
+  });
+
+  it("names the running call from its description and updates elapsed time from its own message", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(100_000);
+      const active = tool("active", "REPL", "code", { say: "Checking the app file" });
+      await show(<Transcript turns={[agent(reads, 1000), agent([active], 58_000)]} results={readResults} working />);
+      expect(host.textContent).toContain("Checking the app file · 42s");
+      await act(async () => { vi.advanceTimersByTime(1000); });
+      expect(host.textContent).toContain("Checking the app file · 43s");
+      await click(host.querySelector('[data-testid="tool-group"] button'));
+      expect(host.querySelector('[data-state="running"]')?.textContent).toContain("Checking the app file · 43s");
+      await show(<Transcript turns={[agent(reads, 1000), agent([active], 58_000)]} results={{ ...readResults, ...results(ok("active")) }} working />);
+      expect(host.textContent).not.toContain("43s");
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("a late failure updates a closed row without opening it", async () => {
+    const b = tool("late", "Bash", "check", { say: "Checking the app file" });
+    const turns = [agent([b])];
+    await show(<Transcript turns={turns} results={{}} working />);
+    await show(<Transcript turns={turns} results={results(ok("late", { ok: false, preview: "\nExit code 1\nApp file missing\nDetails" }))} />);
+    expect(host.querySelector('[data-testid="tool-detail"]')).toBeNull();
+    expect(host.textContent).toContain("App file missing");
+    expect(host.textContent).not.toContain("Details");
+    expect(host.querySelector('[data-failed="true"] button')?.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("keeps commits and edit cards inside the opened run", async () => {
+    const edit = tool("edit", "Edit", "app.ts", { tool_kind: "edit", added: 1, removed: 0 });
+    const commit = tool("commit", "Bash", "git commit -m fix", { tool_kind: "commit" });
+    await show(<Transcript turns={[agent([edit]), agent([commit, text("Done")])]} results={results(ok("edit"), ok("commit"))} />);
+    expect(host.querySelector('[data-testid="edit-card"]')).toBeNull();
+    expect(host.querySelectorAll('[data-testid="tool-group"]')).toHaveLength(1);
+    await click(host.querySelector('[data-testid="tool-group"] button'));
+    expect(host.querySelector('[data-testid="edit-card"]')?.textContent).toContain("+1");
+    expect(host.querySelector('[data-testid="tool-row"]')?.textContent).toContain("Committed");
+    expect(host.querySelector('[data-testid="tool-row"]')?.textContent).toContain("fix");
   });
 });

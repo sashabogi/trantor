@@ -8,7 +8,7 @@ export type Call = { block: Block; result?: ToolResult; kind: ToolKind; failed: 
 export type Item =
   /** text, thinking, ask, image and the rest pass through untouched */
   | { type: "block"; block: Block }
-  /** one call as its own row; failed calls come flagged `open` so they show their output */
+  /** one call as its own row, closed until opened */
   | { type: "call"; call: Call; open: boolean }
   | { type: "group"; calls: Call[]; summary: string; running: boolean }
   /** a finished turn's work folded above its reply; `items` are the originals to expand into */
@@ -36,26 +36,21 @@ export function toCall(block: Block, results: Record<string, ToolResult>): Call 
 
 const isAsk = (b: Block) => b.tool === "AskUserQuestion";
 const isToolBlock = (b: Block) => b.kind === "tool" && !isAsk(b);
-/** Failed calls and commits stand alone; everything else may fold. */
-const foldable = (c: Call) => !c.failed && c.kind !== "commit";
 
 function pushRun(out: Item[], run: Call[]) {
-  if (run.length >= 2) out.push({ type: "group", calls: run, summary: summary(run), running: run.some(c => c.running) });
+  if (run.length >= 2 || run.some(c => (c.kind === "edit" || c.kind === "write") && !c.failed)) out.push({ type: "group", calls: run, summary: summary(run), running: run.some(c => c.running) });
   else if (run[0]) out.push({ type: "call", call: run[0], open: false });
 }
 
-/** A turn's blocks as rows: text and friends pass through, runs of 2+ foldable calls become one
- *  group, a failed call or a commit is its own row (failed ones open), a lone call is its own row. */
+/** Text and thinking split runs; empty blocks do not. Every tool may join a run. */
 export function groupBlocks(blocks: Block[], results: Record<string, ToolResult>): Item[] {
   const out: Item[] = [];
   let run: Call[] = [];
   const flush = () => { pushRun(out, run); run = []; };
   for (const block of blocks) {
+    if ((block.kind === "thinking" || block.kind === "text") && !block.text.trim()) continue;
     if (!isToolBlock(block)) { flush(); out.push({ type: "block", block }); continue; }
-    const call = toCall(block, results);
-    if (foldable(call)) { run.push(call); continue; }
-    flush();
-    out.push({ type: "call", call, open: call.failed });
+    run.push(toCall(block, results));
   }
   flush();
   return out;
@@ -95,7 +90,7 @@ function verbFor(kind: ToolKind | undefined): string {
 /** "Explored 6 files, ran 4 commands, 1 failed", or "Exploring…" while a call is still running. */
 export function summary(calls: Call[]): string {
   const running = calls.filter(c => c.running).pop();
-  if (running) return verbFor(running.kind);
+  if (running) return running.block.say || verbFor(running.kind);
   const failed = calls.filter(c => c.failed);
   const ok = calls.filter(c => !c.failed);
   const of = (kind: ToolKind) => ok.filter(c => c.kind === kind);
@@ -130,6 +125,7 @@ const COMMIT_MESSAGE = /-m\s+(?:"([^"]*)"|'([^']*)')/;
 
 function objectOf(call: Call): string {
   const { block } = call;
+  if (block.say) return block.say;
   if (call.kind === "commit") {
     const m = COMMIT_MESSAGE.exec(block.text);
     return m?.[1] ?? m?.[2] ?? block.text;
@@ -171,26 +167,19 @@ export function singleRow(call: Call): Row {
   return { verb: call.failed ? failed : done, object: objectOf(call), failed: call.failed };
 }
 
-/** For a finished turn, everything before the final text block folds into one summary row.
- *  Failed calls, commits, asks and the narration text between calls stay where they are. */
+/** Fold each completed run in place. Spoken and thinking blocks keep their positions. */
 export function foldBeforeReply(items: Item[], finished: boolean): Item[] {
   if (!finished) return items;
-  let last = -1;
-  items.forEach((it, i) => { if (it.type === "block" && it.block.kind === "text") last = i; });
-  if (last <= 0) return items;
-  const folded: Item[] = [];
-  const calls: Call[] = [];
-  const kept: Item[] = [];
-  let at = -1;
-  items.slice(0, last).forEach(it => {
-    const takes = it.type === "group" || (it.type === "call" && !it.open && foldable(it.call)) || (it.type === "block" && it.block.kind === "thinking");
-    if (!takes) { kept.push(it); return; }
-    if (at < 0) at = kept.length;
-    folded.push(it);
-    if (it.type === "group") calls.push(...it.calls);
-    else if (it.type === "call") calls.push(it.call);
+  const last = items.reduce((last, it, index) => it.type === "block" && it.block.kind === "text" ? index : last, -1);
+  if (last <= 0 || !items.slice(0, last).some(it => it.type === "group" || it.type === "call")) return items;
+  return items.map((it, index) => {
+    if (index >= last || (it.type !== "group" && it.type !== "call")) return it;
+    const calls = it.type === "group" ? it.calls : [it.call];
+    if (calls.some(c => c.running) || (calls.length === 1 && calls[0].failed)) return it;
+    return { type: "fold", items: calls.map(call => ({ type: "call", call, open: false })), calls, summary: summary(calls) };
   });
-  if (calls.length === 0) return items;
-  kept.splice(at, 0, { type: "fold", items: folded, calls, summary: summary(calls) });
-  return [...kept, ...items.slice(last)];
+}
+
+export function firstError(preview: string): string {
+  return [...(preview.split(/\r?\n/).map(line => line.trim()).find(line => line && !/^Exit code -?\d+$/i.test(line)) ?? "")].slice(0, 300).join("");
 }

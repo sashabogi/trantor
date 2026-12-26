@@ -114,6 +114,9 @@ pub(crate) struct DiffLine {
 /// without re-parsing the summary string. Every field is absent when it does not apply.
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 pub(crate) struct ToolFacts {
+    /// The tool input description, normalized for a single chat row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) say: Option<String>,
     /// "explore" | "edit" | "write" | "command" | "commit" | "todo" | "other"
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) tool_kind: Option<&'static str>,
@@ -209,7 +212,9 @@ fn changed_lines(old: &str, new: &str) -> (Vec<String>, Vec<String>) {
 /// Classify a tool call and pull out what the chat shows about it.
 pub(crate) fn tool_facts(name: &str, input: &serde_json::Value, cwd: &str) -> ToolFacts {
     let str_of = |k: &str| input.get(k).and_then(|v| v.as_str());
-    let mut facts = ToolFacts::default();
+    let say = str_of("description").map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|s| !s.is_empty()).map(|s| crate::panes::redact(&s).chars().take(120).collect());
+    let mut facts = ToolFacts { say, ..ToolFacts::default() };
     match name {
         "Read" | "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => {
             if let Some(p) = str_of("file_path").or_else(|| str_of("notebook_path")) {
@@ -306,6 +311,18 @@ mod tests {
             Some("desktop/src/v2/shell/shellMode.ts")
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn description_is_optional_one_line_and_bounded_by_characters() {
+        for description in [serde_json::Value::Null, serde_json::json!(" \n\t "), serde_json::json!(4)] {
+            assert!(tool_facts("Bash", &serde_json::json!({"description":description}), "").say.is_none());
+        }
+        let input = serde_json::json!({"description": format!("  {} \n tail", "界".repeat(125))});
+        let value = tool_facts("REPL", &input, "").say.unwrap();
+        assert_eq!(value, "界".repeat(120));
+        let token = format!("{}{}", "sk-", "a".repeat(150));
+        assert!(!tool_facts("Bash", &serde_json::json!({"description":token}), "").say.unwrap().contains(&"a".repeat(16)));
     }
 
     fn facts(name: &str, input: serde_json::Value) -> ToolFacts {

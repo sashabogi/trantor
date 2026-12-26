@@ -15,6 +15,7 @@ type DiffLine = { op: "+" | "-"; text: string };
  *  against the row's cwd), and for edits and writes `added`/`removed` counts plus up to 8 `diff` lines. */
 export type Block = {
   kind: "text" | "thinking" | "tool" | "image" | "divider" | "dequeue"; text: string; session_boundary?: boolean; tool?: string; tool_id?: string; ask?: AskQuestion[]; path?: string;
+  say?: string; started_at?: number;
   tool_kind?: ToolKind; paths?: string[]; added?: number; removed?: number; diff?: DiffLine[];
 };
 /** `queued`: sent while the agent was mid-turn and NOT yet seen by the session — the middle of
