@@ -58,7 +58,14 @@ async function stopSeatContainers(ctx, project, agent) {
 }
 
 async function killSeatProcesses(ctx, project, agent, processes, signal, pause) {
-  if (ctx.dry || ctx.env.CREW_NO_PROC_KILL === "1" || !project || !agent) return;
+  if (ctx.env.CREW_NO_PROC_KILL === "1" || !project || !agent) return;
+  if (ctx.dry) {
+    for (const pid of processes(ctx, project, agent)) {
+      console.log(`[dry] kill -TERM ${pid}`);
+      console.log(`[dry] kill -9 ${pid} if still running after SIGTERM`);
+    }
+    return;
+  }
   await stopSeatContainers(ctx, project, agent);
   const initial = processes(ctx, project, agent);
   const witnesses = processWitnesses(initial);
@@ -230,7 +237,11 @@ export async function down(ctx, args, adapters, { unregister = unregisterSeat, p
   const seats = new Map([...seatRows, ...staleSeats].map(row => [`${row.project}/${row.persona}`, row]));
   for (const row of seats.values()) {
     if (!row.project) continue;
-    if (ctx.dry) { console.log(`[dry] unregister ${row.persona}:${row.project}`); continue; }
+    if (ctx.dry) {
+      if (row.stale) await killSeatProcesses(ctx, row.project, row.persona, processes, signal, pause);
+      console.log(`[dry] unregister ${row.persona}:${row.project}`);
+      continue;
+    }
     try {
       if (row.stale || processes(ctx, row.project, row.persona).length) await killSeatProcesses(ctx, row.project, row.persona, processes, signal, pause);
       const related = seatRows.filter(one => one.project === row.project && one.persona === row.persona);
@@ -251,8 +262,7 @@ export async function down(ctx, args, adapters, { unregister = unregisterSeat, p
       const result = await unregister(ctx, row.project, row.persona);
       if (row.stale) console.log(result.removed ? `  removed a stale seat row: ${row.persona}:${row.project}` : `  no hub seat row: ${row.persona}:${row.project}`);
     } catch (error) {
-      failedRows.add(row);
-      for (const one of seatRows) if (one.project === row.project && one.persona === row.persona) failedRows.add(one);
+      // The local stop was verified; only hub cleanup remains to retry.
       failures.push(`${row.persona}:${row.project}: hub row removal failed, retry Stop: ${error.message}`);
       console.error(`  ${row.persona}:${row.project}: hub row removal failed: ${error.message}`);
     }

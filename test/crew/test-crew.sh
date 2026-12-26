@@ -220,7 +220,9 @@ ok "prune drops the dead cmux workspace row" '! has_row "WS-DEAD"'
 ok "prune keeps EVERY seat row of a live-workspace project (split seats too)" 'has_row "protest	cmux	glm	SURF-A" && has_row "protest	cmux	codex	SURF-B"'
 ok "prune drops seat rows of a project with no live workspace" '! has_row "SURF-C"'
 
-# Per-seat teardown must target only its runner, even when another project shares a directory prefix.
+# Per-seat teardown uses the configured checkout, even when a sibling shares its directory prefix.
+mkdir -p "$TMP/prj-x" "$TMP/prj-xy"
+printf '{"projectsRoot":"%s"}\n' "$TMP" > "$TMP/.agent-bus/config.json"
 node "$TMP/crew-runner.mjs" codex "$TMP/prj-x"  & DECOY_SEAT=$!
 node "$TMP/crew-runner.mjs" codex "$TMP/prj-xy" & DECOY_OTHER=$!
 sleep 0.5

@@ -57,9 +57,12 @@ test("ordinary swap accepts a local target and keeps the remote placement restri
 });
 
 test("local down targets only the named seat and never searches elsewhere", async () => {
-  const removed = [];
+  const removed = [], signals = [];
+  let running = true;
   const deps = {
-    processes: () => [{}],
+    processes: () => running ? [99999999] : [],
+    signal: (pids, signal) => { assert.deepEqual(pids, [99999999]); signals.push(signal); running = false; },
+    pause: async () => {},
     elsewhere: () => assert.fail("unexpected remote lookup"),
     unregister: async (_, project, name) => { removed.push(name); return { removed: true }; },
   };
@@ -68,6 +71,7 @@ test("local down targets only the named seat and never searches elsewhere", asyn
   assert.equal(await down(ctx, args, {}, { ...deps, processes: () => [] }), 1);
   await assert.rejects(down(ctx, ["--machine", "linuxbox", "codex-1"], {}, deps), /local machine/);
   assert.deepEqual(removed, ["codex-1"]);
+  assert.deepEqual(signals, ["SIGTERM"]);
 });
 
 test("swap and down recognize an existing local runner advertising its host ID", async () => {
