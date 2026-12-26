@@ -188,6 +188,16 @@ test("machine projects sizes local checkouts and names each copy state", async t
   assert(!rows.some(row => Object.hasOwn(row, "there")), "there only exists with --for");
 });
 
+test("bytes stays null when the size cannot be measured", async t => {
+  const w = await sizedWorld(t, ["alpha"]);
+  const flaky = async args => {
+    if (args.includes("count-objects")) throw new Error("git exited 128");
+    return runCommand("git", args, { env: w.env, timeout: 30_000 });
+  };
+  const rows = await localProjectRows({ env: w.env, config: w.config, git: flaky });
+  assert.deepEqual(rows, [{ project: "alpha", bytes: null, copy: "ok" }]);
+});
+
 test("machine projects answers for 100 projects within seconds", async t => {
   const names = Array.from({ length: 100 }, (_, n) => `bulk-${String(n).padStart(3, "0")}`);
   const w = await sizedWorld(t, names);
