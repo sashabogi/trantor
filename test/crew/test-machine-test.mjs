@@ -32,8 +32,9 @@ const fullRunScript = (overrides = {}) => command => {
 };
 
 // A scripted machine. `script(command)` returns a string (stdout) or throws; the special answer
-// undefined means "empty stdout, no error".
-function fakeIo({ script = () => "", peers = async () => [], up, send = async () => ({ ok: true }), down = async () => ({ ok: true }), signal, limitMs = 600_000 } = {}) {
+// undefined means "empty stdout, no error". `fakeTime: false` keeps the real clock so abort-latency
+// tests can measure wall time.
+function fakeIo({ script = () => "", peers = async () => [], up, send = async () => ({ ok: true }), down = async () => ({ ok: true }), signal, limitMs = 600_000, fakeTime = true } = {}) {
   const calls = { ssh: [], peers: 0, up: 0, send: 0, down: 0 };
   const emitted = [];
   const time = clock();
@@ -48,9 +49,9 @@ function fakeIo({ script = () => "", peers = async () => [], up, send = async ()
     down: async (route, project, seat) => { calls.down += 1; assert.equal(route, ROUTE); assert.equal(project, "trantor"); assert.equal(seat, SEAT); return down(); },
     ssh: async (route, command) => { assert.equal(route, ROUTE); calls.ssh.push(command); return script(command); },
     signal,
-    ...time,
     limitMs,
   };
+  if (fakeTime) Object.assign(io, time);
   return io;
 }
 
@@ -300,6 +301,88 @@ const states = io => io.emitted.filter(line => line.state).map(line => line.stat
   for (const key of ["ok", "commit", "branch", "stopped", "reason", "next"]) assert(key in last, `final line has ${key}`);
   assert([true, false].includes(last.ok), "ok is a boolean");
   ok("protocol: one JSON line per state, final line carries the full schema");
+}
+
+// 19. SIGTERM during starting: the slow start is ended, the seat it already named is stopped,
+// and the verdict lands in a fraction of the app's 60s kill window
+{
+  const controller = new AbortController();
+  const downed = [];
+  const io = fakeIo({ signal: controller.signal, fakeTime: false });
+  io.up = () => new Promise(resolve => {
+    const timer = setTimeout(() => resolve({ ok: true, seat: SEAT }), 60_000);
+    controller.signal.addEventListener("abort", () => {
+      clearTimeout(timer);
+      resolve({ ok: false, aborted: true, reason: "the start was aborted", seat: SEAT });
+    }, { once: true });
+  });
+  io.down = async (route, project, seat) => { downed.push(seat); return { ok: true }; };
+  const t0 = Date.now();
+  setTimeout(() => controller.abort(), 150);
+  const result = await run(io);
+  const elapsed = Date.now() - t0;
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /interrupted/);
+  assert.equal(result.stopped, true);
+  assert.deepEqual(downed, [SEAT], "the seat that came up was stopped");
+  assert.ok(elapsed < 5_000, `signal to last JSON line in ${elapsed}ms, far under the 50s budget`);
+  ok("SIGTERM during starting: start ended, named seat stopped, verdict fast");
+}
+
+// 20. SIGTERM during starting before any seat was named: nothing is invented, the verdict says
+// what could not be confirmed and how to fix it
+{
+  const controller = new AbortController();
+  const downed = [];
+  const io = fakeIo({ signal: controller.signal, fakeTime: false });
+  io.up = () => new Promise(resolve => {
+    const timer = setTimeout(() => resolve({ ok: true, seat: SEAT }), 60_000);
+    controller.signal.addEventListener("abort", () => {
+      clearTimeout(timer);
+      resolve({ ok: false, aborted: true, reason: "the start was aborted" });
+    }, { once: true });
+  });
+  io.down = async (route, project, seat) => { downed.push(seat); return { ok: true }; };
+  const t0 = Date.now();
+  setTimeout(() => controller.abort(), 150);
+  const result = await run(io);
+  const elapsed = Date.now() - t0;
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /interrupted/);
+  assert.match(result.next, /leftover seat/);
+  assert.equal(result.stopped, false, "a seat that was never named cannot be confirmed stopped");
+  assert.equal(downed.length, 0, "nothing stopped by a made-up name");
+  assert.ok(elapsed < 5_000, `signal to last JSON line in ${elapsed}ms`);
+  ok("SIGTERM during starting, unnamed: unconfirmed, said plainly, verdict fast");
+}
+
+// 21. SIGTERM during working: the slow commit probe ends promptly, the seat is stopped, cleanup
+// is named as skipped, and the verdict lands fast
+{
+  const controller = new AbortController();
+  const io = fakeIo({ signal: controller.signal, fakeTime: false, script: fullRunScript({ probe: "" }) });
+  io.ssh = async (route, command) => {
+    if (command.includes("rev-list --count")) {
+      await new Promise(resolve => {
+        const timer = setTimeout(resolve, 60_000);
+        controller.signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+      });
+      return "";
+    }
+    return fullRunScript({ probe: "" })(command);
+  };
+  const t0 = Date.now();
+  setTimeout(() => controller.abort(), 200);
+  const result = await run(io);
+  const elapsed = Date.now() - t0;
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /interrupted/);
+  assert.equal(result.stopped, true);
+  assert.equal(io.calls.down, 1, "the seat is stopped in every case");
+  const stopping = io.emitted.find(line => line.state === "stopping");
+  assert.match(stopping.cleanup, /skipped \(interrupted\)/);
+  assert.ok(elapsed < 8_000, `signal to last JSON line in ${elapsed}ms`);
+  ok("SIGTERM during working: probe ends, seat stopped, cleanup skipped by name, verdict fast");
 }
 
 console.log(`1..${checks}`);

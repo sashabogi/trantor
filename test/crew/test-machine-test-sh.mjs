@@ -4,7 +4,7 @@
 // Cases: no commit yet · one commit · two commits · uncommitted changes · second test after a first.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cleanupScript, commitProbe, locateScript, seatWorktree } from "../../lib/machine-test/run.mjs";
@@ -118,6 +118,37 @@ try {
   git(["worktree", "remove", "--force", wt3], repo);
   git(["branch", "-D", branch3], repo);
   ok("uncommitted changes: branch and worktree are kept and the dirt is named");
+
+  // Case 6: a cancel ends a slow stand-in promptly and leaves no orphan behind; a stop started
+  // after the cancel is still attempted, bounded. This is the io layer the run logic stands on.
+  const { createMachineTestIo } = await import("../../lib/machine-test/real.mjs");
+  const fakebin = join(scratch, "bin dir"); // even the fake binary lives under a path with a space
+  mkdirSync(fakebin, { recursive: true });
+  writeFileSync(join(fakebin, "ssh"), "#!/bin/sh\nsleep 4711\n");
+  chmodSync(join(fakebin, "ssh"), 0o755);
+  const ioEnv = { ...env, PATH: `${fakebin}:${env.PATH}` };
+  const noOrphan = () => (spawnSync("pgrep", ["-f", "sleep 4711"], { encoding: "utf8" }).stdout.trim() === "");
+  {
+    const controller = new AbortController();
+    const io = createMachineTestIo({ signal: controller.signal, env: ioEnv });
+    const t0 = Date.now();
+    setTimeout(() => controller.abort(), 150);
+    await assert.rejects(io.ssh("agents@machine.example", "sleep 55"), /interrupted/);
+    assert.ok(Date.now() - t0 < 5_000, `abort mid-ssh landed in ${Date.now() - t0}ms`);
+    assert.ok(noOrphan(), "the whole process group is gone, grandchildren included");
+    ok("abort mid-ssh: prompt rejection, no orphan");
+  }
+  {
+    const controller = new AbortController();
+    controller.abort(); // the cancel arrived before the stop began
+    const io = createMachineTestIo({ signal: controller.signal, env: ioEnv });
+    const t0 = Date.now();
+    const r = await io.down("agents@machine.example", "trantor", "codex-7", { timeoutMs: 2_000 });
+    assert.ok(Date.now() - t0 < 5_000, `post-abort stop bounded: ${Date.now() - t0}ms`);
+    assert.equal(r.ok, false);
+    assert.ok(noOrphan(), "the attempted stop left nothing behind");
+    ok("stop after abort: still attempted, bounded, no orphan");
+  }
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }
