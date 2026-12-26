@@ -11,8 +11,12 @@ import { startTestHub } from "../lib/test-hub.mjs";
 import { drillEnv } from "../drill-env.mjs";
 
 export async function machineSetupDrill({ root, dir, receipt, publicKey, report, sudo }) {
-  const bus = join(dir, "operator-bus"), checkout = join(dir, "sample");
-  mkdirSync(join(bus, "keys"), { recursive: true }); mkdirSync(checkout);
+  const bus = join(dir, "operator-bus");
+  // More than fits one screen, as on a real operator's Mac: one project hid every fault that comes with many (#18284).
+  const projects = ["sample", ...Array.from({ length: 24 }, (_, n) => `sample-${n + 1}`)], offered = [...projects, "pinned-only", "empty"];
+  const checkout = project => join(dir, "work", project);
+  mkdirSync(join(bus, "keys"), { recursive: true });
+  for (const project of [...projects, "empty"]) mkdirSync(checkout(project), { recursive: true });
   const env = { ...drillEnv(), HOME: dir, AGENT_BUS_DIR: bus, RELAY_DATA_DIR: bus };
   const token = randomBytes(32).toString("hex");
   const hub = await startTestHub({ dir: join(dir, "hub"), env: { RELAY_HOST: "0.0.0.0", RELAY_AUTH: "enforce", RELAY_ENROLL: "invite", RELAY_BOOTSTRAP_TOKEN: token } });
@@ -28,25 +32,30 @@ export async function machineSetupDrill({ root, dir, receipt, publicKey, report,
     const managed = pinRoute({ id, directory, identityFile: join(directory, "identity"), publicKey }, "100.100.0.2", receipt, env);
     const hubAddress = hub.base.replace("127.0.0.1", "100.100.0.1");
     const provisional = `joined-${id}`;
-    const config = { ownerIdentity: owner.name, machines: { [provisional]: { ssh: managed.ssh, join: managed.join } }, hubs: { sample: hubAddress }, projectFolders: { sample: checkout } };
+    const config = { ownerIdentity: owner.name, machines: { [provisional]: { ssh: managed.ssh, join: managed.join } }, hubs: Object.fromEntries(offered.map(project => [project, hubAddress])), projectFolders: Object.fromEntries([...projects, "empty"].map(project => [project, checkout(project)])) };
     writeFileSync(join(bus, "config.json"), JSON.stringify(config), { mode: 0o600 });
     for (const [key, value] of Object.entries(env)) process.env[key] = value;
     delete process.env.RELAY_URL; delete process.env.RELAY_OWNER_IDENTITY;
-    const git = args => runCommand("git", ["-C", checkout, ...args], { env, timeout: 30_000 });
-    await git(["init", "-b", "fixture"]); await git(["config", "user.name", "Fixture"]); await git(["config", "user.email", "fixture@example.invalid"]);
-    writeFileSync(join(checkout, "README.md"), "Disposable project copy.\n");
-    await git(["add", "README.md"]); await git(["commit", "-m", "fixture"]);
+    for (const project of [...projects, "empty"]) {
+      const git = args => runCommand("git", ["-C", checkout(project), ...args], { env, timeout: 30_000 });
+      await git(["init", "-b", "fixture"]); await git(["config", "user.name", "Fixture"]); await git(["config", "user.email", "fixture@example.invalid"]);
+      if (project === "empty") continue;
+      writeFileSync(join(checkout(project), "README.md"), `Disposable copy of ${project}.\n`);
+      await git(["add", "README.md"]); await git(["commit", "-m", "fixture"]);
+    }
     const run = (command, args, options) => runCommand(command, args, { ...options, env: options.env || env });
-    const check = async () => JSON.parse(await runCommand(process.execPath, [join(root, "bin/machine.mjs"), "check", "--ssh", managed.ssh, "--project", "sample", "--json"], { env, timeout: 90_000 }));
-    const deps = { config, env, run, check, checkout: () => checkout, hubInfo: () => ({ url: hubAddress }) };
-    const result = await setupMachine(provisional, { projects: ["sample"] }, deps);
+    const check = async () => JSON.parse(await runCommand(process.execPath, [join(root, "bin/machine.mjs"), "check", "--ssh", managed.ssh, ...projects.flatMap(project => ["--project", project]), "--json"], { env, timeout: 90_000 }));
+    const deps = { config, env, run, check, checkout: project => project === "pinned-only" ? null : checkout(project), hubInfo: () => ({ url: hubAddress }) };
+    const result = await setupMachine(provisional, { projects: offered }, deps);
     assert(result.ok, JSON.stringify(result.steps));
+    assert.equal(result.steps.find(row => row.id === "projects").reason, "Not copied: pinned-only has no folder on this computer, empty has no commit yet.");
+    for (const project of projects) assert.equal(sudo(["cat", `/Users/agents/development/${project}/README.md`]).stdout, `Disposable copy of ${project}.\n`);
     assert.notEqual(result.label, provisional);
     assert(result.steps.slice(result.steps.findIndex(row => row.id === "trantor")).every(row => row.label === result.label));
     const renamed = JSON.parse(readFileSync(join(bus, "config.json")));
     assert(!renamed.machines[provisional]); assert.equal(renamed.machines[result.label].join.id, id);
-    report.push(`Machine setup over the managed SSH route: ${result.steps.length} steps ok; official Node download and real Trantor, herdr, Claude, Codex and Kimi installs.`);
-    const second = await setupMachine(provisional, { projects: ["sample"] }, { ...deps, config: JSON.parse(readFileSync(join(bus, "config.json"))) });
+    report.push(`Machine setup over the managed SSH route: ${result.steps.length} steps ok with ${projects.length} projects copied and two left out by name; official Node download and real Trantor, herdr, Claude, Codex and Kimi installs.`);
+    const second = await setupMachine(provisional, { projects: offered }, { ...deps, config: JSON.parse(readFileSync(join(bus, "config.json"))) });
     assert(second.ok, JSON.stringify(second.steps));
     assert(second.steps.every(row => !row.changed), JSON.stringify(second.steps));
     report.push("Second machine setup: every step ok and unchanged.");
