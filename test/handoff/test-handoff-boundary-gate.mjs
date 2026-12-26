@@ -223,5 +223,37 @@ console.log("\n12. The pane leg never ends the pane's SHELL (#6668, parity with 
   ok("the last-entry fallback skips the shell", foregroundPid({ foreground_processes: [{ name: "node", pid: 10 }, { name: "/bin/zsh", pid: 11 }], shell_pid: 11 }) === 10);
 }
 
+console.log("\n13. The agent hears of an arm the app set from outside (a session on 2026-12-26 did not, and was compacted):");
+{
+  // No sub-agent and one still writing: the app arms in both, so the agent is told in both.
+  for (const subagent of [false, true]) {
+    const W13 = makeWorld({ subagent });
+    const at = (tokens) => appendFileSync(W13.transcript, JSON.stringify({ type: "assistant", message: { role: "assistant", model: "claude-opus-5-6",
+      content: [{ type: "tool_use", id: "tu2", name: "Bash", input: { command: "make" } }], usage: { input_tokens: 5, cache_read_input_tokens: tokens, cache_creation_input_tokens: 0 } } }) + "\n");
+    const tick = () => new Promise((resolve) => {
+      const kid = spawn(process.execPath, [join(ROOT, "hooks/heartbeat.mjs")], { cwd: W13.proj, stdio: ["pipe", "pipe", "pipe"],
+        env: { ...env(W13), RELAY_CONTEXT_WINDOW: "1000000", CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1m", RELAY_CONTEXT_WARN_FRAC: "0.9", RELAY_HEARTBEAT_MS: "0" } });
+      let so = ""; kid.stdout.on("data", d => (so += d));
+      kid.on("close", () => { try { resolve(JSON.parse(so).hookSpecificOutput?.additionalContext || ""); } catch { resolve(`not JSON: ${so}`); } });
+      kid.stdin.end(JSON.stringify({ session_id: SID, transcript_path: W13.transcript, cwd: W13.proj }));
+    });
+    const tag = subagent ? "a helper at work" : "alone";
+    writeFileSync(join(W13.BUS, "autonomy.json"), JSON.stringify({ defaults: { baton: "auto" } }));
+    at(906_680);
+    await runScript("bin/baton.mjs", W13, ["--write-only", "--reason", "unattended"]);
+    const ts = readArm(W13)?.ts;
+    const first = await tick();
+    ok(`${tag}: the next tool call tells the agent to hand off`, first.includes("SUCCESSION ARMED") && first.includes("handoff skill"), first.slice(0, 120));
+    ok(`${tag}: …and the arm keeps its age and its reason`, readArm(W13)?.ts === ts && readArm(W13)?.reason === "unattended", JSON.stringify(readArm(W13)));
+    { const again = await tick(); ok(`${tag}: …once, not on every call`, again === "", again.slice(0, 160) + JSON.stringify(readArm(W13))); }
+    await runScript("bin/baton.mjs", W13, ["--write-only", "--reason", "unattended"]);
+    ok(`${tag}: …also after the app fires again`, await tick() === "");
+    at(948_000);
+    const last = await tick();
+    ok(`${tag}: close to the wall it is told once more`, last.includes("STILL WAITING") && last.includes("95%"), last.slice(0, 120));
+    ok(`${tag}: …and then left alone`, await tick() === "");
+  }
+}
+
 console.log(`\n${fail === 0 ? "✅" : "❌"} handoff-boundary-gate: ${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

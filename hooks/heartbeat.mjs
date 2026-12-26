@@ -8,7 +8,7 @@ import { join, basename, dirname } from "node:path";
 import { homedir, hostname } from "node:os";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { armBaton, readArm, clearArm, readConfig, contextUsage, warnFrac, alreadyHandedOff, markHandedOff, controllingTty, terminalWindowForTty, subagentsActive, armMaxMs } from "./lib/handoff.mjs";
+import { armBaton, readArm, clearArm, noticeDue, LAST_NOTICE_FRAC, readConfig, contextUsage, warnFrac, alreadyHandedOff, markHandedOff, controllingTty, terminalWindowForTty, subagentsActive, armMaxMs } from "./lib/handoff.mjs";
 import { resolveProject, hostId } from "../lib/project.mjs";
 import { installedVersion } from "./lib/update-check.mjs";   // report our hook version so the hub can flag stale sessions
 import { signedPost } from "./lib/api.mjs";
@@ -25,6 +25,21 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 // #5645 agent-aware succession: when the baton ARMS, the running agent is told via additionalContext
 // (the one sanctioned mid-flow channel) so it authors the handoff from the freshest state. Once per arming.
 let ARM_CTX = "";
+
+// NOT <system-reminder>: CC 2.1.292 escapes that tag in hook output, so the notice would
+// arrive as literal text (#11110). Our own <trantor-…> tags pass through like the other hooks'.
+function tellAgent(sessionId, armed, which, frac) {
+  const at = frac == null ? "" : ` — this session is at ${Math.round(frac * 100)}% of its context window`;
+  const head = which === "last"
+    ? `TRANTOR SUCCESSION STILL WAITING FOR YOU${at}, and Claude Code compacts it soon. Start no other work: do these steps now.\n`
+    : `TRANTOR SUCCESSION ARMED${at}, and the baton is armed: your NEXT STOP fires the handoff. You are now responsible for your own succession:\n`;
+  ARM_CTX = "<trantor-succession>" + head
+    + `1. Reach a real task boundary — finish, pause, or checkpoint your in-flight work NOW; do not start new work.\n`
+    + `2. Author (or refresh) the rich handoff from your CURRENT state — via the handoff skill or the relay_handoff MCP tool — so the successor gets the freshest picture, not a digest of a session 36 seconds stale. A fresh model-authored handoff supersedes the auto-digest.\n`
+    + `3. Then end your turn. The Stop hook fires the baton at that boundary.</trantor-succession>`;
+  // First told this late, it has heard enough.
+  armBaton(sessionId, { ...armed, told: frac >= LAST_NOTICE_FRAC ? "last" : which });
+}
 
 // The model this session is ACTUALLY running, read from the transcript tail — the harness does not
 // hand hooks a model field, but every assistant entry records one. Tail-read only (transcripts grow
@@ -62,6 +77,10 @@ async function maybeEarlyWarn(stdinRaw, session) {
     const sessionId = input.session_id || "";
     if (!transcript) return;
     const usage = contextUsage(transcript, conf);
+    // Before every other gate: an arm set by the app was silent, and the agent worked on until it was compacted.
+    const waiting = readArm(sessionId);
+    const due = noticeDue(waiting, usage?.frac ?? 0);
+    if (due) tellAgent(sessionId, waiting, due, usage?.frac);
     if (!usage || !usage.window || usage.frac == null) return; // window unknown → only PreCompact guards
     if (usage.frac < warnFrac(conf)) return;
     if (alreadyHandedOff(sessionId, usage.tokens)) return;
@@ -122,12 +141,7 @@ async function maybeEarlyWarn(stdinRaw, session) {
     // It is marked where the baton fires (here on the backstop, in Stop on the normal path).
     armBaton(sessionId, { projectDir, transcript, reason: "context-warn", windowId, tty, tokens: usage.tokens });
     // Tell the RUNNING agent (once, at arm time): wrap up and author the boundary handoff yourself.
-    // NOT <system-reminder>: CC 2.1.292 escapes that tag in hook output, so the notice would
-    // arrive as literal text (#11110). Our own <trantor-…> tags pass through like the other hooks'.
-    ARM_CTX = `<trantor-succession>TRANTOR SUCCESSION ARMED — this session is at ${Math.round(usage.frac * 100)}% of its context window, and the baton is armed: your NEXT STOP fires the handoff. You are now responsible for your own succession:\n`
-      + `1. Reach a real task boundary — finish, pause, or checkpoint your in-flight work NOW; do not start new work.\n`
-      + `2. Author (or refresh) the rich handoff from your CURRENT state — via the handoff skill or the relay_handoff MCP tool — so the successor gets the freshest picture, not a digest of a session 36 seconds stale. A fresh model-authored handoff supersedes the auto-digest.\n`
-      + `3. Then end your turn. The Stop hook fires the baton at that boundary.</trantor-succession>`;
+    tellAgent(sessionId, readArm(sessionId), "armed", usage.frac);
   } catch {}
 }
 

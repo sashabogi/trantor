@@ -185,13 +185,22 @@ export function armBaton(sessionId, payload) {
     // FIRST arm's ts is the arm's age; later writes only refresh the payload.
     const prior = readArm(sessionId);
     const ts = prior?.ts || Date.now();
-    writeFileSync(armPath(sessionId), JSON.stringify({ ts, ...payload }));
+    // What the agent has been told belongs to the arm too, or every re-fire would tell it again.
+    writeFileSync(armPath(sessionId), JSON.stringify({ ts, ...(prior?.told ? { told: prior.told } : {}), ...payload }));
     return true;
   } catch { return false; }
 }
 export function readArm(sessionId) {
   try { const p = armPath(sessionId); if (!existsSync(p)) return null; return JSON.parse(readFileSync(p, "utf8")); } catch { return null; }
 }
+// The app arms from outside the session, where nobody can tell the agent. So the arm records what it
+// has been told, and the heartbeat says what is missing: once when armed, once more close to the wall.
+export function noticeDue(armed, frac) {
+  if (!armed) return "";
+  if (!armed.told) return "armed";
+  return armed.told === "armed" && frac >= LAST_NOTICE_FRAC ? "last" : "";
+}
+export const LAST_NOTICE_FRAC = 0.94;   // Claude Code compacts at about 97%
 export function clearArm(sessionId) {
   try { rmSync(armPath(sessionId), { force: true }); } catch {}
 }

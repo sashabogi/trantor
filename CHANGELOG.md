@@ -4,6 +4,10 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.271 (2026-12-26)
+
+- An orchestrator on Full auto now hears about its handoff. The app started it without telling the agent, so in a long turn the agent worked on until Claude compacted the session. Now its next step tells it to write the handoff and stop, and it's told once more when the space is nearly gone.
+
 ## Trantor 2.1.154 (2026-12-25)
 
 - "Add a machine" in Settings now does the work for you. Pick a computer on your Tailscale network and paste one line on it. Trantor installs everything agents need there, and you see each step as it happens. If a step fails, "Try again" repeats only that one.
