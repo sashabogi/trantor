@@ -2,7 +2,7 @@
 // project's hub, the signed identity, and the same peek-only inbox count (#v2-F).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { knownProjects } from "../../shared/api/client";
+import { knownProjects, type HubClient } from "../../shared/api/client";
 import { useShellDecisions } from "./decisions";
 import { useNotifications } from "./useNotifications";
 import { keepSame } from "../../shared/keepSame";
@@ -18,6 +18,7 @@ function savedProject(): string {
 
 export function useProjects(pinnedProject: string | null = null) {
   const [projects, setProjects] = useState<string[]>([]);
+  const [poll, setPoll] = useState(0);
   const [active, setActive] = useState<string>(() => pinnedProject ?? savedProject());
   // #13984: a project just created is real before the next poll lists it; a poll that began earlier must not drop it.
   const added = useRef(new Set<string>());
@@ -27,13 +28,16 @@ export function useProjects(pinnedProject: string | null = null) {
   }, []);
   useEffect(() => {
     let alive = true;
-    const pull = () => knownProjects().catch((): string[] => []).then(found => {
-      if (!alive) return;
-      for (const f of found) added.current.delete(f);
-      const all = [...new Set([...found, ...added.current])].sort();
-      setProjects(prev => (all.length === prev.length && all.every((v, i) => v === prev[i]) ? prev : all));
-      setActive(a => pinnedProject ?? (a && all.includes(a) ? a : all[0] || ""));
-    });
+    const pull = () => {
+      setPoll(n => n + 1);
+      return knownProjects().catch((): string[] => []).then(found => {
+        if (!alive) return;
+        for (const f of found) added.current.delete(f);
+        const all = [...new Set([...found, ...added.current])].sort();
+        setProjects(prev => (all.length === prev.length && all.every((v, i) => v === prev[i]) ? prev : all));
+        setActive(a => pinnedProject ?? (a && all.includes(a) ? a : all[0] || ""));
+      });
+    };
     void pull();
     const t = setInterval(pull, 45_000);
     return () => { alive = false; clearInterval(t); };
@@ -48,7 +52,7 @@ export function useProjects(pinnedProject: string | null = null) {
     });
   }, [active, pinnedProject]);
   const select = useCallback((project: string) => setActive(pinnedProject ?? project), [pinnedProject]);
-  return { projects, active, setActive: select, addProject };
+  return { projects, active, setActive: select, addProject, poll };
 }
 
 function useIdentity(hub: string) {
@@ -82,9 +86,12 @@ export function useLiveProjects() {
   const [states, setStates] = useState<Record<string, OrchestratorState>>({});
   useEffect(() => {
     let alive = true;
-    const pull = async () => {
-      const found = await orchestratorStates();
-      if (alive) setStates(prev => keepSame(prev, found));
+    let latest = 0;
+    const pull = () => {
+      const reading = ++latest;
+      void orchestratorStates().then(found => {
+        if (alive && reading === latest) setStates(prev => keepSame(prev, found));
+      });
     };
     void pull();
     const t = setInterval(() => void pull(), 10_000);
@@ -94,13 +101,28 @@ export function useLiveProjects() {
   return { live, states };
 }
 
+// The known-projects poll drives this read; herdr keeps its separate ten-second cadence.
+export function useProjectActivity(client: HubClient, poll: number) {
+  const [activeAt, setActiveAt] = useState<Record<string, number>>({});
+  useEffect(() => {
+    if (!poll) return;
+    let alive = true;
+    void client.projectActivity().catch(() => null).then(activity => {
+      if (alive && activity) setActiveAt(prev => keepSame(prev, activity));
+    });
+    return () => { alive = false; };
+  }, [client, poll]);
+  return activeAt;
+}
+
 export function useShellData(pinnedProject: string | null = null) {
-  const { projects, active, setActive: select, addProject } = useProjects(pinnedProject);
+  const { projects, active, setActive: select, addProject, poll } = useProjects(pinnedProject);
   const { hub, client, setHub } = useProjectHub(active);
   const setActive = useCallback((project: string, next: string) => {
     setHub(project, next);
     select(project);
   }, [select, setHub]);
+  const activeAt = useProjectActivity(client, poll);
   const me = useIdentity(hub);
   const { needsYou, decisionsFor } = useShellDecisions(client);
   const { live, states: orchestratorStateMap } = useLiveProjects();
@@ -108,5 +130,5 @@ export function useShellData(pinnedProject: string | null = null) {
   // #14680: pacing is read for the active project; none chosen yet means nothing polls.
   const pacing = useMemo(() => (active ? hubPacingSource(client, active) : undefined), [client, active]);
   useNotifications(client, me, pacing);
-  return { projects, active, setActive, addProject, hub, me, client, needsYou, decisionsFor, live, states: orchestratorStateMap, update };
+  return { projects, active, setActive, addProject, hub, me, client, needsYou, decisionsFor, live, activeAt, states: orchestratorStateMap, update };
 }

@@ -1,3 +1,4 @@
+import { createChatActivityRecorder } from "../project-activity.mjs";
 import { parseDiffComment } from "./phone-preview.mjs";
 import { hashId } from "../notifier.mjs";
 import { orchestratorPresence } from "../orchestrator.mjs";
@@ -42,6 +43,7 @@ function normalizeControls(raw) {
 
 export function createSessionRuntime({ state, markDirty, appendEvent, pushEventToStreams, notifier, attachmentsDir }) {
   const now = () => Date.now();
+  const chatActivity = createChatActivityRecorder({ state, markDirty, now });
   state.chatHosts ??= {};
   const mirrors = new Map();     // project -> { session, total, turns: Map(idx->turn), have, meta, updatedAt, host }
   const { findPrompt, phonePromptView, isLivePrompt, attachmentPath, unlinkAttachments,
@@ -75,6 +77,7 @@ export function createSessionRuntime({ state, markDirty, appendEvent, pushEventT
 
   function forgetChat(project) {
     mirrors.delete(project);
+    chatActivity.forget(project);
     asked.delete(project);
     delete state.chatHosts[project];
   }
@@ -97,6 +100,7 @@ export function createSessionRuntime({ state, markDirty, appendEvent, pushEventT
     const previousPrompt = m.prompt;
     // The last turn grows while the assistant writes, so the desktop resends from the lowest
     // changed idx and the hub REPLACES by idx — re-sends are idempotent by construction.
+    const received = [];
     for (const t of Array.isArray(b.turns) ? b.turns : []) {
       const idx = Number(t?.idx);
       if (!Number.isInteger(idx) || idx < 0) continue;
@@ -106,9 +110,11 @@ export function createSessionRuntime({ state, markDirty, appendEvent, pushEventT
         blocks: Array.isArray(t.blocks) ? t.blocks : [],
       };
       if (t.queued) clean.queued = true;
+      received.push(clean);
       m.turns.set(idx, clean);
       if (idx + 1 > m.have) m.have = idx + 1;
     }
+    chatActivity.record(project, session, received);
     if (m.turns.size > CHAT_CAP) {
       const drop = [...m.turns.keys()].sort((a, b) => a - b).slice(0, m.turns.size - CHAT_CAP);
       for (const k of drop) m.turns.delete(k);

@@ -333,6 +333,10 @@ export class HubClient {
     this.taskReads.set(key, read);
     return read;
   }
+  projectActivity() {
+    return this.request<{ projects: { project: string; activeAt?: number }[] }>("GET", "/projects")
+      .then(r => Object.fromEntries(r.projects.filter(p => p.activeAt !== undefined).map(p => [p.project, p.activeAt!])));
+  }
   peers()   { return this.request<{ peers: Peer[] }>("GET", "/peers").then(r => r.peers ?? []); }
   phases(project: string) {
     return this.request<ProjectPhases>("GET", `/phases?${new URLSearchParams({ project })}`);

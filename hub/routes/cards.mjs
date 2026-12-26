@@ -1,3 +1,4 @@
+import { cardActivityAt, projectActivityAt } from "../project-activity.mjs";
 import { isActivityEvent, activityEvent } from "../../lib/activity-feed.mjs";
 import { verifyGateStale } from "../../lib/verify-gate-state.mjs";
 import { readConfig } from "../../lib/project.mjs";
@@ -809,7 +810,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       prunePeers();
       const cutoff = now() - ONLINE_MS; const byProj = {};
       const proj = p => canon(p) || "(unassigned)";
-      const mk = k => (byProj[k] ||= { project: k, brief: (state.projectMeta[k]?.brief) || "", agents: [], tasks: { todo:0,doing:0,testing:0,failed:0,done:0,blocked:0 }, doingTitles: [], lastActivity: 0 });
+      const mk = k => (byProj[k] ||= { project: k, brief: (state.projectMeta[k]?.brief) || "", agents: [], tasks: { todo:0,doing:0,testing:0,failed:0,done:0,blocked:0 }, doingTitles: [], lastActivity: 0, activeAt: projectActivityAt(state, k) });
       const ttlCut = now() - PEER_TTL_MS;   // #8723: a memory row (quiet past PEER_TTL_MS) never lists as a board agent…
       for (const [s, v] of filterReadable(auth, Object.entries(state.peers), ([, v]) => v.project || "")) {
         if ((v.lastSeen || 0) < ttlCut) continue;   // …declaredCrewFor and the duty watermark still read it from state.
@@ -820,7 +821,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
           llm: v.llm || "", model: v.model || "", hookVersion: v.hookVersion || "", staleHooks: !!(online && v.hookVersion && HUB_VERSION && cmpSemver(v.hookVersion, HUB_VERSION) < 0) });
         if ((v.lastSeen || 0) > e.lastActivity) e.lastActivity = v.lastSeen;
       }
-      for (const t of filterReadable(auth, state.tasks, t => t.project || "")) { const e = mk(proj(t.project)); e.tasks[t.status] = (e.tasks[t.status]||0)+1; if (t.status === "doing") e.doingTitles.push(t.title); if ((t.updated || 0) > e.lastActivity) e.lastActivity = t.updated; }
+      for (const t of filterReadable(auth, state.tasks, t => t.project || "")) { const e = mk(proj(t.project)); e.activeAt = Math.max(e.activeAt, cardActivityAt(t)); e.tasks[t.status] = (e.tasks[t.status]||0)+1; if (t.status === "doing") e.doingTitles.push(t.title); if ((t.updated || 0) > e.lastActivity) e.lastActivity = t.updated; }
       // derive a one-line phase ("where it is in the process") from the board
       for (const e of Object.values(byProj)) {
         const mu = state.projectMeta[e.project]?.updated || 0; if (mu > e.lastActivity) e.lastActivity = mu;

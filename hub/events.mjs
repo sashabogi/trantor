@@ -165,6 +165,11 @@ function appendEvent(type, project, by, extra = {}) {
 }
 
 function appendCardEvent(type, task, by, from = null, to = null, extra = {}, auth) {
+  if (type === "created" || (type === "moved" && from !== to)) {
+    state.projectMeta ||= {};
+    const meta = state.projectMeta[task.project] ||= {};
+    meta.cardActiveAt = Math.max(meta.cardActiveAt || 0, now());
+  }
   if (leases && type === "moved") {
     captureProgress({ state, leases, appendEvent }, task, from, to, auth);
   } else if (leases && type === "updated" && extra.status === "doing") {

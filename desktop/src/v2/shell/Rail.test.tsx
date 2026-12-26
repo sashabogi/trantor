@@ -160,7 +160,7 @@ describe("Open projects (#14589)", () => {
     expect(JSON.parse(localStorage.getItem(OPEN_KEY) ?? "[]")).toEqual(["beta", "trantor", "gamma"]);
   });
 
-  it("appends a project when it is opened and keeps the order across state changes and a re-mount", () => {
+  it("keeps the stored order across state changes and a re-mount with an older hub", () => {
     const projects = ["alpha", "beta", "gamma", "trantor"];
     mount({ projects, project: "trantor", live: ["trantor"] });
     mount({ projects, project: "gamma", live: ["trantor"], screen: "workspace" });
@@ -310,4 +310,45 @@ it("opens Learning and applies its persisted General setting to the rail immedia
   expect(host.querySelector('button[aria-label="Learning"]')).toBeNull();
   mount();
   expect(host.querySelector('button[aria-label="Learning"]')).toBeNull();
+});
+
+
+describe("project activity order (#18365)", () => {
+  const projects = ["alpha", "beta", "gamma", "trantor"];
+  const show = (activeAt: Record<string, number>) => mount({ projects, live: projects, activeAt });
+  const list = () => host.querySelector<HTMLElement>("[data-project-list]")!;
+  const pointer = (type: string) => act(() => list().dispatchEvent(new MouseEvent(type, { bubbles: true })));
+
+  it("sorts by real activity, ties by name, with unknown stamps last in stored order", () => {
+    localStorage.setItem(OPEN_KEY, JSON.stringify(["trantor", "gamma", "beta", "alpha"]));
+    show({ alpha: 20, beta: 30 });
+    expect(rowNames()).toEqual(["beta", "alpha", "trantor", "gamma"]);
+    show({ alpha: 30, beta: 30, gamma: 0 });
+    expect(rowNames()).toEqual(["alpha", "beta", "gamma", "trantor"]);
+    show({});
+    expect(rowNames()).toEqual(["trantor", "gamma", "beta", "alpha"]);
+  });
+
+  it("holds rows under the pointer and settles to the latest activity on leaving", () => {
+    show({ alpha: 30, beta: 20, gamma: 10, trantor: 0 });
+    pointer("pointerover");
+    show({ alpha: 30, beta: 40, gamma: 10, trantor: 0 });
+    expect(rowNames()).toEqual(projects);
+    pointer("pointerout");
+    expect(rowNames()).toEqual(["beta", "alpha", "gamma", "trantor"]);
+  });
+
+  it("keeps the order while focus remains inside, even after the pointer leaves", () => {
+    show({ alpha: 30, beta: 20, gamma: 10, trantor: 0 });
+    pointer("pointerover");
+    const a = host.querySelector<HTMLButtonElement>('[data-open-project="alpha"] button')!;
+    const b = host.querySelector<HTMLButtonElement>('[data-open-project="beta"] button')!;
+    act(() => a.focus());
+    pointer("pointerout");
+    show({ alpha: 30, beta: 40, gamma: 10, trantor: 0 });
+    act(() => b.focus());
+    expect(rowNames()).toEqual(projects);
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Dashboard"]')!.focus());
+    expect(rowNames()).toEqual(["beta", "alpha", "gamma", "trantor"]);
+  });
 });

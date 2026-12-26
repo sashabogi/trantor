@@ -4,6 +4,14 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.155 (2026-12-26)
+
+- Open projects in the sidebar are sorted by activity again. The one where something was last said or a card last moved is on top. Rows stay where they are while your pointer is over the list. It needs a hub on 0.18.272, with an older one the order stays as it was.
+
+## CLI 0.18.272 (2026-12-26)
+
+- The hub now knows when something last happened in a project. Until now a session that was only open counted as activity, so quiet projects looked busy and lists sorted by it kept changing.
+
 ## CLI 0.18.271 (2026-12-26)
 
 - An orchestrator on Full auto now hears about its handoff. The app started it without telling the agent, so in a long turn the agent worked on until Claude compacted the session. Now its next step tells it to write the handoff and stop, and it's told once more when the space is nearly gone.

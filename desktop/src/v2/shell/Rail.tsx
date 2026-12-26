@@ -1,7 +1,7 @@
 import { Icon as UIIcon } from "../ui/Icon";
 // The left rail from the Workspace artboard: fleet screens and open projects (#v2-F); Settings is in
 // the title row (#14588). #14581: collapsing is the #14512 panel-toggle at the rail's top right (#14589).
-// Dashboard and Inbox stay above one "Open projects" list in the operator's own order; the less
+// Dashboard and Inbox stay above one "Open projects" list in activity order; the less
 // frequent fleet screens move below it.
 import { memo, useCallback, useEffect, useState, type ReactNode } from "react";
 import { ArrowDownToLine, BookOpen, Blocks, Bot, FolderOpen, Gauge, Inbox, LayoutDashboard, MessagesSquare, Play, Plus, X } from "lucide-react";
@@ -84,6 +84,7 @@ export type RailProps = {
   projects?: string[];
   /** Projects with hosted orchestrator panes. */
   live: string[];
+  activeAt?: Record<string, number>;
   /** #14589: herdr's state for each live orchestrator; absent = only "running" is known. */
   states?: Record<string, "working" | "blocked" | "idle">;
   /** #14060: what waits on the operator, the bell's and the Inbox header's count. */
@@ -109,7 +110,7 @@ const FLEET_BOTTOM: FleetEntry[] = [
   { screen: "extensions", label: "Extensions", icon: <UIIcon icon={Blocks} size={16} aria-hidden /> },
 ];
 
-export function Rail({ pinnedProject, onOpenWindow, screen, project, projects = [], live, states, needsYou, decisionsFor = noDecisions, update, onNavigate, onWake }: RailProps) {
+export function Rail({ pinnedProject, onOpenWindow, screen, project, projects = [], live, activeAt = {}, states, needsYou, decisionsFor = noDecisions, update, onNavigate, onWake }: RailProps) {
   useEffect(() => watchSettingsSection(() => onNavigate("settings")), [onNavigate]);
   // #14070: each mode keeps its own choice, so Developer starts on icons whatever Orchestrator shows.
   const { railKey: modeRailKey, landing } = MODE_CONFIG[useShellMode()];
@@ -121,7 +122,18 @@ export function Rail({ pinnedProject, onOpenWindow, screen, project, projects = 
   const { open, close, closeOthers } = useOpenProjects(project, inProject, live);
   // A stored name the hub no longer knows stays stored but is not drawn, unless it is live or on screen.
   const known = new Set([...projects, ...live, project]);
-  const rows = projects.length ? open.filter(p => known.has(p)) : open;
+  const available = projects.length ? open.filter(p => known.has(p)) : open;
+  const ordered = [...available].sort((a, b) => {
+    const aa = activeAt[a], bb = activeAt[b];
+    if (aa === undefined) return bb === undefined ? 0 : 1;
+    if (bb === undefined) return -1;
+    return bb - aa || a.localeCompare(b);
+  });
+  const [held, setHeld] = useState<string[] | null>(null);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const rows = held && (hovered || focused)
+    ? [...held.filter(p => available.includes(p)), ...ordered.filter(p => !held.includes(p))] : ordered;
   const [menu, setMenu] = useState<Menu | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const toggle = () => {
@@ -171,7 +183,12 @@ export function Rail({ pinnedProject, onOpenWindow, screen, project, projects = 
           </IconButton>
         </div>
       ) : <div aria-hidden className="my-1.5 h-px w-[26px] shrink-0 self-center bg-[var(--v2-edge)]" />}
-      <div data-project-list className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden ${expanded ? "" : "w-full"}`}>
+      <div data-project-list
+        onPointerEnter={() => { setHeld(rows); setHovered(true); }}
+        onPointerLeave={() => setHovered(false)}
+        onFocusCapture={() => { setHeld(rows); setFocused(true); }}
+        onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}
+        className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden ${expanded ? "" : "w-full"}`}>
         <section aria-label="Open projects" className="flex flex-col items-center gap-1">
           {rows.map(p => {
             const current = inProject && p === project;
