@@ -41,10 +41,11 @@ export function MachineAddProjects({ label, name, present, onClose, onAdd, read 
     catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
   }, [label, read]);
   useEffect(() => { void load(); }, [load]);
-  const offered = (known ?? []).filter(row => row.there !== true && !present.includes(row.project));
   const rank = (row: KnownProject) => row.copy !== "ok" ? 2 : open.includes(row.project) ? 0 : 1;
-  const shown = offered.filter(row => row.project.toLowerCase().includes(find.trim().toLowerCase()))
+  // Open ones first in the order they were opened, then the rest by name; this is also the order they are copied in.
+  const offered = (known ?? []).filter(row => row.there !== true && !present.includes(row.project))
     .sort((a, b) => rank(a) - rank(b) || (rank(a) === 0 ? open.indexOf(a.project) - open.indexOf(b.project) : a.project.localeCompare(b.project)));
+  const shown = offered.filter(row => row.project.toLowerCase().includes(find.trim().toLowerCase()));
   const copyable = shown.filter(row => row.copy === "ok").map(row => row.project);
   const chosen = offered.filter(row => picked.includes(row.project));
   const add = () => { if (chosen.length && known) onAdd(chosen.map(row => row.project), known); };

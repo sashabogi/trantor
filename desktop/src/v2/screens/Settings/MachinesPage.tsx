@@ -77,7 +77,8 @@ export function MachinesPage({ client, query = "", project, projects, tasks = ma
   const settingUp = (label: string) => running.some(task => task.label === label && task.busy)
     || flows.some(flow => flow.label === label && flow.busy && (flow.phase === "invite" || flow.phase === "setup"));
   const busy = (label: string) => working.split("|").includes(label);
-  const states = loading ? [] : machineStates(machines, local, reports ?? []);
+  // This Mac is listed even when the machine list can't be read: its settings live on its page.
+  const states = loading ? [] : machineStates(machines, local || HERE_PAGE, reports ?? []);
   const shown = added.find(row => row.label === open);
   const here = open === HERE_PAGE;
   const test = (show: MachineShow, name: string, target: string, agent: AgentId) => {
@@ -90,7 +91,7 @@ export function MachinesPage({ client, query = "", project, projects, tasks = ma
   const localSearch = !!query.trim() && Object.values(MACHINE_WORDS).some(words => rowMatches(query, words));
 
   return <>
-    {here && <MachineHere report={reportFor(local)} signedIn={signedIn} query={query} onBack={back} />}
+    {here && <MachineHere report={states.find(state => state.here)?.report} signedIn={signedIn} query={query} onBack={back} />}
     {shown && <MachineDetail key={shown.label} machine={shown} detail={details[shown.label]} report={reportFor(shown.label)}
       task={running.find(task => task.label === shown.label)} flow={flows.find(flow => flow.label === shown.label)}
       busy={busy(shown.label)} settingUp={settingUp(shown.label)} onBack={back}

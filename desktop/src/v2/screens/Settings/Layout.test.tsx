@@ -107,7 +107,9 @@ it("routes the new system pages and mounts the account, update and machine contr
   expect(host.textContent).toContain("Check for CLI updates at session start");
   expect(host.textContent).toContain("Desktop notice for CLI updates");
   await pick("accounts"); expect(host.textContent).toContain("Low balance (USD)"); expect(host.textContent).toContain("Publish usage");
-  await pick("machines"); expect(host.textContent).toContain("local-machine"); expect(host.textContent).toContain("Health heartbeat");
+  await pick("machines"); expect(host.textContent).toContain("The computers your agents work on.");
+  await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Open This Mac"]')!.click(); });
+  expect(host.textContent).toContain("local-machine"); expect(host.textContent).toContain("Health heartbeat");
   await pick("privacy"); expect(host.textContent).toContain("Reveal entries"); expect(host.textContent).toContain("0 entries");
   await pick("guardian"); expect(host.textContent).toContain("Per-tree memory cap (GiB)"); expect(host.textContent).toContain("Remaining thresholds");
 });

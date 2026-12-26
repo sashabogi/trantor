@@ -43,6 +43,7 @@ describe("nav search", () => {
     expect(filterSections("").length).toBe(SECTIONS.length);
     expect(filterSections("handoff mode").map(s => s.id)).toEqual(["autonomy"]);
     expect(filterSections("machines").map(s => s.id)).toEqual(["machines"]);
+    for (const query of ["projects", "sign in", "rename"]) expect(filterSections(query).map(s => s.id), query).toContain("machines");
     expect(filterSections("zzzz")).toEqual([]);
   });
 

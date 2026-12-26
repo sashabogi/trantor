@@ -3,7 +3,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { onboardingStore } from "../../../features/machines/onboardingStore";
+import { createOnboardingStore, type OnboardingStore } from "../../../features/machines/onboardingStore";
+import { createMachineTasks, type MachineTasks } from "../../../features/machines/taskStore";
+import type { Row, Stream } from "../../../features/machines/onboardingTypes";
+import type { KnownProject, MachineShow } from "../../../features/machines/pageModel";
 import { stubMemoryStorage } from "../../ui/memoryStorage.testkit";
 import { MachinesPage } from "./MachinesPage";
 import { SeatPicker } from "../Agents/SeatPicker";
@@ -17,6 +20,7 @@ import { seatViews } from "../Workspace/seatModel";
 
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const GiB = 1024 ** 3, MiB = 1024 ** 2;
 let host: HTMLDivElement;
 let root: Root;
 let calls: string[][];
@@ -24,24 +28,65 @@ let rows: Machine[];
 let failure: string;
 let removal: MachineRemoval;
 let sshConfigHost: string | undefined;
+type Answer = MachineShow | (() => Promise<string>);
+let shows: Map<string, Answer>;
+const answers = (entries: Record<string, Answer>) => new Map(Object.entries(entries));
+let known: KnownProject[];
+let providers: { provider: string; state: string }[];
+let streams: { args: string[]; row: (row: Row) => void; finish: () => Promise<void>; drop: (reason: string) => Promise<void> }[];
+let tasks: MachineTasks;
+let onboarding: OnboardingStore;
 let capacity: () => Promise<SwitchCapacityReport>;
 const client = { capacity: () => capacity() };
 const machine = { label: "studio-mac", name: "Studio computer", ssh: "worker@studio", versions: "node 22 · trantor 0.18.175 · herdr 1" };
 const flush = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-const button = (name: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find(element => element.textContent === name || element.getAttribute("aria-label") === name)!;
+const page = () => document.body;
+const button = (name: string) => [...page().querySelectorAll<HTMLButtonElement>("button")].find(element => element.textContent === name || element.getAttribute("aria-label") === name)!;
 const click = async (name: string) => { expect(button(name), name).toBeTruthy(); await act(async () => button(name).click()); await flush(); };
-function input(label: string, value: string) {
-  const field = [...host.querySelectorAll<HTMLLabelElement>("label")].find(element => element.textContent?.includes(label));
+const field = (label: string) => {
+  const found = [...page().querySelectorAll<HTMLLabelElement>("label")].find(element => element.textContent?.includes(label));
   // SAFETY: this label is rendered by Input, whose htmlFor points to its HTML input.
-  const element = document.getElementById(field!.htmlFor) as HTMLInputElement;
+  return document.getElementById(found!.htmlFor) as HTMLInputElement;
+};
+function input(label: string, value: string) {
+  const element = field(label);
   act(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(element, value); element.dispatchEvent(new Event("input", { bubbles: true })); });
 }
+const text = () => page().textContent ?? "";
+const row = (label: string) => page().querySelector(`[data-machine="${label}"]`)?.textContent ?? "";
+const project = (name: string) => page().querySelector(`[data-project="${name}"]`)?.textContent ?? "";
+const escape = () => act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+const studio = (over: Partial<MachineShow> = {}): MachineShow => ({
+  label: "studio-mac", name: "Studio computer", ssh: "worker@studio", answering: true, checkedAt: Date.now() - 65_000,
+  os: "macOS", memory: 32 * GiB, trantor: { version: "0.18.273", local: "0.18.274" }, projects: [],
+  agents: [{ id: "claude", installed: true, signedIn: false }, { id: "codex", installed: true, signedIn: true }, { id: "kimi", installed: true, signedIn: false }],
+  heartbeat: "missing", missing: ["project", "heartbeat"], ready: false, ...over,
+});
+const ready = (over: Partial<MachineShow> = {}) => studio({
+  projects: [{ project: "website", present: true }], heartbeat: "ok", missing: [], ready: true, trantor: { version: "0.18.274", local: "0.18.274" }, ...over,
+});
+const shownCalls = (label: string) => calls.filter(args => args[1] === "show" && args[2] === label).length;
+
+function fakeStream(): Stream {
+  return (args, onRow) => {
+    let resolve = () => {};
+    let reject = (_error: Error) => {};
+    const done = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
+    streams.push({ args, row: onRow, finish: async () => { await act(async () => resolve()); await flush(); }, drop: async reason => { await act(async () => reject(new Error(reason))); await flush(); } });
+    return { done, cancel: async () => resolve() };
+  };
+}
+const emit = async (at: number, ...list: Row[]) => { await act(async () => list.forEach(item => streams[at].row(item))); };
+
 beforeEach(() => {
   stubMemoryStorage();
-  removal = {};
+  removal = {}; shows = new Map(); known = []; streams = []; providers = [{ provider: "claude", state: "connected" }, { provider: "codex", state: "connected" }, { provider: "kimi", state: "connected" }, { provider: "zai", state: "connected" }];
+  tasks = createMachineTasks(fakeStream()); onboarding = createOnboardingStore(fakeStream());
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   calls = []; rows = []; failure = ""; capacity = async () => ({ ts: Date.now(), budgets: { providers: [] }, machines: [] }); sshConfigHost = undefined;
   mockIPC((command, payload) => {
+    if (command === "trantor_cli_compatibility") return { compatible: true };
+    if (command === "provider_status") return JSON.stringify(providers);
     // SAFETY: these args are passed by machineCommand/crewApi in this test's Tauri boundary.
     const args = (payload as { args: string[] }).args;
     if (command === "config_command") {
@@ -53,6 +98,12 @@ beforeEach(() => {
     if (command === "workspace_cli") return JSON.stringify({ ok: true });
     if (args[1] === "list" && args.includes("--tailnet")) return JSON.stringify({ ok: true, devices: [{ id: "device-1", host: "studio", sshConfigHost, ssh: "192.0.2.45", dns: "studio.tail.test", online: true, os: "macOS" }, { id: "device-2", host: "laptop", ssh: "laptop.tail.test", online: false, os: "linux" }] });
     if (args[1] === "list") return JSON.stringify({ ok: true, machines: rows, local: "my-laptop" });
+    if (args[1] === "show") {
+      const answer = shows.get(args[2]) ?? ready({ label: args[2] });
+      return answer instanceof Function ? answer() : JSON.stringify({ ok: true, ...answer });
+    }
+    if (args[1] === "projects") return JSON.stringify({ ok: true, projects: known });
+    if (args[1] === "rename") { if (failure) return JSON.stringify({ ok: false, reason: failure }); rows = rows.map(item => item.label === args[2] ? { ...item, name: args[4] } : item); return JSON.stringify({ ok: true, label: args[2], name: args[4] }); }
     if (args[1] === "add") { if (failure) return JSON.stringify({ ok: false, reason: failure }); rows = [{ ...machine, name: args[3], ssh: args[5] }]; return JSON.stringify({ ok: true, ...rows[0] }); }
     if (args[1] === "remove") { if (failure) return JSON.stringify({ ok: false, reason: failure }); rows = []; return JSON.stringify({ ok: true, ...removal }); }
     throw new Error(`Unexpected command ${args.join(" ")}`);
@@ -60,8 +111,15 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); clearMocks(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+const show = async (query = "") => { await act(async () => root.render(<MachinesPage client={client} query={query} project="demo" projects={["demo"]} tasks={tasks} onboarding={onboarding} />)); await flush(); };
+const openMachine = async () => { await show(); await click(button("Open Studio computer") ? "Open Studio computer" : "Finish setup Studio computer"); };
+const restart = async () => {
+  act(() => root.unmount()); root = createRoot(host);
+  await show();
+};
+
 async function openAdd() {
-  await act(async () => root.render(<MachinesPage client={client} project="demo" projects={["demo"]} />)); await flush();
+  await show();
   await click("Add a machine");
   expect(button("laptop").disabled).toBe(true);
   await click("studio"); input("Machine name", "Studio computer");
@@ -69,7 +127,7 @@ async function openAdd() {
 
 describe("machine setup", () => {
   it("discovers the tailnet and starts the invitation with the chosen name and projects", async () => {
-    const invite = vi.spyOn(onboardingStore, "invite").mockResolvedValue(undefined);
+    const invite = vi.spyOn(onboarding, "invite").mockResolvedValue(undefined);
     await openAdd(); await click("Get the line");
     expect(invite).toHaveBeenCalledWith({ device: "device-1", name: "Studio computer", projects: ["demo"] });
     expect(calls.some(args => args[1] === "add")).toBe(false);
@@ -77,7 +135,7 @@ describe("machine setup", () => {
   });
   it("prefills the device name and leaves SSH setup to the invitation", async () => {
     sshConfigHost = "studio-alias";
-    await act(async () => root.render(<MachinesPage client={client} project="demo" projects={["demo"]} />)); await flush();
+    await show();
     await click("Add a machine"); await click("studio");
     expect([...host.querySelectorAll("input")].some(field => field.value === "studio")).toBe(true);
     expect(host.textContent).not.toContain("SSH destination");
@@ -94,11 +152,11 @@ describe("machine setup", () => {
     expect(rows[0].name).toBe("Studio computer");
   });
   it("requires confirmation to remove and never asks the crew to stop", async () => {
-    rows = [machine]; await act(async () => root.render(<MachinesPage client={client} project="demo" projects={["demo"]} />)); await flush();
-    await click("Remove Studio computer");
+    rows = [machine]; await openMachine();
+    await click("Remove");
     expect(calls.some(args => args[1] === "remove")).toBe(false);
     await click("Cancel"); expect(rows).toHaveLength(1);
-    await click("Remove Studio computer"); await click("Remove machine");
+    await click("Remove"); await click("Remove machine");
     expect(calls).toContainEqual(["machine", "remove", "studio-mac", "--json"]);
     expect(calls.some(args => args[0] === "down")).toBe(false);
     expect(rows).toEqual([]);
@@ -112,8 +170,8 @@ describe("machine setup", () => {
 
 async function removeMachine() {
   rows = [machine];
-  await act(async () => root.render(<MachinesPage client={client} project="demo" projects={["demo"]} />)); await flush();
-  await click("Remove Studio computer"); await click("Remove machine");
+  await openMachine();
+  await click("Remove"); await click("Remove machine");
 }
 
 describe("machine removal cleanup", () => {
@@ -130,7 +188,7 @@ describe("machine removal cleanup", () => {
     expect(copy).toHaveBeenCalledWith(removal.command);
     expect(host.querySelector("pre")?.textContent).toBe(removal.command);
     expect(calls.filter(args => args[1] === "remove")).toHaveLength(1);
-    expect(calls.every(args => args[0] === "machine" && ["list", "remove"].includes(args[1]))).toBe(true);
+    expect(calls.every(args => args[0] === "machine" && ["list", "show", "remove"].includes(args[1]))).toBe(true);
     await click("Close");
     expect(host.querySelector('[role="dialog"]')).toBeNull();
   });
@@ -157,36 +215,289 @@ describe("machine removal cleanup", () => {
 });
 
 describe("how each machine is doing", () => {
-  const GiB = 1024 ** 3;
   const beat = (over: Partial<CapacityMachine>): CapacityMachine => ({ machine: "studio-mac", cpuPct: 41, memUsed: 35 * GiB, memTotal: 63 * GiB, ts: Date.now() - 5000, stale: false, seatsOnline: 2, ...over });
   const answer = (...machines: CapacityMachine[]) => { capacity = async () => ({ ts: Date.now(), budgets: { providers: [] }, machines }); };
-  const card = (label: string) => host.querySelector(`[data-machine="${label}"]`)?.textContent ?? "";
-  const show = async () => { await act(async () => root.render(<MachinesPage client={client} project="demo" projects={["demo"]} />)); await flush(); };
 
-  it("shows memory, load, seats and leftovers for this machine and an added one", async () => {
+  it("lists this Mac and an added one with state, load, memory and agents at work", async () => {
     rows = [machine];
-    answer(beat({ guardian: { mode: "enforcing", leftovers: 2, leftoverBytes: 3 * GiB, stopped24h: 4, named: ["node ×2 (3.0 GiB, demo seat)"] } }),
-      beat({ machine: "my-laptop", cpuPct: 120, seatsOnline: 1, guardian: { mode: "off" } }));
+    answer(beat({}), beat({ machine: "my-laptop", cpuPct: 120, seatsOnline: 1 }));
     await show();
-    expect(card("studio-mac")).toContain("Memory 35 of 63 GB · 2 seats online");
-    expect(card("studio-mac")).toContain("Leftovers: 2 processes using 3.0 GB: node ×2 (3.0 GB, demo seat). 4 stopped in the last day.");
+    expect(row("my-laptop")).toContain("This Mac");
+    expect(row("my-laptop")).toContain("Ready");
+    expect(row("my-laptop")).toContain("All your projects · Claude, Codex, Kimi and GLM signed in");
+    expect(row("my-laptop")).toContain("1 agent working");
+    expect(row("studio-mac")).toContain("1 project · Codex signed in");
+    expect(row("studio-mac")).toContain("2 agents working");
+    expect(row("studio-mac")).toContain("35 of 63 GB");
     expect(host.querySelector('[data-machine="studio-mac"] [role="meter"]')?.getAttribute("aria-valuetext")).toBe("41%");
-    expect(card("my-laptop")).toContain("This machine");
-    expect(card("my-laptop")).toContain("Leftovers: not watched");
-    expect(button("Remove This machine")).toBeUndefined();
+    expect(button("Open This Mac")).toBeTruthy();
+    expect(button("Remove")).toBeUndefined();
+    expect(text()).toContain("The computers your agents work on.");
+    expect(text()).toContain("New agents start on");
   });
-  it("says how long a machine has been silent and keeps its last numbers", async () => {
+  it("keeps the leftovers line and the local settings on this Mac's own page", async () => {
+    answer(beat({ machine: "my-laptop", guardian: { mode: "enforcing", leftovers: 2, leftoverBytes: 3 * GiB, stopped24h: 4, named: ["node ×2 (3.0 GiB, demo seat)"] } }));
+    await show();
+    expect(text()).not.toContain("Health heartbeat");
+    await click("Open This Mac");
+    expect(text()).toContain("Leftovers: 2 processes using 3.0 GB: node ×2 (3.0 GB, demo seat). 4 stopped in the last day.");
+    expect(text()).toContain("Machine label");
+    expect(text()).toContain("Health heartbeat");
+    expect(text()).toContain("Machine load refresh");
+    expect(button("Rename")).toBeUndefined();
+  });
+  it("shows the local settings in place when the search asks for one", async () => {
+    await show("heartbeat");
+    expect(text()).toContain("Health heartbeat");
+  });
+  it("says so when a machine's last numbers are old", async () => {
     rows = [machine]; answer(beat({ ts: Date.now() - 3 * 3_600_000, stale: true }));
     await show();
-    expect(card("studio-mac")).toContain("No report for 3 h. These are the last known numbers.");
-    expect(card("studio-mac")).toContain("Memory 35 of 63 GB");
+    expect(row("studio-mac")).toContain("No report for 3 h. These are the last known numbers.");
+    expect(row("studio-mac")).toContain("35 of 63 GB");
   });
   it("keeps the machines and one line when the hub can't be read", async () => {
     rows = [machine]; capacity = async () => { throw new Error("hub down"); };
     await show();
-    expect(card("studio-mac")).toContain("Studio computer");
-    expect(card("studio-mac")).not.toContain("Leftovers");
-    expect(host.textContent).toContain("Can't read how the machines are doing: hub down");
+    expect(row("studio-mac")).toContain("Studio computer");
+    expect(text()).toContain("Can't read how the machines are doing: hub down");
+  });
+});
+
+describe("after a restart of the app", () => {
+  const list = [machine, { label: "build", name: "Build server", ssh: "agents@build" }, { label: "office", name: "Office computer", ssh: "agents@office" }];
+  const shownAsDrawn = () => {
+    rows = list;
+    shows = answers({
+      "studio-mac": studio(),
+      build: ready({ label: "build", os: "Linux", projects: Array.from({ length: 6 }, (_, at) => ({ project: `p${at}`, present: true })), agents: [{ id: "claude", installed: true, signedIn: true }, { id: "codex", installed: true, signedIn: true }, { id: "kimi", installed: true, signedIn: true }] }),
+      office: studio({ label: "office", answering: false, reason: "SSH timed out", os: null, memory: null, agents: [], missing: [], projects: ["a", "b", "c", "d"].map(name => ({ project: name, present: null })) }),
+    });
+    capacity = async () => ({ ts: Date.now(), budgets: { providers: [] }, machines: [{ machine: "office", cpuPct: 1, memUsed: 1, memTotal: GiB, ts: Date.now() - 2 * 3_600_000, stale: true, seatsOnline: 0 }] });
+  };
+  it("shows each machine's real state from machine show with nothing stored", async () => {
+    shownAsDrawn(); await show();
+    expect(row("studio-mac")).toContain("Not ready yet");
+    expect(row("studio-mac")).toContain("No projects on it yet · Codex signed in");
+    expect(row("studio-mac")).toContain("Agents can't start here until it has a project.");
+    expect(button("Finish setup Studio computer").textContent).toBe("Finish setup");
+    expect(row("build")).toContain("Ready");
+    expect(row("build")).toContain("6 projects · Claude, Codex and Kimi signed in");
+    expect(row("office")).toContain("Not answering");
+    expect(row("office")).toContain("4 projects · last heard from 2 hours ago");
+    expect(row("office")).toContain("It may be switched off.");
+    expect(onboarding.snapshot()).toEqual([]);
+  });
+  it("shows the machine's page as drawn", async () => {
+    rows = [machine]; shows = answers({ "studio-mac": studio() });
+    await openMachine();
+    expect(host.querySelector("h1")?.textContent).toBe("Studio computer");
+    expect(text()).toContain("macOS, 32 GB.");
+    expect(text()).toContain("One thing is left: add a project");
+    expect(text()).toContain("Codex is signed in, so it can start right after that. Sign in Claude and Kimi only if you want them here.");
+    expect(text()).toContain("No projects yet");
+    expect(text()).toContain("Sign in when you want to use Claude on this machine.");
+    expect(text()).toContain("Checked a minute ago.");
+    expect(text()).toContain("Version 0.18.273. Your Mac has 0.18.274.");
+    expect(text()).toContain("It makes one small commit on its own branch and stops. Add a project first.");
+    expect(button("Run the test").disabled).toBe(true);
+    expect(text()).toContain("You also get a line that cleans up on the other computer.");
+  });
+  it("finishes a setup that stopped halfway from the machine's page", async () => {
+    rows = [machine]; shows = answers({ "studio-mac": studio({ projects: [{ project: "website", present: false }], missing: ["tools"], heartbeat: "ok" }) });
+    await openMachine();
+    expect(text()).toContain("One thing is left: finish setup");
+    await click("Finish setup");
+    expect(streams[0].args).toEqual(["setup", "studio-mac", "--project", "website"]);
+    expect(text()).toContain("Setting up");
+    shows = answers({ "studio-mac": ready() });
+    await emit(0, { id: "check", state: "ok" }, { ok: true, label: "studio-mac" }); await streams[0].finish();
+    expect(shownCalls("studio-mac")).toBe(2);
+    expect(text()).not.toContain("One thing is left");
+    expect(text()).toContain("Copied. Agents can work on it.");
+  });
+  it("says a project is not checked when the machine's Trantor is too old to say", async () => {
+    rows = [machine]; shows = answers({ "studio-mac": ready({ projects: [{ project: "website", present: null }] }) });
+    await openMachine();
+    expect(project("website")).toContain("Not checked, update Trantor there");
+  });
+  it("starts the test agent from a machine that has no flow left", async () => {
+    rows = [machine]; shows = answers({ "studio-mac": ready() });
+    await openMachine();
+    await click("Run the test");
+    expect(streams[0].args).toEqual(["test", "studio-mac", "--project", "website", "--agent", "codex"]);
+    await emit(0, { id: "test", state: "working" });
+    expect(text()).toContain("The test agent is making a commit…");
+    await emit(0, { ok: true, stopped: true, commit: "a".repeat(40), branch: "seat/test" }); await streams[0].finish();
+    expect(text()).toContain("made a commit on its own branch and was stopped. Commit aaaaaaaaaaaa");
+    expect(shownCalls("studio-mac")).toBe(2);
+  });
+});
+
+describe("a slow or silent machine", () => {
+  it("never holds back the others", async () => {
+    rows = [machine, { label: "slow", name: "Slow computer", ssh: "agents@slow" }];
+    shows = answers({ slow: () => new Promise<string>(() => {}) });
+    await show();
+    expect(row("studio-mac")).toContain("Ready");
+    expect(row("slow")).toContain("Checking this machine…");
+    expect(shownCalls("slow")).toBe(1);
+  });
+  it("says it isn't answering on its page and offers Check again and Remove", async () => {
+    rows = [machine]; shows = answers({ "studio-mac": studio({ answering: false, reason: "SSH timed out", os: null, memory: null, agents: [], missing: [], projects: [{ project: "website", present: null }] }) });
+    await openMachine();
+    expect(text()).toContain("This machine isn't answering");
+    expect(text()).toContain("It may be switched off. SSH timed out");
+    expect(project("website")).toContain("Can't check while it isn't answering.");
+    expect(button("Remove")).toBeTruthy();
+    expect(button("Run the test")).toBeUndefined();
+    await click("Check again");
+    expect(shownCalls("studio-mac")).toBe(2);
+  });
+  it("shows why a check failed and reads it again", async () => {
+    rows = [machine]; shows = answers({ "studio-mac": async () => JSON.stringify({ ok: false, reason: "Update the CLI first." }) });
+    await show();
+    expect(row("studio-mac")).toContain("Couldn't check this machine: Update the CLI first.");
+    shows = answers({ "studio-mac": ready() });
+    await click("Check Studio computer again");
+    expect(row("studio-mac")).toContain("Ready");
+  });
+});
+
+describe("adding projects to a machine", () => {
+  const projects: KnownProject[] = [
+    { project: "new-sketch", bytes: MiB, copy: "no-commit" }, { project: "notes", bytes: 12 * MiB, copy: "ok" },
+    { project: "old-ideas", bytes: MiB, copy: "no-folder" }, { project: "photo-archive", bytes: 1.2 * GiB, copy: "ok" },
+    { project: "shop", bytes: 210 * MiB, copy: "ok" }, { project: "there-already", bytes: MiB, copy: "ok", there: true },
+    { project: "website", bytes: 38 * MiB, copy: "ok" },
+  ];
+  async function openDialog() {
+    rows = [machine]; shows = answers({ "studio-mac": studio() }); known = projects;
+    localStorage.setItem("trantor.v2.rail.open", JSON.stringify(["website", "shop"]));
+    await openMachine();
+    await click("Add projects");
+  }
+  const box = (name: string) => page().querySelector<HTMLInputElement>(`[data-choice="${name}"] input`)!;
+  const tick = async (name: string) => { await act(async () => box(name).click()); };
+
+  it("offers what can be copied, says why the rest can't, and leaves out what is there", async () => {
+    await openDialog();
+    expect(calls).toContainEqual(["machine", "projects", "--for", "studio-mac", "--json"]);
+    expect([...page().querySelectorAll("[data-choice]")].map(item => item.getAttribute("data-choice"))).toEqual(["website", "shop", "notes", "photo-archive", "new-sketch", "old-ideas"]);
+    expect(text()).toContain("Open now · 38 MB");
+    expect(text()).toContain("1.2 GB, this one takes a while");
+    expect(text()).toContain("Can't be copied: it has no folder on this Mac");
+    expect(text()).toContain("Can't be copied yet: it has no commit");
+    expect(box("old-ideas").disabled).toBe(true);
+    await click("Select all 4");
+    expect(text()).toContain("4 projects, 1.5 GB");
+    await tick("photo-archive");
+    expect(text()).toContain("3 projects, 260 MB");
+    input("Find a project", "not");
+    expect([...page().querySelectorAll("[data-choice]")].map(item => item.getAttribute("data-choice"))).toEqual(["notes"]);
+    expect(button("Add 3 projects")).toBeTruthy();
+  });
+  it("copies each one, keeps a failure with its reason, and tries only that one again", async () => {
+    await openDialog();
+    await tick("website"); await tick("shop"); await tick("notes");
+    await click("Add 3 projects");
+    expect(streams[0].args).toEqual(["add-projects", "studio-mac", "--project", "website", "--project", "shop", "--project", "notes"]);
+    expect(page().querySelector('[role="dialog"]')).toBeNull();
+    expect(text()).toContain("Setting up");
+    await emit(0, { id: "projects", project: "website", state: "running", at: 1, of: 3 }, { id: "projects", project: "website", state: "ok", at: 1, of: 3 },
+      { id: "projects", project: "shop", state: "failed", at: 2, of: 3, reason: "the connection dropped" }, { id: "projects", project: "notes", state: "running", at: 3, of: 3 });
+    expect(text()).toContain("Copying 3 of 3");
+    expect(project("website")).toContain("Copied. Agents can work on it.");
+    expect(project("shop")).toContain("Not copied: the connection dropped.");
+    expect(project("notes")).toContain("Copying now, 12 MB. You can close this page.");
+    expect(button("Add projects").disabled).toBe(true);
+    expect(button("Try shop again")).toBeUndefined();
+    shows = answers({ "studio-mac": ready({ projects: [{ project: "website", present: true }, { project: "notes", present: true }] }) });
+    await emit(0, { id: "projects", project: "notes", state: "ok", at: 3, of: 3 }, { id: "check", state: "ok" }, { ok: true, label: "studio-mac", failed: ["shop"] });
+    await streams[0].finish();
+    expect(shownCalls("studio-mac")).toBe(2);
+    expect(project("shop")).toContain("Not copied: the connection dropped.");
+    await click("Try shop again");
+    expect(streams[1].args).toEqual(["add-projects", "studio-mac", "--project", "shop"]);
+    expect(project("shop")).toContain("Waiting to be copied.");
+    expect(project("website")).toContain("Copied.");
+    await emit(1, { id: "projects", project: "shop", state: "ok", at: 1, of: 1 }, { ok: true, label: "studio-mac", failed: [] });
+    await streams[1].finish();
+    expect(project("shop")).toContain("Copied. Agents can work on it.");
+  });
+  it("goes on when the page is closed and shows where it is when opened again", async () => {
+    await openDialog();
+    await tick("website"); await click("Add 1 project");
+    await click("Machines");
+    expect(row("studio-mac")).toContain("Setting up");
+    await restart();
+    await emit(0, { id: "projects", project: "website", state: "running", at: 1, of: 1 });
+    expect(row("studio-mac")).toContain("Copying 1 of 1");
+    await click("Open Studio computer");
+    expect(project("website")).toContain("Copying now");
+    await streams[0].drop("The connection was lost.");
+    expect(project("website")).toContain("Not copied: The connection was lost.");
+    expect(button("Try website again")).toBeTruthy();
+  });
+});
+
+describe("rename and update", () => {
+  it("renames without touching the label", async () => {
+    rows = [machine]; await openMachine();
+    await click("Rename");
+    expect(document.activeElement).toBe(field("Machine name"));
+    expect(field("Machine name").value).toBe("Studio computer");
+    input("Machine name", "  Attic computer ");
+    await click("Save");
+    expect(calls).toContainEqual(["machine", "rename", "studio-mac", "--name", "Attic computer", "--json"]);
+    expect(host.querySelector("h1")?.textContent).toBe("Attic computer");
+    expect(host.querySelector('[data-machine-page="studio-mac"]')).toBeTruthy();
+  });
+  it("keeps the dialog open with the reason when a rename fails", async () => {
+    rows = [machine]; await openMachine();
+    await click("Rename"); input("Machine name", "Attic computer"); failure = "The config could not be saved.";
+    await click("Save");
+    expect(page().querySelector('[role="dialog"]')?.textContent).toContain("The config could not be saved.");
+  });
+  it("updates Trantor there, then reads the machine again", async () => {
+    rows = [machine]; shows = answers({ "studio-mac": ready({ trantor: { version: "0.18.273", local: "0.18.274" } }) });
+    await openMachine();
+    await click("Update");
+    expect(streams[0].args).toEqual(["update", "studio-mac"]);
+    await emit(0, { id: "trantor", state: "running" });
+    expect(text()).toContain("Trantor is working.");
+    shows = answers({ "studio-mac": ready() });
+    await emit(0, { id: "trantor", state: "ok" }, { ok: true, label: "studio-mac" }); await streams[0].finish();
+    expect(text()).toContain("Version 0.18.274, the same as your Mac.");
+    expect(button("Update")).toBeUndefined();
+  });
+  it("says why an update did not work", async () => {
+    rows = [machine]; shows = answers({ "studio-mac": ready({ trantor: { version: "0.18.273", local: "0.18.274" } }) });
+    await openMachine(); await click("Update");
+    await emit(0, { id: "trantor", state: "failed", reason: "The disk is full." }, { ok: false, label: "studio-mac" }); await streams[0].finish();
+    expect(text()).toContain("Not updated: The disk is full.");
+    expect(button("Update")).toBeTruthy();
+  });
+});
+
+describe("keyboard and focus", () => {
+  it("puts focus on the page heading and gives it back to the button that opened it", async () => {
+    rows = [machine]; await show();
+    button("Open Studio computer").focus();
+    await click("Open Studio computer");
+    expect(document.activeElement).toBe(host.querySelector("h1"));
+    await click("Machines");
+    expect(document.activeElement).toBe(button("Open Studio computer"));
+  });
+  it("puts focus in the Add projects search and gives it back on Escape", async () => {
+    rows = [machine]; shows = answers({ "studio-mac": ready() }); known = [{ project: "notes", bytes: MiB, copy: "ok" }];
+    await openMachine();
+    button("Add projects").focus();
+    await click("Add projects");
+    expect(document.activeElement).toBe(field("Find a project"));
+    await escape(); await flush();
+    expect(page().querySelector('[role="dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(button("Add projects"));
   });
 });
 
