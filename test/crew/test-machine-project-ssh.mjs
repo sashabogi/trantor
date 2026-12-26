@@ -62,7 +62,7 @@ test("project SSH survives package updates, either machine removal, and keeps a 
     // Git invokes only a shell and ssh; this stand-in resolves the config without connecting.
     const bin = join(w.home, "bin"); mkdirSync(bin);
     const captured = join(w.home, "ssh-options");
-    writeFileSync(join(bin, "ssh"), '#!/bin/sh\n/usr/bin/ssh -G "$@" > "$SSH_CAPTURE" || exit $?\nprintf 0000\n', { mode: 0o755 });
+    writeFileSync(join(bin, "ssh"), '#!/bin/sh\n/usr/bin/ssh -G "$@" > "$SSH_CAPTURE" || exit $?\nprintf 0000\n# git still writes; leaving early would kill it with SIGPIPE\ncat >/dev/null\n', { mode: 0o755 });
     const probe = async remote => {
       await runCommand("git", ["-C", w.checkout, "ls-remote", remote], {
         env: { ...w.env, PATH: `${bin}:/usr/bin:/bin`, SSH_CAPTURE: captured }, timeout: 5000,
