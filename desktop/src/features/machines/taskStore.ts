@@ -9,6 +9,10 @@ export type Copy = { project: string; state: CopyState; reason?: string };
 export type MachineTask = {
   label: string; kind: "add" | "update" | "setup"; busy: boolean;
   copies: Copy[]; at?: number; of?: number; steps: Step[]; error?: string;
+  /** A step after copying failed in this run. */
+  broke?: string;
+  /** Setup did not finish: kept through later runs until a setup succeeds, so copies are not called done. */
+  unfinished?: { reason: string; projects: string[] };
 };
 
 const UNCONFIRMED = "Trantor did not confirm the result. Update the CLI, then try again.";
@@ -28,11 +32,24 @@ function apply(task: MachineTask, row: Row, later: ReadonlySet<string> | undefin
   } else if (stepId(row.id) && state !== undefined) {
     const step = { id: row.id, state, reason: row.reason, next: row.next };
     next.steps = next.steps.some(saved => saved.id === step.id) ? next.steps.map(saved => saved.id === step.id ? step : saved) : [...next.steps, step];
-    if (state === "failed") next.error = row.reason || "This step could not finish.";
+    if (state === "failed") {
+      next.error = row.reason || "This step could not finish.";
+      if (step.id !== "projects") next.broke = next.error;
+    }
   }
   if (row.failed) next.copies = next.copies.map(copy => row.failed?.includes(copy.project) && !later?.has(copy.project) && copy.state !== "failed" ? { ...copy, state: "failed", reason: copy.reason ?? row.reason } : copy);
   if (row.ok === false) next.error = row.reason || next.error || (row.failed?.length ? undefined : "This task could not finish.");
   return next;
+}
+
+/** What still needs a setup after a run: `arrived` were copied by it, `lost` says the command never answered. */
+function setupLeft(task: MachineTask, arrived: string[], lost: string | undefined, passed: boolean): MachineTask["unfinished"] {
+  const saved = task.unfinished;
+  if (task.kind === "update") return saved;
+  if (task.kind === "setup" && passed && !task.broke) return undefined;
+  const reason = task.broke ?? (task.kind === "setup" || arrived.length ? lost ?? (task.kind === "setup" ? task.error : undefined) : undefined);
+  if (!reason) return saved;
+  return { reason, projects: [...new Set([...(saved?.projects ?? []), ...arrived])] };
 }
 
 export function createMachineTasks(stream: Stream) {
@@ -49,10 +66,11 @@ export function createMachineTasks(stream: Stream) {
     const { label } = task;
     put(task);
     let answered = false;
+    let passed = false;
     let failure: string | undefined;
     try {
       await stream(args, row => {
-        if (row.ok !== undefined) answered = true;
+        if (row.ok !== undefined) { answered = true; passed = row.ok; }
         const current = get(label);
         if (current) put(apply(current, row, queued.get(label)));
       }).done;
@@ -66,16 +84,22 @@ export function createMachineTasks(stream: Stream) {
     // Only what this run left unfinished carries its failure: an old failed copy says nothing about it.
     const carried = current.copies.some(unfinished);
     const copies = current.copies.map(copy => unfinished(copy) ? { ...copy, state: "failed" as const, reason: copy.reason ?? failure ?? current.error ?? UNCONFIRMED } : copy);
-    if (next) { await start(label, "add", addArgs(label, [...next]), copies, false); return; }
+    const left = setupLeft(current, copies.filter(copy => copy.state === "ok" && args.includes(copy.project)).map(copy => copy.project),
+      answered ? undefined : failure, passed);
+    if (next) {
+      put({ ...current, copies, unfinished: left });
+      await start(label, "add", addArgs(label, [...next]), copies, false);
+      return;
+    }
     // With a last row the command answered, and its failed exit adds nothing to what the rows said.
     const listed = answered && copies.some(copy => args.includes(copy.project) && copy.state === "failed");
-    put({ ...current, busy: false, copies, error: current.error ?? (carried || listed ? undefined : failure) });
+    put({ ...current, busy: false, copies, unfinished: left, error: current.error ?? (carried || listed ? undefined : failure) });
   };
   const flags = (projects: string[]) => projects.flatMap(project => ["--project", project]);
   const addArgs = (label: string, projects: string[]) => ["add-projects", label, ...flags(projects)];
   const start = (label: string, kind: MachineTask["kind"], args: string[], copies: Copy[] = [], idle = true): Promise<void> => {
     if (idle && get(label)?.busy) return Promise.resolve();
-    return run({ label, kind, busy: true, copies, steps: [], of: kind === "add" ? args.filter(arg => arg === "--project").length : undefined }, args);
+    return run({ label, kind, busy: true, copies, steps: [], unfinished: get(label)?.unfinished, of: kind === "add" ? args.filter(arg => arg === "--project").length : undefined }, args);
   };
   return {
     get, snapshot: () => tasks,

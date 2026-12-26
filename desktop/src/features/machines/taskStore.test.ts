@@ -83,3 +83,60 @@ describe("each run shows its own error", () => {
     expect(tasks.get("a")?.error).toBe("The connection was lost.");
   });
 });
+
+describe("copied is not done when a later step fails", () => {
+  const enroll = "The owner did not authorize this account.";
+  async function enrollFails(queue: boolean) {
+    const state = fixture();
+    const first = state.tasks.add("a", ["shop"]);
+    if (queue) void state.tasks.add("a", ["notes"]);
+    state.calls[0].row({ id: "projects", project: "shop", state: "ok", at: 1, of: 1 });
+    state.calls[0].row({ id: "enroll", state: "failed", reason: enroll });
+    state.calls[0].row({ ok: false, label: "a", failed: [] });
+    state.calls[0].reject(new Error("The task did not finish."));
+    return { ...state, first };
+  }
+  const succeed = (call: ReturnType<typeof fixture>["calls"][number], project: string) => {
+    call.row({ id: "projects", project, state: "ok", at: 1, of: 1 });
+    call.row({ ok: true, label: "a", failed: [] });
+    call.resolve();
+  };
+  it("keeps the failure when the queued copy starts and succeeds", async () => {
+    const { calls, tasks, first } = await enrollFails(true);
+    await Promise.resolve(); await Promise.resolve();
+    expect(tasks.get("a")?.busy).toBe(true);
+    expect(tasks.get("a")?.unfinished).toEqual({ reason: enroll, projects: ["shop"] });
+    succeed(calls[1], "notes"); await first;
+    expect(tasks.get("a")?.busy).toBe(false);
+    expect(tasks.get("a")?.unfinished).toEqual({ reason: enroll, projects: ["shop"] });
+  });
+  it("keeps it through a later add and update, until setup is finished", async () => {
+    const { calls, tasks, first } = await enrollFails(false); await first;
+    const add = tasks.add("a", ["notes"]); succeed(calls[1], "notes"); await add;
+    const update = tasks.update("a"); calls[2].row({ ok: true, label: "a" }); calls[2].resolve(); await update;
+    expect(tasks.get("a")?.unfinished?.reason).toBe(enroll);
+    const failed = tasks.setup("a", ["shop"]);
+    calls[3].row({ id: "services", state: "failed", reason: "The service did not start." });
+    calls[3].row({ ok: false, label: "a" }); calls[3].resolve(); await failed;
+    expect(tasks.get("a")?.unfinished).toEqual({ reason: "The service did not start.", projects: ["shop"] });
+    const setup = tasks.setup("a", ["shop"]); calls[4].row({ ok: true, label: "a" }); calls[4].resolve(); await setup;
+    expect(tasks.get("a")?.unfinished).toBeUndefined();
+  });
+  it("is not done either when the connection drops after the copies", async () => {
+    const { calls, tasks } = fixture();
+    const done = tasks.add("a", ["shop"]);
+    calls[0].row({ id: "projects", project: "shop", state: "ok", at: 1, of: 1 });
+    calls[0].reject(new Error("The connection was lost.")); await done;
+    expect(tasks.get("a")?.unfinished).toEqual({ reason: "The connection was lost.", projects: ["shop"] });
+  });
+  it("is done when only a copy failed and every later step passed", async () => {
+    const { calls, tasks } = fixture();
+    const done = tasks.add("a", ["shop", "notes"]);
+    calls[0].row({ id: "projects", project: "shop", state: "ok", at: 1, of: 2 });
+    calls[0].row({ id: "projects", project: "notes", state: "failed", at: 2, of: 2, reason: "disk" });
+    calls[0].row({ id: "check", state: "ok" });
+    calls[0].row({ ok: false, label: "a", failed: ["notes"] });
+    calls[0].reject(new Error("The task did not finish.")); await done;
+    expect(tasks.get("a")?.unfinished).toBeUndefined();
+  });
+});

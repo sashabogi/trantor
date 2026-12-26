@@ -443,6 +443,31 @@ describe("adding projects to a machine", () => {
     expect(project("website")).toContain("Waiting to be copied.");
     expect(project("notes")).toContain("Copied.");
   });
+  it("shows a failed later step after the queued copy, and does not call the machine ready", async () => {
+    await openDialog();
+    await tick("website"); await click("Add 1 project");
+    shows = answers({ "studio-mac": ready() });
+    await click("Add projects"); await tick("notes"); await click("Add 1 project");
+    await emit(0, { id: "projects", project: "website", state: "ok", at: 1, of: 1 }, { id: "enroll", state: "failed", reason: "The owner did not authorize this account." }, { ok: false, label: "studio-mac", failed: [] });
+    await streams[0].drop("The task did not finish.");
+    expect(text()).toContain("The owner did not authorize this account.");
+    await emit(1, { id: "projects", project: "notes", state: "ok", at: 1, of: 1 }, { ok: true, label: "studio-mac", failed: [] });
+    await streams[1].finish();
+    expect(text()).toContain("The owner did not authorize this account.");
+    expect(text()).toContain("One thing is left: finish setup");
+    expect(text()).toContain("Not ready yet");
+    expect(project("website")).toContain("Copied. Setup is not finished.");
+    await click("Machines");
+    expect(row("studio-mac")).toContain("Not ready yet");
+    expect(row("studio-mac")).toContain("Agents can't start here until setup is finished.");
+    await click("Finish setup Studio computer");
+    await click("Finish setup");
+    expect(streams[2].args.slice(0, 2)).toEqual(["setup", "studio-mac"]);
+    expect(streams[2].args).toContain("website");
+    await emit(2, { ok: true, label: "studio-mac" }); await streams[2].finish();
+    expect(text()).not.toContain("The owner did not authorize this account.");
+    expect(project("website")).toContain("Copied. Agents can work on it.");
+  });
   it("goes on when the page is closed and shows where it is when opened again", async () => {
     await openDialog();
     await tick("website"); await click("Add 1 project");

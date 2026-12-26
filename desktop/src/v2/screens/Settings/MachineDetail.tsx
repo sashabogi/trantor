@@ -49,8 +49,9 @@ export function MachineDetail({ machine, detail, report, task, flow, busy, setti
   const [known, setKnown] = useState<KnownProject[]>([]);
   const show = detail?.show;
   const name = machine.name || machine.label;
-  const now = standing(show, settingUp);
-  const box = show && show.answering && !busy ? missingBox(show) : null;
+  const unfinished = task?.unfinished?.reason;
+  const now = standing(show, settingUp, !!unfinished);
+  const box = show && show.answering && !busy ? missingBox(show, unfinished) : null;
   const firstAgent = show?.agents.find(row => row.installed === true && row.signedIn !== true)?.id;
   const act = () => {
     if (!show || !box) return;
@@ -82,7 +83,8 @@ export function MachineDetail({ machine, detail, report, task, flow, busy, setti
       {(box.action !== "signin" || firstAgent) && <Button variant="primary" onClick={act}>{actionWord}</Button>}
     </div>}
     {task?.kind === "setup" && task.busy && <p role="status" className="m-0 text-v2-body text-[var(--v2-muted)]">Finishing setup. You can close this page.</p>}
-    {task && !task.busy && task.error && task.kind !== "update" && <ErrorState title={task.kind === "add" ? "Adding projects stopped early" : "Setup stopped early"} detail={task.error} />}
+    {unfinished && !box && <ErrorState title="Setup stopped early" detail={unfinished} />}
+    {task && !task.busy && task.error && !unfinished && task.kind !== "update" && <ErrorState title={task.kind === "add" ? "Adding projects stopped early" : "Setup stopped early"} detail={task.error} />}
     {show && <MachineProjects show={show} task={task} known={known} busy={held} onAdd={() => setAdding(true)} onRetry={project => onAdd([project])} />}
     {show?.answering && <MachineAccounts show={show} checking={detail?.loading ?? false} onCheck={onCheck} />}
     {show?.answering

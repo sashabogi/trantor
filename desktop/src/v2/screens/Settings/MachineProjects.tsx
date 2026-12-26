@@ -1,6 +1,6 @@
 // The projects on one machine, each with its own state while it is copied (#18436, screens 2 and 4).
 import { Folder, LoaderCircle, Plus } from "lucide-react";
-import { sizeText, UNCHECKED, type KnownProject, type MachineShow } from "../../../features/machines/pageModel";
+import { sentence, sizeText, UNCHECKED, type KnownProject, type MachineShow } from "../../../features/machines/pageModel";
 import type { Copy, MachineTask } from "../../../features/machines/taskStore";
 import { Button } from "../../ui/Button";
 import { Icon } from "../../ui/Icon";
@@ -8,12 +8,12 @@ import { Section } from "../../ui/Section";
 
 type Line = { project: string; words: string; tone: "ok" | "bad" | "muted"; running?: boolean; retry?: boolean };
 
-const sentence = (reason: string) => /[.?]$/.test(reason) ? reason : `${reason}.`;
-function line(project: string, present: boolean | null | undefined, copy: Copy | undefined, bytes: number | undefined, answering: boolean): Line {
+function line(project: string, present: boolean | null | undefined, copy: Copy | undefined, bytes: number | undefined, answering: boolean, unfinished: boolean): Line {
   if (copy?.state === "running") return { project, tone: "muted", running: true, words: `Copying now${bytes === undefined ? "" : `, ${sizeText(bytes)}`}. You can close this page.` };
   if (copy?.state === "waiting") return { project, tone: "muted", words: "Waiting to be copied." };
   if (copy?.state === "failed" || copy?.state === "skipped") return { project, tone: "bad", retry: true, words: copy.reason ? `Not copied: ${sentence(copy.reason)}` : "Not copied." };
   if (!answering) return { project, tone: "muted", words: "Can't check while it isn't answering." };
+  if (unfinished) return { project, tone: "muted", words: "Copied. Setup is not finished." };
   if (copy?.state === "ok" || present === true) return { project, tone: "ok", words: "Copied. Agents can work on it." };
   if (present === null) return { project, tone: "muted", words: UNCHECKED };
   return { project, tone: "bad", retry: true, words: "Not copied yet." };
@@ -27,7 +27,7 @@ export function MachineProjects({ show, task, known, busy, onAdd, onRetry }: {
 }) {
   const copies = task?.copies ?? [];
   const names = [...new Set([...show.projects.map(row => row.project), ...copies.map(copy => copy.project)])];
-  const lines = names.map(name => line(name, show.projects.find(row => row.project === name)?.present, copies.find(copy => copy.project === name), known.find(row => row.project === name)?.bytes, show.answering));
+  const lines = names.map(name => line(name, show.projects.find(row => row.project === name)?.present, copies.find(copy => copy.project === name), known.find(row => row.project === name)?.bytes, show.answering, !!task?.unfinished?.projects.includes(name)));
   const copying = task?.busy && task.kind === "add";
   return <Section title="Projects" flush actions={<>
     {copying && <span role="status" className="mr-1.5 text-v2-small text-[var(--v2-muted)]">Copying {task.at ?? 1} of {task.of ?? copies.length}</span>}

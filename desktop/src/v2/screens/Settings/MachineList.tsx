@@ -25,12 +25,13 @@ function Row({ row, signedIn, onOpen, onRetry }: { row: ListRow; signedIn: strin
   const { state, detail, busy, task } = row;
   const { here, added, report, label } = state;
   const show = detail?.show;
-  const now = here ? hereStanding(signedIn) : added ? standing(show, busy) : null;
+  const unfinished = !!task?.unfinished;
+  const now = here ? hereStanding(signedIn) : added ? standing(show, busy, unfinished) : null;
   const silent = now === "silent";
   const page = here ? HERE_PAGE : added ? added.label : undefined;
   const summary = here ? hereLine(signedIn) : show ? [projectsPart(show), show.answering ? signedInPart(signedInNames(show)) : report?.ts ? `last heard from ${agoText(report.ts)}` : ""].filter(Boolean).join(" · ") : "";
   const working = report ? workingLine(report) : "";
-  const third = busy ? taskLine(task) : silent ? "It may be switched off." : now === "not-ready" && show ? blockedLine(show) : working;
+  const third = busy ? taskLine(task) : silent ? "It may be switched off." : now === "not-ready" && show ? blockedLine(unfinished ? { ...show, missing: ["tools"] } : show) : working;
   const finish = now === "not-ready" && !here;
   return <li data-machine={label} className="flex items-start gap-3 border-b border-[var(--v2-edge)] p-[14px] last:border-0">
     <MachineIcon here={here} os={show?.os} />

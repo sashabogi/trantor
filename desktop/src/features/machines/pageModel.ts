@@ -23,11 +23,11 @@ export const STANDING = {
   busy: { tone: "neutral", word: "Setting up" },
 } as const satisfies Record<Standing, { tone: "ok" | "warn" | "neutral"; word: string }>;
 
-export function standing(show: MachineShow | undefined, busy: boolean): Standing | null {
+export function standing(show: MachineShow | undefined, busy: boolean, unfinished = false): Standing | null {
   if (busy) return "busy";
   if (!show) return null;
   if (!show.answering) return "silent";
-  return show.ready ? "ready" : "not-ready";
+  return show.ready && !unfinished ? "ready" : "not-ready";
 }
 
 /** "A", "A and B", "A, B and C". */
@@ -61,12 +61,13 @@ export function needs(show: MachineShow): Need[] {
 const NEED_WORDS = { setup: "finish setup", project: "add a project", signin: "sign in an agent" } as const;
 const COUNT = ["", "One thing is", "Two things are", "Three things are"];
 
-export function missingBox(show: MachineShow): { title: string; detail: string; action: Need } | null {
-  const left = needs(show);
+/** `stopped` is why the last setup on this computer did not finish, whatever the machine says of itself. */
+export function missingBox(show: MachineShow, stopped?: string): { title: string; detail: string; action: Need } | null {
+  const left = needs(stopped ? { ...show, missing: [...show.missing, "tools"] } : show);
   const first = left[0];
   if (!first) return null;
   const title = `${COUNT[left.length]} left: ${listed(left.map(need => NEED_WORDS[need]))}`;
-  if (first === "setup") return { title, detail: "Setup stopped before it finished. Finishing it picks up where it stopped.", action: first };
+  if (first === "setup") return { title, detail: `Setup stopped before it finished${stopped ? `: ${sentence(stopped)}` : "."} Finishing it picks up where it stopped.`, action: first };
   if (first === "signin") return { title, detail: "Sign in the agents you want here. One is enough to start.", action: first };
   const signed = signedInNames(show);
   const others = show.agents.filter(row => row.installed === true && row.signedIn !== true).map(row => AGENT_NAMES[row.id]);
@@ -81,6 +82,8 @@ export function blockedLine(show: MachineShow): string {
   if (first === "signin") return "Agents can't start here until an agent is signed in.";
   return "Agents can't start here until setup is finished.";
 }
+
+export const sentence = (reason: string) => /[.?]$/.test(reason) ? reason : `${reason}.`;
 
 const MiB = 1024 ** 2, GiB = 1024 ** 3;
 export function sizeText(bytes: number): string {
