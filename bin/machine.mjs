@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { addMachine, knownMachines, machineSelf, readMachinesConfig, refreshVersions, removeMachine, tailnetDevices } from "../lib/machines.mjs";
+import { addMachine, knownMachines, machineSelf, readMachinesConfig, refreshVersions, removeMachine, renameMachine, tailnetDevices } from "../lib/machines.mjs";
 import { checkMachine, machineCheckData, checkProjects } from "../lib/machine-check.mjs";
 import { placementMachines } from "../lib/machine-placement.mjs";
 import { heartbeatService, runHeartbeat } from "../lib/machine-heartbeat.mjs";
@@ -8,6 +8,9 @@ import { previewJoinScript } from "../lib/machine-join/script.mjs";
 import { inviteMachine } from "../lib/machine-join/invite.mjs";
 import { machineTest } from "../lib/machine-test/run.mjs";
 import { createMachineTestIo } from "../lib/machine-test/real.mjs";
+import { showMachine } from "../lib/machine-manage/show.mjs";
+import { localProjectRows, machineProjectPresence } from "../lib/machine-manage/projects.mjs";
+import { addProjects, updateMachine } from "../lib/machine-manage/changes.mjs";
 
 const [action = "list", ...args] = process.argv.slice(2);
 const value = flag => { const at = args.indexOf(flag); return at < 0 ? "" : args[at + 1] || ""; };
@@ -95,6 +98,29 @@ try {
     } finally { process.off("SIGINT", cancel); process.off("SIGTERM", cancel); process.stdout.off("error", onPipeError); }
   } else if (action === "add") result = addMachine({ name: value("--name"), ssh: value("--ssh"), device: value("--device") });
   else if (action === "remove") result = removeMachine(args[0]);
+  else if (action === "show") result = showMachine(args[0] ?? "");
+  else if (action === "projects") {
+    const forLabel = value("--for");
+    if (args.includes("--for") && !forLabel) throw new Error("--for needs a saved machine label.");
+    const rows = await localProjectRows({});
+    if (forLabel) {
+      const presence = await machineProjectPresence(forLabel, {});
+      for (const row of rows) row.there = !!presence.get(row.project);
+    }
+    result = { projects: rows };
+  }
+  else if (action === "add-projects") {
+    const emit = row => console.log(args.includes("--json") ? JSON.stringify(row) : row.steps ? `${row.ok ? "ok" : "failed"}${row.failed.length ? `: ${row.failed.join(", ")}` : `: ${row.label}`}` : `${row.id}: ${row.state}${row.project ? ` ${row.project}` : ""}${row.reason ? ` — ${row.reason}` : ""}`);
+    result = await addProjects(args[0] ?? "", { projects: projects() }, { emit });
+    if (!result.ok) process.exitCode = 1;
+  }
+  else if (action === "rename") result = renameMachine(args[0] ?? "", value("--name"));
+  else if (action === "update") {
+    const emit = row => console.log(args.includes("--json") ? JSON.stringify(row) : `${row.id}: ${row.state}${row.reason ? `: ${row.reason}` : ""}`);
+    result = await updateMachine(args[0] ?? "", { emit });
+    if (args.includes("--json")) console.log(JSON.stringify(result));
+    if (!result.ok) process.exitCode = 1;
+  }
   else if (action === "list") {
     if (args.includes("--tailnet")) result = { devices: tailnetDevices() };
     else {
@@ -108,8 +134,8 @@ try {
       machines = refreshVersions(machines);
       result = { machines, local: machineSelf(config).machine };
     }
-  } else throw new Error("usage: trantor machine setup <label> [--project <name>] [--step <id>] [--json] | script [--account <name>] [--json] | invite --device <id> --name <name> [--account <existing-user>] [--json] | check --ssh <destination> [--project <name>] [--json] | test <label> --project <name> --agent claude|codex|kimi [--json] | add --name <name> --ssh <destination> | list [--tailnet] | remove <label> | heartbeat install|status|uninstall");
-  if (!["invite", "setup", "test"].includes(action) && (action !== "check" || args.includes("--json"))) console.log(JSON.stringify({ ok: true, ...result }));
+  } else throw new Error("usage: trantor machine setup <label> [--project <name>] [--step <id>] [--json] | script [--account <name>] [--json] | invite --device <id> --name <name> [--account <existing-user>] [--json] | check --ssh <destination> [--project <name>] [--json] | test <label> --project <name> --agent claude|codex|kimi [--json] | add --name <name> --ssh <destination> | show <label> [--json] | projects [--for <label>] [--json] | add-projects <label> --project <name>... [--json] | rename <label> --name <name> [--json] | update <label> [--json] | list [--tailnet] | remove <label> | heartbeat install|status|uninstall");
+  if (!["invite", "setup", "test", "add-projects", "update"].includes(action) && (action !== "check" || args.includes("--json"))) console.log(JSON.stringify({ ok: true, ...result }));
 } catch (error) {
   const failure = { ok: false, reason: error.message };
   if (["invite", "setup"].includes(action)) failure.state = "failed";
