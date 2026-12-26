@@ -53,3 +53,33 @@ describe("one task per machine", () => {
     tasks.forget("a"); expect(tasks.get("a")).toBeUndefined();
   });
 });
+
+describe("each run shows its own error", () => {
+  async function failedCopy() {
+    const state = fixture();
+    const done = state.tasks.add("a", ["shop"]);
+    state.calls[0].row({ id: "projects", project: "shop", state: "failed", at: 1, of: 1, reason: "the disk is full" });
+    state.calls[0].row({ ok: false, label: "a", failed: ["shop"] });
+    state.calls[0].resolve(); await done;
+    return state;
+  }
+  it("says a lost connection on a later update although an old copy failed", async () => {
+    const { calls, tasks } = await failedCopy();
+    const done = tasks.update("a");
+    calls[1].reject(new Error("The connection was lost.")); await done;
+    expect(tasks.get("a")?.error).toBe("The connection was lost.");
+  });
+  it("says a lost connection on a later setup although an old copy failed", async () => {
+    const { calls, tasks } = await failedCopy();
+    const done = tasks.setup("a", []);
+    calls[1].reject(new Error("The connection was lost.")); await done;
+    expect(tasks.get("a")?.error).toBe("The connection was lost.");
+  });
+  it("says a lost connection after the copies of this run arrived", async () => {
+    const { calls, tasks } = await failedCopy();
+    const done = tasks.add("a", ["notes"]);
+    calls[1].row({ id: "projects", project: "notes", state: "ok", at: 1, of: 1 });
+    calls[1].reject(new Error("The connection was lost.")); await done;
+    expect(tasks.get("a")?.error).toBe("The connection was lost.");
+  });
+});

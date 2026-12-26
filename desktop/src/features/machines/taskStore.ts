@@ -63,11 +63,13 @@ export function createMachineTasks(stream: Stream) {
     const next = queued.get(label);
     queued.delete(label);
     const unfinished = (copy: Copy) => !next?.has(copy.project) && (copy.state === "waiting" || copy.state === "running");
+    // Only what this run left unfinished carries its failure: an old failed copy says nothing about it.
+    const carried = current.copies.some(unfinished);
     const copies = current.copies.map(copy => unfinished(copy) ? { ...copy, state: "failed" as const, reason: copy.reason ?? failure ?? current.error ?? UNCONFIRMED } : copy);
     if (next) { await start(label, "add", addArgs(label, [...next]), copies, false); return; }
-    const hit = copies.some(copy => copy.state === "failed");
-    // A failure that a project already carries is not said twice.
-    put({ ...current, busy: false, copies, error: current.error ?? (hit ? undefined : failure) });
+    // With a last row the command answered, and its failed exit adds nothing to what the rows said.
+    const listed = answered && copies.some(copy => args.includes(copy.project) && copy.state === "failed");
+    put({ ...current, busy: false, copies, error: current.error ?? (carried || listed ? undefined : failure) });
   };
   const flags = (projects: string[]) => projects.flatMap(project => ["--project", project]);
   const addArgs = (label: string, projects: string[]) => ["add-projects", label, ...flags(projects)];
