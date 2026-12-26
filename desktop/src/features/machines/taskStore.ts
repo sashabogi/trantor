@@ -5,16 +5,22 @@ import { machineStream } from "./onboardingTransport";
 import { stepId, type Row, type Step, type Stream } from "./onboardingTypes";
 
 /** present: asked for, but the machine had it already. */
-export type CopyState = "waiting" | "running" | "ok" | "present" | "failed" | "skipped";
+export type CopyState = "waiting" | "running" | "ok" | "present" | "failed" | "skipped" | "stopped";
 export type Copy = { project: string; state: CopyState; reason?: string };
 export type MachineTask = {
   label: string; kind: "add" | "update" | "setup"; busy: boolean;
   copies: Copy[]; at?: number; of?: number; steps: Step[]; error?: string;
+  stopping?: boolean;
+  /** The stop itself did not go through; over once the run ends. */
+  stopError?: string;
+  /** The person stopped this run before the command answered. */
+  stopped?: boolean;
   /** Why add-projects would not start at all: said once, not once per project. */
   refused?: string;
   /** A step after copying failed in this run. */
   broke?: string;
-  /** Setup did not finish: kept through later runs until a setup succeeds, so copies are not called done. */
+  /** Setup did not finish: kept through later runs until a setup succeeds, so copies are not called done.
+   *  An empty reason means the person stopped it. */
   unfinished?: { reason: string; projects: string[] };
 };
 
@@ -61,6 +67,8 @@ export function createMachineTasks(stream: Stream) {
   const subscribers = new Set<() => void>();
   // One task per machine at a time: projects asked for while one copies wait here for their turn.
   const queued = new Map<string, Set<string>>();
+  const running = new Map<string, ReturnType<Stream>>();
+  const stops = new Set<string>();
   const get = (label: string) => tasks.find(task => task.label === label);
   const put = (task: MachineTask) => {
     tasks = [...tasks.filter(saved => saved.label !== task.label), task];
@@ -73,17 +81,31 @@ export function createMachineTasks(stream: Stream) {
     let passed = false;
     let failure: string | undefined;
     try {
-      await stream(args, row => {
+      const flow = stream(args, row => {
         if (row.ok !== undefined) { answered = true; passed = row.ok; }
         const current = get(label);
         if (current) put(apply(current, row, queued.get(label)));
-      }).done;
+      });
+      running.set(label, flow);
+      await flow.done;
       if (!answered) failure = UNCONFIRMED;
     } catch (error) { failure = error instanceof Error ? error.message : "The connection failed. Check the machine and try again."; }
+    running.delete(label);
+    // A stop that lost the race with the last row changes nothing: the command did finish.
+    const stopped = stops.delete(label) && !answered;
     const current = get(label);
     if (!current) return;
     const next = queued.get(label);
     queued.delete(label);
+    if (stopped) {
+      const copies = current.copies.map((copy): Copy => copy.state === "waiting" || copy.state === "running" ? { project: copy.project, state: "stopped" } : copy);
+      const arrived = copies.filter(copy => copy.state === "ok" && args.includes(copy.project)).map(copy => copy.project);
+      const unfinished = current.kind === "setup" || arrived.length
+        ? { reason: current.broke ?? "", projects: [...new Set([...(current.unfinished?.projects ?? []), ...arrived])] }
+        : current.unfinished;
+      put({ ...current, busy: false, stopping: false, stopError: undefined, stopped: true, copies, unfinished, error: current.broke });
+      return;
+    }
     const began = current.steps.length > 0 || current.copies.some(copy => args.includes(copy.project) && ["running", "ok", "failed"].includes(copy.state));
     if (current.kind === "add" && answered && !passed && !began) {
       // Nothing was copied and the queued ones would hear the same answer.
@@ -104,7 +126,7 @@ export function createMachineTasks(stream: Stream) {
     }
     // With a last row the command answered, and its failed exit adds nothing to what the rows said.
     const listed = answered && copies.some(copy => args.includes(copy.project) && copy.state === "failed");
-    put({ ...current, busy: false, copies, unfinished: left, error: current.error ?? (carried || listed ? undefined : failure) });
+    put({ ...current, busy: false, stopping: false, stopError: undefined, copies, unfinished: left, error: current.error ?? (carried || listed ? undefined : failure) });
   };
   const flags = (projects: string[]) => projects.flatMap(project => ["--project", project]);
   const addArgs = (label: string, projects: string[]) => ["add-projects", label, ...flags(projects)];
@@ -117,7 +139,7 @@ export function createMachineTasks(stream: Stream) {
     subscribe: (fn: () => void) => { subscribers.add(fn); return () => { subscribers.delete(fn); }; },
     add: (label: string, projects: string[]) => {
       const current = get(label);
-      if (current?.busy && current.kind !== "add") return Promise.resolve();
+      if (current?.busy && (current.kind !== "add" || current.stopping)) return Promise.resolve();
       const saved = current?.copies ?? [];
       // One that is waiting or copying already is not asked for twice.
       const wanted = projects.filter(project => !current?.busy || !saved.some(copy => copy.project === project && (copy.state === "waiting" || copy.state === "running")));
@@ -132,6 +154,18 @@ export function createMachineTasks(stream: Stream) {
         return Promise.resolve();
       }
       return start(label, "add", addArgs(label, wanted), copies);
+    },
+    stop: async (label: string) => {
+      const task = get(label), flow = running.get(label);
+      if (!task?.busy || task.stopping || !flow) return;
+      stops.add(label);
+      put({ ...task, stopping: true, stopError: undefined });
+      try { await flow.cancel(); }
+      catch {
+        stops.delete(label);
+        const current = get(label);
+        if (current?.busy) put({ ...current, stopping: false, stopError: "Could not stop the task. Keep Trantor open and wait for it to finish." });
+      }
     },
     update: (label: string) => start(label, "update", ["update", label], get(label)?.copies),
     setup: (label: string, projects: string[]) => start(label, "setup", ["setup", label, ...flags(projects)], get(label)?.copies),

@@ -33,7 +33,7 @@ let shows: Map<string, Answer>;
 const answers = (entries: Record<string, Answer>) => new Map(Object.entries(entries));
 let known: KnownProject[];
 let providers: { provider: string; state: string }[];
-let streams: { args: string[]; row: (row: Row) => void; finish: () => Promise<void>; drop: (reason: string) => Promise<void> }[];
+let streams: { args: string[]; row: (row: Row) => void; finish: () => Promise<void>; drop: (reason: string) => Promise<void>; cancels: number }[];
 let tasks: MachineTasks;
 let onboarding: OnboardingStore;
 let capacity: () => Promise<SwitchCapacityReport>;
@@ -72,8 +72,10 @@ function fakeStream(): Stream {
     let resolve = () => {};
     let reject = (_error: Error) => {};
     const done = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
-    streams.push({ args, row: onRow, finish: async () => { await act(async () => resolve()); await flush(); }, drop: async reason => { await act(async () => reject(new Error(reason))); await flush(); } });
-    return { done, cancel: async () => resolve() };
+    const stream = { args, row: onRow, cancels: 0, finish: async () => { await act(async () => resolve()); await flush(); }, drop: async (reason: string) => { await act(async () => reject(new Error(reason))); await flush(); } };
+    streams.push(stream);
+    // Like the app: cancel only signals; the run ends later with its own word.
+    return { done, cancel: async () => { stream.cancels++; } };
   };
 }
 const emit = async (at: number, ...list: Row[]) => { await act(async () => list.forEach(item => streams[at].row(item))); };
@@ -597,4 +599,48 @@ it("swap shows its machine fixed and sends no placement override", async () => {
   expect(swap.sub?.heading).toContain("stays on Studio computer");
   swap.sub!.items[0].sub!.items[0].onPick!();
   expect(controls.swap).toHaveBeenCalledWith("kimi-1", "codex");
+});
+
+describe("stopping from the page", () => {
+  const ended = "Stopped. You can try again when you are ready.";
+  it("stops copying, says which were stopped and offers them again", async () => {
+    rows = [machine]; shows = answers({ "studio-mac": studio() });
+    known = [{ project: "website", bytes: MiB, copy: "ok" }, { project: "notes", bytes: MiB, copy: "ok" }];
+    await openMachine(); await click("Add projects"); await click("Select all 2"); await click("Add 2 projects");
+    await emit(0, { id: "projects", project: "notes", state: "ok", at: 1, of: 2 }, { id: "projects", project: "website", state: "running", at: 2, of: 2 });
+    await click("Stop copying");
+    expect(streams[0].cancels).toBe(1);
+    await streams[0].drop(ended);
+    expect(project("website")).toContain("Stopped.");
+    expect(button("Try website again")).toBeTruthy();
+    expect(project("notes")).toContain("Copied. Setup is not finished.");
+    expect(button("Stop copying")).toBeUndefined();
+    expect(button("Finish setup")).toBeTruthy();
+  });
+  it("stops an update", async () => {
+    rows = [machine]; shows = answers({ "studio-mac": ready({ trantor: { version: "0.18.273", local: "0.18.274" } }) });
+    await openMachine(); await click("Update"); await click("Stop update");
+    expect(streams[0].cancels).toBe(1);
+    await streams[0].drop(ended);
+    expect(text()).toContain("Update stopped.");
+    expect(button("Update")).toBeTruthy();
+  });
+  it("stops finishing setup", async () => {
+    rows = [machine]; shows = answers({ "studio-mac": studio({ projects: [{ project: "website", present: true }], missing: ["tools"] }) });
+    await openMachine(); await click("Finish setup"); await click("Stop setup");
+    expect(streams[0].cancels).toBe(1);
+    await streams[0].drop(ended);
+    expect(text()).toContain("One thing is left: finish setup");
+    expect(button("Stop setup")).toBeUndefined();
+  });
+  it("stops the test agent", async () => {
+    rows = [machine]; shows = answers({ "studio-mac": ready() });
+    await openMachine(); await click("Run the test"); await click("Stop the test");
+    expect(streams[0].cancels).toBe(1);
+    expect(text()).toContain("Stopping the test agent…");
+    await streams[0].drop(ended);
+    expect(text()).toContain("Stopped.");
+    expect(button("Stop the test")).toBeUndefined();
+    expect(button("Run the test").disabled).toBe(false);
+  });
 });

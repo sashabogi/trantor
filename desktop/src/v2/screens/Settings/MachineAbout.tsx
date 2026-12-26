@@ -25,13 +25,15 @@ function versionWords({ trantor }: MachineShow): string {
 function testWords(flow: Flow | undefined): { text: string; failed?: boolean } | null {
   if (!flow?.testState && !flow?.commit) return null;
   if (flow.phase === "test" && flow.busy) {
+    if (flow.stopping) return { text: "Stopping the test agent…" };
     return { text: flow.testState === "stopping" ? "Stopping the test agent…" : flow.testState === "working" ? "The test agent is making a commit…" : "Starting the test agent…" };
   }
   if (flow.phase === "ready") return { text: `The test agent made a commit on its own branch and was stopped. Commit ${flow.commit?.slice(0, 12)}` };
   return flow.error ? { text: flow.error, failed: true } : null;
 }
 
-export function MachineAbout({ show, task, flow, busy, onUpdate, onTest, children }: {
+export function MachineAbout({ show, task, flow, busy, onUpdate, onTest, onStop, onStopTest, children }: {
+  onStop: () => void; onStopTest: () => void;
   children?: ReactNode; show: MachineShow; task?: MachineTask; flow?: Flow; busy: boolean; onUpdate: () => void; onTest: (project: string, agent: NonNullable<ReturnType<typeof testAgent>>) => void;
 }) {
   // A project that just arrived counts before the machine is read again.
@@ -48,7 +50,9 @@ export function MachineAbout({ show, task, flow, busy, onUpdate, onTest, childre
     <MachineRowLine title="Trantor on this machine" sub={<>{versionWords(show)}
       {updating && <span role="status" className="block">{step ? `${SETUP_NAMES[step.id]} is working.` : "Updating…"}</span>}
       {task?.kind === "update" && !task.busy && task.error && <span role="alert" className="block text-[var(--v2-bad)]">Not updated: {task.error}</span>}
+      {task?.kind === "update" && task.stopped && !task.error && <span role="status" className="block">Update stopped.</span>}
     </>}>
+      {updating && <Button aria-label="Stop update" busy={task.stopping ?? false} busyLabel="Stopping…" onClick={onStop}>Stop</Button>}
       {(show.trantor.version !== show.trantor.local || updating) && <Button busy={updating} busyLabel="Updating…" disabled={busy && !updating} onClick={onUpdate}>Update</Button>}
     </MachineRowLine>
     <MachineRowLine title="Try it with one agent" sub={<>It makes one small commit on its own branch and stops.{blocked && ` ${blocked}`}
@@ -57,6 +61,7 @@ export function MachineAbout({ show, task, flow, busy, onUpdate, onTest, childre
       {!blocked && <Select aria-label="Project for the test" value={project} onChange={event => setChosen(event.target.value)}>
         {projects.map(name => <option key={name} value={name}>{name}</option>)}
       </Select>}
+      {testing && <Button aria-label="Stop the test" busy={flow.stopping ?? false} busyLabel="Stopping…" onClick={onStopTest}>Stop</Button>}
       <Button variant={blocked ? "secondary" : "primary"} busy={testing} busyLabel="Testing…" disabled={!!blocked || (busy && !testing)}
         onClick={() => { if (project && agent) onTest(project, agent); }}>Run the test</Button>
     </MachineRowLine>

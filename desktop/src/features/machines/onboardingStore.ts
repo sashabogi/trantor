@@ -72,21 +72,23 @@ export function createOnboardingStore(stream: Stream) {
     const flow = get(device);
     if (!flow?.label || !flow.projects.includes(project) || running.has(device)) return;
     if (!flow.agents.some(row => row.id === agent && row.installed === true && row.signedIn !== false)) return;
-    set(device, { phase: "test", testState: "starting", commit: undefined, branch: undefined });
+    set(device, { phase: "test", testState: "starting", stopping: false, commit: undefined, branch: undefined });
     const result = await execute(device, "test", ["test", flow.label, "--project", project, "--agent", agent]);
-    if (result && readyResult(result) && !get(device)?.error) set(device, { phase: "ready", commit: result.commit, branch: result.branch });
+    if (get(device)?.stopping && !(result && readyResult(result))) set(device, { phase: "agents", stopping: false, error: "Stopped." });
+    else if (result && readyResult(result) && !get(device)?.error) set(device, { phase: "ready", stopping: false, commit: result.commit, branch: result.branch });
     else set(device, { phase: "agents", error: get(device)?.error || "The test did not confirm a commit and a stopped agent. Check the machine before trying again." });
   };
   const cancel = async (device: string) => {
     const flow = get(device);
     const invitation = flow?.phase === "invite" && !flow.label;
     if (invitation) set(device, { cancelling: true, command: undefined, expiresAt: undefined, error: undefined });
+    if (flow?.phase === "test" && flow.busy) set(device, { stopping: true });
     try {
       await running.get(device)?.cancel();
       if (invitation) set(device, { cancelling: false, cancelled: true });
       return true;
     } catch {
-      set(device, { cancelling: false, error: "Could not stop the task. Keep Trantor open and wait for it to finish." });
+      set(device, { cancelling: false, stopping: false, error: "Could not stop the task. Keep Trantor open and wait for it to finish." });
       return false;
     }
   };

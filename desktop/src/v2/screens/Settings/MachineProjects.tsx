@@ -10,6 +10,7 @@ type Line = { project: string; words: string; tone: "ok" | "bad" | "muted"; runn
 
 function line(project: string, present: boolean | null | undefined, copy: Copy | undefined, bytes: number | undefined, answering: boolean, unfinished: boolean): Line {
   if (copy?.state === "running") return { project, tone: "muted", running: true, words: `Copying now${bytes === undefined ? "" : `, ${sizeText(bytes)}`}. You can close this page.` };
+  if (copy?.state === "stopped") return { project, tone: "muted", retry: true, words: "Stopped." };
   if (copy?.state === "waiting") return { project, tone: "muted", words: "Waiting to be copied." };
   const why = copy?.reason ? `Not copied: ${copy.reason.startsWith("has ") ? "it " : ""}${sentence(copy.reason)}` : "Not copied.";
   // A skip will be skipped again until the reason is gone, so it gets no second try.
@@ -24,7 +25,8 @@ function line(project: string, present: boolean | null | undefined, copy: Copy |
 
 const TONE = { ok: "text-[var(--v2-ok)]", bad: "text-[var(--v2-bad)]", muted: "text-[var(--v2-muted)]" };
 
-export function MachineProjects({ show, task, known, busy, onAdd, onRetry }: {
+export function MachineProjects({ show, task, known, busy, onAdd, onRetry, onStop }: {
+  onStop: () => void;
   /** Something other than copying holds the machine, so nothing more can be copied yet. */
   show: MachineShow; task?: MachineTask; known: KnownProject[]; busy: boolean; onAdd: () => void; onRetry: (project: string) => void;
 }) {
@@ -34,6 +36,7 @@ export function MachineProjects({ show, task, known, busy, onAdd, onRetry }: {
   const copying = task?.busy && task.kind === "add";
   return <Section title="Projects" flush actions={<>
     {copying && <span role="status" className="mr-1.5 text-v2-small text-[var(--v2-muted)]">Copying {task.at ?? 1} of {task.of ?? copies.length}</span>}
+    {copying && <Button aria-label="Stop copying" busy={task.stopping ?? false} busyLabel="Stopping…" onClick={onStop}>Stop</Button>}
     <Button icon={<Icon icon={Plus} size={14} />} data-add-projects disabled={busy || !show.answering} onClick={onAdd}>Add projects</Button>
   </>}>
     {!lines.length && <div className="px-[14px] py-3">

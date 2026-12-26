@@ -1,15 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Row, Stream } from "./onboardingTypes";
 import { createMachineTasks } from "./taskStore";
 
 function fixture() {
-  const calls: { args: string[]; row: (row: Row) => void; resolve: () => void; reject: (error: Error) => void }[] = [];
+  const calls: { args: string[]; row: (row: Row) => void; resolve: () => void; reject: (error: Error) => void; cancel: ReturnType<typeof vi.fn> }[] = [];
   const stream: Stream = (args, row) => {
     let resolve = () => {};
     let reject = (_error: Error) => {};
     const done = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
-    calls.push({ args, row, resolve, reject });
-    return { done, cancel: async () => {} };
+    const cancel = vi.fn(async () => {});
+    calls.push({ args, row, resolve, reject, cancel });
+    return { done, cancel };
   };
   return { calls, tasks: createMachineTasks(stream) };
 }
@@ -170,5 +171,51 @@ describe("add-projects refused before any copy", () => {
     expect(tasks.get("a")?.error).toBeUndefined();
     expect(tasks.get("a")?.unfinished).toBeUndefined();
     expect(calls).toHaveLength(1);
+  });
+});
+
+describe("stopping", () => {
+  const ended = () => new Error("Stopped. You can try again when you are ready.");
+  it("stops copying, empties the queue and keeps what was copied", async () => {
+    const { calls, tasks } = fixture();
+    const done = tasks.add("a", ["shop", "notes"]);
+    void tasks.add("a", ["website"]);
+    calls[0].row({ id: "projects", project: "shop", state: "ok", at: 1, of: 2 });
+    calls[0].row({ id: "projects", project: "notes", state: "running", at: 2, of: 2 });
+    await tasks.stop("a");
+    expect(calls[0].cancel).toHaveBeenCalledOnce();
+    expect(tasks.get("a")?.stopping).toBe(true);
+    void tasks.add("a", ["price-list"]);
+    calls[0].reject(ended()); await done;
+    expect(calls).toHaveLength(1);
+    expect(tasks.get("a")?.copies.map(copy => `${copy.project} ${copy.state}`)).toEqual(["shop ok", "notes stopped", "website stopped"]);
+    expect(tasks.get("a")).toMatchObject({ busy: false, stopping: false, stopped: true, unfinished: { reason: "", projects: ["shop"] } });
+    expect(tasks.get("a")?.error).toBeUndefined();
+  });
+  it("stops a run that had not started yet", async () => {
+    const { calls, tasks } = fixture();
+    const done = tasks.add("a", ["shop"]);
+    await tasks.stop("a"); calls[0].resolve(); await done;
+    expect(tasks.get("a")?.copies[0].state).toBe("stopped");
+    expect(tasks.get("a")?.error).toBeUndefined();
+  });
+  it("leaves a stopped setup unfinished and an update only stopped", async () => {
+    const { calls, tasks } = fixture();
+    const setup = tasks.setup("a", []); await tasks.stop("a"); calls[0].reject(ended()); await setup;
+    expect(tasks.get("a")?.unfinished).toEqual({ reason: "", projects: [] });
+    const update = tasks.update("b"); await tasks.stop("b"); calls[1].reject(ended()); await update;
+    expect(tasks.get("b")).toMatchObject({ stopped: true, busy: false });
+    expect(tasks.get("b")?.unfinished).toBeUndefined();
+  });
+  it("says it could not stop and keeps going", async () => {
+    const { calls, tasks } = fixture();
+    const done = tasks.update("a");
+    calls[0].cancel.mockRejectedValueOnce(new Error("no"));
+    await tasks.stop("a");
+    expect(tasks.get("a")).toMatchObject({ busy: true, stopping: false, stopError: "Could not stop the task. Keep Trantor open and wait for it to finish." });
+    calls[0].row({ ok: true }); calls[0].resolve(); await done;
+    expect(tasks.get("a")?.stopped).toBeFalsy();
+    expect(tasks.get("a")?.stopError).toBeUndefined();
+    expect(tasks.get("a")?.error).toBeUndefined();
   });
 });

@@ -63,7 +63,7 @@ const COUNT = ["", "One thing is", "Two things are", "Three things are"];
 
 /** `stopped` is why the last setup on this computer did not finish, whatever the machine says of itself. */
 export function missingBox(show: MachineShow, stopped?: string): { title: string; detail: string; action: Need } | null {
-  const left = needs(stopped ? { ...show, missing: [...show.missing, "tools"] } : show);
+  const left = needs(stopped === undefined ? show : { ...show, missing: [...show.missing, "tools"] });
   const first = left[0];
   if (!first) return null;
   const title = `${COUNT[left.length]} left: ${listed(left.map(need => NEED_WORDS[need]))}`;

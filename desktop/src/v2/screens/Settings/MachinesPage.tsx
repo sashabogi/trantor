@@ -99,7 +99,9 @@ export function MachinesPage({ client, query = "", project, projects, tasks = ma
       onAdd={names => void tasks.add(shown.label, names)}
       onFinish={show => void tasks.setup(shown.label, show.projects.map(row => row.project))}
       onUpdate={() => void tasks.update(shown.label)}
-      onTest={(show, target, agent) => test(show, shown.name || shown.label, target, agent)} />}
+      onTest={(show, target, agent) => test(show, shown.name || shown.label, target, agent)}
+      onStop={() => void tasks.stop(shown.label)}
+      onStopTest={() => { const flow = flows.find(row => row.label === shown.label); if (flow) void onboarding.cancel(flow.device); }} />}
     {!here && !shown && <>
       <PageHeader title="Machines" subtitle="The computers your agents work on."
         actions={<Button variant="primary" icon={<Icon icon={Plus} size={14} />} onClick={() => addMachine()}>Add a machine</Button>} />
