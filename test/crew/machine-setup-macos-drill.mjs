@@ -80,6 +80,23 @@ export async function machineSetupDrill({ root, dir, receipt, publicKey, report,
     assert.deepEqual(shown.missing, ["signin"], JSON.stringify(shown));
     assert.equal(shown.ready, false);
     report.push("Machine add-projects over the managed route: two more projects copied after setup; show answers ready false with missing exactly sign-in.");
+    // #18435 round 2 (review #18456 B): a copy broken after git init — a managed .git with no
+    // commit — is finished by repeating add-projects, and the next repeat changes nothing.
+    const broken = extra[0], brokenDir = `/Users/agents/development/${broken}`;
+    assert.equal(sudo(["git", "-C", brokenDir, "rev-parse", "--verify", "HEAD"]).status, 0);
+    sudo(["rm", "-rf", `${brokenDir}/.git/refs/heads`]);
+    assert.notEqual(sudo(["git", "-C", brokenDir, "rev-parse", "--verify", "HEAD"], true).status, 0, "the copy now has no commit, like a push that died");
+    const healed = await addProjects(result.label, { projects: [broken] }, deps);
+    assert(healed.ok, JSON.stringify(healed.steps));
+    assert.deepEqual(healed.failed, []);
+    assert.equal(sudo(["git", "-C", brokenDir, "rev-parse", "--verify", "HEAD"]).status, 0, "the repeat finished the copy");
+    assert.equal(sudo(["cat", `${brokenDir}/README.md`]).stdout, `Disposable copy of ${broken}.\n`);
+    const quietRows = [];
+    const quiet = await addProjects(result.label, { projects: [broken] }, { ...deps, emit: row => quietRows.push(row) });
+    assert(quiet.ok, JSON.stringify(quiet.steps));
+    assert(quiet.steps.every(row => !row.changed), JSON.stringify(quiet.steps));
+    assert(quietRows.some(row => row.id === "projects" && row.project === broken && row.state === "skipped" && row.reason === "already on the machine"));
+    report.push("Machine add-projects repeat: a copy left with no commit by a failed push is finished on repeat, and the following repeat skips it unchanged.");
     assert.notEqual(sudo(["launchctl", "print", `gui/${sudo(["id", "-u", "agents"]).stdout.trim()}`], true).status, 0);
     const service = sudo(["launchctl", "print", "system/com.trantor.machine.agents"]);
     assert.match(service.stdout, /state = running/);
