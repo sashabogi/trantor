@@ -110,6 +110,8 @@ export function createSessionRuntime({ state, markDirty, appendEvent, pushEventT
         blocks: Array.isArray(t.blocks) ? t.blocks : [],
       };
       if (t.queued) clean.queued = true;
+      const said = Number(t.ts);
+      if (Number.isFinite(said) && said > 0) clean.ts = said;
       received.push(clean);
       m.turns.set(idx, clean);
       if (idx + 1 > m.have) m.have = idx + 1;

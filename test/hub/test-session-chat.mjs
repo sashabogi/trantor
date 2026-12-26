@@ -913,6 +913,9 @@ console.log("# ask push wiring on the chat mirror");
     ok(`heldCount ${heldCount} releases after its growing gap`, row.status === "queued"
       && pushed.filter(event => event.type === "chat.prompt").length === releases + 1, JSON.stringify(row));
   }
+  await call("/session/chat", { project: "timed", session: "s", total: 2, turns: [{ idx: 0, role: "user", blocks: [], ts: 1700 }, { idx: 1, role: "user", blocks: [], ts: "soon" }] });
+  const timed = (await call("/session/chat", { project: "timed" }, "GET")).value.turns;
+  ok("a turn keeps the time it was said, and a time nobody can read is left out", timed[0].ts === 1700 && !("ts" in timed[1]), JSON.stringify(timed));
   ok("retries leave no audit rows: no release event, and one held event for three holds",
     events.filter(event => event[0] === "chat.prompt.queued" && event[3]?.released === true).length === 0
       && events.filter(event => event[0] === "chat.prompt.held").length === 1, JSON.stringify(events));

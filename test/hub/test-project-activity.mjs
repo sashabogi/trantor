@@ -103,6 +103,12 @@ try {
   recordChatActivity(sparse, 'sparse', 's1', [turn(100, 'changed tail')], 300);
   check(sparse.projectMeta.sparse.chatActivity.at, 300, 'a kept last turn still advances exact activity');
 
+  const timed = { projectMeta: {} };
+  recordChatActivity(timed, 'timed', 's1', [{ ...turn(0, 'a'), ts: 40 }, { ...turn(1, 'b'), ts: 70 }, { ...turn(2, 'c'), ts: 9_000 }], 100);
+  check(timed.projectMeta.timed.chatActivity.at, 70, 'first sight takes the age of the newest message, never a time ahead of the hub');
+  recordChatActivity(timed, 'timed', 's1', [{ ...turn(1, 'b'), ts: 70 }], 200);
+  check(timed.projectMeta.timed.chatActivity.at, 70, 'the same message sent again keeps that age');
+
   const legacy = JSON.parse(JSON.stringify(saved));
   const old = legacy.projectMeta.bounded.chatActivity;
   for (let i = 0; i < 410; i++) old.turns[i] = `old-${i}`.padEnd(44, 'x');

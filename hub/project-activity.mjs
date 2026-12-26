@@ -33,6 +33,9 @@ export function recordChatActivity(state, project, session, turns, at) {
     activity.turns = {};
     activity.high = -1;
   }
+  // The transcript's own times tell how old a quiet conversation is, also at first sight and after a restart.
+  const said = Math.max(0, ...turns.map(turn => turn.ts > 0 && turn.ts <= at ? turn.ts : 0));
+  if (said > activity.at) { activity.at = said; changed = true; }
   const oldHigh = activity.high;
   const prior = new Set(activity.prior);
   const incoming = new Map(turns.map(turn => [turn.idx, turn]));
