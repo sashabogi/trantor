@@ -104,14 +104,13 @@ test("wrong code, methods and nonexact paths reveal no script and do not consume
   assert.equal((await w.send()).status, 200);
 });
 
-test("a second download rotates the answer secret and invalidates the previous script", async t => {
+test("a second download keeps the answer secret so the first script can finish", async t => {
   const w = await world(t);
   await w.send(); const previous = w.secret();
-  await w.send(); assert(w.secret() !== previous);
-  assert.equal((await w.post(receipt, previous)).status, 403);
+  await w.send(); assert(w.secret() === previous, "The outstanding answer must remain usable");
   assert.equal((await w.post(receipt, w.invitation.code)).status, 403);
   assert.equal((await w.send({ path: "/joined", method: "POST", body: receipt, headers: { Authorization: w.secret() } })).status, 403);
-  assert.equal((await w.post(receipt)).status, 200);
+  assert.equal((await w.post(receipt, previous)).status, 200);
 });
 
 test("valid callback after serving returns the pinned public keys and closes permanently", async t => {
@@ -183,4 +182,30 @@ test("receipt parsing strips comments, deduplicates keys and rejects injected op
   const ec = `ecdsa-sha2-nistp256 ${wire("ecdsa-sha2-nistp256", "nistp256", Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 1)]))}`;
   assert.equal(hostPublicKey(rsa), rsa); assert.equal(hostPublicKey(ec), ec);
   for (const line of [`command=x ${publicKey}`, `${publicKey}\nextra`, `ssh-rsa ${wire("ssh-ed25519", Buffer.alloc(32))}`, `ssh-ed25519 ${wire("ssh-ed25519", Buffer.alloc(31))}`, "ssh-ed25519 !!!!", "ssh-ed25519 AAAAAA==", `ssh-ed25519 ${wire("ssh-ed25519", Buffer.alloc(32))}=`]) assert.throws(() => hostPublicKey(line));
+});
+
+test("script preview is exactly the served script with placeholders and starts no invitation", async t => {
+  const { joinScript, previewJoinScript } = await import("../../lib/machine-join/script.mjs");
+  const { spawnSync } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+  const { shellQuote } = await import("../../bin/crew/core.mjs");
+  for (const account of [undefined, "worker"]) {
+    let credentials;
+    const w = await world(t, { script: params => {
+      credentials = params;
+      return joinScript({ ...params, account, existingAccount: account !== undefined, address: invited, publicKey });
+    } });
+    const served = await w.send(); assert.equal(served.status, 200);
+    const expected = served.body.replaceAll(shellQuote(invited), shellQuote("<invited-machine-address>")).replaceAll(shellQuote(publicKey), shellQuote("<machine-public-key>"))
+      .replaceAll(shellQuote(credentials.origin), shellQuote("<invitation-origin>")).replaceAll(shellQuote(credentials.replySecret), shellQuote("<answer-secret>"));
+    const args = [fileURLToPath(new URL("../../bin/machine.mjs", import.meta.url)), "script", "--json", ...(account ? ["--account", account] : [])];
+    const cli = spawnSync(process.execPath, args, { encoding: "utf8", timeout: 5000 });
+    assert.equal(cli.status, 0, cli.stderr); assert.equal(cli.stdout.trim().split("\n").length, 1);
+    const result = JSON.parse(cli.stdout); assert.equal(result.ok, true); assert.equal(result.script, expected);
+    assert.equal(previewJoinScript({ account }), expected);
+    for (const value of [local, invited, publicKey, credentials.replySecret]) assert(!result.script.includes(value));
+    assert(!/@@[A-Z_]+@@/.test(result.script));
+    assert.equal(spawnSync("sh", ["-n"], { input: result.script, timeout: 5000 }).status, 0);
+  }
+  assert.throws(() => previewJoinScript({ account: "root" }), /ordinary account/);
 });

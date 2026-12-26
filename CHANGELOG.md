@@ -8,6 +8,10 @@ The desktop app shows its own section in "What's new" after an update, and every
 
 - `trantor machine check --ssh <computer>` shows step by step what another computer still needs before agents can run there. It only reads.
 - `trantor machine invite` prints one line to paste on a new Mac or Linux computer. The line turns on remote login, creates an ordinary account for agents or uses one you name, and lets only this computer sign in to it. The account never gets administrator rights.
+- `trantor machine setup` then installs everything an agent needs in that account, copies the projects you name and starts Trantor's services with the computer, even when nobody is logged in. You can run it again at any time, or repeat a single step.
+- Your owner key stays on your computer. Agents on the new machine get in with a one-time invite that your computer sends when you start them.
+- An account without an owner key can send its machine's health now, and no longer makes up a key named admin.
+- An agent's question reaches the orchestrator whatever words it uses. A refused message says why.
 
 ## CLI 0.18.269 (2026-12-25)
 

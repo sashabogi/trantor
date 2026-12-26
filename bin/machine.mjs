@@ -3,6 +3,8 @@ import { addMachine, knownMachines, machineSelf, readMachinesConfig, refreshVers
 import { checkMachine, machineCheckData, checkProjects } from "../lib/machine-check.mjs";
 import { placementMachines } from "../lib/machine-placement.mjs";
 import { heartbeatService, runHeartbeat } from "../lib/machine-heartbeat.mjs";
+import { setupMachine } from "../lib/machine-setup/setup.mjs";
+import { previewJoinScript } from "../lib/machine-join/script.mjs";
 import { inviteMachine } from "../lib/machine-join/invite.mjs";
 
 const [action = "list", ...args] = process.argv.slice(2);
@@ -10,7 +12,16 @@ const value = flag => { const at = args.indexOf(flag); return at < 0 ? "" : args
 try {
   let result;
   const projects = () => checkProjects(args.flatMap((arg, i) => arg === "--project" ? [args[i + 1]] : []));
-  if (action === "invite") {
+  if (action === "script") {
+    for (let i = 0; i < args.length; i++) {
+      if (args[i] === "--json") continue;
+      if (args[i] !== "--account") throw new Error(`Unknown script option: ${args[i]}`);
+      if (!args[i + 1] || args[i + 1].startsWith("--")) throw new Error("--account needs a value.");
+      i++;
+    }
+    result = { script: previewJoinScript({ account: args.includes("--account") ? value("--account") : undefined }) };
+  }
+  else if (action === "invite") {
     const controller = new AbortController();
     const cancel = () => controller.abort();
     process.once("SIGINT", cancel); process.once("SIGTERM", cancel);
@@ -26,6 +37,19 @@ try {
       result = await inviteMachine({ device: value("--device"), name: value("--name"), account: args.includes("--account") ? value("--account") : undefined }, { signal: controller.signal, emit });
       if (result.state !== "checked") process.exitCode = 1;
     } finally { process.off("SIGINT", cancel); process.off("SIGTERM", cancel); }
+  }
+  else if (action === "setup") {
+    for (let i = 1; i < args.length; i++) {
+      if (args[i] === "--json") continue;
+      if (!["--project", "--step"].includes(args[i])) throw new Error(`Unknown setup option: ${args[i]}`);
+      if (!args[i + 1] || args[i + 1].startsWith("--")) throw new Error(`${args[i]} needs a value.`);
+      i++;
+    }
+    result = await setupMachine(args[0], { projects: projects(), step: value("--step") }, {
+      emit: row => console.log(args.includes("--json") ? JSON.stringify(row) : `${row.id}: ${row.state}${row.reason ? `: ${row.reason}` : ""}${row.next && row.state === "failed" ? ` ${row.next}` : ""}`),
+    });
+    if (args.includes("--json")) console.log(JSON.stringify(result));
+    if (!result.ok) process.exitCode = 1;
   }
   else if (action === "self") {
     result = machineSelf();
@@ -61,11 +85,11 @@ try {
       machines = refreshVersions(machines);
       result = { machines, local: machineSelf(config).machine };
     }
-  } else throw new Error("usage: trantor machine invite --device <id> --name <name> [--account <existing-user>] [--json] | check --ssh <destination> [--project <name>] [--json] | add --name <name> --ssh <destination> | list [--tailnet] | remove <label> | heartbeat install|status|uninstall");
-  if (action !== "invite" && (action !== "check" || args.includes("--json"))) console.log(JSON.stringify({ ok: true, ...result }));
+  } else throw new Error("usage: trantor machine setup <label> [--project <name>] [--step <id>] [--json] | script [--account <name>] [--json] | invite --device <id> --name <name> [--account <existing-user>] [--json] | check --ssh <destination> [--project <name>] [--json] | add --name <name> --ssh <destination> | list [--tailnet] | remove <label> | heartbeat install|status|uninstall");
+  if (!["invite", "setup"].includes(action) && (action !== "check" || args.includes("--json"))) console.log(JSON.stringify({ ok: true, ...result }));
 } catch (error) {
   const failure = { ok: false, reason: error.message };
-  if (action === "invite") failure.state = "failed";
+  if (["invite", "setup"].includes(action)) failure.state = "failed";
   console.log(JSON.stringify(failure));
   process.exitCode = 1;
 }

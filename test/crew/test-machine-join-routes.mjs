@@ -135,6 +135,7 @@ test("invitation persists the isolated route, emits states and returns the machi
   assert.match(states[0].command, /\| sudo sh$/); assert(!states[0].command.includes("sh -c"));
   assert.equal(result.report, report);
   const config = JSON.parse(readFileSync(w.config)); assert.equal(config.machines[report.machine].ssh, "worker@100.100.0.2");
+  assert.equal(config.machines[report.machine].enrollBy, "caller");
   assert.equal(readFileSync(join(w.dir, ".ssh/config"), "utf8"), original);
   removeMachine(report.machine, w.config);
 });

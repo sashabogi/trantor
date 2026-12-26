@@ -221,3 +221,39 @@ test("removal only offers account deletion for recorded created accounts", t => 
   assert.match(created, /userdel --remove/); assert.match(created, /Account record does not match/);
   for (const input of [created, existing]) assert.equal(spawnSync("sh", ["-n"], { input, timeout: 5000 }).status, 0);
 });
+
+test("Linux: a useradd failure removes only the tagged account created by this attempt", t => {
+  const w = sandbox(t, { system: "Linux", useraddFails: true });
+  const result = w.run();
+  assert.equal(result.status, 1);
+  assert.equal(w.state().exists, false);
+  assert.equal(w.state().changes.filter(row => row[0] === "userdel").length, 1);
+  assert(!existsSync(join(w.directory, "records/agents")));
+});
+test("boot service waits for setup as the account and a repeated join does not reload it", t => {
+  const w = sandbox(t);
+  const first = w.run(); assert.equal(first.status, 0, first.stderr);
+  const plist = readFileSync(join(w.directory, "LaunchDaemons/com.trantor.machine.agents.plist"), "utf8");
+  assert.match(plist, /<key>UserName<\/key><string>agents<\/string>/);
+  assert.match(plist, /while \[ ! -f .*supervisor.sh/);
+  assert(!existsSync(join(w.directory, "home/.local/share/trantor-machine/supervisor.sh")));
+  const second = w.run(); assert.equal(second.status, 0, second.stderr);
+  assert.equal(w.state().changes.filter(row => row[0] === "launchctl" && row[1] === "bootstrap").length, 1);
+});
+
+test("removing an adopted account stops its boot job and deletes only one matching key line", t => {
+  const w = sandbox(t, { exists: true, existingAccount: true });
+  const joined = w.run(); assert.equal(joined.status, 0, joined.stderr);
+  const path = join(w.directory, "home/.ssh/authorized_keys");
+  writeFileSync(path, `# keep this line\n${w.publicKey}\n${w.publicKey}\n`);
+  const command = removalCommand({ account: "agents", publicKey: w.publicKey, created: false })
+    .replaceAll("/var/db/trantor-machine-join", join(w.directory, "records"))
+    .replaceAll("/Library/LaunchDaemons/", join(w.directory, "LaunchDaemons") + "/");
+  const result = w.run(`PATH='${join(w.directory, "bin")}:/usr/bin:/bin'\nexport PATH\n${command}\n`);
+  assert.equal(result.status, 0, result.stderr);
+  const lines = readFileSync(path, "utf8").trim().split("\n");
+  assert.equal(lines.filter(line => line === w.publicKey).length, 1);
+  assert(lines.includes("# keep this line")); assert(w.state().exists); assert(!w.state().booted);
+  assert(!existsSync(join(w.directory, "LaunchDaemons/com.trantor.machine.agents.plist")));
+  assert(!existsSync(join(w.directory, "records/boot-agents")));
+});

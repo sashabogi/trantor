@@ -7,7 +7,7 @@ import { joinScript } from "../../lib/machine-join/script.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const stub = String.raw`
-import { readFileSync, writeFileSync, mkdirSync, statSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, statSync, rmSync, chmodSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 const args = process.argv.slice(2), name = basename(process.argv[1]);
@@ -51,7 +51,7 @@ switch (name) {
       (state.sudoListStderr ? process.stderr : process.stdout).write(message + '\n');
       process.exit(state.sudoListStatus ?? 0);
     }
-    { const at = args.indexOf('/bin/sh');
+    { const at = args.includes('/bin/sh') ? args.indexOf('/bin/sh') : args.indexOf('sh');
       if (at < 0) process.exit(2);
       const r = spawnSync('/bin/sh', args.slice(at + 1), { env: { ...process.env, HOME: join(dir, 'home') }, stdio: 'inherit' });
       process.exit(r.status ?? 1); } break;
@@ -69,9 +69,12 @@ switch (name) {
     }
     if (state.failInitialCreate && args.length === 3) process.exit(1);
     state.exists = true; mutate(); break;
-  case 'getent': out('agents:x:501:501::/home/agents:/bin/bash'); break;
+  case 'getent': if (!state.exists) process.exit(1); out(state.passwd || 'agents:x:501:501::/home/agents:/bin/bash'); break;
   case 'uuidgen': out('fixture-user'); break;
-  case 'useradd': state.exists = true; mutate(); break;
+  case 'useradd': state.exists = true; state.passwd='agents:x:501:501:'+args[args.indexOf('--comment')+1]+':/home/agents:/bin/bash'; mutate(); if (state.useraddFails) process.exit(1); break;
+  case 'userdel': state.exists = false; rmSync(join(dir, 'home'), { recursive: true, force: true }); mutate(); break;
+  case 'loginctl': if (args[0] === 'show-user') { out(state.linger ? 'yes' : 'no'); break; } state.linger=args[0] === 'enable-linger'; mutate(); break;
+  case 'install': { const source=args.at(-2), target=args.at(-1); mkdirSync(join(target, '..'), {recursive:true}); writeFileSync(target, readFileSync(source), {mode:0o644}); chmodSync(target, 0o644); mutate(); break; }
   case 'createhomedir':
     mutate();
     mkdirSync(join(dir, 'home'), { recursive: true });
@@ -82,7 +85,9 @@ switch (name) {
     state.exists = false; rmSync(join(dir, 'home'), { recursive: true, force: true }); mutate(); break;
   case 'dseditgroup': mutate(); break;
   case 'launchctl':
-    if (args[0] === 'print') process.exit(state.enabled ? 0 : 1);
+    if (args[0] === 'print') process.exit(args[1].includes('com.trantor.machine.') ? (state.booted ? 0 : 1) : (state.enabled ? 0 : 1));
+    if (args[0] === 'bootstrap') { state.booted=true; mutate(); break; }
+    if (args[0] === 'bootout') { state.booted=false; mutate(); break; }
     if (state.launchFailsSilently) { mutate(); break; }
     state.enabled = true; mutate(); break;
   case 'nc':
@@ -118,7 +123,7 @@ export function sandbox(t, options = {}) {
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const bin = join(directory, "bin"); mkdirSync(bin);
   if (!options.missingHome) mkdirSync(join(directory, "home"));
-  for (const name of ["uname", "tailscale", "ifconfig", "ip", "id", "stat", "sudo", "dscl", "getent", "uuidgen", "useradd", "createhomedir", "sysadminctl", "dseditgroup", "launchctl", "nc", "sleep", "systemctl", "sshd", "ssh-keygen", "curl"]) {
+  for (const name of ["uname", "tailscale", "ifconfig", "ip", "id", "stat", "sudo", "dscl", "getent", "uuidgen", "useradd", "userdel", "loginctl", "install", "createhomedir", "sysadminctl", "dseditgroup", "launchctl", "nc", "sleep", "systemctl", "sshd", "ssh-keygen", "curl"]) {
     writeFileSync(join(bin, name), `#!${process.execPath}\n${stub}`, { mode: 0o755 });
   }
   const keygen = spawnSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", join(directory, "public-fixture")], { timeout: 10_000 });
@@ -136,6 +141,7 @@ export function sandbox(t, options = {}) {
     .replaceAll('/var/lib/trantor-machine-join', directory + '/records')
     .replaceAll('/Users/$account', directory + '/Users/$account')
     .replaceAll('/home/$account', directory + '/homes/$account')
+    .replaceAll('/Library/LaunchDaemons/', directory + '/LaunchDaemons/')
     .replaceAll('/etc/ssh/', directory + '/etc/ssh/');
   return { directory, source, publicKey, replySecret,
     state: () => JSON.parse(readFileSync(join(directory, "state.json"))),

@@ -1,0 +1,71 @@
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync, readFileSync, copyFileSync, chmodSync } from "node:fs";
+import { join } from "node:path";
+import { randomUUID, randomBytes } from "node:crypto";
+import { setupMachine } from "../../lib/machine-setup/setup.mjs";
+import { runCommand } from "../../lib/machine-setup/transport.mjs";
+import { pinRoute } from "../../lib/machine-join/storage.mjs";
+import { removalCommand } from "../../lib/machine-join/remove.mjs";
+import { generate, signRequest } from "../../lib/identity.mjs";
+import { startTestHub } from "../lib/test-hub.mjs";
+import { drillEnv } from "../drill-env.mjs";
+
+export async function machineSetupDrill({ root, dir, receipt, publicKey, report, sudo }) {
+  const bus = join(dir, "operator-bus"), checkout = join(dir, "sample");
+  mkdirSync(join(bus, "keys"), { recursive: true }); mkdirSync(checkout);
+  const env = { ...drillEnv(), HOME: dir, AGENT_BUS_DIR: bus, RELAY_DATA_DIR: bus };
+  const token = randomBytes(32).toString("hex");
+  const hub = await startTestHub({ dir: join(dir, "hub"), env: { RELAY_HOST: "0.0.0.0", RELAY_AUTH: "enforce", RELAY_ENROLL: "invite", RELAY_BOOTSTRAP_TOKEN: token } });
+  const owner = { ...generate(), name: "fixture-owner", kind: "human" };
+  const previous = { ...process.env };
+  try {
+    const body = JSON.stringify({ name: owner.name, kind: owner.kind, token });
+    const response = await fetch(hub.base + "/enroll", { method: "POST", body, headers: { "content-type": "application/json", ...signRequest(owner, { method: "POST", path: "/enroll", body }) } });
+    assert.equal(response.status, 200);
+    writeFileSync(join(bus, "keys", owner.name + ".json"), JSON.stringify(owner), { mode: 0o600 });
+    const id = randomUUID(), directory = join(bus, "machine-ssh", id); mkdirSync(directory, { recursive: true, mode: 0o700 });
+    copyFileSync(join(dir, "identity"), join(directory, "identity")); chmodSync(join(directory, "identity"), 0o600);
+    const managed = pinRoute({ id, directory, identityFile: join(directory, "identity"), publicKey }, "100.100.0.2", receipt, env);
+    const hubAddress = hub.base.replace("127.0.0.1", "100.100.0.1");
+    const provisional = `joined-${id}`;
+    const config = { ownerIdentity: owner.name, machines: { [provisional]: { ssh: managed.ssh, join: managed.join } }, hubs: { sample: hubAddress }, projectFolders: { sample: checkout } };
+    writeFileSync(join(bus, "config.json"), JSON.stringify(config), { mode: 0o600 });
+    for (const [key, value] of Object.entries(env)) process.env[key] = value;
+    delete process.env.RELAY_URL; delete process.env.RELAY_OWNER_IDENTITY;
+    const git = args => runCommand("git", ["-C", checkout, ...args], { env, timeout: 30_000 });
+    await git(["init", "-b", "fixture"]); await git(["config", "user.name", "Fixture"]); await git(["config", "user.email", "fixture@example.invalid"]);
+    writeFileSync(join(checkout, "README.md"), "Disposable project copy.\n");
+    await git(["add", "README.md"]); await git(["commit", "-m", "fixture"]);
+    const run = (command, args, options) => runCommand(command, args, { ...options, env: options.env || env });
+    const check = async () => JSON.parse(await runCommand(process.execPath, [join(root, "bin/machine.mjs"), "check", "--ssh", managed.ssh, "--project", "sample", "--json"], { env, timeout: 90_000 }));
+    const deps = { config, env, run, check, checkout: () => checkout, hubInfo: () => ({ url: hubAddress }) };
+    const result = await setupMachine(provisional, { projects: ["sample"] }, deps);
+    assert(result.ok, JSON.stringify(result.steps));
+    assert.notEqual(result.label, provisional);
+    assert(result.steps.slice(result.steps.findIndex(row => row.id === "trantor")).every(row => row.label === result.label));
+    const renamed = JSON.parse(readFileSync(join(bus, "config.json")));
+    assert(!renamed.machines[provisional]); assert.equal(renamed.machines[result.label].join.id, id);
+    report.push(`Machine setup over the managed SSH route: ${result.steps.length} steps ok; official Node download and real Trantor, herdr, Claude, Codex and Kimi installs.`);
+    const second = await setupMachine(provisional, { projects: ["sample"] }, { ...deps, config: JSON.parse(readFileSync(join(bus, "config.json"))) });
+    assert(second.ok, JSON.stringify(second.steps));
+    assert(second.steps.every(row => !row.changed), JSON.stringify(second.steps));
+    report.push("Second machine setup: every step ok and unchanged.");
+    assert.notEqual(sudo(["launchctl", "print", `gui/${sudo(["id", "-u", "agents"]).stdout.trim()}`], true).status, 0);
+    const service = sudo(["launchctl", "print", "system/com.trantor.machine.agents"]);
+    assert.match(service.stdout, /state = running/);
+    const state = JSON.parse(sudo(["cat", "/Users/agents/.agent-bus/machine-supervisor.json"]).stdout);
+    const pids = [...new Set([state.pid, ...Object.values(state.children).map(row => row.pid).filter(Boolean)])];
+    for (const pid of pids) assert.equal(sudo(["ps", "-o", "user=", "-p", String(pid)]).stdout.trim(), "agents");
+    report.push("System LaunchDaemon and all supervisor children run as agents with no GUI login; checkMachine reports a successful recent heartbeat.");
+    const record = { account: "agents", publicKey, created: true };
+    await runCommand("sh", ["-c", removalCommand(record)], { timeout: 60_000, env });
+    assert.notEqual(sudo(["id", "-u", "agents"], true).status, 0);
+    for (const path of ["/Users/agents", "/Library/LaunchDaemons/com.trantor.machine.agents.plist", "/var/db/trantor-machine-join/agents", "/var/db/trantor-machine-join/boot-agents"]) assert.notEqual(sudo(["test", "-e", path], true).status, 0, path);
+    for (const pid of pids) assert.notEqual(sudo(["kill", "-0", String(pid)], true).status, 0);
+    report.push("Removal line removed the created account, home, boot job, records and all recorded service processes. Reboot before human login remains an operator drill.");
+  } finally {
+    for (const key of Object.keys(process.env)) if (!Object.hasOwn(previous, key)) delete process.env[key];
+    Object.assign(process.env, previous);
+    await hub.stop();
+  }
+}

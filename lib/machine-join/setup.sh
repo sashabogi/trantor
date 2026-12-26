@@ -9,7 +9,7 @@ trantor_join() {
   public_key=@@PUBLIC_KEY@@
   origin=@@ORIGIN@@
   reply_secret=@@REPLY_SECRET@@
-  printf 'Trantor will enable SSH, prepare the ordinary account %s, add one public key, and return SSH host public keys.\n' "$account"
+  printf 'Trantor will enable SSH, prepare the ordinary account %s, add one public key and a boot service, and return SSH host public keys.\n' "$account"
   fail() { printf '%s\n' "$1" >&2; exit 1; }
   [ "$(id -u)" = 0 ] || fail 'Run the invitation with sudo.'
   system=$(uname -s)
@@ -93,12 +93,14 @@ trantor_join() {
     if [ "$new_account_pending" = yes ]; then
       current_identity=$(identity 2>/dev/null) || current_identity=
       if [ -n "$new_account_identity" ] && [ "$current_identity" = "$new_account_identity" ]; then
-        if [ "$new_account_home" = yes ]; then
+        if [ "$system" = Linux ]; then
+          userdel --remove "$account" >/dev/null 2>&1 || true
+        elif [ "$new_account_home" = yes ]; then
           sysadminctl -deleteUser "$account" >/dev/null 2>&1 || true
         else
           dscl . -delete "/Users/$account" >/dev/null 2>&1 || true
         fi
-        if dscl . -read "/Users/$account" >/dev/null 2>&1; then
+        if id -u "$account" >/dev/null 2>&1; then
           printf 'Could not remove the incomplete account %s. Ask an administrator to review it before retrying.\n' "$account" >&2
         else
           rm -f "$marker"
@@ -140,7 +142,13 @@ trantor_join() {
         [ ! -e "/home/$account" ] && [ ! -L "/home/$account" ] || fail 'The account home already exists. Nothing was created.'
         record_tag=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
         [ "${#record_tag}" = 32 ] || fail 'Could not make an account ownership record.'
-        useradd --create-home --user-group --groups '' --home-dir "/home/$account" --shell /bin/bash --password '*' --comment "Trantor agents $record_tag" "$account"
+        new_account_pending=yes
+        useradd --create-home --user-group --groups '' --home-dir "/home/$account" --shell /bin/bash --password '*' --comment "Trantor agents $record_tag" "$account" || {
+          new_account_identity=$(getent passwd "$account" || true)
+          case "$new_account_identity" in *":Trantor agents $record_tag:"*) ;; *) new_account_identity= ;; esac
+          fail 'Could not finish creating the account.'
+        }
+        new_account_identity=$(identity)
         ;;
     esac
     ordinary
@@ -219,6 +227,7 @@ trantor_join() {
       else systemctl enable --now sshd.service; fi
       ;;
   esac
+@@BOOT@@
   printf '%s\n' "$account" > "$work/receipt"
   if [ "$owned" = yes ] && [ "$existing" = no ]; then printf 'created\n'; else printf 'existing\n'; fi >> "$work/receipt"
   found=no

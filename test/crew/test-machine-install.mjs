@@ -1,0 +1,352 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawnSync, spawn } from "node:child_process";
+import { setupMachine, remoteHub, SETUP_STEPS } from "../../lib/machine-setup/setup.mjs";
+import { checkMachine } from "../../lib/machine-check.mjs";
+import { PREFIX, NODE_VERSION, pathScript, configScript, nodeScript, supervisorScript, npmScript, herdrScript } from "../../lib/machine-setup/scripts.mjs";
+import { guardedScript, runCommand } from "../../lib/machine-setup/transport.mjs";
+import { restartDelay, startSupervisor } from "../../lib/machine-setup/supervisor.mjs";
+import { inventory, frame, snapshot } from "./machine-check-fixture.mjs";
+
+const root = fileURLToPath(new URL("../..", import.meta.url));
+function fixture(t) {
+  mkdirSync(join(root, ".agent-bus-out"), { recursive: true });
+  const home = mkdtempSync(join(root, ".agent-bus-out/machine-install-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  writeFileSync(join(home, "package.json"), '{"type":"commonjs"}');
+  const id = "11111111-1111-4111-8111-111111111111", bus = join(home, ".agent-bus");
+  mkdirSync(join(bus, "machine-ssh", id), { recursive: true });
+  writeFileSync(join(bus, "machine-ssh", id, "config"), "Host 100.100.0.2\n", { mode: 0o600 });
+  const config = { machines: { fixture: { ssh: "agents@100.100.0.2", join: { id } } } };
+  writeFileSync(join(bus, "config.json"), JSON.stringify(config));
+  const env = { ...process.env, HOME: home, AGENT_BUS_DIR: bus };
+  return { home, config, env };
+}
+function machineReport(route, _run, options) {
+  return checkMachine(route, (_command, args) => {
+    if (args.includes("-G")) return "user agents\nport 22";
+    if (args.at(-1).includes("capture hub_")) return frame("hub_0", "200");
+    return inventory({ agent_claude: [""], agent_kimi: [""], auth_claude: ["false"], auth_codex: ["false"] }, {
+      ...snapshot, machine: "fixture", health: { ...snapshot.health, machine: "fixture" }, check: { hubs: [{ project: "sample", configured: true, address: "https://hub.example" }], projects: [{ project: "sample", present: true }] },
+    });
+  }, options);
+}
+function shellInput(input) {
+  const text = String(input), match = /child\.stdin\.end\((.*)\);/.exec(text);
+  return match ? JSON.parse(match[1]) : text;
+}
+function fakeSetup(t, options = {}) {
+  const w = fixture(t), events = [], calls = [], finished = new Set();
+  let current, dropped = false;
+  const run = async (command, args, opts) => {
+    calls.push({ command, args, opts, id: current });
+    if (command === "git") {
+      const action = args[2];
+      if (action === "rev-parse") return "a".repeat(40);
+      if (action === "config" && args[3] === "user.name") return "Fixture";
+      if (action === "config" && args[3] === "user.email") return "fixture@example.invalid";
+      if (action === "config" && args[3] === "--get") throw new Error("unset");
+      return "";
+    }
+    assert.equal(command, "ssh"); assert.equal(args[0], "-F");
+    assert(args.includes("StrictHostKeyChecking=yes")); assert(opts.timeout > 0 && opts.timeout <= 600_000);
+    assert(!args.join(" ").includes("sudo"));
+    if (String(opts.input).includes('exec "$HOME/.local/bin/trantor" machine self --json')) return JSON.stringify({ machine: options.self ?? "fixture" });
+    if (options.fail === current) throw new Error("The fixture step failed.");
+    if (options.drop === current && !dropped) { dropped = true; const error = new Error("Connection lost"); error.connectionLost = true; throw error; }
+    const input = shellInput(opts.input);
+    if (current === "trantor" && input.includes("echo needed")) return finished.has(current) ? "unchanged" : "needed";
+    if (current === "trantor" && !input.includes("trantor.sha256")) return "";
+    const result = finished.has(current) ? "unchanged" : "changed"; finished.add(current); return result;
+  };
+  const deps = { ...w, run, pack: async () => Buffer.from("package fixture"), checkout: () => w.home, hubInfo: () => ({ url: "https://hub.example" }),
+    enroll: async () => ({ ok: true }), check: machineReport, save: label => label,
+    emit: row => { events.push(row); if (row.state === "running") current = row.id; },
+  };
+  return { ...w, deps, events, calls, finished };
+}
+test("all setup steps use managed SSH, JSON state pairs and the existing check truth", async t => {
+  const w = fakeSetup(t);
+  const result = await setupMachine("fixture", { projects: ["sample"] }, w.deps);
+  assert(result.ok, JSON.stringify(result));
+  assert.equal(JSON.parse(readFileSync(join(w.home, ".agent-bus/config.json"))).machines.fixture.enrollBy, "caller");
+  assert.deepEqual(w.events.map(row => row.state), SETUP_STEPS.flatMap(() => ["running", "ok"]));
+  assert.deepEqual(result.report.steps.map(row => row.id), machineReport("agents@fixture", null, { projects: ["sample"] }).steps.map(row => row.id));
+  assert.equal(result.report.steps.find(row => row.id === "agents").state, "missing", "Provider login stays an honest, separate check fact");
+  const push = w.calls.find(row => row.command === "git" && row.args.includes("push"));
+  assert(push); assert.match(push.opts.env.GIT_SSH_COMMAND, /ssh -F/);
+  assert(!w.calls.some(row => row.command === "git" && row.args.includes("--force")));
+  w.events.length = 0;
+  const again = await setupMachine("fixture", { projects: ["sample"] }, w.deps);
+  assert(again.ok); assert(again.steps.filter(row => !["projects"].includes(row.id)).every(row => !row.changed));
+});
+for (const id of ["node", "path", "trantor", "herdr", "claude", "codex", "kimi", "config", "projects", "services"]) {
+  test(`${id}: failed step is reported with a retry and a broken connection is resumed`, async t => {
+    const broken = fakeSetup(t, { fail: id });
+    const failed = await setupMachine("fixture", { projects: ["sample"], step: id }, broken.deps);
+    assert(!failed.ok); const row = failed.steps.find(row => row.id === id);
+    assert.equal(row.state, "failed"); assert.match(row.next, new RegExp(`--step ${id}`));
+    const dropped = fakeSetup(t, { drop: id });
+    const resumed = await setupMachine("fixture", { projects: ["sample"], step: id }, dropped.deps);
+    assert(resumed.ok, JSON.stringify(resumed));
+    assert(dropped.calls.filter(row => row.id === id && row.command === "ssh").length >= 2);
+  });
+}
+test("unmanaged routes, invalid steps and loopback hubs fail before mutation", async t => {
+  const w = fakeSetup(t);
+  await assert.rejects(setupMachine("unknown", {}, w.deps), /saved machine/);
+  await assert.rejects(setupMachine("fixture", { step: "bogus" }, w.deps), /Unknown setup step/);
+  for (const url of ["http://localhost:4477", "http://localhost.:4477", "http://127.1:4477", "http://[::1]:4477", "http://[::ffff:127.0.0.1]:4477", "http://0.0.0.0:4477"]) assert.throws(() => remoteHub(url), /loopback/);
+  await assert.rejects(setupMachine("fixture", { projects: ["sample"] }, { ...w.deps, hubInfo: () => ({ url: "http://localhost:4477" }) }), /loopback/);
+  assert.equal(w.calls.length, 0);
+  assert.equal(remoteHub("https://hub.example"), "https://hub.example");
+});
+test("PATH/config scripts execute idempotently and preserve unrelated configuration", t => {
+  const w = fixture(t);
+  writeFileSync(join(w.home, ".bashrc"), "[ -z \"$PS1\" ] && return\n# existing\n");
+  writeFileSync(join(w.home, ".agent-bus/config.json"), JSON.stringify({ keep: "yes" }));
+  const run = script => spawnSync("/bin/sh", ["-s"], { input: script, env: w.env, timeout: 10_000, encoding: "utf8" });
+  for (const script of [pathScript, configScript([{ project: "sample", hub: "https://hub.example" }])]) {
+    const first = run(script); assert.equal(first.status, 0, first.stderr); assert.match(first.stdout, /changed/);
+    const second = run(script); assert.equal(second.status, 0, second.stderr); assert.match(second.stdout, /^unchanged\s*$/);
+  }
+  assert(readFileSync(join(w.home, ".bashrc"), "utf8").startsWith("export PATH="));
+  const config = JSON.parse(readFileSync(join(w.home, ".agent-bus/config.json")));
+  assert.equal(config.keep, "yes"); assert.equal(config.enrollBy, "caller"); assert.equal(config.projectFolders.sample, join(w.home, "development/sample"));
+});
+test("generated shell is valid, installs pinned Node with an official checksum, and has no root escalation", () => {
+  for (const script of [nodeScript, pathScript, configScript([]), supervisorScript(["sample"]), guardedScript("exit 0", 1000)]) {
+    assert.equal(spawnSync("sh", ["-n"], { input: script, timeout: 5000 }).status, 0);
+    assert.doesNotMatch(script, /sudo|launchctl bootstrap/);
+  }
+  assert.match(nodeScript, /SHASUMS256/); assert.match(nodeScript, /checksum does not match/);
+  assert.match(nodeScript, /--proto '=https'/); assert.match(PREFIX, /id -u/);
+  assert.deepEqual([0, 1, 2, 20].map(restartDelay), [1000, 2000, 4000, 60_000]);
+});
+test("local and remote command deadlines end the whole fixture process group", async t => {
+  const w = fixture(t);
+  await assert.rejects(runCommand(process.execPath, ["-e", "setInterval(()=>{},1000)"], { timeout: 60 }), /time limit/);
+  const result = spawnSync("sh", ["-s"], { input: guardedScript("sleep 30", 60), env: w.env, timeout: 3000 });
+  assert.equal(result.status, 1);
+});
+
+test("Node archive installation checks bytes before extracting, repeats unchanged, and rejects a mismatch", t => {
+  for (const mismatch of [false, true]) {
+    const w = fixture(t), bin = join(w.home, "stubs"); mkdirSync(bin);
+    const stub = `#!${process.execPath}
+const fs=require('node:fs'),p=require('node:path'),c=require('node:crypto');
+const args=process.argv.slice(2), name=p.basename(process.argv[1]);
+const home=process.env.HOME;
+if(name==='curl') {
+  fs.appendFileSync(p.join(home,'downloads'),args.join(' ')+'\\n');
+  const target=args[args.indexOf('-o')+1];
+  const body=args.some(x=>x.endsWith('SHASUMS256.txt'))
+    ? (${mismatch} ? '0'.repeat(64) : c.createHash('sha256').update('fixture archive').digest('hex'))+'  node-v${NODE_VERSION}-linux-x64.tar.gz\\n'
+    : 'fixture archive';
+  fs.writeFileSync(target,body);
+} else if(name==='uname') console.log(args[0]==='-s'?'Linux':'x86_64');
+else if(name==='tar') {
+  fs.writeFileSync(p.join(home,'extracted'),'yes');
+  const dir=p.join(args[args.indexOf('-C')+1],'node-v${NODE_VERSION}-linux-x64/bin');fs.mkdirSync(dir,{recursive:true});
+  fs.writeFileSync(p.join(dir,'node'),'#!/bin/sh\\necho v${NODE_VERSION}\\n',{mode:0o755});
+}
+`;
+    for (const name of ["curl", "uname", "tar"]) writeFileSync(join(bin, name), stub, { mode: 0o755 });
+    const script = nodeScript.replace('export PATH="', `export PATH="${bin}:`);
+    const run = () => spawnSync("sh", ["-s"], { input: script, env: w.env, timeout: 8000, encoding: "utf8" });
+    const first = run();
+    if (mismatch) {
+      assert.equal(first.status, 1); assert.match(first.stderr, /checksum does not match/);
+      assert.throws(() => readFileSync(join(w.home, "extracted")), /ENOENT/);
+    } else {
+      assert.equal(first.status, 0, first.stderr); assert.equal(readFileSync(join(w.home, "extracted"), "utf8"), "yes");
+      const requests = readFileSync(join(w.home, "downloads"), "utf8");
+      assert.equal(requests.trim().split("\n").length, 2); assert.match(requests, /https:\/\/nodejs.org\/dist\/v/);
+      const second = run(); assert.equal(second.status, 0, second.stderr); assert.equal(second.stdout.trim(), "unchanged");
+      assert.equal(readFileSync(join(w.home, "downloads"), "utf8"), requests);
+    }
+  }
+});
+test("agent package steps use the home prefix and skip working binaries", t => {
+  const w = fixture(t), bin = join(w.home, "stubs"); mkdirSync(bin);
+  writeFileSync(join(bin, "npm"), `#!${process.execPath}
+const fs=require('node:fs'),p=require('node:path');
+const spec=process.argv.at(-1), binary=spec.includes('anthropic')?'claude':spec.includes('openai')?'codex':'kimi';
+if(process.env.npm_config_prefix!==p.join(process.env.HOME,'.local'))process.exit(1);
+fs.appendFileSync(p.join(process.env.HOME,'npm-calls'),spec+'\\n');
+fs.writeFileSync(p.join(process.env.npm_config_prefix,'bin',binary),'#!/bin/sh\\necho 1.2.3\\n',{mode:0o755});
+`, { mode: 0o755 });
+  for (const [binary, spec] of [["claude", "@anthropic-ai/claude-code"], ["codex", "@openai/codex"], ["kimi", "@moonshot-ai/kimi-code"]]) {
+    const script = npmScript(binary, spec).replace('export PATH="', `export PATH="${bin}:`);
+    for (const expected of ["changed", "unchanged"]) {
+      const result = spawnSync("sh", ["-s"], { input: script, env: w.env, timeout: 5000, encoding: "utf8" });
+      assert.equal(result.status, 0, result.stderr); assert.equal(result.stdout.trim(), expected);
+    }
+  }
+  assert.equal(readFileSync(join(w.home, "npm-calls"), "utf8").trim().split("\n").length, 3);
+});
+test("supervisor starts only account children, backs off failures, and stops its own process groups", async t => {
+  const w = fixture(t), children = [];
+  mkdirSync(join(w.home, ".local/share/trantor-machine"), { recursive: true });
+  writeFileSync(join(w.home, ".local/share/trantor-machine/projects.json"), '["sample"]');
+  let clock = 1000, tick;
+  const stop = startSupervisor({ home: w.home, now: () => clock, schedule: fn => { tick = fn; return 1; }, cancel: () => {},
+    probe: () => ({ status: 1, stdout: "" }),
+    spawnChild: (command, args, opts) => {
+      assert(command.startsWith(w.home) || command === process.execPath);
+      assert.equal(opts.env.HOME, w.home); assert.equal(opts.detached, true);
+      const child = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], opts); children.push(child); return child;
+    },
+  });
+  t.after(stop);
+  assert.equal(children.length, 3);
+  const status = () => JSON.parse(readFileSync(join(w.home, ".agent-bus/machine-supervisor.json")));
+  assert(status().children.heartbeat.pid > 0);
+  const dead = children[0];
+  const ended = new Promise(resolve => dead.once("exit", resolve)); process.kill(dead.pid, "SIGTERM"); await ended;
+  assert.equal(status().children.herdr.next, 2000);
+  clock = 1999; tick(); assert.equal(children.length, 3);
+  clock = 2000; tick(); assert.equal(children.length, 4);
+  await stop();
+  for (const child of children) assert.throws(() => process.kill(child.pid, 0), /ESRCH/);
+});
+
+test("project copies use a real managed push, repeat unchanged, and preserve dirty remote work", async t => {
+  const { setupProject } = await import("../../lib/machine-setup/projects.mjs");
+  const w = fixture(t), checkout = join(w.home, "source"), remoteHome = join(w.home, "remote"), bin = join(w.home, "bin");
+  for (const dir of [checkout, remoteHome, bin]) mkdirSync(dir);
+  writeFileSync(join(remoteHome, "package.json"), '{"type":"commonjs"}');
+  writeFileSync(join(bin, "ssh"), `#!${process.execPath}
+const {spawn}=require('node:child_process');
+const args=process.argv.slice(2);
+if(args.includes('-G')) { console.log('hostname fixture');process.exit(0); }
+const child=spawn('/bin/sh',['-c',args.at(-1)],{env:{...process.env,HOME:process.env.FIXTURE_REMOTE_HOME},stdio:'inherit'});
+child.once('exit',code=>process.exit(code??1));
+`, { mode: 0o755 });
+  const env = { ...w.env, PATH: `${bin}:${process.env.PATH}`, FIXTURE_REMOTE_HOME: remoteHome };
+  const git = args => runCommand("git", ["-C", checkout, ...args], { env, timeout: 5000 });
+  await git(["init", "-b", "source"]); await git(["config", "user.name", "Fixture"]); await git(["config", "user.email", "fixture@example.invalid"]);
+  writeFileSync(join(checkout, "README.md"), "one\n"); await git(["add", "README.md"]); await git(["commit", "-m", "first"]);
+  const deps = {
+    route: "agents@fixture", machine: w.config.machines.fixture,
+    options: ["-F", join(w.home, ".agent-bus/machine-ssh", w.config.machines.fixture.join.id, "config")], env,
+    remote: script => runCommand("sh", ["-s"], { input: script, env: { ...env, HOME: remoteHome }, timeout: 5000 }),
+    run: runCommand,
+  };
+  const row = { project: "sample", checkout };
+  assert.equal(await setupProject(row, deps), "changed");
+  const target = join(remoteHome, "development/sample");
+  assert.equal(readFileSync(join(target, "README.md"), "utf8"), "one\n");
+  const remoteGit = args => runCommand("git", ["-C", target, ...args], { env, timeout: 5000 });
+  assert.equal(await remoteGit(["remote"]), "");
+  assert.equal(await remoteGit(["config", "receive.denyCurrentBranch"]), "updateInstead");
+  assert.equal(await remoteGit(["config", "user.email"]), "fixture@example.invalid");
+  assert.equal(await setupProject(row, deps), "unchanged");
+  writeFileSync(join(target, "README.md"), "keep remote work\n");
+  writeFileSync(join(checkout, "README.md"), "two\n"); await git(["add", "README.md"]); await git(["commit", "-m", "second"]);
+  await assert.rejects(setupProject(row, deps), /git exited/);
+  assert.equal(readFileSync(join(target, "README.md"), "utf8"), "keep remote work\n");
+  assert.throws(() => readFileSync(join(w.home, ".ssh/config")), /ENOENT/);
+});
+
+test("remote step locks serialize retries and remove their lock after completion", async t => {
+  const w = fixture(t);
+  const run = name => runCommand("sh", ["-s"], {
+    input: guardedScript(`printf '${name} start\\n' >> "$HOME/order"; sleep 0.1; printf '${name} end\\n' >> "$HOME/order"`, 3000, "fixture"), env: w.env, timeout: 5000,
+  });
+  await Promise.all([run("first"), run("second")]);
+  const lines = readFileSync(join(w.home, "order"), "utf8").trim().split("\n");
+  assert(["first start,first end,second start,second end", "second start,second end,first start,first end"].includes(lines.join(",")));
+  assert.throws(() => readFileSync(join(w.home, ".local/share/trantor-machine/locks/fixture.lock")), /ENOENT/);
+});
+test("public CLI emits setup/check JSON states, rejects a missing step, and adopts the checked routing ID", t => {
+  const w = fixture(t), bin = join(w.home, "bin"); mkdirSync(bin);
+  const bus = join(w.home, ".agent-bus"), path = join(bus, "config.json");
+  writeFileSync(path, JSON.stringify(w.config));
+  const data = inventory({ agent_claude: [""], agent_kimi: [""] }, { ...snapshot, check: { hubs: [{ project: "sample", configured: true, address: "https://hub.example" }], projects: [] } });
+  writeFileSync(join(bin, "ssh"), `#!${process.execPath}
+const args=process.argv.slice(2);
+if(args.includes('-G'))console.log('user agents\\nport 22');
+else if(args.at(-1).includes('capture os'))console.log(${JSON.stringify(data)});
+else if(args.at(-1).includes('capture hub_'))console.log(${JSON.stringify(frame("hub_0", "200"))});
+else {let input='';process.stdin.on('data',b=>input+=b);process.stdin.on('end',()=>console.log(input.includes('machine self --json')?JSON.stringify({machine:'studio-mac'}):'unchanged'));}
+`, { mode: 0o755 });
+  const env = { ...w.env, PATH: `${bin}:${process.env.PATH}` };
+  const cli = args => spawnSync(process.execPath, [join(root, "bin/machine.mjs"), "setup", "fixture", ...args, "--json"], { env, timeout: 10_000, encoding: "utf8" });
+  const invalid = cli(["--step"]); assert.equal(invalid.status, 1); assert.match(invalid.stdout, /needs a value/);
+  const result = cli(["--step", "path"]); assert.equal(result.status, 0, result.stdout + result.stderr);
+  const events = result.stdout.trim().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(events.slice(0, -1).map(row => [row.id, row.state]), [["path", "running"], ["path", "ok"], ["check", "running"], ["check", "ok"]]);
+  assert.equal(events.at(-1).ok, true); assert.equal(events.at(-1).steps.length, 2);
+  assert.equal(events.at(-1).label, snapshot.machine); assert(events.at(-1).report.steps.length > 0);
+  const saved = JSON.parse(readFileSync(path)); assert(!saved.machines.fixture); assert.equal(saved.machines[snapshot.machine].ssh, w.config.machines.fixture.ssh);
+});
+
+test("caller enrollment receives only the registered route and reports first use versus repeat", async t => {
+  const w = fakeSetup(t); let calls = 0;
+  w.deps.enroll = async options => {
+    assert.equal(options.machine, "fixture"); assert.equal(options.route, w.config.machines.fixture.ssh);
+    assert.equal(options.project, "sample"); assert.equal(options.hub, "https://hub.example");
+    assert.equal(options.config.machines.fixture.enrollBy, "caller");
+    assert.equal(options.env.AGENT_BUS_DIR, w.env.AGENT_BUS_DIR);
+    return { ok: true, changed: calls++ === 0 };
+  };
+  const first = await setupMachine("fixture", { projects: ["sample"] }, w.deps);
+  assert(first.ok); assert(first.steps.find(row => row.id === "enroll").changed);
+  const second = await setupMachine("fixture", { projects: ["sample"], step: "enroll" }, w.deps);
+  assert(second.ok); assert(!second.steps.find(row => row.id === "enroll").changed);
+  const failed = await setupMachine("fixture", { projects: ["sample"], step: "enroll" }, { ...w.deps, enroll: async () => ({ ok: false, reason: "The owner refused enrollment." }) });
+  assert(!failed.ok); assert.match(failed.steps[0].reason, /owner refused/);
+  const accepted = await setupMachine("fixture", { projects: ["sample"], step: "enroll" }, { ...w.deps, enroll: async () => ({ ok: true }) });
+  assert(accepted.ok); assert.equal(Object.hasOwn(accepted.steps[0], "changed"), false);
+});
+
+test("provisional setup adopts the remote ID before enrollment and accepts the old join label on retry", async t => {
+  const w = fakeSetup(t), entry = w.config.machines.fixture, provisional = `joined-${entry.join.id}`;
+  w.config.machines = { [provisional]: entry };
+  const file = join(w.env.AGENT_BUS_DIR, "config.json"); writeFileSync(file, JSON.stringify(w.config));
+  let enrollments = 0;
+  w.deps.enroll = async ({ machine, config, route }) => {
+    assert.equal(machine, "fixture"); assert.equal(route, entry.ssh);
+    assert(!config.machines[provisional]); assert.equal(config.machines.fixture.join.id, entry.join.id);
+    assert.equal(JSON.parse(readFileSync(file)).machines.fixture.join.id, entry.join.id);
+    enrollments++; return { ok: true };
+  };
+  const first = await setupMachine(provisional, { projects: ["sample"] }, w.deps);
+  assert(first.ok, JSON.stringify(first)); assert.equal(first.label, "fixture");
+  const at = w.events.findIndex(row => row.id === "trantor" && row.state === "ok");
+  assert(w.events.slice(0, at).every(row => row.label === provisional));
+  assert(w.events.slice(at).every(row => row.label === "fixture"));
+  const retry = await setupMachine(provisional, { projects: ["sample"], step: "enroll" }, w.deps);
+  assert(retry.ok, JSON.stringify(retry)); assert.equal(enrollments, 2);
+});
+
+test("a single step resolves identity first; invalid IDs and collisions stop before enrollment", async t => {
+  for (const self of ["fixture", "bad id", "occupied"]) {
+    const w = fakeSetup(t, { self }), entry = w.config.machines.fixture, provisional = `joined-${entry.join.id}`;
+    w.config.machines = { [provisional]: { ...entry, name: "Invited" }, occupied: { name: "Other", ssh: "agents@other" } };
+    const file = join(w.env.AGENT_BUS_DIR, "config.json"), before = JSON.stringify(w.config); writeFileSync(file, before);
+    let calls = 0;
+    w.deps.enroll = async ({ machine }) => { calls++; assert.equal(machine, "fixture"); return { ok: true }; };
+    const result = await setupMachine(provisional, { projects: ["sample"], step: "enroll" }, w.deps);
+    assert.equal(result.ok, self === "fixture", JSON.stringify(result));
+    assert.equal(calls, self === "fixture" ? 1 : 0);
+    if (self !== "fixture") {
+      assert.equal(readFileSync(file, "utf8"), before);
+      assert.equal(result.steps.length, 1);
+      assert.match(result.steps[0].reason, self === "occupied" ? /already used/ : /invalid routing ID/);
+    }
+  }
+});
+
+
+test("a stale provisional label cannot select a different join identity", async t => {
+  const w = fakeSetup(t), entry = w.config.machines.fixture;
+  const provisional = `joined-${entry.join.id}`;
+  w.config.machines[provisional] = { ...entry, join: { id: "22222222-2222-4222-8222-222222222222" } };
+  await assert.rejects(setupMachine(provisional, { step: "enroll" }, w.deps), /no longer belongs/);
+  assert.equal(w.calls.length, 0);
+});

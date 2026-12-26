@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { joinScript } from "../../lib/machine-join/script.mjs";
+import { machineSetupDrill } from "./machine-setup-macos-drill.mjs";
 import { joinReceipt } from "../../lib/machine-join/validate.mjs";
 
 if (process.platform !== "darwin" || process.env.GITHUB_ACTIONS !== "true" || process.env.RUN_MACHINE_JOIN_ROOT_DRILL !== "1") {
@@ -21,9 +22,9 @@ const call = (command, args, allowFailure = false) => {
 };
 const sudo = (args, allowFailure) => call("sudo", ["-n", ...args], allowFailure);
 const accounts = [], aliases = [];
-let fixtureInstalled = false, server, receipt, replySecret, bootJob = false;
+let fixtureInstalled = false, server, receipt, replySecret, agentsReceipt;
 const hadSsh = sudo(["launchctl", "print", "system/com.openssh.sshd"], true).status === 0;
-const fixture = "/usr/local/bin/tailscale", plist = "/Library/LaunchDaemons/dev.trantor.join-drill.plist";
+const fixture = "/usr/local/bin/tailscale";
 async function apply(script, expectedExit = 0) {
   const child = spawn("sudo", ["-n", "sh"], { stdio: ["pipe", "pipe", "pipe"] });
   let errors = "";
@@ -40,7 +41,6 @@ try {
     assert.notEqual(sudo(["test", "-L", `/Users/${account}`], true).status, 0, "Refusing an existing runner home symlink.");
   }
   assert(!existsSync(fixture), "Refusing to replace Tailscale on this runner.");
-  assert(!existsSync(plist), "Refusing to replace an existing launch job.");
   for (const address of ["100.100.0.1", "100.100.0.2"]) { sudo(["ifconfig", "lo0", "alias", address, "255.255.255.255"]); aliases.push(address); }
   writeFileSync(join(dir, "tailscale"), "#!/bin/sh\n# Simulate the App Store CLI failing to reach its service under sudo.\nexit 1\n", { mode: 0o755 });
   sudo(["install", "-m", "755", join(dir, "tailscale"), fixture]); fixtureInstalled = true;
@@ -82,6 +82,7 @@ try {
     await apply(script);
     const parsed = joinReceipt(receipt, account, existingAccount);
     assert.equal(parsed.created, !existingAccount);
+    if (account === "agents") agentsReceipt = parsed;
     const keysBefore = sudo(["cat", `/Users/${account}/.ssh/authorized_keys`]).stdout;
     await apply(script);
     assert.equal(sudo(["cat", `/Users/${account}/.ssh/authorized_keys`]).stdout, keysBefore);
@@ -96,30 +97,17 @@ try {
   }
   const gui = sudo(["launchctl", "print", `gui/${call("id", ["-u", "agents"]).stdout.trim()}`], true);
   report.push(`agents GUI login domain present: ${gui.status === 0}. This job does not reboot or test FileVault pre-unlock.`);
-  const herdr = process.env.JOIN_DRILL_HERDR;
-  if (herdr && existsSync(herdr)) {
-    const xml = value => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
-    const source = `<?xml version="1.0"?><plist version="1.0"><dict><key>Label</key><string>dev.trantor.join-drill</string><key>UserName</key><string>agents</string><key>ProgramArguments</key><array><string>${xml(herdr)}</string><string>server</string></array><key>EnvironmentVariables</key><dict><key>HOME</key><string>/Users/agents</string></dict><key>RunAtLoad</key><true/></dict></plist>`;
-    writeFileSync(join(dir, "boot.plist"), source); sudo(["install", "-m", "644", join(dir, "boot.plist"), plist]);
-    const loaded = sudo(["launchctl", "bootstrap", "system", plist], true); bootJob = loaded.status === 0;
-    let running = false;
-    for (let i = 0; bootJob && i < 10; i++) {
-      const status = sudo(["-H", "-u", "agents", herdr, "status"], true);
-      if (/status:\s*running/.test(status.stdout)) { running = true; break; }
-      await new Promise(resolve => setTimeout(resolve, 500));
-    }
-    report.push(`herdr system LaunchDaemon under agents without its GUI login: ${running ? "answered running" : "did not answer running"}. Actual restart before any human login remains untested.`);
-  } else report.push("herdr boot probe: not run; no fixture binary supplied.");
   for (const [tool, path] of [["Claude", ".claude/.credentials.json"], ["Codex", ".codex/auth.json"], ["Kimi", ".kimi-code/credentials"]]) {
     const present = sudo(["test", "-e", `/Users/agents/${path}`], true).status === 0;
     report.push(`${tool}: documented file store ~/${path}; present in fresh account: ${present}. No provider sign-in performed; persistence of a real sign-in is untested.`);
   }
   report.push(`Login keychain exists for agents: ${sudo(["test", "-e", "/Users/agents/Library/Keychains/login.keychain-db"], true).status === 0}.`);
+  await machineSetupDrill({ root, dir, receipt: agentsReceipt, publicKey, report, sudo });
 } finally {
-  if (bootJob) sudo(["launchctl", "bootout", "system/dev.trantor.join-drill"], true);
-  if (existsSync(plist)) sudo(["rm", "-f", plist], true);
   if (server?.listening) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
   for (const account of accounts.reverse()) {
+    sudo(["launchctl", "bootout", `system/com.trantor.machine.${account}`], true);
+    sudo(["rm", "-f", `/Library/LaunchDaemons/com.trantor.machine.${account}.plist`, `/var/db/trantor-machine-join/boot-${account}`], true);
     sudo(["sysadminctl", "-deleteUser", account], true);
     sudo(["rm", "-f", `/var/db/trantor-machine-join/${account}`], true);
   }
