@@ -644,3 +644,26 @@ describe("stopping from the page", () => {
     expect(button("Run the test").disabled).toBe(false);
   });
 });
+
+describe("sizes that are not known", () => {
+  async function open(list: KnownProject[]) {
+    rows = [machine]; shows = answers({ "studio-mac": studio() }); known = list;
+    await openMachine(); await click("Add projects");
+  }
+  it("says so for the project and makes the total a lower bound", async () => {
+    await open([{ project: "notes", bytes: null, copy: "ok" }, { project: "website", bytes: 38 * MiB, copy: "ok" }, { project: "old-ideas", bytes: null, copy: "no-folder" }]);
+    expect(page().querySelector('[data-choice="notes"]')?.textContent).toBe("notessize not known");
+    expect(text()).not.toContain("1 MB");
+    await click("Select all 2");
+    expect(text()).toContain("2 projects, at least 38 MB");
+    await click("Add 2 projects");
+    await emit(0, { id: "projects", project: "notes", state: "running", at: 1, of: 2 });
+    expect(project("notes")).toContain("Copying now, size not known. You can close this page.");
+  });
+  it("gives no number when none of the chosen ones has a size", async () => {
+    await open([{ project: "notes", bytes: null, copy: "ok" }]);
+    await click("Select all 1");
+    expect(text()).toContain("1 project, size not known");
+    expect(text()).not.toContain("at least");
+  });
+});

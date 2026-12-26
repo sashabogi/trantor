@@ -1,7 +1,7 @@
 // Screen 3 (#18436): choose the projects to copy to one machine.
 import { useCallback, useEffect, useId, useState } from "react";
 import { machineApi } from "../../../features/machines/api";
-import { plural, sizeText, type KnownProject } from "../../../features/machines/pageModel";
+import { plural, sizeText, totalText, type KnownProject } from "../../../features/machines/pageModel";
 import { readOpen } from "../../shell/openProjects";
 import { Button } from "../../ui/Button";
 import { Checkbox } from "../../ui/Checkbox";
@@ -15,7 +15,7 @@ const BIG = 1024 ** 3;
 function Choice({ row, open, checked, onChange }: { row: KnownProject; open: boolean; checked: boolean; onChange: (on: boolean) => void }) {
   const id = useId();
   const cant = row.copy === "ok" ? null : CANT[row.copy];
-  const size = `${sizeText(row.bytes)}${row.bytes >= BIG ? ", this one takes a while" : ""}`;
+  const size = `${sizeText(row.bytes)}${row.bytes !== null && row.bytes >= BIG ? ", this one takes a while" : ""}`;
   return <li data-choice={row.project} className="flex items-center gap-2 rounded-lg border px-2 py-1"
     style={{ borderColor: checked ? "var(--v2-accent-text)" : "var(--v2-edge)", background: checked ? "var(--v2-accent-soft)" : "var(--v2-surface-card)" }}>
     <Checkbox id={id} checked={checked} disabled={!!cant} aria-describedby={`${id}-about`} onChange={event => onChange(event.target.checked)} />
@@ -51,7 +51,7 @@ export function MachineAddProjects({ label, name, present, onClose, onAdd, read 
   const add = () => { if (chosen.length && known) onAdd(chosen.map(row => row.project), known); };
   return <Dialog title={`Add projects to ${name}`} description="Each one is copied there in full. Your own copy stays as it is." size="wide" onClose={onClose}
     footer={<>
-      {!!chosen.length && <span role="status" className="mr-auto text-v2-body text-[var(--v2-muted)]">{plural(chosen.length, "project")}, {sizeText(chosen.reduce((sum, row) => sum + row.bytes, 0))}</span>}
+      {!!chosen.length && <span role="status" className="mr-auto text-v2-body text-[var(--v2-muted)]">{plural(chosen.length, "project")}, {totalText(chosen.map(row => row.bytes))}</span>}
       <Button onClick={onClose}>Cancel</Button>
       <Button variant="primary" disabled={!chosen.length} onClick={add}>{chosen.length ? `Add ${plural(chosen.length, "project")}` : "Add projects"}</Button>
     </>}>

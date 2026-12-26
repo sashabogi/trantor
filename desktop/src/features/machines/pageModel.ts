@@ -13,7 +13,7 @@ export type MachineShow = {
   projects: MachineProject[]; agents: Agent[];
   heartbeat: "ok" | "missing" | "failed" | "unknown"; missing: Missing[]; ready: boolean;
 };
-export type KnownProject = { project: string; bytes: number; copy: "ok" | "no-folder" | "no-commit"; there?: boolean | null };
+export type KnownProject = { project: string; bytes: number | null; copy: "ok" | "no-folder" | "no-commit"; there?: boolean | null };
 
 export type Standing = "ready" | "not-ready" | "silent" | "busy";
 export const STANDING = {
@@ -86,10 +86,19 @@ export function blockedLine(show: MachineShow): string {
 export const sentence = (reason: string) => /[.?]$/.test(reason) ? reason : `${reason}.`;
 
 const MiB = 1024 ** 2, GiB = 1024 ** 3;
-export function sizeText(bytes: number): string {
+export function sizeText(bytes: number | null): string {
+  if (bytes === null) return "size not known";
   if (bytes >= GiB) return `${(bytes / GiB).toFixed(1)} GB`;
   return `${Math.max(1, Math.round(bytes / MiB))} MB`;
 }
+/** A total with an unknown part is only a lower bound, and with no known part there is no number. */
+export function totalText(sizes: readonly (number | null)[]): string {
+  const known = sizes.flatMap(bytes => bytes === null ? [] : [bytes]);
+  if (!known.length) return sizeText(null);
+  const total = sizeText(known.reduce((sum, bytes) => sum + bytes, 0));
+  return known.length < sizes.length ? `at least ${total}` : total;
+}
+
 export function machineFacts(show: MachineShow): string {
   const facts = [show.os, show.memory ? `${Math.round(show.memory / GiB)} GB` : null].filter(Boolean);
   return facts.length ? `${facts.join(", ")}.` : "";

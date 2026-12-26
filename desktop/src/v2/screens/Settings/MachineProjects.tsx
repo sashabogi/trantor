@@ -8,7 +8,7 @@ import { Section } from "../../ui/Section";
 
 type Line = { project: string; words: string; tone: "ok" | "bad" | "muted"; running?: boolean; retry?: boolean };
 
-function line(project: string, present: boolean | null | undefined, copy: Copy | undefined, bytes: number | undefined, answering: boolean, unfinished: boolean): Line {
+function line(project: string, present: boolean | null | undefined, copy: Copy | undefined, bytes: number | null | undefined, answering: boolean, unfinished: boolean): Line {
   if (copy?.state === "running") return { project, tone: "muted", running: true, words: `Copying now${bytes === undefined ? "" : `, ${sizeText(bytes)}`}. You can close this page.` };
   if (copy?.state === "stopped") return { project, tone: "muted", retry: true, words: "Stopped." };
   if (copy?.state === "waiting") return { project, tone: "muted", words: "Waiting to be copied." };
