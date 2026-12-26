@@ -83,13 +83,16 @@ export async function machineSetupDrill({ root, dir, receipt, publicKey, report,
     // #18435 round 2 (review #18456 B): a copy broken after git init — a managed .git with no
     // commit — is finished by repeating add-projects, and the next repeat changes nothing.
     const broken = extra[0], brokenDir = `/Users/agents/development/${broken}`;
-    assert.equal(sudo(["git", "-C", brokenDir, "rev-parse", "--verify", "HEAD"]).status, 0);
-    sudo(["rm", "-rf", `${brokenDir}/.git/refs/heads`]);
-    assert.notEqual(sudo(["git", "-C", brokenDir, "rev-parse", "--verify", "HEAD"], true).status, 0, "the copy now has no commit, like a push that died");
+    // Git refuses another account's folder, so the machine's own account asks, from a folder it can read.
+    const commit = () => sudo(["-u", "agents", "-H", "/bin/sh", "-c", 'cd / && exec git -C "$1" rev-parse --verify HEAD', "sh", brokenDir], true).status;
+    assert.equal(commit(), 0);
+    // What a push that died leaves: git init, and neither a commit nor files.
+    sudo(["rm", "-rf", `${brokenDir}/.git/refs/heads`, `${brokenDir}/.git/index`, `${brokenDir}/README.md`]);
+    assert.notEqual(commit(), 0, "the copy now has no commit, like a push that died");
     const healed = await addProjects(result.label, { projects: [broken] }, deps);
     assert(healed.ok, JSON.stringify(healed.steps));
     assert.deepEqual(healed.failed, []);
-    assert.equal(sudo(["git", "-C", brokenDir, "rev-parse", "--verify", "HEAD"]).status, 0, "the repeat finished the copy");
+    assert.equal(commit(), 0, "the repeat finished the copy");
     assert.equal(sudo(["cat", `${brokenDir}/README.md`]).stdout, `Disposable copy of ${broken}.\n`);
     const quietRows = [];
     const quiet = await addProjects(result.label, { projects: [broken] }, { ...deps, emit: row => quietRows.push(row) });
