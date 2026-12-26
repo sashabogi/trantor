@@ -13,7 +13,7 @@ The desktop app shows its own section in "What's new" after an update, and every
 
 ## CLI 0.18.274 (2026-12-26)
 
-- `trantor machine setup` and `machine check` take up to 200 projects, it was 20. A big project gets 30 minutes to copy, and a machine without projects can finish its setup.
+- `trantor machine setup` and `machine check` take up to 200 projects, it was 20. The final check reads the answer of a machine with that many too. A big project gets 30 minutes to copy, and a machine without projects can finish its setup.
 
 ## Trantor 2.1.156 (2026-12-26)
 

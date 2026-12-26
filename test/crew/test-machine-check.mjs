@@ -74,6 +74,12 @@ try {
     assert.equal(step(r, "trantor").state, "failed");
     assert(r.steps.slice(6).every(s => s.state === "waiting"));
   });
+  check("a machine with as many projects as an operator has reports all of them", () => {
+    const projects = Array.from({ length: 200 }, (_, n) => `a-project-with-a-long-name-${n}`);
+    const many = { hubs: projects.map(project => ({ project, configured: true, address: "https://hub.example" })), projects: projects.map(project => ({ project, present: true })) };
+    const r = checkMachine("studio-mac", runMeta(withMeta({}, many)), { projects });
+    assert.equal(step(r, "hub").state, "ok", step(r, "hub").detail); assert.equal(step(r, "projects").state, "ok", step(r, "projects").detail);
+  });
   check("unsupported OS and invalid or oversized output are rejected as data", () => {
     for (const bad of ["not a report", raw + "\n" + frame("os", "Linux"), raw + "\n$(touch bad)", "x".repeat(65537), frame("os", "x".repeat(8193)), frame("unexpected", "Linux")]) {
       const r = checkMachine("studio-mac", fake(bad));
@@ -91,7 +97,7 @@ try {
     for (const { args, options } of trips) {
       assert(args.includes("StrictHostKeyChecking=yes")); assert(args.includes("UpdateHostKeys=no"));
       assert(args.includes("ControlPath=none")); assert(args.includes("PermitLocalCommand=no"));
-      assert.equal(options.timeout, 30_000); assert.equal(options.maxBuffer, 65536);
+      assert.equal(options.timeout, 30_000); assert.equal(options.maxBuffer, 262144);
       assert.match(args.at(-1), /exec \/bin\/sh -c/);
     }
     assert.match(trips[1].args.at(-1), /curl -q.*--max-time 3/);

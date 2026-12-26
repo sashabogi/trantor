@@ -13,7 +13,7 @@ import { drillEnv } from "../drill-env.mjs";
 export async function machineSetupDrill({ root, dir, receipt, publicKey, report, sudo }) {
   const bus = join(dir, "operator-bus");
   // More than fits one screen, as on a real operator's Mac: one project hid every fault that comes with many (#18284).
-  const projects = ["sample", ...Array.from({ length: 24 }, (_, n) => `sample-${n + 1}`)], offered = [...projects, "pinned-only", "empty"];
+  const projects = ["sample", ...Array.from({ length: 96 }, (_, n) => `sample-${n + 1}`)], offered = [...projects, "pinned-only", "empty"];
   const checkout = project => join(dir, "work", project);
   mkdirSync(join(bus, "keys"), { recursive: true });
   for (const project of [...projects, "empty"]) mkdirSync(checkout(project), { recursive: true });
