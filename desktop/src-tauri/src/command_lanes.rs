@@ -21,7 +21,7 @@ const ANY: &[&str] = &[
     "ask_drill_close", "ask_drill_probe", "ask_target", "attachment_info", "commits_exist",
     "count_folder_files", "file_diff", "file_stat", "genesis_read_brief", "handoff_drill_probe",
     "handoff_in_progress", "handoff_states", "hub_for_project", "known_projects",
-    "local_sessions", "machine_id", "machine_ssh",
+    "local_sessions", "machine_flow_cancel", "machine_id", "machine_ssh",
     "orch_restorables", "orchestrator_chat", "orchestrator_status", "orchestrator_switch_log",
     "orchestrator_switch_records", "orchestrator_switch_settings", "own_machine_names",
     "pane_agent", "paths_exist", "project_changes", "project_dev_root", "project_files",
