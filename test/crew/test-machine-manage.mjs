@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { readMachinesConfig, renameMachine } from "../../lib/machines.mjs";
 import { checkMachine, LOCAL_VERSION } from "../../lib/machine-check.mjs";
 import { runCommand } from "../../lib/machine-setup/transport.mjs";
+import { configScript } from "../../lib/machine-setup/scripts.mjs";
 import { showMachine } from "../../lib/machine-manage/show.mjs";
 import { localProjectRows, machineProjectPresence } from "../../lib/machine-manage/projects.mjs";
 import { addProjects, updateMachine } from "../../lib/machine-manage/changes.mjs";
@@ -228,6 +229,55 @@ test("add-projects stops before the first change when the machine cannot report 
   assert.equal(calls, 1, "only the read-only presence ask happened");
 });
 
+test("present means a checkout with a commit: a broken copy is copied again", async t => {
+  const w = fixture(t);
+  const bare = join(w.home, "bare"), done = join(w.home, "done");
+  for (const dir of [bare, done]) mkdirSync(dir, { recursive: true });
+  const git = (dir, args) => runCommand("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-C", dir, ...args], { env: w.env, timeout: 30_000 });
+  await git(bare, ["init", "-b", "fixture"]);
+  await git(done, ["init", "-b", "fixture"]);
+  await git(done, ["commit", "--allow-empty", "-m", "fixture"]);
+  writeFileSync(join(w.bus, "config.json"), JSON.stringify({ projectFolders: { bare, done } }));
+  const answer = JSON.parse(await runCommand(process.execPath, [join(root, "bin/machine.mjs"), "self", "--json", "--check-data"], { env: w.env, timeout: 30_000 }));
+  assert.deepEqual(answer.check.projects, [{ project: "bare", present: false }, { project: "done", present: true }]);
+});
+
+test("a project already on the machine still goes through enroll and services, so a broken run heals", async t => {
+  const w = fakeSetup(t, {});
+  const enrolled = [];
+  w.deps.enroll = async ({ project }) => { enrolled.push(project); return { ok: true }; };
+  let failServices = true;
+  const baseRun = w.deps.run;
+  w.deps.run = async (command, args, opts) => {
+    if (failServices && String(opts?.input ?? "").includes("supervisor")) throw new Error("The fixture services step failed.");
+    return baseRun(command, args, opts);
+  };
+  // First run: the copy lands, then services fail. The machine now holds "one".
+  const broken = await addProjects("fixture", { projects: ["one"] }, w.deps);
+  assert.equal(broken.ok, false);
+  assert.deepEqual(broken.failed, [], "no copy failed; the run broke after the copy");
+  w.present.add("one");
+  failServices = false;
+  const healed = await addProjects("fixture", { projects: ["one"] }, w.deps);
+  assert.equal(healed.ok, true, JSON.stringify(healed.steps));
+  assert.deepEqual(enrolled, ["one", "one"], "the kept project enrolls on both runs");
+  const rows = w.events.filter(row => row.id === "projects" && row.project === "one");
+  assert.deepEqual(rows.map(row => row.state), ["running", "ok", "skipped"]);
+  assert.equal(rows.at(-1).reason, "already on the machine");
+});
+
+test("a project folder the machine already configured is kept", async t => {
+  const w = fixture(t);
+  writeFileSync(join(w.bus, "config.json"), JSON.stringify({ hubs: { sample: "https://old.example" }, projectFolders: { sample: "/somewhere/else" } }));
+  const script = configScript([{ project: "sample", hub: "https://hub.example" }]);
+  const run = () => spawnSync("/bin/sh", ["-s"], { input: script, env: w.env, encoding: "utf8", timeout: 10_000 });
+  const first = run();
+  assert.equal(first.status, 0, first.stderr);
+  const config = JSON.parse(readFileSync(join(w.bus, "config.json"), "utf8"));
+  assert.equal(config.projectFolders.sample, "/somewhere/else", "the machine's own folder wins");
+  assert.equal(config.hubs.sample, "https://hub.example");
+});
+
 // --- add-projects and update over the one existing setup ---
 
 function shellInput(input) {
@@ -269,7 +319,7 @@ function fakeSetup(t, options = {}) {
       if (args.at(-1).includes("capture hub_")) return frame("hub_0", "200");
       return inventory(options.checkOverrides ?? { agent_claude: [""], agent_kimi: [""], auth_claude: ["false"], auth_codex: ["false"] }, {
         ...snapshot, machine: "fixture", health: { ...snapshot.health, machine: "fixture" },
-        check: { hubs: [{ project: "demo", configured: true, address: "https://hub.example" }], projects: [{ project: "demo", present: true }] },
+        check: { hubs: [{ project: "demo", configured: true, address: "https://hub.example" }], projects: [{ project: "demo", present: true }, ...[...present].map(project => ({ project, present: true }))] },
       });
     }, checkOpts),
     save: label => label,
@@ -365,13 +415,14 @@ test("the CLI emits show, projects, there, rename, add-projects and update JSON"
     check: { hubs: [{ project: "sample", configured: true, address: "https://hub.example" }], projects: [{ project: "sample", present: true }] },
   });
   const sized = await gitRepo(w.home, "sample");
-  const config = { ...w.config, hubs: { sample: "https://hub.example" }, projectFolders: { sample: sized } };
+  const config = { ...w.config, machines: { fixture: { ...w.config.machines.fixture, enrollBy: "caller" } }, hubs: { sample: "https://hub.example" }, projectFolders: { sample: sized } };
   writeFileSync(join(w.bus, "config.json"), JSON.stringify(config));
   writeFileSync(join(bin, "ssh"), `#!${process.execPath}
 const args = process.argv.slice(2), last = String(args.at(-1) || "");
 if (args.includes("-G")) { console.log("user agents\\nport 22"); process.exit(0); }
 if (last.includes("capture os")) { console.log(${JSON.stringify(healthySelf)}); process.exit(0); }
 if (last.includes("capture hub_")) { console.log(${JSON.stringify(frame("hub_0", "200"))}); process.exit(0); }
+if (last.includes("--enroll-account")) { console.log(JSON.stringify({ ok: true })); process.exit(0); }
 if (last.includes("machine self --json --check-data")) { console.log(JSON.stringify({ machine: "fixture", check: { hubs: [], projects: [{ project: "sample", present: true }] } })); process.exit(0); }
 let input = ""; process.stdin.on("data", b => input += b); process.stdin.on("end", () => {
   if (input.includes('exec "$HOME/.local/bin/trantor" machine self --json')) console.log(JSON.stringify({ machine: "fixture" }));

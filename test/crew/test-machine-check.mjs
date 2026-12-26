@@ -172,14 +172,18 @@ try {
   });
   check("local check metadata selects safe hubs and actual project checkouts", () => {
     assert.throws(() => machineCheckData(["../bad"]), /valid projects/);
-    const projectsRoot = join(dir, "projects"); mkdirSync(join(projectsRoot, "demo", ".git"), { recursive: true });
+    const projectsRoot = join(dir, "projects"); mkdirSync(join(projectsRoot, "demo"), { recursive: true });
     mkdirSync(join(projectsRoot, "empty"));
-    writeFileSync(join(dir, "config.json"), JSON.stringify({ projectsRoot, hubs: { demo: "https://hub.example", empty: "https://user:SECRET@hub.example" }, token: "SECRET" }));
+    // #18456 B: present takes a commit, so a bare .git no longer reads as a checkout.
+    const demoGit = args => assert.equal(spawnSync("git", ["-C", join(projectsRoot, "demo"), ...args], { encoding: "utf8", timeout: 10000 }).status, 0);
+    demoGit(["init", "-b", "fixture"]); demoGit(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "fixture"]);
+    mkdirSync(join(projectsRoot, "stale", ".git"), { recursive: true });
+    writeFileSync(join(dir, "config.json"), JSON.stringify({ projectsRoot, hubs: { demo: "https://hub.example", empty: "https://user:SECRET@hub.example", stale: "https://hub.example" }, token: "SECRET" }));
     const env = { ...process.env, AGENT_BUS_DIR: dir, RELAY_URL: "", TRANTOR_DEV_ROOT: "", HOME: dir };
-    const result = spawnSync(process.execPath, [join(root, "bin/machine.mjs"), "self", "--json", "--check-data", "--project", "demo", "--project", "empty"], { env, encoding: "utf8", timeout: 10000 });
+    const result = spawnSync(process.execPath, [join(root, "bin/machine.mjs"), "self", "--json", "--check-data", "--project", "demo", "--project", "empty", "--project", "stale"], { env, encoding: "utf8", timeout: 10000 });
     assert.equal(result.status, 0, result.stderr);
     const data = JSON.parse(result.stdout).check;
-    assert.deepEqual(data.projects, [{ project: "demo", present: true }, { project: "empty", present: false }]);
+    assert.deepEqual(data.projects, [{ project: "demo", present: true }, { project: "empty", present: false }, { project: "stale", present: false }]);
     assert.equal(data.hubs[0].address, "https://hub.example");
     assert.equal(data.hubs[1].address, null);
     assert(!JSON.stringify(data).includes("SECRET"));
