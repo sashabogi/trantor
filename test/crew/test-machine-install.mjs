@@ -12,6 +12,8 @@ import { restartDelay, startSupervisor } from "../../lib/machine-setup/superviso
 import { inventory, frame, snapshot } from "./machine-check-fixture.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
+// The scripts refuse root on purpose, and a full run on a server may be root.
+const ordinary = { skip: process.getuid?.() === 0 && "needs an ordinary account; run this file as one" };
 function fixture(t) {
   mkdirSync(join(root, ".agent-bus-out"), { recursive: true });
   const home = mkdtempSync(join(root, ".agent-bus-out/machine-install-"));
@@ -104,7 +106,7 @@ test("unmanaged routes, invalid steps and loopback hubs fail before mutation", a
   assert.equal(w.calls.length, 0);
   assert.equal(remoteHub("https://hub.example"), "https://hub.example");
 });
-test("PATH/config scripts execute idempotently and preserve unrelated configuration", t => {
+test("PATH/config scripts execute idempotently and preserve unrelated configuration", ordinary, t => {
   const w = fixture(t);
   writeFileSync(join(w.home, ".bashrc"), "[ -z \"$PS1\" ] && return\n# existing\n");
   writeFileSync(join(w.home, ".agent-bus/config.json"), JSON.stringify({ keep: "yes" }));
@@ -133,7 +135,7 @@ test("local and remote command deadlines end the whole fixture process group", a
   assert.equal(result.status, 1);
 });
 
-test("Node archive installation checks bytes before extracting, repeats unchanged, and rejects a mismatch", t => {
+test("Node archive installation checks bytes before extracting, repeats unchanged, and rejects a mismatch", ordinary, t => {
   for (const mismatch of [false, true]) {
     const w = fixture(t), bin = join(w.home, "stubs"); mkdirSync(bin);
     const stub = `#!${process.execPath}
@@ -170,7 +172,7 @@ else if(name==='tar') {
     }
   }
 });
-test("agent package steps use the home prefix and skip working binaries", t => {
+test("agent package steps use the home prefix and skip working binaries", ordinary, t => {
   const w = fixture(t), bin = join(w.home, "stubs"); mkdirSync(bin);
   writeFileSync(join(bin, "npm"), `#!${process.execPath}
 const fs=require('node:fs'),p=require('node:path');
@@ -188,7 +190,7 @@ fs.writeFileSync(p.join(process.env.npm_config_prefix,'bin',binary),'#!/bin/sh\\
   }
   assert.equal(readFileSync(join(w.home, "npm-calls"), "utf8").trim().split("\n").length, 3);
 });
-test("supervisor starts only account children, backs off failures, and stops its own process groups", async t => {
+test("supervisor starts only account children, backs off failures, and stops its own process groups", ordinary, async t => {
   const w = fixture(t), children = [];
   mkdirSync(join(w.home, ".local/share/trantor-machine"), { recursive: true });
   writeFileSync(join(w.home, ".local/share/trantor-machine/projects.json"), '["sample"]');
@@ -214,7 +216,7 @@ test("supervisor starts only account children, backs off failures, and stops its
   for (const child of children) assert.throws(() => process.kill(child.pid, 0), /ESRCH/);
 });
 
-test("project copies use a real managed push, repeat unchanged, and preserve dirty remote work", async t => {
+test("project copies use a real managed push, repeat unchanged, and preserve dirty remote work", ordinary, async t => {
   const { setupProject } = await import("../../lib/machine-setup/projects.mjs");
   const w = fixture(t), checkout = join(w.home, "source"), remoteHome = join(w.home, "remote"), bin = join(w.home, "bin");
   for (const dir of [checkout, remoteHome, bin]) mkdirSync(dir);
