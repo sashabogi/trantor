@@ -58,6 +58,7 @@ test("show answers with the machine's own truth and computes ready", () => {
   assert(Number.isFinite(shown.checkedAt));
   assert.equal(shown.os, "Linux");
   assert.equal(shown.memory, 1000);
+  assert.equal(shown.managed, false, "this test machine has no invitation behind it");
   assert.deepEqual(shown.trantor, { version: "0.18.175", local: LOCAL_VERSION });
   assert.deepEqual(shown.projects, [{ project: "demo", present: true }]);
   assert.deepEqual(shown.agents, [
@@ -112,8 +113,7 @@ test("show keeps projects and agents readable when the heartbeat stopped", () =>
   assert.equal(shown.ready, false);
 });
 
-test("show wants a usable hub for each present project, and ignores hubs of absent ones", () => {
-  const config = { machines: { [MACHINE]: { name: "Studio", ssh: SSH } } };
+test("show wants a usable hub for each present project, and ignores hubs of absent ones", () => {  const config = { machines: { [MACHINE]: { name: "Studio", ssh: SSH } } };
   const noHubForDemo = {
     hubs: [{ project: "demo", configured: false, address: null }, { project: "ghost", configured: true, address: "https://hub.example" }],
     projects: [{ project: "demo", present: true }, { project: "ghost", present: false }],
@@ -228,6 +228,33 @@ test("an old CLI answers the machine list with nothing there, and a broken answe
 });
 
 // --- round 2 (#18456 review): honest and repeatable ---
+
+const HAND_ADDED = "This machine was added by hand. Add it again with Add a machine to manage it here.";
+
+test("show says managed true only for a machine added with an invitation", () => {
+  const handConfig = { machines: { [MACHINE]: { name: "Studio", ssh: SSH } } };
+  const byHand = showMachine(MACHINE, { config: handConfig, check: checked(signedIn, demoMeta) });
+  assert.equal(byHand.managed, false);
+  const invited = { machines: { [MACHINE]: { name: "Studio", ssh: SSH, join: { id: "11111111-1111-4111-8111-111111111111" } } } };
+  assert.equal(showMachine(MACHINE, { config: invited, check: checked(signedIn, demoMeta) }).managed, true);
+});
+
+test("add-projects and update answer a hand-added machine with one plain sentence, untouched", async t => {
+  const w = fakeSetup(t, {});
+  delete w.config.machines.fixture.join;
+  let calls = 0;
+  const run = w.deps.run;
+  w.deps.run = async (...args) => { calls++; return run(...args); };
+  const events = [];
+  const added = await addProjects("fixture", { projects: ["demo"] }, { ...w.deps, emit: row => events.push(row) });
+  assert.equal(added.ok, false);
+  assert.equal(added.reason, HAND_ADDED);
+  assert.equal(events.at(-1).reason, HAND_ADDED);
+  const updated = await updateMachine("fixture", w.deps);
+  assert.equal(updated.ok, false);
+  assert.equal(updated.reason, HAND_ADDED);
+  assert.equal(calls, 0, "no ssh, no git, no config write");
+});
 
 test("an old CLI that cannot list its projects reads as unknown, never as not there", async t => {
   const w = await sizedWorld(t, ["alpha"]);
@@ -464,7 +491,7 @@ let input = ""; process.stdin.on("data", b => input += b); process.stdin.on("end
   assert.equal(shown.ok, true);
   assert.equal(shown.answering, true);
   assert.equal(shown.ready, true);
-  assert.deepEqual(Object.keys(shown), ["ok", "label", "name", "ssh", "answering", "checkedAt", "os", "memory", "trantor", "projects", "agents", "heartbeat", "missing", "ready"]);
+  assert.deepEqual(Object.keys(shown), ["ok", "label", "name", "ssh", "managed", "answering", "checkedAt", "os", "memory", "trantor", "projects", "agents", "heartbeat", "missing", "ready"]);
   assert.equal(shown.missing.length, 0);
 
   const local = JSON.parse(cli(["projects"]).stdout);
