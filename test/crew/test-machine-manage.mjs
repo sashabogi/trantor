@@ -15,7 +15,7 @@ import { frame, inventory, snapshot } from "./machine-check-fixture.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const MACHINE = "studio-mac";
-const SSH = "agents@100.100.0.2";
+const SSH = "agents@100.64.0.2";
 
 function fixture(t) {
   mkdirSync(join(root, ".agent-bus-out"), { recursive: true });
@@ -24,7 +24,7 @@ function fixture(t) {
   writeFileSync(join(home, "package.json"), '{"type":"commonjs"}');
   const id = "11111111-1111-4111-8111-111111111111", bus = join(home, ".agent-bus");
   mkdirSync(join(bus, "machine-ssh", id), { recursive: true });
-  writeFileSync(join(bus, "machine-ssh", id, "config"), "Host 100.100.0.2\n", { mode: 0o600 });
+  writeFileSync(join(bus, "machine-ssh", id, "config"), "Host 100.64.0.2\n", { mode: 0o600 });
   const config = { machines: { fixture: { name: "Fixture Mac", ssh: SSH, join: { id } } } };
   writeFileSync(join(bus, "config.json"), JSON.stringify(config));
   const env = { ...process.env, HOME: home, AGENT_BUS_DIR: bus };
@@ -87,7 +87,7 @@ test("show reports the state of an added machine with 97 projects", () => {
 
 test("show tells why a machine does not answer, without blaming a fact it never got", () => {
   const config = { machines: { [MACHINE]: { name: "Studio", ssh: SSH } } };
-  const offline = () => { throw new Error("connect to host 100.100.0.2 port 22: Connection refused"); };
+  const offline = () => { throw new Error("connect to host 100.64.0.2 port 22: Connection refused"); };
   const shown = showMachine(MACHINE, { config, check: checked({}, null, offline) });
   assert.equal(shown.ok, true);
   assert.equal(shown.answering, false);
@@ -304,6 +304,12 @@ test("present means a checkout with a commit: a broken copy is copied again", as
   writeFileSync(join(w.bus, "config.json"), JSON.stringify({ projectFolders: { bare, done } }));
   const answer = JSON.parse(await runCommand(process.execPath, [join(root, "bin/machine.mjs"), "self", "--json", "--check-data"], { env: w.env, timeout: 30_000 }));
   assert.deepEqual(answer.check.projects, [{ project: "bare", present: false }, { project: "done", present: true }]);
+  // A linked worktree has a .git file, not a folder.
+  const linked = join(w.home, "linked");
+  await git(done, ["worktree", "add", "--detach", linked]);
+  writeFileSync(join(w.bus, "config.json"), JSON.stringify({ projectFolders: { linked } }));
+  const again = JSON.parse(await runCommand(process.execPath, [join(root, "bin/machine.mjs"), "self", "--json", "--check-data"], { env: w.env, timeout: 30_000 }));
+  assert.deepEqual(again.check.projects, [{ project: "linked", present: true }]);
 });
 
 test("a project already on the machine still goes through enroll and services, so a broken run heals", async t => {
@@ -330,15 +336,18 @@ test("a project already on the machine still goes through enroll and services, s
   assert.equal(rows.at(-1).reason, "already on the machine");
 });
 
-test("a project folder the machine already configured is kept", async t => {
+test("a project folder the machine already configured is kept while it exists", async t => {
   const w = fixture(t);
-  writeFileSync(join(w.bus, "config.json"), JSON.stringify({ hubs: { sample: "https://old.example" }, projectFolders: { sample: "/somewhere/else" } }));
-  const script = configScript([{ project: "sample", hub: "https://hub.example" }]);
+  const chosen = join(w.home, "chosen");
+  mkdirSync(chosen, { recursive: true });
+  writeFileSync(join(w.bus, "config.json"), JSON.stringify({ hubs: { sample: "https://old.example" }, projectFolders: { sample: chosen, gone: join(w.home, "gone") } }));
+  const script = configScript([{ project: "sample", hub: "https://hub.example" }, { project: "gone", hub: "https://hub.example" }]);
   const run = () => spawnSync("/bin/sh", ["-s"], { input: script, env: w.env, encoding: "utf8", timeout: 10_000 });
   const first = run();
   assert.equal(first.status, 0, first.stderr);
   const config = JSON.parse(readFileSync(join(w.bus, "config.json"), "utf8"));
-  assert.equal(config.projectFolders.sample, "/somewhere/else", "the machine's own folder wins");
+  assert.equal(config.projectFolders.sample, chosen, "the machine's own folder wins");
+  assert.equal(config.projectFolders.gone, join(w.home, "development", "gone"), "a folder that is gone would never count as copied");
   assert.equal(config.hubs.sample, "https://hub.example");
 });
 

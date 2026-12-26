@@ -4,6 +4,20 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.160 (2026-12-26)
+
+- Every machine has its own page in Settings > Machines now, also one you added long ago. It says in plain words if the machine is ready and what's still missing, and the button beside it does the next step.
+- You can add more projects to a machine at any time. You see which one is being copied, how big it is and what went wrong if one fails, and you can stop it or try again.
+- Rename a machine, sign in its agents, bring its Trantor up to date and run a test agent from the same page.
+- Copying more than about 130 projects at once no longer stops with "too much output".
+- Notes that an agent's own scripts leave in the conversation no longer show up as messages from you.
+
+## CLI 0.18.276 (2026-12-26)
+
+- New: `trantor machine show`, `machine projects`, `machine add-projects`, `machine rename` and `machine update`.
+- `machine check` counts a project as there only when its copy is complete, and a stopped heartbeat no longer hides which projects and agents a machine has.
+- Repeating a copy that broke off finishes it. A project folder you chose on the other machine stays as it is.
+
 ## Trantor 2.1.159 (2026-12-26)
 
 - You can answer an agent that waits at a question in its terminal from the iPhone app. The phone shows the same choices as the terminal, like "Yes" and "No", and Trantor checks that the question is still the same one before it picks. No update of the iPhone app is needed.
