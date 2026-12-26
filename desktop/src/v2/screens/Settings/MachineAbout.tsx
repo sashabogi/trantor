@@ -34,7 +34,8 @@ function testWords(flow: Flow | undefined): { text: string; failed?: boolean } |
 export function MachineAbout({ show, task, flow, busy, onUpdate, onTest, children }: {
   children?: ReactNode; show: MachineShow; task?: MachineTask; flow?: Flow; busy: boolean; onUpdate: () => void; onTest: (project: string, agent: NonNullable<ReturnType<typeof testAgent>>) => void;
 }) {
-  const projects = testProjects(show);
+  // A project that just arrived counts before the machine is read again.
+  const projects = [...new Set([...testProjects(show), ...(task?.copies ?? []).filter(copy => copy.state === "ok").map(copy => copy.project)])];
   const [chosen, setChosen] = useState("");
   const project = projects.includes(chosen) ? chosen : projects[0];
   const agent = testAgent(show);

@@ -93,8 +93,8 @@ export function machineFacts(show: MachineShow): string {
 }
 
 export function agoText(then: number | string | null | undefined, now = Date.now()): string {
-  const at = typeof then === "string" ? Date.parse(then) : then;
-  if (!at || Number.isNaN(at)) return "";
+  const at = then ? new Date(then).getTime() : Number.NaN;
+  if (Number.isNaN(at)) return "";
   const minutes = Math.floor((now - at) / 60_000);
   if (minutes < 1) return "just now";
   if (minutes === 1) return "a minute ago";

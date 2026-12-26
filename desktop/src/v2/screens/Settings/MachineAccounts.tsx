@@ -8,7 +8,8 @@ import { Chip } from "../../ui/Chip";
 import { Section } from "../../ui/Section";
 import { MachineLogin } from "./MachineLogin";
 
-function words(agent: Agent, checked: string): { chip: string; ok?: boolean; sub: string; signIn: boolean } {
+type Said = { chip: string; ok?: boolean; sub: string; signIn: boolean };
+function words(agent: Agent, checked: string): Said {
   const name = AGENT_NAMES[agent.id];
   if (agent.installed === false) return { chip: "Not installed", sub: `Finish setup to use ${name} on this machine.`, signIn: false };
   if (agent.signedIn === true) return { chip: "Signed in", ok: true, sub: `Checked ${checked}.`, signIn: false };
@@ -16,7 +17,7 @@ function words(agent: Agent, checked: string): { chip: string; ok?: boolean; sub
   return { chip: "Not confirmed", sub: `Checked ${checked}. The sign-in could not be read.`, signIn: true };
 }
 
-export function MachineAccounts({ show, checking, busy, onCheck }: { show: MachineShow; checking: boolean; busy: boolean; onCheck: () => void }) {
+export function MachineAccounts({ show, checking, onCheck }: { show: MachineShow; checking: boolean; onCheck: () => void }) {
   const [login, setLogin] = useState<AgentId>();
   const checked = agoText(show.checkedAt) || "just now";
   return <Section title="Agents" flush actions={<Button busy={checking} busyLabel="Checking…" onClick={onCheck}>Check again</Button>}>
@@ -29,7 +30,7 @@ export function MachineAccounts({ show, checking, busy, onCheck }: { show: Machi
             <div className="flex flex-wrap items-center gap-2"><strong className="text-v2-base">{AGENT_NAMES[agent.id]}</strong><Chip tone={said.ok ? "ok" : "neutral"}>{said.chip}</Chip></div>
             <div className="text-v2-body text-[var(--v2-muted)]">{said.sub}</div>
           </div>
-          {said.signIn && <Button aria-label={`Sign in to ${AGENT_NAMES[agent.id]}`} data-sign-in={agent.id} disabled={busy} onClick={() => setLogin(agent.id)}>Sign in</Button>}
+          {said.signIn && <Button aria-label={`Sign in to ${AGENT_NAMES[agent.id]}`} data-sign-in={agent.id} onClick={() => setLogin(agent.id)}>Sign in</Button>}
         </li>;
       })}
     </ul>

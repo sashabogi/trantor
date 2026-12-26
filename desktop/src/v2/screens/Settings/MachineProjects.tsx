@@ -22,6 +22,7 @@ function line(project: string, present: boolean | null | undefined, copy: Copy |
 const TONE = { ok: "text-[var(--v2-ok)]", bad: "text-[var(--v2-bad)]", muted: "text-[var(--v2-muted)]" };
 
 export function MachineProjects({ show, task, known, busy, onAdd, onRetry }: {
+  /** Something other than copying holds the machine, so nothing more can be copied yet. */
   show: MachineShow; task?: MachineTask; known: KnownProject[]; busy: boolean; onAdd: () => void; onRetry: (project: string) => void;
 }) {
   const copies = task?.copies ?? [];

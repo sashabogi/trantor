@@ -410,8 +410,13 @@ describe("adding projects to a machine", () => {
     expect(project("website")).toContain("Copied. Agents can work on it.");
     expect(project("shop")).toContain("Not copied: the connection dropped.");
     expect(project("notes")).toContain("Copying now, 12 MB. You can close this page.");
-    expect(button("Add projects").disabled).toBe(true);
-    expect(button("Try shop again")).toBeUndefined();
+    // One copied project can be picked for the test, but the test waits for the copying to end.
+    expect(text()).not.toContain("Add a project first.");
+    expect(page().querySelector('select[aria-label="Project for the test"]')?.textContent).toBe("website");
+    expect(button("Run the test").disabled).toBe(true);
+    expect(button("Sign in to Claude").disabled).toBe(false);
+    expect(button("Add projects").disabled).toBe(false);
+    expect(button("Try shop again")).toBeTruthy();
     shows = answers({ "studio-mac": ready({ projects: [{ project: "website", present: true }, { project: "notes", present: true }] }) });
     await emit(0, { id: "projects", project: "notes", state: "ok", at: 3, of: 3 }, { id: "check", state: "ok" }, { ok: true, label: "studio-mac", failed: ["shop"] });
     await streams[0].finish();
@@ -424,6 +429,19 @@ describe("adding projects to a machine", () => {
     await emit(1, { id: "projects", project: "shop", state: "ok", at: 1, of: 1 }, { ok: true, label: "studio-mac", failed: [] });
     await streams[1].finish();
     expect(project("shop")).toContain("Copied. Agents can work on it.");
+  });
+  it("queues a second try behind the copy that is running", async () => {
+    await openDialog();
+    await tick("website"); await tick("notes"); await click("Add 2 projects");
+    await emit(0, { id: "projects", project: "website", state: "failed", at: 1, of: 2, reason: "the disk is full" }, { id: "projects", project: "notes", state: "running", at: 2, of: 2 });
+    await click("Try website again");
+    expect(streams).toHaveLength(1);
+    expect(project("website")).toContain("Waiting to be copied.");
+    await emit(0, { id: "projects", project: "notes", state: "ok", at: 2, of: 2 }, { ok: true, label: "studio-mac", failed: ["website"] });
+    await streams[0].finish();
+    expect(streams[1].args).toEqual(["add-projects", "studio-mac", "--project", "website"]);
+    expect(project("website")).toContain("Waiting to be copied.");
+    expect(project("notes")).toContain("Copied.");
   });
   it("goes on when the page is closed and shows where it is when opened again", async () => {
     await openDialog();

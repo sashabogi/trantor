@@ -82,7 +82,7 @@ export function MachinesPage({ client, query = "", project, projects, tasks = ma
   const shown = added.find(row => row.label === open);
   const here = open === HERE_PAGE;
   const test = (show: MachineShow, name: string, target: string, agent: AgentId) => {
-    const device = onboarding.adopt({ label: show.label, ssh: show.ssh, name, projects: testProjects(show), agents: show.agents });
+    const device = onboarding.adopt({ label: show.label, ssh: show.ssh, name, projects: [...new Set([...testProjects(show), target])], agents: show.agents });
     void onboarding.test(device, target, agent);
   };
   const reportFor = (label: string) => states.find(state => state.label.toLowerCase() === label.toLowerCase())?.report;

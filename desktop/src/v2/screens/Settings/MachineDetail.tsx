@@ -59,6 +59,8 @@ export function MachineDetail({ machine, detail, report, task, flow, busy, setti
     else if (firstAgent) setSigning(firstAgent);
   };
   const actionWord = box?.action === "setup" ? "Finish setup" : box?.action === "project" ? "Add projects" : "Sign in";
+  // Copying takes more in its queue; a setup, an update or a test does not.
+  const held = busy && !(task?.kind === "add" && task.busy);
   const leftovers = report?.ts && report.guardian && report.guardian.mode !== "off" && report.guardian.mode !== "stale" && (report.guardian.leftovers || report.guardian.stopped24h) ? leftoversLine(report) : "";
   const remove = <MachineRowLine title="Remove this machine" sub="You also get a line that cleans up on the other computer.">
     <Button variant="danger" disabledReason={busy ? "Wait for the current task" : null} disabledReasonPlacement="tooltip" onClick={onRemove}>Remove</Button>
@@ -81,13 +83,13 @@ export function MachineDetail({ machine, detail, report, task, flow, busy, setti
     </div>}
     {task?.kind === "setup" && task.busy && <p role="status" className="m-0 text-v2-body text-[var(--v2-muted)]">Finishing setup. You can close this page.</p>}
     {task && !task.busy && task.error && task.kind !== "update" && <ErrorState title={task.kind === "add" ? "Adding projects stopped early" : "Setup stopped early"} detail={task.error} />}
-    {show && <MachineProjects show={show} task={task} known={known} busy={busy} onAdd={() => setAdding(true)} onRetry={project => onAdd([project])} />}
-    {show?.answering && <MachineAccounts show={show} checking={detail?.loading ?? false} busy={busy} onCheck={onCheck} />}
+    {show && <MachineProjects show={show} task={task} known={known} busy={held} onAdd={() => setAdding(true)} onRetry={project => onAdd([project])} />}
+    {show?.answering && <MachineAccounts show={show} checking={detail?.loading ?? false} onCheck={onCheck} />}
     {show?.answering
       ? <MachineAbout show={show} task={task} flow={flow} busy={busy} onUpdate={onUpdate} onTest={(project, agent) => onTest(show, project, agent)}>{remove}</MachineAbout>
       : <Section title="This machine" flush>{remove}</Section>}
     {leftovers && <p className="m-0 break-words text-v2-body text-[var(--v2-muted)]">Leftovers: {leftovers}</p>}
-    {adding && show && <MachineAddProjects label={machine.label} name={name} present={show.projects.filter(row => row.present === true).map(row => row.project)}
+    {adding && show && <MachineAddProjects label={machine.label} name={name} present={[...show.projects.filter(row => row.present === true).map(row => row.project), ...(task?.copies ?? []).filter(copy => copy.state !== "failed" && copy.state !== "skipped").map(copy => copy.project)]}
       onClose={() => setAdding(false)} onAdd={(projects, list) => { setKnown(list); setAdding(false); onAdd(projects); }} />}
     {renaming && <MachineRename label={machine.label} name={name} onClose={() => setRenaming(false)} onRenamed={onRenamed} />}
     {signing && <MachineLogin machine={machine.label} name={name} agent={signing} onClose={() => { setSigning(undefined); onCheck(); }} />}
