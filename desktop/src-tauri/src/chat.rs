@@ -256,6 +256,9 @@ pub(crate) fn is_harness_injection(t: &str) -> bool {
         "<environment_context",
         "<task-notification",
         "[SYSTEM NOTIFICATION",
+        // What a script of the session reports back while it works, queued like a typed message (#18439).
+        "<event kind=\"",
+        "<event nonce=\"",
         "This session is being continued from a previous conversation",
         // The crew boot prompt (bin/crew-runner.mjs kicks every seat off with it). Matched as a
         // SHORT PREFIX on purpose: transcript stores truncate it at various lengths, and the full

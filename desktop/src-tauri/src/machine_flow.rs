@@ -6,6 +6,8 @@ use tokio::{io::{AsyncBufReadExt, AsyncReadExt, BufReader}, sync::oneshot};
 
 const EVENT: &str = "machine-flow";
 const LIMIT: u64 = 256 * 1024;
+// add-projects sends two rows for each of up to 200 projects, then the setup steps.
+const MAX_ROWS: usize = 1024;
 const STEPS: &[&str] = &["node", "path", "trantor", "herdr", "claude", "codex", "kimi", "config", "projects", "enroll", "services", "check"];
 #[derive(Default)]
 pub(crate) struct MachineFlows(Mutex<HashMap<String, (String, oneshot::Sender<()>)>>);
@@ -55,6 +57,15 @@ struct ProgressRow {
     commit: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     branch: Option<String>,
+    // add-projects: one row per project, and the projects that failed on the last row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    at: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    of: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failed: Option<Vec<String>>,
 }
 fn atom(value: &str) -> bool {
     !value.is_empty() && value.len() <= 128 && !value.starts_with('-')
@@ -84,6 +95,8 @@ fn allowed(args: &[String]) -> bool {
             if !atom(label) { return false; }
             match options { [projects @ .., "--step", step] => STEPS.contains(step) && project_options(projects), _ => project_options(options) }
         }
+        ["machine", "add-projects", label, options @ .., "--json"] => atom(label) && !options.is_empty() && project_options(options),
+        ["machine", "update", label, "--json"] => atom(label),
         ["machine", "check", "--ssh", route, options @ .., "--json"] =>
             !route.is_empty() && !route.starts_with('-') && !route.chars().any(char::is_whitespace) && project_options(options),
         _ => false,
@@ -164,7 +177,7 @@ async fn lines<R: tokio::io::AsyncRead + Unpin>(stdout: R, mut emit: impl FnMut(
         let read = (&mut reader).take(LIMIT + 1).read_until(b'\n', &mut bytes).await
             .map_err(|_| "The machine connection stopped answering. Check its connection and try again.")?;
         if read == 0 { return if count > 0 { Ok(()) } else { Err("No progress arrived. Update the CLI and try again.".into()) }; }
-        if read as u64 > LIMIT || count >= 256 { return Err("The machine sent too much output. Update the CLI and try again.".into()); }
+        if read as u64 > LIMIT || count >= MAX_ROWS { return Err("The machine sent too much output. Update the CLI and try again.".into()); }
         let row: ProgressRow = serde_json::from_slice(&bytes).map_err(|_| "The machine sent unreadable progress. Update the CLI and try again.")?;
         count += 1;
         emit(serde_json::to_value(row).map_err(|_| "Could not read machine progress.")?);
@@ -248,7 +261,10 @@ mod tests {
         };
         assert!(allowed(&many(97)), "everything the window offers can be ticked");
         assert!(!allowed(&many(201)));
-        for bad in [args(&["machine", "setup", "studio", "--step", "all", "--json"]), args(&["machine", "setup", "studio", "--project", "--all", "--json"]), args(&["machine", "invite", "--device", "x", "--name", "Name", "--account", "root;id", "--json"]), args(&["up", "codex", "--json"])] { assert!(!allowed(&bad)); }
+        assert!(allowed(&args(&["machine", "add-projects", "studio", "--project", "demo", "--project", "other", "--json"])));
+        assert!(allowed(&args(&["machine", "update", "studio", "--json"])));
+        for bad in [args(&["machine", "add-projects", "studio", "--json"]), args(&["machine", "add-projects", "--all", "--project", "demo", "--json"]), args(&["machine", "update", "--all", "--json"]), args(&["machine", "update", "studio", "--project", "demo", "--json"]),
+            args(&["machine", "setup", "studio", "--step", "all", "--json"]), args(&["machine", "setup", "studio", "--project", "--all", "--json"]), args(&["machine", "invite", "--device", "x", "--name", "Name", "--account", "root;id", "--json"]), args(&["up", "codex", "--json"])] { assert!(!allowed(&bad)); }
     }
     #[test]
     fn an_invite_and_its_saved_machine_share_one_lock() {
@@ -273,6 +289,15 @@ mod tests {
         lines(&b"{\"state\":\"waiting\"}\n{\"state\":\"checked\"}\n"[..], |row| seen.push(row)).await.unwrap();
         assert_eq!(seen.len(), 2);
         assert!(lines(&b"not-json\n"[..], |_| {}).await.is_err());
+        // 200 projects, each running and then done, and the last row names what failed.
+        let mut copying: String = (1..=200).flat_map(|n| ["running", "ok"].map(|state| format!("{{\"id\":\"projects\",\"project\":\"p-{n}\",\"state\":\"{state}\",\"at\":{n},\"of\":200}}\n"))).collect();
+        copying.push_str("{\"ok\":false,\"label\":\"studio\",\"steps\":[],\"failed\":[\"p-7\"]}\n");
+        let mut rows = vec![];
+        lines(copying.as_bytes(), |row| rows.push(row)).await.unwrap();
+        assert_eq!(rows.len(), 401);
+        assert_eq!((rows[399]["project"].as_str(), rows[399]["at"].as_u64(), rows[399]["of"].as_u64()), (Some("p-200"), Some(200), Some(200)));
+        assert_eq!(rows[400]["failed"], json!(["p-7"]));
+        assert!(lines("{\"state\":\"running\"}\n".repeat(MAX_ROWS + 1).as_bytes(), |_| {}).await.is_err());
         assert!(lines(&b""[..], |_| {}).await.is_err());
         assert!(lines(&b"{\"ok\":\"yes\"}\n"[..], |_| {}).await.is_err());
         assert!(lines(&vec![b' '; LIMIT as usize + 1][..], |_| {}).await.is_err());

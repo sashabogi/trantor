@@ -21,6 +21,8 @@ fn harness_injections_never_wear_the_operator_role() {
         "Stop hook feedback:\nYou have 29 unread DIRECT message(s)"
     ));
     assert!(is_harness_injection("[Request interrupted by user]"));
+    assert!(is_harness_injection("<event kind=\"repl-status\" pending=\"1\">1 still running</event>"));
+    assert!(!is_harness_injection("<event> is the tag I mean"));
     assert!(is_harness_injection(
         "<system-reminder>read this</system-reminder>"
     ));

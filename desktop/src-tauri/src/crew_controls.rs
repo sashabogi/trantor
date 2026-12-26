@@ -24,14 +24,20 @@ pub(crate) async fn workspace_cli(project: String, args: Vec<String>) -> Result<
     super::hub::run_cli_json_at(&refs, Some(&project)).await
 }
 
+fn machine_name(name: &str) -> bool {
+    !name.trim().is_empty() && name.chars().count() <= 80 && !name.chars().any(char::is_control)
+}
+
 fn machine_allowed(args: &[String]) -> bool {
     let parts: Vec<&str> = args.iter().map(String::as_str).collect();
     match parts.as_slice() {
         ["machine", "list", "--json"] | ["machine", "list", "--tailnet", "--json"] => true,
         ["machine", "list", "--placement", "--project", project, "--json"] => seat_arg(project),
-        ["machine", "remove", label, "--json"] => seat_arg(label),
+        ["machine", "remove", label, "--json"] | ["machine", "show", label, "--json"] | ["machine", "projects", "--for", label, "--json"] => seat_arg(label),
+        ["machine", "projects", "--json"] => true,
+        ["machine", "rename", label, "--name", name, "--json"] => seat_arg(label) && machine_name(name),
         ["machine", "add", "--name", name, "--ssh", ssh, "--device", device, "--json"] =>
-            !name.trim().is_empty() && name.chars().count() <= 80 && !name.chars().any(char::is_control)
+            machine_name(name)
                 && !ssh.is_empty() && !ssh.starts_with('-') && !device.is_empty(),
         _ => false,
     }
@@ -54,6 +60,13 @@ mod tests {
         assert!(accepts_machine(&["machine", "list", "--tailnet", "--json"]));
         assert!(accepts_machine(&["machine", "add", "--name", "Julian's Studio", "--ssh", "julian@studio", "--device", "node-1", "--json"]));
         assert!(accepts_machine(&["machine", "remove", "Office-Mac", "--json"]));
+        assert!(accepts_machine(&["machine", "show", "Office-Mac", "--json"]));
+        assert!(accepts_machine(&["machine", "projects", "--json"]));
+        assert!(accepts_machine(&["machine", "projects", "--for", "Office-Mac", "--json"]));
+        assert!(accepts_machine(&["machine", "rename", "Office-Mac", "--name", "Julian's Studio", "--json"]));
+        assert!(!accepts_machine(&["machine", "show", "--all", "--json"]));
+        assert!(!accepts_machine(&["machine", "projects", "--for", "--all", "--json"]));
+        assert!(!accepts_machine(&["machine", "rename", "Office-Mac", "--name", " ", "--json"]));
         assert!(!accepts_machine(&["machine", "self", "--json"]));
         assert!(!accepts_machine(&["machine", "remove", "--all", "--json"]));
         assert!(!accepts_machine(&["machine", "list", "--placement", "--project", "--all", "--json"]));
