@@ -4,6 +4,11 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.270 (2026-12-25)
+
+- `trantor machine check --ssh <computer>` shows step by step what another computer still needs before agents can run there. It only reads.
+- `trantor machine invite` prints one line to paste on a new Mac or Linux computer. The line turns on remote login, creates an ordinary account for agents or uses one you name, and lets only this computer sign in to it. The account never gets administrator rights.
+
 ## CLI 0.18.269 (2026-12-25)
 
 - On a machine that uses the enrolment service, `trantor up` now checks that a new agent's name is free before it starts anything. If an old agent still holds the name, it takes the next number and tells you.

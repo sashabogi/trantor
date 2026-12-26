@@ -1,13 +1,42 @@
 #!/usr/bin/env node
 import { addMachine, knownMachines, machineSelf, readMachinesConfig, refreshVersions, removeMachine, tailnetDevices } from "../lib/machines.mjs";
+import { checkMachine, machineCheckData, checkProjects } from "../lib/machine-check.mjs";
 import { placementMachines } from "../lib/machine-placement.mjs";
 import { heartbeatService, runHeartbeat } from "../lib/machine-heartbeat.mjs";
+import { inviteMachine } from "../lib/machine-join/invite.mjs";
 
 const [action = "list", ...args] = process.argv.slice(2);
 const value = flag => { const at = args.indexOf(flag); return at < 0 ? "" : args[at + 1] || ""; };
 try {
   let result;
-  if (action === "self") result = machineSelf();
+  const projects = () => checkProjects(args.flatMap((arg, i) => arg === "--project" ? [args[i + 1]] : []));
+  if (action === "invite") {
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    process.once("SIGINT", cancel); process.once("SIGTERM", cancel);
+    try {
+      const emit = row => {
+        if (args.includes("--json")) console.log(JSON.stringify(row));
+        else if (row.state === "waiting") console.log(`Paste this on the invited computer within 15 minutes:\n${row.command}`);
+        else {
+          console.log(`${row.state}${row.reason ? `: ${row.reason}` : ""}`);
+          for (const step of row.report?.steps ?? []) console.log(`${step.id}: ${step.state}: ${step.detail} ${step.next}`);
+        }
+      };
+      result = await inviteMachine({ device: value("--device"), name: value("--name"), account: args.includes("--account") ? value("--account") : undefined }, { signal: controller.signal, emit });
+      if (result.state !== "checked") process.exitCode = 1;
+    } finally { process.off("SIGINT", cancel); process.off("SIGTERM", cancel); }
+  }
+  else if (action === "self") {
+    result = machineSelf();
+    if (args.includes("--check-data")) result.check = machineCheckData(projects());
+  }
+  else if (action === "check") {
+    result = checkMachine(value("--ssh"), undefined, { projects: projects() });
+    if (!args.includes("--json")) {
+      for (const step of result.steps) console.log(`${step.id}: ${step.state} — ${step.detail} ${step.next}`);
+    }
+  }
   else if (action === "heartbeat") {
     if (args[0] === "run" && args[1]) {
       runHeartbeat(args[1]);
@@ -32,9 +61,11 @@ try {
       machines = refreshVersions(machines);
       result = { machines, local: machineSelf(config).machine };
     }
-  } else throw new Error("usage: trantor machine add --name <name> --ssh <destination> | list [--tailnet] | remove <label> | heartbeat install|status|uninstall");
-  console.log(JSON.stringify({ ok: true, ...result }));
+  } else throw new Error("usage: trantor machine invite --device <id> --name <name> [--account <existing-user>] [--json] | check --ssh <destination> [--project <name>] [--json] | add --name <name> --ssh <destination> | list [--tailnet] | remove <label> | heartbeat install|status|uninstall");
+  if (action !== "invite" && (action !== "check" || args.includes("--json"))) console.log(JSON.stringify({ ok: true, ...result }));
 } catch (error) {
-  console.log(JSON.stringify({ ok: false, reason: error.message }));
+  const failure = { ok: false, reason: error.message };
+  if (action === "invite") failure.state = "failed";
+  console.log(JSON.stringify(failure));
   process.exitCode = 1;
 }

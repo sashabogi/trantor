@@ -1,3 +1,4 @@
+import { machineSshArgs } from "../../lib/machine-ssh-config.mjs";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
@@ -43,7 +44,7 @@ function defaultExecSsh(route, remoteCmd, { input, env } = {}) {
     stdio: input === undefined ? ["ignore", "pipe", "pipe"] : ["pipe", "pipe", "pipe"],
   };
   if (input !== undefined) options.input = input;
-  return spawnSync("ssh", [...SSH_BASE_ARGS, route, remoteCmd], options);
+  return spawnSync("ssh", [...machineSshArgs(route, SSH_BASE_ARGS, { env: options.env }), route, remoteCmd], options);
 }
 
 function parseRemoteHash(stdout) {

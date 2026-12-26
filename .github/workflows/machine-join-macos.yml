@@ -1,0 +1,42 @@
+name: machine join macOS root drill
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  root-drill:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        run: npm install --ignore-scripts
+      - name: Socket and sandbox checks
+        run: node --test --test-concurrency=1 test/crew/test-machine-join-listener.mjs test/crew/test-machine-join-script.mjs test/crew/test-machine-join-routes.mjs
+      - name: Fetch a separate herdr binary for the disposable account
+        run: |
+          mkdir -p "$RUNNER_TEMP/join-herdr"
+          curl -fsS --max-time 30 https://herdr.dev/install.sh -o "$RUNNER_TEMP/join-herdr/install.sh"
+          HERDR_INSTALL_DIR="$RUNNER_TEMP/join-herdr" sh "$RUNNER_TEMP/join-herdr/install.sh"
+          sudo install -m 755 "$RUNNER_TEMP/join-herdr/herdr" /usr/local/bin/join-drill-herdr
+      - name: Real account setup, SSH, repeat and launchd observations
+        env:
+          RUN_MACHINE_JOIN_ROOT_DRILL: '1'
+          JOIN_DRILL_HERDR: /usr/local/bin/join-drill-herdr
+        run: node test/crew/machine-join-macos-drill.mjs
+      - name: Remove fixture binary
+        if: always()
+        run: sudo rm -f /usr/local/bin/join-drill-herdr
+      - name: Publish factual report only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: machine-join-macos-report
+          path: .agent-bus-out/machine-join-macos-report.txt
+          if-no-files-found: warn

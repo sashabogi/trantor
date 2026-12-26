@@ -1,3 +1,4 @@
+import { inventory } from "./machine-check-fixture.mjs";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -17,7 +18,11 @@ const path = join(dir, "config.json");
 const snapshot = { machine: "Office-Mac-Studio", health: { machine: "Office-Mac-Studio", cpuPct: 2, memUsed: 100, memTotal: 1000 } };
 const output = `v22.1.0\n0.18.175\nherdr 1.0\n${JSON.stringify(snapshot)}`;
 const sshCalls = [];
-const run = (command, args) => { sshCalls.push([command, args]); return output; };
+const run = (command, args) => {
+  sshCalls.push([command, args]);
+  if (args.includes("-G")) return "user julian\nport 22";
+  return args.at(-1).includes("capture os") ? inventory({ herdr: ["herdr 1.0"] }, snapshot) : output;
+};
 let checks = 0;
 function check(name, fn) { fn(); checks++; console.log(`ok ${checks} - ${name}`); }
 let hub;
@@ -30,13 +35,13 @@ try {
     assert.equal(knownMachines(JSON.parse(readFileSync(path))).at(0).name, entry.name);
     assert.equal(JSON.parse(readFileSync(path)).unrelated.keep, true);
     assert.equal(sshCalls[0][0], "ssh");
-    assert(sshCalls[0][1].includes("BatchMode=yes"));
+    assert(sshCalls[1][1].includes("BatchMode=yes"));
     assert.match(sshCalls[1][1].at(-1), /trantor --version/);
     assert.match(sshCalls[1][1].at(-1), /herdr --version/);
   });
   const before = readFileSync(path, "utf8");
   check("failed SSH and malformed probes never change configuration", () => {
-    assert.throws(() => addMachine({ name: "Offline", ssh: "offline" }, { path, run: () => { throw new Error("unreachable"); } }), /unreachable/);
+    assert.throws(() => addMachine({ name: "Offline", ssh: "offline" }, { path, run: () => { throw new Error("unreachable"); } }), /Cannot reach SSH/);
     assert.throws(() => addMachine({ name: "Wrong", ssh: "device" }, { path, run: () => "not JSON" }));
     assert.equal(readFileSync(path, "utf8"), before);
   });
@@ -57,7 +62,7 @@ try {
   });
   check("SSH failures explain DNS, port 22 and authentication recovery", () => {
     for (const [detail, advice] of [
-      ["ssh: Could not resolve hostname studio: nodename nor servname provided", /Use the device's Tailscale IP/],
+      ["ssh: Could not resolve hostname studio: nodename nor servname provided", /tailnet route/],
       ["connect to host 100.64.0.45 port 22: Connection refused", /System Settings > General > Sharing > Remote Login/],
       ["connect to host 100.64.0.45 port 22: Operation timed out", /enable Tailscale SSH/],
       ["Permission denied (publickey)", /set up an SSH key/],
@@ -72,12 +77,12 @@ try {
     for (const [tool, advice] of [["node", /Install Node.js/], ["trantor", /Install the Trantor CLI/], ["herdr", /Install herdr/]]) {
       let attempts = 0;
       assert.throws(() => probeMachine("studio", (_command, args) => {
+        if (args.includes("-G")) return "user fixture\nport 22";
         attempts++;
-        if (attempts === 1) { assert.match(args.at(-1), /true/); return ""; }
-        assert.match(args.at(-1), new RegExp(`command -v ${tool}`));
-        throw new Error(`ssh: TRANTOR_MISSING_${tool}`);
+        assert.match(args.at(-1), new RegExp(`capture ${tool} ${tool} --version`));
+        return inventory({ [tool]: ["", 127] }, snapshot);
       }), advice);
-      assert.equal(attempts, 2);
+      assert.equal(attempts, 1);
     }
   });
   const blank = (checkedAt = Date.now() - 2 * VERSIONS_RETRY_MS) => ({ url: "https://hub.example", hubs: { trantor: "https://hub.example" }, unrelated: { keep: true }, machines: { [snapshot.machine]: { name: "Julian's Mac Studio", ssh: "julian@office-mac", versions: "", checkedAt } } });
@@ -182,15 +187,15 @@ try {
     } finally { writeFileSync(path, before); }
   });
   check("a machine without herdr shows it missing beside the versions it has", () => {
-    const partial = `v22.1.0\n0.18.175\nherdr missing\n${JSON.stringify(snapshot)}`;
     const commands = [];
-    const remote = (_command, args) => { commands.push(args.at(-1)); return partial; };
+    const remote = (_command, args) => {
+      if (args.includes("-G")) return "user fixture\nport 22";
+      commands.push(args.at(-1));
+      return inventory({ herdr: ["", 127] }, snapshot);
+    };
     assert.equal(probeMachine("studio", remote, { optional: ["herdr"] }).versions, "v22.1.0 · 0.18.175 · herdr missing");
-    assert.match(commands[1], /command -v herdr >\/dev\/null 2>&1 && herdr --version \|\| echo "herdr missing"/);
-    assert.doesNotMatch(commands[1], /TRANTOR_MISSING_herdr/);
-    assert.equal(probeMachine("studio", remote).versions, "v22.1.0 · 0.18.175 · herdr missing");
-    assert.match(commands[3], /TRANTOR_MISSING_herdr/);
-    assert.doesNotMatch(commands[3], /herdr missing/);
+    assert.throws(() => probeMachine("studio", remote), /herdr is missing/);
+    assert.equal(commands.length, 2);
   });
   const config = JSON.parse(before);
   let beats = 0;
@@ -232,7 +237,7 @@ try {
   check("remote allocation excludes existing project seats, including offline names", () => assert.deepEqual(occupied, ["codex", "codex-2"]));
   await assert.rejects(remoteOccupied(context, async () => ({ ok: false }), signer), /no remote seat started/);
   const fixtureBin = join(dir, "bin"); mkdirSync(fixtureBin);
-  writeFileSync(join(fixtureBin, "ssh"), `#!${process.execPath}\nprocess.stdout.write(${JSON.stringify(output)});\n`, { mode: 0o755 });
+  writeFileSync(join(fixtureBin, "ssh"), `#!${process.execPath}\nprocess.stdout.write(process.argv.includes('-G') ? 'user julian\\nport 22' : process.argv.at(-1).includes('capture os') ? ${JSON.stringify(inventory({ herdr: ["herdr 1.0"] }, snapshot))} : ${JSON.stringify(output)});\n`, { mode: 0o755 });
   const env = { ...drillEnv(), HOME: dir, AGENT_BUS_DIR: dir, PATH: `${fixtureBin}:${process.env.PATH}` };
   const cli = args => spawnSync(process.execPath, [join(root, "bin/cli.mjs"), "machine", ...args, "--json"], { env, encoding: "utf8", cwd: root });
   check("public CLI lists and removes only the requested entry", () => {

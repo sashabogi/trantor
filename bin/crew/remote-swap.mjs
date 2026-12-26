@@ -1,3 +1,4 @@
+import { machineSshArgs } from "../../lib/machine-ssh-config.mjs";
 // #14850: a seat live on another machine is swapped THERE, by `trantor swap` over its
 // machines.<label>.ssh route, and counts only once the replacement is online from that machine.
 import { spawnSync } from "node:child_process";
@@ -28,7 +29,7 @@ export function remoteSwapArgs(options) {
 
 function sshSwap(ctx, ssh, args) {
   const remote = ["env", `${SWAP_HERE_ENV}=1`, `RELAY_PROJECT=${ctx.project}`, "trantor", "swap", ...args, "--json"].join(" ");
-  const r = spawnSync("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", ssh, remote], { encoding: "utf8", timeout: SSH_TIMEOUT_MS, env: ctx.env });
+  const r = spawnSync("ssh", [...machineSshArgs(ssh, ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"], { env: ctx.env }), ssh, remote], { encoding: "utf8", timeout: SSH_TIMEOUT_MS, env: ctx.env });
   if (r.error) return { ok: false, reason: r.error.code === "ETIMEDOUT" ? `ssh ${ssh} timed out` : `ssh ${ssh}: ${r.error.message}` };
   const json = parseJsonOutput(String(r.stdout || "").trim().split("\n").at(-1) || "");
   if (json?.ok === true || json?.ok === false) return json;

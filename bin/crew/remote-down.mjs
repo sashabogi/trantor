@@ -1,3 +1,4 @@
+import { machineSshArgs } from "../../lib/machine-ssh-config.mjs";
 // #14843: a seat live on the bus but not here is stopped where it runs, over config.json's
 // machines.<label>.ssh, and only counts as stopped once it has left the bus.
 import { spawnSync } from "node:child_process";
@@ -40,7 +41,7 @@ export async function hubPeer(ctx, persona) {
 
 function sshDown(ctx, ssh, persona) {
   const remote = `env ${DOWN_HERE_ENV}=1 RELAY_PROJECT=${ctx.project} trantor down ${persona} --json`;
-  const r = spawnSync("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", ssh, remote], { encoding: "utf8", timeout: SSH_TIMEOUT_MS, env: ctx.env });
+  const r = spawnSync("ssh", [...machineSshArgs(ssh, ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"], { env: ctx.env }), ssh, remote], { encoding: "utf8", timeout: SSH_TIMEOUT_MS, env: ctx.env });
   if (r.error) return { ok: false, reason: r.error.code === "ETIMEDOUT" ? `ssh ${ssh} timed out` : `ssh ${ssh}: ${r.error.message}` };
   const lines = String(r.stdout || "").trim().split("\n");
   const json = parseJsonOutput(lines.at(-1) || "");

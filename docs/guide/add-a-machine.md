@@ -2,6 +2,45 @@
 
 A machine is a computer that runs seats: a laptop, a desktop in your office, or a server. Each computer needs its own agent CLIs and provider sign-ins. Trantor's hub holds the shared board and messages; the selected computer holds its checkout, worktrees and runner processes.
 
+## Invite an ordinary account
+
+Connect both computers to Tailscale, then on the computer running Trantor:
+
+```sh
+trantor machine list --tailnet --json
+trantor machine invite --device <device-id> --name "Office computer"
+```
+
+Paste the printed `curl … | sudo sh` line into Terminal on the chosen computer. It enables Remote Login on macOS (through launchd, without granting Terminal Full Disk Access), or the installed OpenSSH service on Linux with systemd. It creates an ordinary account called `agents`, with an unusable password, and installs a new SSH public key for this one route. The private key stays on the inviting computer.
+
+If you already made a standard account, use `--account <name>`. The script checks the account before changing anything and refuses administrator or sudo-enabled accounts. It preserves that account's password, rights and existing authorized keys. An existing `agents` account is not adopted implicitly. If Remote Login is restricted to selected users on macOS, only the chosen account is added. On Linux, a validated `Match User` block admits only this account through existing AllowUsers/AllowGroups restrictions; other accounts keep their prior policy. Earlier matching rules and explicit Deny rules are not overridden and may require administrator review.
+
+The invited computer is checked against its network interface addresses (`ifconfig` on macOS, `ip -o addr` on Linux); setup does not need a working Tailscale command under sudo. If an existing standard account has never logged in and has no home folder, macOS creates it with `createhomedir` for that account only. Linux stops and asks an administrator to create the account's configured home folder with the correct ownership before retrying.
+
+On macOS, setup also checks that port 22 answers on the invited address after enabling SSH. If it does not, the error directs you to turn on Remote Login in System Settings, allow the account, and run the invitation again. A completed account is retained for that retry.
+
+The account setup can be run again. Repeating a download replaces the previous callback credential; it does not make a second account or add the same public key again. Each invocation gets at most 15 minutes. Ctrl+C cancels it. A successful callback closes the listener permanently. After setup, the machine check describes remaining installations, hub setup and sign-ins; joining does not install those tools or authenticate to providers.
+
+With `--json`, stdout contains one JSON object per state: `waiting` (including `command` and `expiresAt`), `joined`, then `checked` with the full check report, or `failed`/`expired`. `checked` means the check ran, not that every step passed. A machine without Trantor yet has a provisional `joined-…` routing ID; the response names it. Local errors after the machine answers keep its SSH identity for recovery.
+
+Keys, pinned host public keys and the route's SSH config live under `~/.agent-bus/machine-ssh/<id>/` (or the configured bus directory), with private permissions. Trantor's machine CLI, remote start/stop/swap, deny-list sync and remote jobs pass that config explicitly to SSH. Unmanaged routes keep their existing arguments and SSH configuration. The operator's `~/.ssh/config` and `~/.ssh/known_hosts` are not edited. A later host-key change remains an error. To use a managed route outside these callers, supply `ssh -F <managed-config-path> <account>@<address>` explicitly. Desktop terminal/code SSH callers do not yet select this managed config.
+
+Removing a joined machine deletes its local key, host pin and config entry and prints a command to run yourself on the remote computer. For an account Trantor created, that command verifies its root-owned account record before deleting it. For an explicitly adopted account, it only removes this invitation's public key. Removal runs nothing remotely and stops no seats.
+
+### Invitation trust and limits
+
+The listener binds one local Tailscale address, never a wildcard or loopback address, and accepts connections only from the selected device's recorded Tailscale IPs. Requests have bounded headers, bodies, connections, rates and lifetimes. No proxy header can substitute for the socket's source address. The fetch code contains 256 random bits and is allowed to appear in the paste command and shell history. It only fetches the script; a different secret inside the script authenticates the callback. The callback secret reaches curl through stdin, not process arguments or sudo's command log. The full script is parsed as one function and called at the end; a truncated download before that call performs no setup.
+
+HTTP here relies on Tailscale's encrypted device connection and your tailnet's device ownership/access policy. This is not a public Internet installer, an independent TLS identity proof, or protection from a compromised invited device, local root, the inviting account, a malicious local shell/curl/proxy setup, or a compromised Tailscale control plane. A process already running on the invited device can fetch its invitation and replace the callback secret, causing denial of service or supplying that device's claimed host keys. Anyone controlling the inviting account can use the SSH private key. Agents sharing the remote account can read each other's files. Ordinary-account separation does not sandbox those agents from each other or replace system permissions.
+
+The root script writes SSH files as the target UID rather than following user-controlled paths as root. It records created accounts in a private root-owned directory. If macOS account creation fails, cleanup verifies the system-assigned GeneratedUID before removing only the account created in that run. It never deletes an adopted account or one with a changed identity. Unrecoverable interruptions or failed cleanup can still leave a partial account or lock directory; review that state before removing a stale lock or adopting the account with `--account`.
+
+### macOS evidence job
+
+The manually dispatched **machine join macOS root drill** workflow runs the real script with sudo on a disposable macOS runner, verifies new and pre-existing standard accounts (including one without a home folder) over SSH, and repeats setup. Network routing uses fixture interface addresses, and the Tailscale command deliberately fails to verify that setup does not depend on it. It publishes a text report, never account keys or callback credentials. The separate herdr probe uses a system LaunchDaemon under the new account without a GUI login. This is not a reboot test and cannot establish behavior before FileVault unlock.
+
+The report states whether the new account has a login keychain and whether documented credential paths exist. It performs no provider sign-in. Claude documents a `~/.claude/.credentials.json` fallback when macOS Keychain rejects writes; Codex supports `cli_auth_credentials_store = "file"` at `~/.codex/auth.json`; Kimi documents `~/.kimi-code/credentials/`. These are documented storage choices, not results of a successful sign-in in this job. See [Claude authentication](https://code.claude.com/docs/en/authentication#credential-management), [Codex credential storage](https://developers.openai.com/codex/auth/), and [Kimi data locations](https://www.kimi.com/code/docs/en/kimi-code-cli/configuration/data-locations.html). Actual provider sign-in persistence and a real unattended reboot remain separate operator checks.
+
 ## Prepare the computer
 
 1. Connect both computers to the same Tailscale network. Enable SSH on the computer that will run seats (Remote Login on macOS).
@@ -134,3 +173,17 @@ trantor machine remove <routing-id> --json
 ## Machine reference
 
 The local `config.json` stores `machines.<routing-id>` with `name` and `ssh`. The routing ID is read from the remote computer's configured `machineLabel`, or its existing host ID. The operator's name is separate so naming a computer does not change a running seat's identity or break existing SSH routes. Old entries containing only `ssh` remain usable and display their routing ID until replaced with a named entry. Names are local to this app's machine registry.
+
+## Check setup without changing it
+
+Run `trantor machine check --ssh your-login@device --project your-project --json` before adding a computer. Repeat `--project` for more checkouts, up to 20. Omit `--json` for a readable list.
+
+The report has `steps` in this order: `reachable`, `hostKey`, `login`, `os`, `node`, `trantor`, `herdr`, `hub`, `heartbeat`, `agents`, `projects`. Each has an `id`, `state`, short `detail`, and one-sentence `next` action. States are `ok`, `missing`, `failed`, `waiting`, and `unknown`. A failed step leaves later steps waiting. A missing installation can still leave other independent facts visible. `ok: true` means the check returned a report; inspect the step states to see what needs attention.
+
+The check never accepts a new host key, changes a file, installs a tool, or signs in to a provider. A new key must be verified and saved separately; a changed or revoked key fails and cannot be skipped. The login step names the user tried and says whether the destination omitted a user. The SSH port comes from SSH config, or defaults to 22.
+
+The remote inventory runs in plain `sh`, so it can report missing Node. There are at most two SSH connections, each capped at 30 seconds, with a 10-second connection timeout. The second checks hub reachability from the remote computer. Replies are capped and decoded as data. Health fields are selected explicitly, and URLs containing credentials, query strings, fragments or paths are not reported or requested.
+
+An older Trantor is compatible if `trantor machine self` works: its step stays `ok`, names both versions, and suggests updating. An unreadable version is `unknown`; a broken or unsupported `machine self` is `failed`. Older installations without the extra setup metadata report hub and requested checkout status as `unknown` until updated. The heartbeat status uses its recent successful beat, not just the existence of a service file. Agent entries distinguish installed from missing and signed in from signed out. Claude and Codex use their read-only authentication status commands; only a boolean is returned. Unsupported or unreadable sign-in status, including Kimi and OpenCode, is `unknown`.
+
+`machine add` uses the same report for SSH, OS, tools and health before saving the name. Hub, heartbeat, agent and checkout gaps are setup guidance and do not prevent saving an otherwise usable machine. Checking never saves the machine.

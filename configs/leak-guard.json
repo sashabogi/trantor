@@ -1,5 +1,5 @@
 {
-  "homeNames": ["a", "alice", "bob", "crew", "example", "fixture", "me", "op", "runner", "test", "u", "user", "x", "you"],
+  "homeNames": ["a", "agents", "alice", "bob", "crew", "example", "fixture", "me", "op", "runner", "test", "u", "user", "x", "you"],
   "emails": ["git@github.com", "git@gitlab.com", "noreply@anthropic.com"],
   "files": {
     ".claude-plugin/marketplace.json": ["email=hello@hivedigitalllc.com"],
@@ -29,6 +29,11 @@
     "package.json": ["email=hello@hivedigitalllc.com"],
     "test/cli/test-pair.mjs": ["ipv4=100.64.0.10"],
     "test/crew/test-crew-redact.mjs": ["secret"],
+    "test/crew/machine-join-macos-drill.mjs": ["ipv4=100.100.0.1", "ipv4=100.100.0.2"],
+    "test/crew/machine-join-sandbox.mjs": ["ipv4=100.100.0.1", "ipv4=100.100.0.2", "ipv4=100.100.0.9"],
+    "test/crew/test-machine-join-listener.mjs": ["ipv4=100.100.0.1", "ipv4=100.100.0.2", "ipv4=100.100.0.3", "ipv4=100.127.255.255", "ipv4=100.128.0.1", "ipv4=100.63.255.255", "ipv4=100.64.0.1"],
+    "test/crew/test-machine-join-routes.mjs": ["ipv4=100.100.0.1", "ipv4=100.100.0.2"],
+    "test/crew/test-machine-join-script.mjs": ["ipv4=100.100.0.2", "ipv4=100.100.0.20"],
     "test/crew/test-machine-setup.mjs": ["ipv4=100.64.1.2", "ipv4=100.64.0.45"],
     "test/desktop/test-desktop-transport.mjs": ["ipv4=100.64.0.10"],
     "test/dispatcher/test-breakers.mjs": ["secret"],
