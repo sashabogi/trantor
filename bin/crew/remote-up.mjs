@@ -133,7 +133,7 @@ function registeredCaller(config, machine, route) {
 }
 
 function seatCount(args) {
-  const values = new Set(["--task", "--difficulty", "--diff", "--as"]);
+  const values = new Set(["--task", "--difficulty", "--diff", "--as", "--job"]);
   let count = 0;
   for (let i = 0; i < args.length; i++) {
     if (values.has(args[i])) i++;

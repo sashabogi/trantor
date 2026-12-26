@@ -26,7 +26,7 @@ const WRITERS = {
   memory: "trantor memory check [--project <dir>] [--json] [--strict] | pin <note> | --all [--dry-run]",
   advise: "trantor advise [--demo] [--json] [--card N] [--snapshot ID] [--policy V]",
   dispatch: "trantor dispatch --decision <id> [--card N] [--json] | status <attemptId> | preflight [--snapshot ID]",
-  up: "trantor up [--task K] [--difficulty D] [--as NAME] [--machine NAME] [--json] [--dry-run] <agent…>",
+  up: "trantor up [--task K] [--difficulty D] [--as NAME] [--machine NAME] [--job NAME] [--json] [--dry-run] <agent…>",
   open: "trantor open [<project>] [--json]",
   herdr: "trantor herdr <install|remove|status>",
   autonomy: "trantor autonomy [show] | get <dial> | set <dial> <value> [--project P | --global] | checks [on|off] [--project P]",
@@ -425,7 +425,7 @@ switch (cmd) {
   trantor models      browse live models behind each seat + the router's pick per difficulty
   trantor run         a heavy job on the default machine, or here with the reason: run [--get <path>] -- <command> (test suites, builds, headless browsers)
   trantor helper      run a visible helper pane | list --project <name> | stop <pane>
-  trantor up …        spawn a crew here:   trantor up codex kimi deepseek:deepseek glm:zai-coding-plan
+  trantor up …        spawn a crew here:   trantor up codex kimi deepseek:deepseek glm:zai-coding-plan (--machine M --job NAME: one seat there, a canned first turn)
   trantor open        host THIS session as the project's orchestrator pane (trantor down spares it)
   trantor herdr       install|remove|status the login agent that keeps panes alive across a reboot
   trantor autonomy    how much Trantor may do unasked: seats, your harness, commit/push/deploy, directAgents

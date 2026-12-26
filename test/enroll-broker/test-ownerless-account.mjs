@@ -158,6 +158,22 @@ test("setup helper sends one project-scoped five-minute invite only on registere
   assert.equal(minted.length, 1);
 });
 
+test("a job name is no seat and gets no invite", async t => {
+  const w = await enrollWorld(t);
+  process.env.AGENT_BUS_DIR = w.ownerBus;
+  const ctx = { project: "demo", hub: w.hub.base.replace("127.0.0.1", "2130706433"), env: { RELAY_SESSION: "operator:demo" } };
+  const result = await upElsewhere(ctx, "worker", ["--task", "code", "--job", "machine-test", "codex"], {
+    config: { machines: { worker: { ssh: "agents@worker", enrollBy: "caller" } } },
+    placements: async () => [{ label: "worker", ssh: "agents@worker", available: true }], sync() {},
+    run: async (command, args, options) => {
+      assert.equal(JSON.parse(options.input).seats.length, 1);
+      return '{"ok":true,"seat":"codex"}';
+    },
+    get: async () => ({ ok: true, json: { peers: [{ session: "codex:demo", online: true, machine: "worker" }] } }),
+  });
+  assert.equal(result.ok, true);
+});
+
 test("remote start delivers one account invite and one per seat on stdin", async t => {
   const w = await enrollWorld(t);
   process.env.AGENT_BUS_DIR = w.ownerBus;

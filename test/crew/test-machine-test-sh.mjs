@@ -1,19 +1,21 @@
-// #18303: the remote scripts of lib/machine-test/run.mjs, run for real in /bin/sh against a real
-// git repository with a real worktree under a HOME of its own — with a space in the path. The
-// faked parts (hub, up, seat) stay in test-machine-test.mjs; here only the sh/git reckoning is real.
-// Cases: no commit yet · one commit · two commits · uncommitted changes · second test after a first.
+// #18303: the remote scripts of lib/machine-test/run.mjs and the abort behaviour of the io in
+// lib/machine-test/real.mjs, run for real: the scripts in /bin/sh against a real git repository
+// with a real worktree under a HOME of its own (with a space), the io against a slow fake
+// ssh/cli. Cases: no commit · one · two · uncommitted · second after a first · aborts.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cleanupScript, commitProbe, locateScript, seatWorktree } from "../../lib/machine-test/run.mjs";
+import { cleanupScript, commitProbe, locateScript, mergeBaseScript, seatWorktree } from "../../lib/machine-test/run.mjs";
 
 let checks = 0;
 const ok = label => console.log(`ok ${++checks} - ${label}`);
 
 const scratch = mkdtempSync(join(tmpdir(), "machine-test-sh "));
 const home = join(scratch, "home with space"); // the space is the point
+// macOS hands out the temp folder through a link (/var → /private/var); compare real paths.
+const real = path => realpathSync(path);
 const env = { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" };
 const sh = script => {
   const r = spawnSync("/bin/sh", ["-c", script], { env, encoding: "utf8" });
@@ -46,10 +48,10 @@ try {
   const branch1 = "seat/codex-7";
   const wt1 = join(devRoot, "seat one"); // a worktree path with a space, like an odd HOME would give
   git(["worktree", "add", "-q", wt1, "-b", branch1], repo);
-  const start1 = git(["rev-parse", "HEAD"], wt1);
-  assert.equal(start1, base);
+  const start1 = sh(mergeBaseScript(wt1, branch1)).trim();
+  assert.equal(start1, base, "the merge base with the checkout's HEAD is the start commit");
 
-  assert.equal(seatWorktree(sh(locateScript("trantor")), branch1), wt1);
+  assert.equal(real(seatWorktree(sh(locateScript("trantor")), branch1)), real(wt1));
   ok("locate finds the seat worktree by branch, space in path and all");
 
   const probeNone = sh(commitProbe(wt1, branch1, start1)).split("\n").map(line => line.trim());
@@ -78,10 +80,10 @@ try {
   const branch2 = "seat/kimi-3";
   const wt2 = join(devRoot, "seat two");
   git(["worktree", "add", "-q", wt2, "-b", branch2], repo);
-  const start2 = git(["rev-parse", "HEAD"], wt2);
+  const start2 = sh(mergeBaseScript(wt2, branch2)).trim();
   assert.equal(start2, base, "a fresh seat starts from the same base");
 
-  assert.equal(seatWorktree(sh(locateScript("trantor")), branch2), wt2);
+  assert.equal(real(seatWorktree(sh(locateScript("trantor")), branch2)), real(wt2));
   ok("a second test after a first locates its own fresh worktree");
 
   writeFileSync(join(wt2, "one.txt"), "1\n");
@@ -104,7 +106,7 @@ try {
   const branch3 = "seat/claude-9";
   const wt3 = join(devRoot, "seat three");
   git(["worktree", "add", "-q", wt3, "-b", branch3], repo);
-  const start3 = git(["rev-parse", "HEAD"], wt3);
+  const start3 = sh(mergeBaseScript(wt3, branch3)).trim();
   writeFileSync(join(wt3, "done.txt"), "x\n");
   git(["add", "."], wt3);
   git(["commit", "-qm", "the one commit"], wt3);
@@ -139,11 +141,14 @@ try {
     ok("abort mid-ssh: prompt rejection, no orphan");
   }
   {
+    // The stop runs the local cli; this stand-in hangs, so only the abort budget can end it.
+    const fakeCli = join(fakebin, "fake-cli.mjs");
+    writeFileSync(fakeCli, "await new Promise(() => {});\n");
     const controller = new AbortController();
     controller.abort(); // the cancel arrived before the stop began
-    const io = createMachineTestIo({ signal: controller.signal, env: ioEnv });
+    const io = createMachineTestIo({ signal: controller.signal, env: ioEnv, cli: fakeCli });
     const t0 = Date.now();
-    const r = await io.down("agents@machine.example", "trantor", "codex-7", { timeoutMs: 2_000 });
+    const r = await io.down("trantor", "codex-7", { timeoutMs: 2_000 });
     assert.ok(Date.now() - t0 < 5_000, `post-abort stop bounded: ${Date.now() - t0}ms`);
     assert.equal(r.ok, false);
     assert.ok(noOrphan(), "the attempted stop left nothing behind");

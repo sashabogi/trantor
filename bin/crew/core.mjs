@@ -167,7 +167,10 @@ export function runnerCommand(ctx, agent, model = "", effort = null, persona = a
   const personaEnv = ` CREW_AGENT=${shellQuote(agent)} CREW_PERSONA=${shellQuote(ctx.swap?.persona || persona)}`;
   const effortEnv = effort ? ` CREW_EFFORT=${shellQuote(JSON.stringify(effort))}` : "";
   const runnerId = randomUUID();
-  const launch = `cd ${shellQuote(ctx.dir)} && ${forwarded}CREW_RUNNER_ID=${runnerId} CREW_MODEL=${shellQuote(model)}${effortEnv}${swapEnv}${personaEnv} RELAY_PROJECT=${shellQuote(ctx.project)} RELAY_URL=${shellQuote(ctx.hub)} node ${shellQuote(join(ROOT, "bin/crew-runner.mjs"))} ${shellQuote(persona)} ${shellQuote(ctx.dir)}${ctx.awaitContract ? " --await-contract" : ""}`;
+  // A canned job (--job) is the runner's first turn; it replaces the --await-contract wait.
+  const kickoffEnv = ctx.jobText ? ` CREW_KICKOFF=${shellQuote(ctx.jobText)}` : "";
+  const awaitArg = ctx.awaitContract && !ctx.jobText ? " --await-contract" : "";
+  const launch = `cd ${shellQuote(ctx.dir)} && ${forwarded}CREW_RUNNER_ID=${runnerId} CREW_MODEL=${shellQuote(model)}${effortEnv}${swapEnv}${personaEnv} RELAY_PROJECT=${shellQuote(ctx.project)} RELAY_URL=${shellQuote(ctx.hub)}${kickoffEnv} node ${shellQuote(join(ROOT, "bin/crew-runner.mjs"))} ${shellQuote(persona)} ${shellQuote(ctx.dir)}${awaitArg}`;
   if (ctx.dry) return launch;
   // The pane shell observes even SIGKILL. A late exit must never unregister a replacement.
   const cleanup = [join(ROOT, "bin/crew/runner-exit.mjs"), ctx.project, ctx.swap?.persona || persona, ctx.hub, runnerId];

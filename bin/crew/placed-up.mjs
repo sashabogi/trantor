@@ -5,9 +5,10 @@ import { normalizeUpSeat } from "../../lib/seat-revival.mjs";
 import { readRows } from "./state.mjs";
 
 /** The `trantor up` arguments that repeat these parsed options on another machine. */
-export function upArgs({ task, difficulty, persona, awaitContract, specs }) {
+export function upArgs({ task, difficulty, persona, awaitContract, job, specs }) {
   const args = ["--task", task, "--difficulty", difficulty];
   if (persona) args.push("--as", persona);
+  if (job) args.push("--job", job);
   if (awaitContract) args.push("--await-contract");
   return [...args, ...specs];
 }

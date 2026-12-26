@@ -1,9 +1,9 @@
-// #18303: trantor machine test — fake hub, SSH and seat. The real IO in lib/machine-test/real.mjs
+// #18303: trantor machine test — fake hub, SSH and start. The real IO in lib/machine-test/real.mjs
 // is a thin shell around ssh/spawn/signed HTTP; every behaviour that matters is decided here
 // against injected fakes, exactly as the production caller wires them. The remote scripts
 // themselves are exercised for real in /bin/sh in test-machine-test-sh.mjs.
 import assert from "node:assert/strict";
-import { cleanupScript, commitProbe, locateScript, machineTest, contractText, startFailure } from "../../lib/machine-test/run.mjs";
+import { cleanupScript, commitProbe, locateScript, machineTest, mergeBaseScript, contractText, startFailure, JOBS, JOB } from "../../lib/machine-test/run.mjs";
 
 const SHA = "a".repeat(40);
 const START = "b".repeat(40);
@@ -21,11 +21,11 @@ function clock(start = 0) {
 // One -z porcelain record for a worktree on `branch` at `head`: every field NUL-terminated.
 const porcelain = (path, branch, head) => `worktree ${path}\0HEAD ${head}\0branch refs/heads/${branch}\0\0`;
 
-// Answers the ssh probes of a full run: the seat worktree at START, one test commit at SHA,
-// a clean stop. `overrides` lets a test change one answer.
+// Answers the ssh probes of a full run: the seat worktree, its merge base at START, one test
+// commit at SHA, a clean stop. `overrides` lets a test change one answer.
 const fullRunScript = (overrides = {}) => command => {
   if (command.includes("worktree list --porcelain")) return overrides.listed ?? porcelain(`/home/op/.agent-bus/worktrees/trantor/${SEAT}`, BRANCH, START);
-  if (command.includes("rev-parse HEAD")) return overrides.head ?? `${START}\n`;
+  if (command.includes("merge-base")) return overrides.base ?? `${START}\n`;
   if (command.includes("rev-list --count")) return overrides.probe ?? `1\n${SHA}`;
   if (command.includes("worktree remove")) return overrides.cleanup ?? "TRANTOR_CLEANED";
   return "";
@@ -34,8 +34,8 @@ const fullRunScript = (overrides = {}) => command => {
 // A scripted machine. `script(command)` returns a string (stdout) or throws; the special answer
 // undefined means "empty stdout, no error". `fakeTime: false` keeps the real clock so abort-latency
 // tests can measure wall time.
-function fakeIo({ script = () => "", peers = async () => [], up, send = async () => ({ ok: true }), down = async () => ({ ok: true }), signal, limitMs = 600_000, fakeTime = true } = {}) {
-  const calls = { ssh: [], peers: 0, up: 0, send: 0, down: 0 };
+function fakeIo({ script = () => "", peers = async () => [], up, down = async () => ({ ok: true }), signal, limitMs = 600_000, fakeTime = true } = {}) {
+  const calls = { ssh: [], peers: 0, up: 0, down: 0 };
   const emitted = [];
   const time = clock();
   const io = {
@@ -45,9 +45,8 @@ function fakeIo({ script = () => "", peers = async () => [], up, send = async ()
     checkout: () => "/home/op/development/trantor",
     peers: async project => { calls.peers += 1; return peers(project); },
     up: async args => { calls.up += 1; return up ? up(args) : { ok: true, seat: SEAT }; },
-    send: async msg => { calls.send += 1; return send(msg); },
-    down: async (route, project, seat) => { calls.down += 1; assert.equal(route, ROUTE); assert.equal(project, "trantor"); assert.equal(seat, SEAT); return down(); },
-    ssh: async (route, command) => { assert.equal(route, ROUTE); calls.ssh.push(command); return script(command); },
+    down: async (project, seat, opts) => { calls.down += 1; assert.equal(project, "trantor"); assert.equal(seat, SEAT); return down(opts); },
+    ssh: async (route, command, opts) => { assert.equal(route, ROUTE); calls.ssh.push(command); return script(command); },
     signal,
     limitMs,
   };
@@ -99,11 +98,13 @@ const states = io => io.emitted.filter(line => line.state).map(line => line.stat
 {
   const probe = commitProbe(`/home/op/.agent-bus/worktrees/trantor/${SEAT}`, BRANCH, START);
   const cleanup = cleanupScript(`/home/op/.agent-bus/worktrees/trantor/${SEAT}`, BRANCH, START);
+  const base = mergeBaseScript(`/home/op/.agent-bus/worktrees/trantor/${SEAT}`, BRANCH);
   assert.ok(!locateScript("trantor").includes("'$HOME"), "locate expands $HOME at runtime");
-  assert.match(probe, new RegExp(`${START}\\.\\.`), "the count compares against the pre-contract start commit");
+  assert.match(probe, new RegExp(`${START}\\.\\.`), "the count compares against the branch's start commit");
   assert.ok(!probe.includes("HEAD.."), "never HEAD..branch: in the seat worktree that is always 0");
   assert.match(cleanup, new RegExp(`${START}\\.\\.`), "cleanup counts against the start commit too");
-  ok("scripts expand $HOME and count from the captured start commit");
+  assert.match(base, /merge-base 'seat\/codex-7' HEAD/, "the start commit is the merge base with the checkout's HEAD");
+  ok("scripts expand $HOME, start from the merge base, count from the captured start");
 }
 
 // 5. an offline leftover seat from an earlier run does not block this one
@@ -115,7 +116,7 @@ const states = io => io.emitted.filter(line => line.state).map(line => line.stat
   ok("offline seats from earlier runs are not mistaken for this one");
 }
 
-// 6. a machine that does not answer fails in the starting state (up carries the ssh error)
+// 6. a machine that does not answer fails in the starting state (up carries the error)
 {
   const io = fakeIo({ up: async () => ({ ok: false, reason: "ssh agents@machine.example timed out" }) });
   const result = await run(io);
@@ -148,8 +149,7 @@ const states = io => io.emitted.filter(line => line.state).map(line => line.stat
   const result = await run(io);
   assert.equal(result.ok, false);
   assert.match(result.reason, /no usable seat/);
-  assert.equal(io.calls.send, 0, "no contract to an unnamed seat");
-  ok("a start answer without a seat name refuses before the contract");
+  ok("a start answer without a seat name refuses before any work is expected");
 }
 
 // 9. a refused start still reports a clean slate (nothing to stop)
@@ -163,53 +163,41 @@ const states = io => io.emitted.filter(line => line.state).map(line => line.stat
   ok("no-checkout start failure stops nothing and says so");
 }
 
-// 10. the happy path: seat name from up, worktree found, start read before the contract,
-// commit read back over ssh, seat stopped, branch and worktree removed
+// 10. the happy path: the job rides with the start, worktree found, merge base read, commit read
+// back over ssh, seat stopped locally, branch and worktree removed
 {
-  const sent = [];
-  const io = fakeIo({ script: fullRunScript(), send: async msg => { sent.push(msg); return { ok: true }; } });
+  const io = fakeIo({ script: fullRunScript() });
   const result = await run(io);
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.equal(result.commit, SHA);
   assert.equal(result.branch, BRANCH);
   assert.equal(result.stopped, true);
   assert.equal(result.reason, "");
-  assert.equal(sent.length, 1);
-  assert.equal(sent[0].to, `${SEAT}:trantor`);
-  assert.match(sent[0].text, /Contract \(machine test\)/);
-  assert.match(sent[0].text, /\.agent-bus-out\//);
-  assert.equal(sent[0].text, contractText("trantor"));
   assert.deepEqual(states(io), ["starting", "working", "stopping"]);
   assert.equal(io.calls.down, 1);
   const sshCalls = io.calls.ssh;
   const locateAt = sshCalls.findIndex(c => c.includes("worktree list --porcelain"));
   assert.ok(locateAt >= 0, "worktree located over ssh");
-  const headAt = sshCalls.findIndex(c => c.includes("rev-parse HEAD"));
-  assert.ok(headAt > locateAt, "start commit read after the worktree is found");
-  assert.ok(io.calls.send > 0, "contract sent");
+  const baseAt = sshCalls.findIndex(c => c.includes("merge-base"));
+  assert.ok(baseAt > locateAt, "start commit read after the worktree is found");
+  const probeAt = sshCalls.findIndex(c => c.includes("rev-list --count"));
+  assert.ok(probeAt > baseAt, "commit probe runs against the captured start");
   const cleanup = sshCalls.find(c => c.includes("worktree remove"));
   assert(cleanup, "cleanup ran");
   assert.match(cleanup, new RegExp(`branch -D '${BRANCH}'`));
   assert.equal(finalLine(io), result, "the last line is the final result");
-  ok("happy path: contract, commit over ssh, down, cleanup, ok true");
+  ok("happy path: job with the start, merge base, commit over ssh, local down, cleanup, ok true");
 }
 
-// 11. the start commit is read BEFORE the contract reaches the seat
+// 11. the job is a closed list, and the start is asked to carry it
 {
-  let sendSeen = false;
-  const io = fakeIo({
-    script: command => {
-      if (command.includes("worktree list --porcelain") || command.includes("rev-parse HEAD")) {
-        assert.ok(!sendSeen, "start captured before the contract is out");
-        return fullRunScript()(command);
-      }
-      return fullRunScript()(command);
-    },
-    send: async msg => { sendSeen = true; return { ok: true }; },
-  });
-  const result = await run(io);
-  assert.equal(result.ok, true, JSON.stringify(result));
-  ok("the start commit is captured before the seat gets its work");
+  assert.deepEqual(Object.keys(JOBS), ["machine-test"], "one canned job, closed list");
+  assert.equal(JOBS[JOB]("trantor"), contractText("trantor"));
+  let seenArgs = null;
+  const io = fakeIo({ up: async args => { seenArgs = args; return { ok: true, seat: SEAT }; }, script: fullRunScript() });
+  await run(io);
+  assert.equal(seenArgs.job, "machine-test", "the start is asked for the job by name");
+  ok("the job travels with the start, never over the bus (io.send does not exist)");
 }
 
 // 12. the seat never commits: the limit lands, the seat is still stopped
@@ -284,7 +272,6 @@ const states = io => io.emitted.filter(line => line.state).map(line => line.stat
   const result = await run(io);
   assert.equal(result.ok, false);
   assert.match(result.reason, /worktree never appeared/);
-  assert.equal(io.calls.send, 0, "no contract without a worktree");
   assert.equal(io.calls.down, 1, "the seat is still stopped");
   ok("a seat without a worktree is stopped and named");
 }
@@ -316,7 +303,7 @@ const states = io => io.emitted.filter(line => line.state).map(line => line.stat
       resolve({ ok: false, aborted: true, reason: "the start was aborted", seat: SEAT });
     }, { once: true });
   });
-  io.down = async (route, project, seat) => { downed.push(seat); return { ok: true }; };
+  io.down = async (project, seat) => { downed.push(seat); return { ok: true }; };
   const t0 = Date.now();
   setTimeout(() => controller.abort(), 150);
   const result = await run(io);
@@ -342,7 +329,7 @@ const states = io => io.emitted.filter(line => line.state).map(line => line.stat
       resolve({ ok: false, aborted: true, reason: "the start was aborted" });
     }, { once: true });
   });
-  io.down = async (route, project, seat) => { downed.push(seat); return { ok: true }; };
+  io.down = async (project, seat) => { downed.push(seat); return { ok: true }; };
   const t0 = Date.now();
   setTimeout(() => controller.abort(), 150);
   const result = await run(io);

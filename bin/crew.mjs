@@ -29,6 +29,7 @@ import { namesElsewhere, takeMachine, upElsewhere, remoteOccupied } from "./crew
 import { seatLivingHere, seatsOn, upArgs, upThereOrHere } from "./crew/placed-up.mjs";
 import { checkSeatsHere } from "./crew/up-checks.mjs";
 import { readConfig, checkoutFor, hostId } from "../lib/project.mjs";
+import { JOBS } from "../lib/machine-test/run.mjs";
 
 const [command = "up", ...inputArgs] = process.argv.slice(2);
 const jsonMode = inputArgs.includes("--json");
@@ -80,8 +81,8 @@ function usage() {
   console.log("usage: crew.mjs up <agent...> | crew.mjs open [<project>] | crew.mjs restore [--dry-run] | crew.mjs swap <old> <new[:provider[/model]]> | crew.mjs down [<agent>...] [--all] [--fleet] | crew.mjs prune");
 }
 
-const UP_USAGE = "usage: trantor up [--task K] [--difficulty D] [--as NAME] [--machine NAME] [--json] [--dry-run] <agent…>";
-const UP_VALUE_FLAGS = { "--task": ["task", "a task"], "--difficulty": ["difficulty", "a difficulty"], "--diff": ["difficulty", "a difficulty"], "--as": ["persona", "a persona name"] };
+const UP_USAGE = "usage: trantor up [--task K] [--difficulty D] [--as NAME] [--machine NAME] [--job NAME] [--json] [--dry-run] <agent…>";
+const UP_VALUE_FLAGS = { "--task": ["task", "a task"], "--difficulty": ["difficulty", "a difficulty"], "--diff": ["difficulty", "a difficulty"], "--as": ["persona", "a persona name"], "--job": ["job", "a canned job name"] };
 
 // #16314: a flag up does not know is refused here, before placement or launch — it used to become
 // a seat name, fail model resolution, and launch the rest of the crew anyway.
@@ -246,6 +247,15 @@ async function up(args) {
   const asked = takeMachine(args);
   const options = parseUpArgs(asked.args);
   if (options.dry) ctx.dry = true;
+  if (options.job) {
+    // A canned first turn out of a closed list, never free text: the runner starts with it
+    // (CREW_KICKOFF) instead of awaiting a contract — the only way a non-orchestrator may give
+    // a seat its job in a project with a lease.
+    if (!Object.hasOwn(JOBS, options.job)) throw new Error(`trantor up: --job names one of: ${Object.keys(JOBS).join(", ")} — never free text\n${UP_USAGE}`);
+    if (options.awaitContract) throw new Error(`trantor up: --job replaces --await-contract\n${UP_USAGE}`);
+    if (options.specs.length !== 1) throw new Error(`trantor up: --job requires exactly one agent\n${UP_USAGE}`);
+    ctx.jobText = JOBS[options.job](ctx.project);
+  }
   if (options.awaitContract) ctx.awaitContract = true;
   if (options.enrollStdin || options.enrollAccount) {
     if (!overSsh || !enrollByCaller() || options.dry) throw new Error("Caller enrollment is only accepted by the registered remote account.");
