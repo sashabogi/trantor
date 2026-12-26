@@ -21,6 +21,8 @@ export type Row = {
   ok?: boolean; reason?: string; next?: string; detail?: string; script?: string;
   report?: Report; steps?: Row[]; agents?: { id: string; installed: boolean | null; signedIn: boolean | null }[];
   stopped?: boolean; commit?: string; branch?: string; transport?: "ended"; success?: boolean;
+  // add-projects (#18436): one row per project, and the projects that failed on the last row.
+  project?: string; at?: number; of?: number; failed?: string[];
 };
 export type Operation = "invite" | "setup" | "check" | "test";
 export type Stream = (args: string[], row: (row: Row) => void) => { done: Promise<void>; cancel: () => Promise<void> };

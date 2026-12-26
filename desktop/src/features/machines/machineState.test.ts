@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { CapacityMachine } from "../../shared/api/capacity";
-import { leftoversLine, machineStates, memoryLine, reportLine, seatsLine } from "./machineState";
+import { leftoversLine, machineStates, memoryLine, reportLine, workingLine } from "./machineState";
 
 const GiB = 1024 ** 3;
 const NOW = 1_800_000_000_000;
@@ -17,9 +17,9 @@ it("lists every added machine and this one, also without a report", () => {
 it("puts memory and seats in one short line each", () => {
   expect(memoryLine(row())).toBe("35 of 63 GB");
   expect(memoryLine(row({ memUsed: null, memTotal: null }))).toBe("not reported");
-  expect(seatsLine(row())).toBe("2 seats online");
-  expect(seatsLine(row({ seatsOnline: 1 }))).toBe("1 seat online");
-  expect(seatsLine(undefined)).toBe("0 seats online");
+  expect(workingLine(row())).toBe("2 agents working");
+  expect(workingLine(row({ seatsOnline: 1 }))).toBe("1 agent working");
+  expect(workingLine(undefined)).toBe("0 agents working");
 });
 it.each([
   [guardian, "3 processes using 1.5 GB: node ×2 (1.4 GB, demo seat); tsserver ×1 (0.1 GB, demo seat). 5 stopped in the last day."],

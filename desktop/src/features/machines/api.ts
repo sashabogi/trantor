@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { reportIfTrantorCliCompatibilityError } from "../../shared/api/trantorCliCompatibility";
+import type { KnownProject, MachineShow } from "./pageModel";
 
 export type Machine = { label: string; name: string; ssh: string; device?: string; versions?: string; available?: boolean; reason?: string };
 export type MachineRemoval = { command?: string; accountCreated?: boolean };
@@ -22,5 +23,8 @@ export const machineApi = {
   tailnet: () => machineCommand<{ devices: TailnetDevice[] }>(["list", "--tailnet"]),
   add: (name: string, ssh: string, device: string) => machineCommand<Machine>(["add", "--name", name, "--ssh", ssh, "--device", device]),
   remove: (label: string) => machineCommand<MachineRemoval>(["remove", label]),
+  show: (label: string) => machineCommand<MachineShow>(["show", label]),
+  projects: (label: string) => machineCommand<{ projects: KnownProject[] }>(["projects", "--for", label]),
+  rename: (label: string, name: string) => machineCommand<{ label: string; name: string }>(["rename", label, "--name", name]),
   placements: (project: string) => machineCommand<{ machines: Machine[]; local: string }>(["list", "--placement", "--project", project]),
 };

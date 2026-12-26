@@ -26,9 +26,9 @@ export function memoryLine({ memUsed, memTotal }: CapacityMachine): string {
   return memUsed === null || !memTotal ? "not reported" : `${Math.round(memUsed / GiB)} of ${Math.round(memTotal / GiB)} GB`;
 }
 
-export function seatsLine(report: CapacityMachine | undefined): string {
+export function workingLine(report: CapacityMachine | undefined): string {
   const seats = report?.seatsOnline ?? 0;
-  return `${seats} ${seats === 1 ? "seat" : "seats"} online`;
+  return `${seats} ${seats === 1 ? "agent" : "agents"} working`;
 }
 
 export function leftoversLine({ guardian }: CapacityMachine): string {

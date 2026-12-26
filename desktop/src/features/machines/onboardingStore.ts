@@ -96,11 +96,21 @@ export function createOnboardingStore(stream: Stream) {
     if (run) { if (!await cancel(device)) return; await run.done.catch(() => {}); }
     await invite(flow);
   };
+  /** A machine added earlier has no flow after a restart: make one from what it just answered, so it can be tested. */
+  const adopt = (machine: Pick<Flow, "name" | "projects" | "agents"> & { label: string; ssh: string }) => {
+    const saved = flows.find(row => row.label === machine.label);
+    if (saved && (saved.busy || running.has(saved.device))) return saved.device;
+    const device = saved?.device ?? `machine:${machine.label}`;
+    const flow: Flow = { ...machine, device, phase: "agents", busy: false, steps: saved?.steps ?? [] };
+    flows = [...flows.filter(row => row.device !== device), flow];
+    subscribers.forEach(fn => fn());
+    return device;
+  };
   const forget = (label: string) => {
     flows = flows.filter(flow => flow.label !== label || flow.busy);
     subscribers.forEach(fn => fn());
   };
-  return { get, snapshot: () => flows, subscribe: (fn: () => void) => { subscribers.add(fn); return () => { subscribers.delete(fn); }; }, invite, setup, check, test, cancel, renew, forget };
+  return { get, snapshot: () => flows, subscribe: (fn: () => void) => { subscribers.add(fn); return () => { subscribers.delete(fn); }; }, invite, setup, check, test, cancel, renew, adopt, forget };
 }
 export const onboardingStore = createOnboardingStore(machineStream);
 export type OnboardingStore = ReturnType<typeof createOnboardingStore>;
