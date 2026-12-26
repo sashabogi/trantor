@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { onboardingStore } from "../../../features/machines/onboardingStore";
 import { MachinesPage } from "./MachinesPage";
 import { SeatPicker } from "../Agents/SeatPicker";
 import { MachineName } from "../../../features/machines/MachineName";
@@ -23,7 +24,7 @@ let failure: string;
 let sshConfigHost: string | undefined;
 let capacity: () => Promise<SwitchCapacityReport>;
 const client = { capacity: () => capacity() };
-const machine = { label: "Office-Mac", name: "Julian's Studio", ssh: "julian@studio", versions: "node 22 · trantor 0.18.175 · herdr 1" };
+const machine = { label: "studio-mac", name: "Studio computer", ssh: "worker@studio", versions: "node 22 · trantor 0.18.175 · herdr 1" };
 const flush = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 const button = (name: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find(element => element.textContent === name)!;
 const click = async (name: string) => { expect(button(name), name).toBeTruthy(); await act(async () => button(name).click()); await flush(); };
@@ -57,68 +58,56 @@ afterEach(() => { act(() => root.unmount()); host.remove(); clearMocks(); vi.res
 
 async function openAdd() {
   await act(async () => root.render(<MachinesPage client={client} project="demo" projects={["demo"]} />)); await flush();
-  await click("Add a machine"); await click("Choose a device");
-  expect(button("laptop · linux").getAttribute("aria-disabled")).toBe("true");
-  await click("studio · macOS"); input("Machine name", "Julian's Studio"); input("SSH destination", "julian@studio");
+  await click("Add a machine");
+  expect(button("laptop").disabled).toBe(true);
+  await click("studio"); input("Machine name", "Studio computer");
 }
 
 describe("machine setup", () => {
-  it("discovers the tailnet and passes the operator's exact name and SSH route to the CLI", async () => {
-    await openAdd(); await click("Check and add");
-    expect(calls).toContainEqual(["machine", "add", "--name", "Julian's Studio", "--ssh", "julian@studio", "--device", "device-1", "--json"]);
-    expect(host.querySelector('[role="dialog"]')).toBeNull();
-    expect(host.textContent).toContain("Julian's Studio");
-    expect(host.textContent).toContain("julian@studio");
-  });
-  it("defaults to the Tailscale IPv4 and keeps DNS available", async () => {
-    await act(async () => root.render(<MachinesPage client={client} project="demo" projects={["demo"]} />)); await flush();
-    await click("Add a machine"); await click("Choose a device"); await click("studio · macOS");
-    const destination = () => [...host.querySelectorAll<HTMLInputElement>("input")].find(field => field.value === "192.0.2.45" || field.value === "studio.tail.test")?.value;
-    expect(destination()).toBe("192.0.2.45");
-    await click("Use DNS name (studio.tail.test)"); expect(destination()).toBe("studio.tail.test");
-    await click("Use Tailscale IP"); expect(destination()).toBe("192.0.2.45");
-    input("Machine name", "Mini"); await click("Check and add");
-    expect(calls).toContainEqual(["machine", "add", "--name", "Mini", "--ssh", "192.0.2.45", "--device", "device-1", "--json"]);
-  });
-  it("prefers the matching SSH config alias and keeps IP and DNS alternatives", async () => {
-    sshConfigHost = "studio-mini";
-    await act(async () => root.render(<MachinesPage client={client} project="demo" projects={["demo"]} />)); await flush();
-    await click("Add a machine"); await click("Choose a device"); await click("studio · macOS");
-    expect(host.textContent).toContain("Using Host studio-mini from your SSH config");
-    expect([...host.querySelectorAll("input")].some(field => field.value === "studio-mini")).toBe(true);
-    await click("Use Tailscale IP");
-    expect(host.textContent).not.toContain("Using Host studio-mini");
-    await click("Use DNS name (studio.tail.test)");
-    await click("Use SSH config Host (studio-mini)");
-    input("Machine name", "Mini"); await click("Check and add");
-    expect(calls).toContainEqual(["machine", "add", "--name", "Mini", "--ssh", "studio-mini", "--device", "device-1", "--json"]);
-  });
-  it("retains inputs and exposes probe failures for retry without inventing success", async () => {
-    await openAdd(); failure = "SSH permission denied"; await click("Check and add");
+  it("discovers the tailnet and starts the invitation with the chosen name and projects", async () => {
+    const invite = vi.spyOn(onboardingStore, "invite").mockResolvedValue(undefined);
+    await openAdd(); await click("Get the line");
+    expect(invite).toHaveBeenCalledWith({ device: "device-1", name: "Studio computer", projects: ["demo"] });
+    expect(calls.some(args => args[1] === "add")).toBe(false);
     expect(host.querySelector('[role="dialog"]')).not.toBeNull();
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain(failure);
+  });
+  it("prefills the device name and leaves SSH setup to the invitation", async () => {
+    sshConfigHost = "studio-alias";
+    await act(async () => root.render(<MachinesPage client={client} project="demo" projects={["demo"]} />)); await flush();
+    await click("Add a machine"); await click("studio");
+    expect([...host.querySelectorAll("input")].some(field => field.value === "studio")).toBe(true);
+    expect(host.textContent).not.toContain("SSH destination");
+    expect(host.textContent).toContain("Create an account for agents");
+    expect(host.textContent).toContain("Turn it on first");
+  });
+  it("retains the existing CLI check-and-add API for prepared machines", async () => {
+    failure = "SSH permission denied";
+    await expect(machineApi.add("Studio computer", "studio-alias", "device-1")).rejects.toThrow(failure);
     expect(rows).toEqual([]);
-    failure = ""; await click("Check and add"); expect(rows[0].name).toBe("Julian's Studio");
+    failure = "";
+    await machineApi.add("Studio computer", "studio-alias", "device-1");
+    expect(calls).toContainEqual(["machine", "add", "--name", "Studio computer", "--ssh", "studio-alias", "--device", "device-1", "--json"]);
+    expect(rows[0].name).toBe("Studio computer");
   });
   it("requires confirmation to remove and never asks the crew to stop", async () => {
     rows = [machine]; await act(async () => root.render(<MachinesPage client={client} project="demo" projects={["demo"]} />)); await flush();
-    await click("Remove Julian's Studio");
+    await click("Remove Studio computer");
     expect(calls.some(args => args[1] === "remove")).toBe(false);
     await click("Cancel"); expect(rows).toHaveLength(1);
-    await click("Remove Julian's Studio"); await click("Remove machine");
-    expect(calls).toContainEqual(["machine", "remove", "Office-Mac", "--json"]);
+    await click("Remove Studio computer"); await click("Remove machine");
+    expect(calls).toContainEqual(["machine", "remove", "studio-mac", "--json"]);
     expect(calls.some(args => args[0] === "down")).toBe(false);
     expect(rows).toEqual([]);
   });
   it("shows the saved operator name for a seat location without changing its route ID", async () => {
-    rows = [machine]; await act(async () => root.render(<MachineName label="Office-Mac" />)); await flush();
-    expect(host.textContent).toBe("Julian's Studio");
+    rows = [machine]; await act(async () => root.render(<MachineName label="studio-mac" />)); await flush();
+    expect(host.textContent).toBe("Studio computer");
   });
 });
 
 describe("how each machine is doing", () => {
   const GiB = 1024 ** 3;
-  const beat = (over: Partial<CapacityMachine>): CapacityMachine => ({ machine: "Office-Mac", cpuPct: 41, memUsed: 35 * GiB, memTotal: 63 * GiB, ts: Date.now() - 5000, stale: false, seatsOnline: 2, ...over });
+  const beat = (over: Partial<CapacityMachine>): CapacityMachine => ({ machine: "studio-mac", cpuPct: 41, memUsed: 35 * GiB, memTotal: 63 * GiB, ts: Date.now() - 5000, stale: false, seatsOnline: 2, ...over });
   const answer = (...machines: CapacityMachine[]) => { capacity = async () => ({ ts: Date.now(), budgets: { providers: [] }, machines }); };
   const card = (label: string) => host.querySelector(`[data-machine="${label}"]`)?.textContent ?? "";
   const show = async () => { await act(async () => root.render(<MachinesPage client={client} project="demo" projects={["demo"]} />)); await flush(); };
@@ -128,9 +117,9 @@ describe("how each machine is doing", () => {
     answer(beat({ guardian: { mode: "enforcing", leftovers: 2, leftoverBytes: 3 * GiB, stopped24h: 4, named: ["node ×2 (3.0 GiB, demo seat)"] } }),
       beat({ machine: "my-laptop", cpuPct: 120, seatsOnline: 1, guardian: { mode: "off" } }));
     await show();
-    expect(card("Office-Mac")).toContain("Memory 35 of 63 GB · 2 seats online");
-    expect(card("Office-Mac")).toContain("Leftovers: 2 processes using 3.0 GB: node ×2 (3.0 GB, demo seat). 4 stopped in the last day.");
-    expect(host.querySelector('[data-machine="Office-Mac"] [role="meter"]')?.getAttribute("aria-valuetext")).toBe("41%");
+    expect(card("studio-mac")).toContain("Memory 35 of 63 GB · 2 seats online");
+    expect(card("studio-mac")).toContain("Leftovers: 2 processes using 3.0 GB: node ×2 (3.0 GB, demo seat). 4 stopped in the last day.");
+    expect(host.querySelector('[data-machine="studio-mac"] [role="meter"]')?.getAttribute("aria-valuetext")).toBe("41%");
     expect(card("my-laptop")).toContain("This machine");
     expect(card("my-laptop")).toContain("Leftovers: not watched");
     expect(button("Remove This machine")).toBeUndefined();
@@ -138,14 +127,14 @@ describe("how each machine is doing", () => {
   it("says how long a machine has been silent and keeps its last numbers", async () => {
     rows = [machine]; answer(beat({ ts: Date.now() - 3 * 3_600_000, stale: true }));
     await show();
-    expect(card("Office-Mac")).toContain("No report for 3 h. These are the last known numbers.");
-    expect(card("Office-Mac")).toContain("Memory 35 of 63 GB");
+    expect(card("studio-mac")).toContain("No report for 3 h. These are the last known numbers.");
+    expect(card("studio-mac")).toContain("Memory 35 of 63 GB");
   });
   it("keeps the machines and one line when the hub can't be read", async () => {
     rows = [machine]; capacity = async () => { throw new Error("hub down"); };
     await show();
-    expect(card("Office-Mac")).toContain("Julian's Studio");
-    expect(card("Office-Mac")).not.toContain("Leftovers");
+    expect(card("studio-mac")).toContain("Studio computer");
+    expect(card("studio-mac")).not.toContain("Leftovers");
     expect(host.textContent).toContain("Can't read how the machines are doing: hub down");
   });
 });
@@ -159,16 +148,16 @@ it("offers only healthy routed machines for adding a seat and passes its ID", as
   await act(async () => root.render(<SeatPicker crew={controls} trigger={props => <button {...props}>Start seat</button>} />));
   await click("Start seat"); await click("Machine: default");
   expect(button("Office laptop").getAttribute("aria-disabled")).toBe("true");
-  await click("Julian's Studio"); await click("Codex");
-  expect(controls.start).toHaveBeenCalledWith("codex", "Office-Mac", "medium");
-  await crewApi.action("trantor", "up", "codex", undefined, "Office-Mac");
-  expect(calls).toContainEqual(["up", "codex", "--json", "--machine", "Office-Mac"]);
+  await click("Studio computer"); await click("Codex");
+  expect(controls.start).toHaveBeenCalledWith("codex", "studio-mac", "medium");
+  await crewApi.action("trantor", "up", "codex", undefined, "studio-mac");
+  expect(calls).toContainEqual(["up", "codex", "--json", "--machine", "studio-mac"]);
 });
 it("swap shows its machine fixed and sends no placement override", async () => {
   const controls = crew();
-  const [seat] = seatViews([{ key: "kimi-1:trantor", label: "kimi-1", agent: "kimi-1", brand: "kimi", session: "kimi-1:trantor", online: true, machine: "Office-Mac", isOrchestrator: false }], [], [], [], "my-laptop");
-  const swap = seatMenuItems(seat, controls, label => label === "Office-Mac" ? "Julian's Studio" : label)[0];
-  expect(swap.sub?.heading).toContain("stays on Julian's Studio");
+  const [seat] = seatViews([{ key: "kimi-1:trantor", label: "kimi-1", agent: "kimi-1", brand: "kimi", session: "kimi-1:trantor", online: true, machine: "studio-mac", isOrchestrator: false }], [], [], [], "my-laptop");
+  const swap = seatMenuItems(seat, controls, label => label === "studio-mac" ? "Studio computer" : label)[0];
+  expect(swap.sub?.heading).toContain("stays on Studio computer");
   swap.sub!.items[0].sub!.items[0].onPick!();
   expect(controls.swap).toHaveBeenCalledWith("kimi-1", "codex");
 });

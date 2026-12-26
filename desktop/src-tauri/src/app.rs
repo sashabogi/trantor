@@ -235,6 +235,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(drag_trace::init())
         .manage(terminal::TerminalManager::default())
+        .manage(machine_flow::MachineFlows::default())
         .manage(HandoffChains::default())
         .manage(genesis::WakeChains::default())
         .plugin(tauri_plugin_opener::init())
@@ -370,6 +371,9 @@ pub fn run() {
             own_machine_names,
             crew_controls::workspace_cli,
             crew_controls::machine_cli,
+            machine_flow::machine_flow_start,
+            machine_flow::machine_flow_cancel,
+            machine_flow::machine_login_open,
             trantor_cli_compatibility,
             trantor_cli::config_command,
             trantor_cli_update::trantor_cli_update,

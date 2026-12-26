@@ -141,17 +141,25 @@ Check `trantor machine heartbeat status` for the last successful beat, the curre
 
 ## Add and name it
 
-Open **Settings → Machines → Add a machine**. Select an online device from the tailnet list, then enter your own name, such as “Office Mac Studio.” Check the SSH destination; add your remote login name if needed. Choose **Check and add**.
+Open **Settings → Machines → Add a machine**.
 
-Trantor makes a real SSH connection and checks Node, Trantor, herdr and a health sample. A failed check displays the error and saves nothing. An offline device cannot be selected. Refresh the list after connecting it to Tailscale.
+1. **Pick a computer.** The list shows each Tailscale device, its system, and whether it is online. An offline computer says **Turn it on first**. Its name is filled in; change it if you like. Check the open projects you want to copy there.
+2. **Paste one line.** Choose **Create an account for agents**, or **Use an account that exists** and enter its short name. Choose **Get the line**, copy it, then paste it into Terminal on that computer. The window lists what the line changes. **Read the script** shows a read-only preview with placeholders for the address, key and reply secret. Trantor waits for the computer to answer and continues by itself. The line expires after 15 minutes; **New line** replaces an expired invitation.
+3. **Trantor sets it up.** Each tool, project copy, access check and startup service has a progress row. Closing the window leaves setup running; the machine's card shows the same steps. **Try again** retries the failed step and runs a final check. If an early failure left later steps unstarted, **Continue unfinished steps** starts the next one.
+4. **Agents.** Claude, Codex and Kimi show their sign-in status. **Sign in** opens a Trantor terminal connected to the invited account on that computer. Follow the provider's instructions, then choose **Close terminal and check**. An unknown sign-in status is shown as **Sign-in not confirmed**; it is not reported as signed in.
+5. **Test.** Choose one included project and an installed agent. The test starts an agent there, asks it to make a commit on its own branch, then stops it. The card says **Ready** only after Trantor receives both the commit and confirmation that the test agent stopped. **Later** leaves an unfinished card at **Needs you** when no task is running. Reopen it with **Continue setup**.
 
-The CLI provides the same setup:
+Setup progress lasts while the app is running. Keep Trantor open while it works. Closing a sign-in terminal ends that sign-in command; it does not end the machine's setup. Provider sign-ins remain on the remote computer.
+
+For a computer you have already prepared manually, the CLI's existing check-and-add path remains available:
 
 ```sh
 trantor machine list --tailnet --json
-trantor machine add --name "Office Mac Studio" --ssh alex@office-mac --json
+trantor machine add --name "Office computer" --ssh worker@studio --json
 trantor machine list --json
 ```
+
+That command verifies the SSH route and tools before saving it. It does not run the invitation or installation flow.
 
 ## Start a seat there
 

@@ -53,6 +53,7 @@ mod local_hub;
 mod setup;
 mod hub;
 mod crew_controls;
+mod machine_flow;
 mod files;
 mod text_search;
 mod output_log;

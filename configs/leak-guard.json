@@ -12,6 +12,7 @@
     "desktop/src/shared/api/transport-errors.test.ts": ["ipv4=100.64.0.10"],
     "desktop/src/shared/codex.svg": ["ipv4=1.223.123.123"],
     "desktop/src/shared/linkify.test.ts": ["email=me@x.com"],
+    "desktop/src/v2/screens/Settings/MachineAdd.test.tsx": ["ipv4=100.64.0.2", "ipv4=100.64.0.3"],
     "desktop/src/v2/screens/Settings/MachinesPage.test.tsx": ["ipv4=100.64.0.45"],
     "desktop/src/v2/screens/Workspace/browserLinksPreviews.test.tsx": ["ipv4=100.64.0.10"],
     "ios/Packages/Features/Tests/FeaturesTests/IOSShellTests.swift": ["ipv4=100.64.0.10"],
