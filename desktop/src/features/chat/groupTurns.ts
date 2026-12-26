@@ -23,14 +23,15 @@ export function batch(blocks: Block[]): Array<Block | Block[]> {
 export function group(turns: Turn[]): Turn[] {
   const out: Turn[] = [];
   for (const t of turns) {
+    const blocks = t.blocks.map(b => b.kind === "tool" && b.started_at === undefined && t.ts !== undefined ? { ...b, started_at: t.ts } : b);
     const last = out[out.length - 1];
     // A queued turn never merges into a seen one (or vice versa) — merging would erase the one
     // flag that tells the operator "the session has not read this yet".
     if (last && last.role === t.role && !!last.queued === !!t.queued) {
-      last.blocks = [...last.blocks, ...t.blocks];
+      last.blocks = [...last.blocks, ...blocks];
       // #14250: the folded rows' last timestamp survives, so worked time spans the whole reply.
       if (t.ts !== undefined) last.endTs = t.ts;
-    } else out.push({ role: t.role, blocks: [...t.blocks], queued: t.queued, ts: t.ts, endTs: t.ts });
+    } else out.push({ role: t.role, blocks: [...blocks], queued: t.queued, ts: t.ts, endTs: t.ts });
   }
   return out;
 }

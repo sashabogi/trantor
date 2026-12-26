@@ -332,6 +332,37 @@ struct Mirror {
     read_error: Option<String>,
 }
 
+fn redact_mirror_text(value: &mut Value) {
+    match value {
+        Value::String(text) => *text = panes::redact(text),
+        Value::Array(values) => values.iter_mut().for_each(redact_mirror_text),
+        Value::Object(values) => values.values_mut().for_each(redact_mirror_text),
+        _ => {}
+    }
+}
+
+/// Only completion facts leave the desktop; full output stays in its transcript.
+fn attach_result(block: &mut Value, result: &chat::ChatToolResult) {
+    block["done"] = json!(true);
+    let exit_code = result.exit_code.or_else(|| {
+        (block["tool"] == "Bash").then(|| crate::transcript_facts::bash_exit_code(&result.preview, !result.ok)).flatten()
+    });
+    let failed = !result.ok || exit_code.is_some_and(|code| code != 0);
+    block["failed"] = json!(failed);
+    if let Some(object) = block.as_object_mut() { object.remove("error"); }
+    if failed {
+        if let Some(line) = result.preview.lines().map(str::trim).find(|line| {
+            !line.is_empty() && !line.strip_prefix("Exit code ")
+                .is_some_and(|code| code.trim().parse::<i32>().is_ok())
+        }) {
+            block["error"] = json!(panes::redact(line).chars().take(300).collect::<String>());
+        }
+    }
+    if block["tool"] == "AskUserQuestion" {
+        block["answer"] = json!(panes::redact(&result.preview));
+    }
+}
+
 impl Mirror {
     /// The log line a transcript read deserves: one when an error starts or changes, one when it
     /// clears, nothing while the state holds. example-project-n's missing transcript printed
@@ -386,6 +417,7 @@ impl Mirror {
         chat::merge_chat_meta(&mut self.meta, snapshot.meta);
         for turn in snapshot.turns {
             let mut value = serde_json::to_value(turn).map_err(|e| e.to_string())?;
+            redact_mirror_text(&mut value);
             value["idx"] = json!(self.total);
             self.total += 1;
             self.turns.push(value);
@@ -393,14 +425,9 @@ impl Mirror {
         for turn in &mut self.turns {
             if let Some(blocks) = turn["blocks"].as_array_mut() {
                 for block in blocks {
-                    if block["tool"] == "AskUserQuestion" {
-                        if let Some(result) = snapshot
-                            .results
-                            .iter()
-                            .find(|r| block["tool_id"] == r.tool_id)
-                        {
-                            block["answer"] = json!(result.preview);
-                        }
+                    if block["kind"] != "tool" { continue; }
+                    if let Some(result) = snapshot.results.iter().rev().find(|r| block["tool_id"] == r.tool_id) {
+                        attach_result(block, result);
                     }
                 }
             }

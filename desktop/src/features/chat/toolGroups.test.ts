@@ -108,28 +108,25 @@ describe("groupBlocks", () => {
     expect(types(groupBlocks(blocks, resultsFor(blocks)))).toEqual(["group", "block", "group"]);
   });
 
-  it("a failed call is never folded and opens itself", () => {
+  it("a failed call folds with its neighbours", () => {
     const blocks = [read("/a"), read("/b"), bash("npm test"), read("/c"), read("/d")];
     const results = resultsFor(blocks, { [blocks[2]?.tool_id ?? ""]: { ok: false, exit_code: 1 } });
     const items = groupBlocks(blocks, results);
-    expect(types(items)).toEqual(["group", "call", "group"]);
-    const failed = items[1];
-    expect(failed?.type === "call" && failed.open).toBe(true);
-    expect(failed?.type === "call" && failed.call.failed).toBe(true);
+    expect(types(items)).toEqual(["group"]);
+    expect(items[0].type === "group" && items[0].calls[2].failed).toBe(true);
   });
 
-  it("a commit is never folded, even beside other calls", () => {
+  it("a commit joins the run beside other calls", () => {
     const blocks = [edit("/a"), edit("/b"), commit("git commit -m x"), bash("git push")];
     const items = groupBlocks(blocks, resultsFor(blocks));
-    expect(types(items)).toEqual(["group", "call", "call"]);
-    const c = items[1];
-    expect(c?.type === "call" && c.open).toBe(false);
+    expect(types(items)).toEqual(["group"]);
+    expect(items[0].type === "group" && items[0].calls[2].kind).toBe("commit");
   });
 
-  it("a failed commit is a failed call, open", () => {
+  it("a failed commit stays closed", () => {
     const b = commit("git commit -m x");
     const [item] = groupBlocks([b], resultsFor([b], { [b.tool_id ?? ""]: { ok: false } }));
-    expect(item?.type === "call" && item.open).toBe(true);
+    expect(item?.type === "call" && item.open).toBe(false);
   });
 
   it("an ask passes through as a block and splits the run", () => {
@@ -206,7 +203,7 @@ describe("foldBeforeReply", () => {
     expect(types(items)).toEqual(["fold", "block"]);
     const fold = items[0];
     expect(fold?.type === "fold" && fold.summary).toBe("Explored 2 files, edited 1 file, ran 1 command");
-    expect(fold?.type === "fold" && fold.items.length).toBe(1);
+    expect(fold?.type === "fold" && fold.items.length).toBe(4);
     expect(fold?.type === "fold" && fold.calls.length).toBe(4);
   });
 
@@ -220,24 +217,20 @@ describe("foldBeforeReply", () => {
     expect(foldBeforeReply(items, true)).toBe(items);
   });
 
-  it("failed calls, commits and asks stay out of the fold", () => {
+  it("failures and commits fold, while asks split runs", () => {
     const ask: Block = { kind: "tool", tool: "AskUserQuestion", text: "which?", tool_id: "askx", ask: [] };
     const bad = bash("npm test");
     const items = foldBeforeReply(turn([read("/a"), read("/b"), bad, commit("git commit -m x"), ask, edit("/e"), text("reply")], { [bad.tool_id ?? ""]: { ok: false } }), true);
-    expect(types(items)).toEqual(["fold", "call", "call", "block", "block"]);
+    expect(types(items)).toEqual(["fold", "block", "fold", "block"]);
     const fold = items[0];
-    expect(fold?.type === "fold" && fold.summary).toBe("Explored 2 files, edited 1 file");
-    const failed = items[1];
-    expect(failed?.type === "call" && failed.open).toBe(true);
+    expect(fold?.type === "fold" && fold.summary).toBe("Explored 2 files, committed 1 commit, 1 failed");
   });
 
-  it("thinking folds with the calls, narration text stays", () => {
+  it("thinking and narration stay between separate folds", () => {
     const blocks: Block[] = [{ kind: "thinking", text: "hm" }, read("/a"), text("Looking now."), edit("/b"), text("All done.")];
     const items = foldBeforeReply(turn(blocks), true);
-    expect(types(items)).toEqual(["fold", "block", "block"]);
-    const fold = items[0];
-    expect(fold?.type === "fold" && fold.items.length).toBe(3);
-    expect(items.map(i => i.type === "block" && i.block.text)).toEqual([false, "Looking now.", "All done."]);
+    expect(types(items)).toEqual(["block", "fold", "block", "fold", "block"]);
+    expect(items.map(i => i.type === "block" && i.block.text)).toEqual(["hm", false, "Looking now.", false, "All done."]);
   });
 
   it("thinking alone is not folded away", () => {
@@ -248,5 +241,22 @@ describe("foldBeforeReply", () => {
   it("calls after the final text are not folded", () => {
     const items = foldBeforeReply(turn([read("/a"), read("/b"), text("reply"), read("/c"), read("/d")]), true);
     expect(types(items)).toEqual(["fold", "block", "group"]);
+  });
+});
+
+
+describe("#18378 quiet runs", () => {
+  it("keeps failures and commits in a run across empty thinking", () => {
+    const bad = bash("check");
+    const blocks = [read("/a"), { kind: "thinking" as const, text: "  " }, bad, commit("git commit -m fix")];
+    const items = groupBlocks(blocks, resultsFor(blocks, { [bad.tool_id!]: { ok: false } }));
+    expect(types(items)).toEqual(["group"]);
+    expect(items[0].type === "group" && items[0].calls.length).toBe(3);
+  });
+  it("keeps thinking visible and does not collect calls across narration", () => {
+    const blocks = [read("/a"), { kind: "thinking" as const, text: "Considering the result" }, read("/b"), text("Done")];
+    const items = foldBeforeReply(groupBlocks(blocks, resultsFor(blocks)), true);
+    expect(items.filter(i => i.type === "block").map(i => i.type === "block" && i.block.text)).toEqual(["Considering the result", "Done"]);
+    expect(types(items)).toEqual(["fold", "block", "fold", "block"]);
   });
 });
