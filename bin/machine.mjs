@@ -105,12 +105,12 @@ try {
     const rows = await localProjectRows({});
     if (forLabel) {
       const presence = await machineProjectPresence(forLabel, {});
-      for (const row of rows) row.there = !!presence.get(row.project);
+      for (const row of rows) row.there = presence === null ? null : !!presence.get(row.project);
     }
     result = { projects: rows };
   }
   else if (action === "add-projects") {
-    const emit = row => console.log(args.includes("--json") ? JSON.stringify(row) : row.steps ? `${row.ok ? "ok" : "failed"}${row.failed.length ? `: ${row.failed.join(", ")}` : `: ${row.label}`}` : `${row.id}: ${row.state}${row.project ? ` ${row.project}` : ""}${row.reason ? ` — ${row.reason}` : ""}`);
+    const emit = row => console.log(args.includes("--json") ? JSON.stringify(row) : row.steps ? `${row.ok ? "ok" : "failed"}: ${row.reason ?? (row.failed.length ? row.failed.join(", ") : row.label)}` : `${row.id}: ${row.state}${row.project ? ` ${row.project}` : ""}${row.reason ? ` — ${row.reason}` : ""}`);
     result = await addProjects(args[0] ?? "", { projects: projects() }, { emit });
     if (!result.ok) process.exitCode = 1;
   }

@@ -199,6 +199,35 @@ test("an old CLI answers the machine list with nothing there, and a broken answe
   await assert.rejects(machineProjectPresence("missing", { env: w.env, config: w.config, run: async () => "" }), /not found/i);
 });
 
+// --- round 2 (#18456 review): honest and repeatable ---
+
+test("an old CLI that cannot list its projects reads as unknown, never as not there", async t => {
+  const w = await sizedWorld(t, ["alpha"]);
+  const unknown = await machineProjectPresence("fixture", { env: w.env, config: w.config, run: async () => JSON.stringify({ machine: "fixture", check: { hubs: [{ project: "alpha", configured: true, address: "https://hub.example" }] } }) });
+  assert.equal(unknown, null, "hubs without project rows means the CLI is too old to ask");
+  const known = await machineProjectPresence("fixture", { env: w.env, config: w.config, run: async () => JSON.stringify({ machine: "fixture", check: { hubs: [{ project: "alpha", configured: true, address: "https://hub.example" }], projects: [{ project: "alpha", present: false }] } }) });
+  assert(known instanceof Map, "an empty report from a new CLI is known: nothing is there");
+  assert.equal(known.get("alpha"), false);
+});
+
+test("add-projects stops before the first change when the machine cannot report its projects", async t => {
+  const w = fakeSetup(t, {});
+  let calls = 0;
+  w.deps.run = async (command, args) => {
+    calls++;
+    if (command === "ssh" && String(args.at(-1)).includes("machine self --json --check-data"))
+      return JSON.stringify({ machine: "fixture", check: { hubs: [{ project: "demo", configured: true, address: "https://hub.example" }] } });
+    throw new Error("an old CLI must not be touched");
+  };
+  const events = [];
+  const result = await addProjects("fixture", { projects: ["demo"] }, { ...w.deps, emit: row => events.push(row) });
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "Update Trantor on that machine first, then add projects.");
+  assert.deepEqual(result.failed, []);
+  assert.equal(events.at(-1).reason, result.reason, "the last row carries the reason");
+  assert.equal(calls, 1, "only the read-only presence ask happened");
+});
+
 // --- add-projects and update over the one existing setup ---
 
 function shellInput(input) {
