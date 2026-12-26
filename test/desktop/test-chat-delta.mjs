@@ -16,8 +16,9 @@ if (cargo.status !== 0) {
 }
 // Compile the production publisher with inert transcript types; this drill cannot call herdr.
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const source = readFileSync(join(root, "desktop/src-tauri/src/remote.rs"), "utf8");
-function section(start, end) {
+const publisher = readFileSync(join(root, "desktop/src-tauri/src/remote.rs"), "utf8");
+const beside = name => readFileSync(join(root, "desktop/src-tauri/src", name), "utf8");
+function section(start, end, source = publisher) {
   const from = source.indexOf(start), to = source.indexOf(end, from + start.length);
   if (from < 0 || to < 0) throw new Error(`publisher boundary missing: ${start}`);
   return source.slice(from, to);
@@ -29,6 +30,7 @@ name = "chat-delta-drill"
 version = "0.0.0"
 edition = "2021"
 [dependencies]
+regex = "1"
 serde_json = "1"
 url = "2"
 tokio = { version = "1", features = ["rt", "macros"] }
@@ -43,13 +45,19 @@ mod chat {
     impl TranscriptTail {
         pub fn read_new_lines(&mut self, _: &std::path::Path) -> std::io::Result<((), Vec<String>, usize)> { Ok(((), vec![], 0)) }
     }
-    pub struct ToolResult { pub tool_id: String, pub preview: String }
-    pub struct Snapshot { pub meta: ChatMeta, pub turns: Vec<serde_json::Value>, pub results: Vec<ToolResult> }
+    pub struct ChatToolResult { pub tool_id: String, pub ok: bool, pub preview: String, pub exit_code: Option<i32>, pub duration_ms: Option<u64> }
+    pub struct Snapshot { pub meta: ChatMeta, pub turns: Vec<serde_json::Value>, pub results: Vec<ChatToolResult> }
     pub fn read_context_window() -> Option<u64> { None }
     pub fn decode_chat_lines_with_context_window(_: Vec<String>, _: usize, _: Option<u64>) -> Snapshot {
         Snapshot { meta: ChatMeta::default(), turns: vec![], results: vec![] }
     }
     pub fn merge_chat_meta(_: &mut ChatMeta, _: ChatMeta) {}
+}
+mod panes {
+${section("fn secret_patterns()", "/// Prompt text as the hub takes it", beside("panes.rs"))}
+}
+mod transcript_facts {
+${section("pub(crate) fn bash_exit_code(", "#[cfg(test)]", beside("transcript_facts.rs"))}
 }
 ${section("const WINDOW:", ";\n")};
 ${section("fn epoch_millis()", "fn pane_blocked(")}
@@ -74,7 +82,9 @@ if (spawnSync("cargo", ["generate-lockfile", "--offline", ...manifest], { env, e
   console.log("test-chat-delta skipped: serde_json/url/tokio not in the crate cache and not fetchable");
   process.exit(0);
 }
-const child = spawn("cargo", ["test", "--offline", "--manifest-path", join(dir, "Cargo.toml"), "--", "--test-threads=1"], {
+const child = spawn("cargo", ["test", "--offline", "--manifest-path", join(dir, "Cargo.toml"), "--", "--test-threads=1",
+  // Reads a real transcript, which the stand-in above doesn't; the app's own cargo suite runs it.
+  "--skip", "late_tool_result_republishes_its_turn"], {
   stdio: "inherit", env: { ...env,
     CARGO_TARGET_DIR: join(root, ".agent-bus-out/chat-delta-target") },
 });
