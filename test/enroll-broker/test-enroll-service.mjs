@@ -119,7 +119,8 @@ test("install names the one path in the package or its dependencies that another
   const mine = { ...m.host, account: { ...m.host.account, gid: group } };
   // Root's own group always counts as root's, so root has to hand the file to another one.
   if (!uid) chownSync(shared, 0, 4712);
-  await assert.rejects(install(m.options, { ...m.host, account: { ...m.host.account, gid: uid ? 4712 : 0 } }), /could change .*x\.mjs/, "a group that isn't the account's own");
+  // Check this file first so a shared scratch ancestor cannot obscure its exact refusal path.
+  await assert.rejects(install(m.options, { ...m.host, node: shared, account: { ...m.host.account, gid: uid ? 4712 : 0 } }), /could change .*x\.mjs/, "a group that isn't the account's own");
   if (!uid) chownSync(shared, 0, group);
   assert.match((await install(m.options, mine)).join(), /runs as keeper/, "the account's own group is no other account");
 });

@@ -4,6 +4,11 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.269 (2026-12-25)
+
+- On a machine that uses the enrolment service, `trantor up` now checks that a new agent's name is free before it starts anything. If an old agent still holds the name, it takes the next number and tells you.
+- An agent the hub refuses no longer starts working without access to its board. `trantor up` stops and says why. A short hub outage doesn't stop an agent.
+
 ## CLI 0.18.268 (2026-12-25)
 
 - Starting an agent on a machine whose account holds no owner key works now. It stopped before the start, because Trantor still looked for a person's key there.

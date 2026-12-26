@@ -2,7 +2,7 @@
 import { normalizeUpSeat, parkedSeat } from "../lib/seat-revival.mjs";
 import { releaseDeadSeat } from "../lib/seat-retirement.mjs";
 import { seatProcesses, signalProcesses } from "./crew/processes.mjs";
-import { allocatePersona } from "../lib/persona.mjs";
+import { claimPersona, releasePersona } from "./crew/claim-persona.mjs";
 import { join } from "node:path";
 import { call, createContext } from "./crew/core.mjs";
 import { createCmuxAdapter, spawnCmux } from "./crew/cmux.mjs";
@@ -116,8 +116,8 @@ function connect() {
 // Names in use for this project, here and on the machines this one knows.
 async function namesInUse(options, mustKnowElsewhere) {
   const occupied = readRows(ctx).filter(row => row.project === ctx.project).map(row => row.persona);
-  if (overSsh) return [...occupied, ...await remoteOccupied({ ...ctx, requested: options.persona })];
   if (ctx.dry) return occupied;
+  if (overSsh) return [...occupied, ...await remoteOccupied({ ...ctx, requested: options.persona })];
   try { return [...occupied, ...await namesElsewhere(ctx)]; }
   catch (error) {
     if (mustKnowElsewhere) throw error;
@@ -139,6 +139,7 @@ async function runUp(options, { mustKnowElsewhere = false } = {}) {
   if (requested.disabled.length) {
     throw new Error(`[crew] ✗ ${requested.disabled.join(", ")} ${requested.disabled.length === 1 ? "is" : "are"} disabled in ~/.agent-bus/config.json — enable the seat in Settings → Agents`);
   }
+  notStarted = [...options.specs];
   if (!ctx.dry) await checkSeatsHere(ctx, options.specs);
   prune(ctx, adapters);
   if (options.persona && !ctx.dry) releaseDeadSeat(ctx, options.persona);
@@ -150,21 +151,29 @@ async function runUp(options, { mustKnowElsewhere = false } = {}) {
   // #7760: build once in the first seat's worktree before any seat gets a contract.
   const skipped = [], unresolved = [];
   const occupied = await namesInUse(options, mustKnowElsewhere);
-  options.specs = options.specs.map(spec => {
-    const resolved = resolveSpec(ctx, spec, options.task, options.difficulty, skipped);
-    if (!resolved) { unresolved.push(spec); return null; }
-    const target = options.persona || resolved.agent;
-    if (!occupied.includes(target) && seatProcesses(ctx, ctx.project, target).length) occupied.push(target);
-    const revive = parkedSeat(join(ctx.home, ".agent-bus"), ctx.project, options.persona);
-    const available = revive ? occupied.filter(name => name !== options.persona) : occupied;
-    const seat = allocatePersona({ dir: join(ctx.home, ".agent-bus"), project: ctx.project, ...resolved, name: options.persona, occupied: available, dry: ctx.dry });
-    occupied.push(seat.persona);
-    return { ...resolved, ...seat, revive };
-  }).filter(Boolean);
+  const claimed = [];
+  try {
+    for (const spec of options.specs) {
+      const resolved = resolveSpec(ctx, spec, options.task, options.difficulty, skipped);
+      if (!resolved) { unresolved.push(spec); continue; }
+      const target = options.persona || resolved.agent;
+      if (!occupied.includes(target) && seatProcesses(ctx, ctx.project, target).length) occupied.push(target);
+      const revive = parkedSeat(join(ctx.home, ".agent-bus"), ctx.project, options.persona);
+      const available = revive ? occupied.filter(name => name !== options.persona) : occupied;
+      const seat = await claimPersona({ hub: ctx.hub, dir: join(ctx.home, ".agent-bus"), project: ctx.project, ...resolved, name: options.persona, occupied: available, dry: ctx.dry });
+      occupied.push(seat.persona);
+      claimed.push({ ...resolved, ...seat, revive });
+    }
+  } catch (error) {
+    for (const seat of claimed) releasePersona({ dir: join(ctx.home, ".agent-bus"), project: ctx.project, dry: ctx.dry }, seat.persona);
+    throw error;
+  }
+  options.specs = claimed;
   resultSeat = options.specs.map(seat => seat.persona).join(",");
   if (!ctx.dry && options.specs.length) await preflightFirstSeat(ctx, options.specs[0].persona);
   const started = epochMs();
-  mayHaveStarted ||= options.specs.length > 0;
+  notStarted = unresolved;
+  mayHaveStarted ||= !ctx.dry && options.specs.length > 0;
   spawnCrew(options, skipped);
   if (ctx.dry) {
     console.log("— dry run: no bus verify —");

@@ -118,16 +118,16 @@ test("a seat of another machine keeps its name, whether it was there first or ca
   const w = await enrollWorld(t);
   const there = seatKey("codex:demo"), here = seatKey("codex:demo");
   await w.takeAsOwner(there);
-  assert.deepEqual(await w.enroll(here), { ok: false, reason: "enroll-409" }, "never registered, so only the hub knows and refuses the invite");
+  assert.deepEqual(await w.enroll(here), { ok: false, reason: "name-held" }, "never registered, so only the hub knows and refuses the invite");
   await w.call(there, "POST", "/register", { session: there.name, project: "demo", kind: "agent" });
-  assert.deepEqual(await w.enroll(here), { ok: false, reason: "service-name-taken" });
+  assert.deepEqual(await w.enroll(here), { ok: false, reason: "name-held" });
   assert.equal((await w.call(there, "GET", "/tasks?project=demo")).status, 200);
 
   const mine = seatKey("kimi:demo"), moved = seatKey("kimi:demo");
   assert.equal((await w.enroll(mine)).ok, true);
   await w.takeAsOwner(moved);
-  assert.equal((await w.enroll(mine)).reason, "service-name-taken", "the owner moved it away");
-  assert.equal((await w.enroll(seatKey("kimi:demo"))).reason, "service-name-taken");
+  assert.equal((await w.enroll(mine)).reason, "name-held", "the owner moved it away");
+  assert.equal((await w.enroll(seatKey("kimi:demo"))).reason, "name-held");
   assert.equal((await w.call(moved, "GET", "/tasks?project=demo")).status, 200);
 });
 

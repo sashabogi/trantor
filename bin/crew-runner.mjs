@@ -23,7 +23,7 @@ import { seatBuildCacheEnv } from "../lib/seat-cache.mjs";
 import { runnerPersona } from "../lib/persona.mjs";
 import { loadOrCreate } from "../lib/identity.mjs";
 import { signedHeaders } from "../lib/signed-fetch.mjs";
-import { ensureEnrolled } from "../lib/enroll.mjs";
+import { definiteEnrollmentRefusal, ensureEnrolled } from "../lib/enroll.mjs";
 import { redactKeys } from "../lib/redact.mjs";
 import { goneText, watchOutput } from "../lib/runner-output.mjs";
 import { readTurnState, writeTurnState } from "../lib/turnstate.mjs";
@@ -189,6 +189,15 @@ function hubUrl() {
   return "http://127.0.0.1:4477";
 }
 const HUB = hubUrl();
+// A definite refusal cannot do useful work. Temporary failures still permit offline work.
+const enrolment = await ensureEnrolled(HUB, identity, PROJ);
+if (!enrolment.ok && definiteEnrollmentRefusal(enrolment.reason)) {
+  console.log(`\x1b[33m[runner]\x1b[0m not enrolled on ${HUB} (${enrolment.reason}); no turn was started`);
+  process.exit(1);
+}
+if (!enrolment.ok && enrolment.reason !== "hub-unreachable") {
+  console.log(`\x1b[33m[runner]\x1b[0m not enrolled on ${HUB} (${enrolment.reason}); cards may not record`);
+}
 // #15736: a remote seat's worktree has no node_modules and its machine may have no pnpm. Install in
 // the background (capped); the seat starts either way and a failure costs one bus line.
 if (IN_SEAT_WORKTREE && !TEST_SANDBOX) {
@@ -205,13 +214,6 @@ if (IN_SEAT_WORKTREE && !TEST_SANDBOX) {
       });
     } catch {}
   }).catch(() => {});
-}
-// On an authenticated hub a freshly-created seat keypair is an UNKNOWN identity, so every call 401s
-// and the seat goes silently quiet (we fail open by design). Self-enrol first, with a short-lived
-// project-scoped invite from the operator's owner key or from the enrolment service (enrollSocket).
-const enrolment = await ensureEnrolled(HUB, identity, PROJ);
-if (!enrolment.ok && enrolment.reason !== "hub-unreachable") {
-  console.log(`\x1b[33m[runner]\x1b[0m not enrolled on ${HUB} (${enrolment.reason}) — cards may not record`);
 }
 // #17932: the queue, the position on the bus, an open question and a park live in the seat's one record.
 const seatState = await openOwnState();
