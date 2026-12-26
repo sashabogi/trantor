@@ -63,6 +63,13 @@ it("passes the existing ordinary account only when chosen", async () => {
   });
   await click("Get the line"); expect(calls[0].args.slice(-2)).toEqual(["--account", "worker"]);
 });
+it("continues with every step that is left, not one at a time", async () => {
+  await mount(); await click("Office computer"); await click("Get the line");
+  await act(async () => { calls[0].row({ state: "joined", label: "studio", ssh: "agents@studio" }); calls[0].row({ state: "checked", label: "studio" }); calls[0].finish(); });
+  await act(async () => { calls[1].finish(); });
+  await click("Continue unfinished steps");
+  expect(calls[2].args).toEqual(["setup", "studio", "--project", "demo"]);
+});
 it("shows the expiring line and a read-only scrolling script preview", async () => {
   vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
   await mount(); await click("Office computer"); await click("Get the line");

@@ -26,7 +26,7 @@ export function MachineSteps({ flow, store, footer }: { flow: Flow; store: Onboa
     })}
     <MachineFooter target={footer}>
     {!flow.busy && flow.error && flow.steps.length > 0 && flow.steps.every(step => step.state === "ok") && <Button onClick={() => void store.setup(flow.device, "check")}>Check setup again</Button>}
-    {!flow.busy && !failed && Object.keys(SETUP_NAMES).some(id => !flow.steps.some(step => step.id === id)) && <Button onClick={() => void store.setup(flow.device, Object.keys(SETUP_NAMES).find(id => !flow.steps.some(step => step.id === id)))}>Continue unfinished steps</Button>}
+    {!flow.busy && !failed && Object.keys(SETUP_NAMES).some(id => !flow.steps.some(step => step.id === id)) && <Button onClick={() => void store.setup(flow.device)}>Continue unfinished steps</Button>}
     </MachineFooter>
   </div>;
 }

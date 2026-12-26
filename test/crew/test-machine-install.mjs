@@ -106,6 +106,44 @@ test("unmanaged routes, invalid steps and loopback hubs fail before mutation", a
   assert.equal(w.calls.length, 0);
   assert.equal(remoteHub("https://hub.example"), "https://hub.example");
 });
+test("a project that can't be copied is named and doesn't hold up the machine", async t => {
+  const w = fakeSetup(t), run = w.deps.run;
+  w.deps.checkout = project => project === "pinned-only" ? null : join(w.home, project);
+  w.deps.run = async (command, args, opts) => {
+    if (command === "git" && args[1].endsWith("empty") && args[2] === "rev-parse") throw new Error("git exited 128");
+    return run(command, args, opts);
+  };
+  const result = await setupMachine("fixture", { projects: ["sample", "pinned-only", "empty"] }, w.deps);
+  assert(result.ok, JSON.stringify(result));
+  const row = result.steps.find(step => step.id === "projects");
+  assert.match(row.reason, /pinned-only has no folder on this computer/); assert.match(row.reason, /empty has no commit yet/);
+});
+test("one failed copy doesn't stop the others, and the step says which one it was", async t => {
+  const w = fakeSetup(t), run = w.deps.run, pushed = [];
+  w.deps.checkout = project => join(w.home, project);
+  w.deps.run = async (command, args, opts) => {
+    if (command === "git" && args.includes("push")) {
+      assert(opts.timeout >= 1_800_000, "a big project needs more than three minutes");
+      if (args[1].endsWith("broken")) throw new Error("git exited 1");
+      pushed.push(args[1]);
+    }
+    if (command === "ssh" && shellInput(opts.input).includes(".git/trantor-machine-setup")) return "changed";
+    return run(command, args, opts);
+  };
+  const result = await setupMachine("fixture", { projects: ["one", "broken", "two"] }, w.deps);
+  assert.equal(pushed.length, 2); assert(!result.ok);
+  const row = result.steps.find(step => step.id === "projects");
+  assert.equal(row.state, "failed"); assert.match(row.reason, /1 of 3 .*broken/);
+  assert(w.events.some(event => event.id === "projects" && event.state === "running" && event.reason === "Copying 2 of 3: broken"));
+  assert.equal(result.steps.find(step => step.id === "services").state, "ok");
+});
+test("a machine without projects can finish", async t => {
+  const w = fakeSetup(t);
+  w.deps.check = (route, run, options) => { const report = machineReport(route, run, options); return { ...report, steps: report.steps.map(row => ["hub", "heartbeat"].includes(row.id) ? { ...row, state: "missing" } : row) }; };
+  const result = await setupMachine("fixture", {}, w.deps);
+  assert(result.ok, JSON.stringify(result.steps.at(-1).reason));
+  assert(!(await setupMachine("fixture", { projects: ["sample"] }, w.deps)).ok, "with a project the hub must answer");
+});
 test("PATH/config scripts execute idempotently and preserve unrelated configuration", ordinary, t => {
   const w = fixture(t);
   writeFileSync(join(w.home, ".bashrc"), "[ -z \"$PS1\" ] && return\n# existing\n");

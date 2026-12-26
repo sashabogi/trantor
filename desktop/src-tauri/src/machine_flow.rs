@@ -68,8 +68,8 @@ fn name(value: &str) -> bool {
     !value.trim().is_empty() && value.chars().count() <= 80 && !value.chars().any(char::is_control)
 }
 fn project_options(args: &[&str]) -> bool {
-    // 100 projects, the same limit as checkProjects in the CLI.
-    args.len() <= 200 && args.len() % 2 == 0
+    // 200 projects, the same limit as checkProjects in the CLI.
+    args.len() <= 400 && args.len() % 2 == 0
         && args.chunks(2).all(|pair| pair[0] == "--project" && atom(pair[1]))
 }
 fn allowed(args: &[String]) -> bool {
@@ -187,7 +187,7 @@ async fn run(mut command: tokio::process::Command, mut cancelled: oneshot::Recei
     let stdout = child.stdout.take().ok_or("Could not read Trantor progress.")?;
     let output = tokio::select! {
         _ = &mut cancelled => Err("Stopped. You can try again when you are ready.".into()),
-        _ = tokio::time::sleep(Duration::from_secs(45 * 60)) => Err("Setup took too long. Check the connection and try the unfinished step again.".into()),
+        _ = tokio::time::sleep(Duration::from_secs(3 * 60 * 60)) => Err("Setup took too long. Check the connection and try the unfinished step again.".into()),
         result = lines(stdout, emit) => result,
     };
     if let Err(reason) = output { stop(&mut child, grace).await; return Err(reason); }
@@ -246,8 +246,8 @@ mod tests {
             all.push("--json".into());
             all
         };
-        assert!(allowed(&many(36)), "everything the window offers can be ticked");
-        assert!(!allowed(&many(101)));
+        assert!(allowed(&many(97)), "everything the window offers can be ticked");
+        assert!(!allowed(&many(201)));
         for bad in [args(&["machine", "setup", "studio", "--step", "all", "--json"]), args(&["machine", "setup", "studio", "--project", "--all", "--json"]), args(&["machine", "invite", "--device", "x", "--name", "Name", "--account", "root;id", "--json"]), args(&["up", "codex", "--json"])] { assert!(!allowed(&bad)); }
     }
     #[test]

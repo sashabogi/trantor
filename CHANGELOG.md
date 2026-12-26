@@ -6,12 +6,14 @@ The desktop app shows its own section in "What's new" after an update, and every
 
 ## Trantor 2.1.157 (2026-12-26)
 
-- "Add a machine" works with many projects. With more than 20 ticked, setup stopped before the first step and said the connection had failed. You can tick up to 100 now.
+- "Add a machine" works with many projects. With more than 20 ticked, setup stopped before the first step and said the connection had failed. You can tick up to 200 now.
 - When Trantor itself refuses a step there, you see its reason instead of "The connection failed".
+- A project that can't be copied, because it has no folder here or no commit yet, is named and left out. Before, it stopped the whole setup. If one copy fails, the others still go, and you see which one is being copied.
+- "Continue unfinished steps" does all the steps that are left, not one for each click.
 
 ## CLI 0.18.274 (2026-12-26)
 
-- `trantor machine setup` and `machine check` take up to 100 projects, it was 20.
+- `trantor machine setup` and `machine check` take up to 200 projects, it was 20. A big project gets 30 minutes to copy, and a machine without projects can finish its setup.
 
 ## Trantor 2.1.156 (2026-12-26)
 
