@@ -11,7 +11,7 @@ export type Agent = { id: AgentId; installed: boolean | null; signedIn: boolean 
 export type Flow = {
   device: string; name: string; projects: string[]; account?: string; label?: string; ssh?: string;
   phase: "invite" | "setup" | "agents" | "test" | "ready";
-  busy: boolean; error?: string; command?: string; expiresAt?: number; expired?: boolean;
+  busy: boolean; error?: string; command?: string; expiresAt?: number; expired?: boolean; cancelling?: boolean; cancelled?: boolean;
   steps: Step[]; agents: Agent[]; testState?: string; commit?: string; branch?: string;
 };
 export type Choice = Pick<Flow, "device" | "name" | "projects" | "account">;

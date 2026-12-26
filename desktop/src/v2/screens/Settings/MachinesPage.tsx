@@ -40,7 +40,7 @@ export function MachinesPage({ client, query = "", project, projects }: { client
       {flows.filter(flow => !machines.some(machine => machine.label === flow.label)).map(flow => <div key={flow.device} className="rounded-lg border border-[var(--v2-edge)] p-3"><strong>{flow.name}</strong><MachineProgress flow={flow} onOpen={() => { setSelected(flow.device); setAdding(true); }} /></div>)}
       {!loading && <MachineCards client={client} machines={machines} local={local} progress={row => { const flow = flows.find(flow => flow.label === row.label); return flow && <MachineProgress flow={flow} onOpen={() => { setSelected(flow.device); setAdding(true); }} />; }} action={row => <Button variant="danger" disabledReason={flows.some(flow => flow.label === row.label && flow.busy) ? "Wait for setup to finish" : null} onClick={() => { setError(null); setRemoving(row); }}>Remove {row.name}</Button>} />}
     </div>
-    {adding && <MachineAdd projects={[...new Set([...projects, ...(project ? [project] : [])])]} device={selected} onClose={() => { setAdding(false); changed(); }} />}
+    {adding && <MachineAdd project={project} projects={[...new Set([...projects, ...(project ? [project] : [])])]} device={selected} onClose={() => { setAdding(false); changed(); }} />}
     {removing && <MachineRemove machine={removing} onClose={() => setRemoving(null)} onRemoved={() => { onboardingStore.forget(removing.label); changed(); }} />}
   </Section>
   {!loading && <NewAgentMachine query={query} machines={machines} local={local} project={project} projects={projects} />}

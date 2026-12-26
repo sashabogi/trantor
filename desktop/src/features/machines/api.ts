@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { reportIfTrantorCliCompatibilityError } from "../../shared/api/trantorCliCompatibility";
 
-export type Machine = { label: string; name: string; ssh: string; versions?: string; available?: boolean; reason?: string };
+export type Machine = { label: string; name: string; ssh: string; device?: string; versions?: string; available?: boolean; reason?: string };
 export type MachineRemoval = { command?: string; accountCreated?: boolean };
 export type TailnetDevice = { id: string; host: string; ssh: string; dns?: string; sshConfigHost?: string; online: boolean; os: string };
 export async function machineCommand<T>(args: string[]): Promise<T> {

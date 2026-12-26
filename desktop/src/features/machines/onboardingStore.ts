@@ -39,15 +39,15 @@ export function createOnboardingStore(stream: Stream) {
     const run = stream(args, row => {
       last = row;
       const flow = get(device);
-      if (flow) set(device, progress(flow, operation, row));
+      if (flow && !(operation === "invite" && (flow.cancelling || flow.cancelled))) set(device, progress(flow, operation, row));
     });
     running.set(device, run);
     try {
       await run.done;
       const complete = operation === "invite" ? ["checked", "expired", "failed"].includes(last.state ?? "") : last.ok !== undefined;
-      if (!complete) set(device, { error: "Trantor did not confirm the result. Update the CLI, then check this step again." });
+      if (!complete && !get(device)?.cancelling && !get(device)?.cancelled) set(device, { error: "Trantor did not confirm the result. Update the CLI, then check this step again." });
     }
-    catch (error) { set(device, { error: get(device)?.error || (error instanceof Error ? error.message : "The connection failed. Check the machine and try again.") }); }
+    catch (error) { if (!get(device)?.cancelling && !get(device)?.cancelled) set(device, { error: get(device)?.error || (error instanceof Error ? error.message : "The connection failed. Check the machine and try again.") }); }
     finally { running.delete(device); set(device, { busy: false }); }
     return last;
   };
@@ -60,9 +60,9 @@ export function createOnboardingStore(stream: Stream) {
   };
   const invite = async (choice: Choice) => {
     if (running.has(choice.device) || get(choice.device)?.label) return;
-    flows = [...flows.filter(row => row.device !== choice.device), { ...choice, phase: "invite", busy: false, steps: [], agents: [] }];
+    flows = [...flows.filter(row => row.device !== choice.device), { device: choice.device, name: choice.name, projects: choice.projects, account: choice.account, phase: "invite", busy: false, steps: [], agents: [] }];
     const result = await execute(choice.device, "invite", ["invite", "--device", choice.device, "--name", choice.name, ...(choice.account ? ["--account", choice.account] : [])]);
-    if (result?.state === "checked" && !get(choice.device)?.error) await setup(choice.device);
+    if (result?.state === "checked" && !get(choice.device)?.error && !get(choice.device)?.cancelled && !get(choice.device)?.cancelling) await setup(choice.device);
   };
   const check = async (device: string) => {
     const flow = get(device);
@@ -78,13 +78,22 @@ export function createOnboardingStore(stream: Stream) {
     else set(device, { phase: "agents", error: get(device)?.error || "The test did not confirm a commit and a stopped agent. Check the machine before trying again." });
   };
   const cancel = async (device: string) => {
-    try { await running.get(device)?.cancel(); }
-    catch { set(device, { error: "Could not stop the task. Keep Trantor open and wait for it to finish." }); }
+    const flow = get(device);
+    const invitation = flow?.phase === "invite" && !flow.label;
+    if (invitation) set(device, { cancelling: true, command: undefined, expiresAt: undefined, error: undefined });
+    try {
+      await running.get(device)?.cancel();
+      if (invitation) set(device, { cancelling: false, cancelled: true });
+      return true;
+    } catch {
+      set(device, { cancelling: false, error: "Could not stop the task. Keep Trantor open and wait for it to finish." });
+      return false;
+    }
   };
   const renew = async (device: string) => {
     const flow = get(device), run = running.get(device);
     if (!flow || flow.label) return;
-    if (run) { await cancel(device); await run.done.catch(() => {}); }
+    if (run) { if (!await cancel(device)) return; await run.done.catch(() => {}); }
     await invite(flow);
   };
   const forget = (label: string) => {

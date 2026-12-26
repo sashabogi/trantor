@@ -26,23 +26,24 @@ beforeEach(() => {
     { id: "node-1", host: "Office computer", os: "macOS", online: true, ssh: "100.64.0.2" },
     { id: "node-2", host: "Build computer", os: "Linux", online: false, ssh: "100.64.0.3" },
   ] });
+  vi.spyOn(machineApi, "list").mockResolvedValue({ machines: [], local: "laptop" });
   readScript.mockResolvedValue("# preview\n# placeholders only");
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.useRealTimers(); });
-const mount = async (device?: string) => { await act(async () => { root.render(<MachineAdd projects={["demo", "notes"]} device={device} store={store} readScript={readScript} onClose={() => root.render(<p>Closed</p>)} />); }); };
+const mount = async (device?: string) => { await act(async () => { root.render(<MachineAdd project="demo" projects={["demo", "notes"]} device={device} store={store} readScript={readScript} onClose={() => root.render(<p>Closed</p>)} />); }); };
 function button(label: string) {
-  const found = [...host.querySelectorAll("button")].find(button => button.textContent === label);
+  const found = [...host.querySelectorAll("button")].find(button => button.textContent === label || button.getAttribute("aria-label") === label);
   if (!found) throw new Error(`Missing button ${label}`);
   return found;
 }
 const click = async (label: string) => { await act(async () => { button(label).click(); }); };
-it("shows offline instructions, prefills the name and checks open projects", async () => {
+it("shows offline instructions, prefills the name and checks only the current project", async () => {
   await mount();
   expect(host.textContent).toContain("macOS · Online"); expect(host.textContent).toContain("Linux · Offline");
   expect(host.textContent).toContain("Turn it on first"); expect(button("Build computer").disabled).toBe(true);
   await click("Office computer");
   expect(host.querySelector<HTMLInputElement>('input:not([type="checkbox"])')?.value).toBe("Office computer");
-  expect(host.querySelectorAll('input[type="checkbox"]:checked')).toHaveLength(2);
+  expect(host.querySelectorAll('input[type="checkbox"]:checked')).toHaveLength(1);
   await click("Get the line");
   expect(calls[0].args).toEqual(["invite", "--device", "node-1", "--name", "Office computer"]);
 });
@@ -100,7 +101,7 @@ it("gives a contextual discovery error and allows retry", async () => {
   await mount(); expect(host.textContent).toContain("Check Tailscale"); expect(host.textContent).not.toContain("raw diagnostic");
   await click("Refresh computers"); expect(host.textContent).toContain("Office computer");
 });
-it("keeps keyboard focus inside the dialog and Escape chooses Later", async () => {
+it("keeps keyboard focus inside the dialog and Escape closes the window", async () => {
   await mount();
   const dialog = host.querySelector('[role="dialog"]');
   if (!(dialog instanceof HTMLElement)) throw new Error("Missing dialog");
@@ -110,4 +111,59 @@ it("keeps keyboard focus inside the dialog and Escape chooses Later", async () =
   expect(document.activeElement).not.toBe(last);
   act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   expect(host.textContent).toBe("Closed");
+});
+
+it("hides the name, projects and account choice until selection", async () => {
+  await mount();
+  expect(host.querySelector("input")).toBeNull();
+  expect(host.querySelector('select[aria-label="Account for agents"]')).toBeNull();
+  await click("Office computer");
+  expect(host.querySelectorAll('input[type="checkbox"]:checked')).toHaveLength(1);
+  expect(host.textContent).toContain("A copy of each selected project goes to this computer.");
+  await click("Get the line");
+  expect(store.get("node-1")?.projects).toEqual(["demo"]);
+});
+it("filters systems, replaces localhost and puts registered devices last", async () => {
+  vi.mocked(machineApi.tailnet).mockResolvedValue({ devices: [
+    { id: "saved", host: "Saved by id", os: "macOS", online: true, ssh: "192.0.2.1" },
+    { id: "phone", host: "Phone", os: "iOS", online: true, ssh: "192.0.2.2" },
+    { id: "win", host: "Windows computer", os: "windows", online: true, ssh: "192.0.2.3" },
+    { id: "fresh", host: "localhost", dns: "studio.tail.test.", os: "linux", online: true, ssh: "192.0.2.4" },
+    { id: "address", host: "Saved by address", os: "linux", online: true, ssh: "192.0.2.5" },
+  ] });
+  vi.mocked(machineApi.list).mockResolvedValue({ local: "laptop", machines: [
+    { label: "old", name: "Old", device: "saved", ssh: "worker@old-alias" },
+    { label: "route", name: "Route", ssh: "worker@192.0.2.5" },
+  ] });
+  await mount();
+  expect(host.textContent).not.toContain("Phone"); expect(host.textContent).not.toContain("Windows computer");
+  expect(host.textContent).not.toContain("localhost");
+  expect(button("Saved by id").disabled).toBe(true); expect(button("Saved by address").disabled).toBe(true);
+  const group = host.querySelector('[aria-label="Computers"]');
+  expect(group?.querySelector("button")?.getAttribute("aria-label")).toBe("studio");
+  expect(group?.textContent?.match(/Added already/g)).toHaveLength(2);
+  await click("studio"); expect(button("studio").getAttribute("aria-pressed")).toBe("true");
+});
+it("removes a cancelled line and waiting state, and allows a new invitation", async () => {
+  await mount(); await click("Office computer"); await click("Get the line");
+  await act(async () => calls[0].row({ state: "waiting", command: "old fixture line", expiresAt: Date.now() + 90_000 }));
+  await click("Cancel invitation");
+  expect(host.textContent).toContain("Cancelled. The old line no longer works.");
+  expect(host.textContent).not.toContain("old fixture line");
+  expect(host.textContent).not.toContain("Waiting for Office computer");
+  expect(host.textContent).not.toContain("Connection needs attention");
+  await click("New line"); expect(calls).toHaveLength(2);
+});
+it("shows a failed step once with the CLI next action and retries only that step", async () => {
+  await mount(); await click("Office computer"); await click("Get the line");
+  await act(async () => { calls[0].row({ state: "checked", label: "studio" }); calls[0].finish(); });
+  await act(async () => {
+    calls[1].row({ id: "node", state: "failed", reason: "No internet connection", next: "Connect this computer to the internet." });
+    calls[1].row({ ok: false, reason: "No internet connection" }); calls[1].finish();
+  });
+  expect(host.textContent?.match(/No internet connection/g)).toHaveLength(1);
+  expect(host.textContent).toContain("Connect this computer to the internet.");
+  expect(host.textContent).not.toContain("Setup needs attention");
+  await click("Try Node again");
+  expect(calls[2].args.slice(-2)).toEqual(["--step", "node"]);
 });

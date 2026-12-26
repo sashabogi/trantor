@@ -28,7 +28,7 @@ let capacity: () => Promise<SwitchCapacityReport>;
 const client = { capacity: () => capacity() };
 const machine = { label: "studio-mac", name: "Studio computer", ssh: "worker@studio", versions: "node 22 · trantor 0.18.175 · herdr 1" };
 const flush = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-const button = (name: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find(element => element.textContent === name)!;
+const button = (name: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find(element => element.textContent === name || element.getAttribute("aria-label") === name)!;
 const click = async (name: string) => { expect(button(name), name).toBeTruthy(); await act(async () => button(name).click()); await flush(); };
 function input(label: string, value: string) {
   const field = [...host.querySelectorAll<HTMLLabelElement>("label")].find(element => element.textContent?.includes(label));

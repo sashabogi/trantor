@@ -127,3 +127,24 @@ describe("machine onboarding outside the window", () => {
     for (const row of [{ ok: true }, { ok: true, commit: "bad", stopped: true, branch: "seat/test" }, { ok: true, commit: "a".repeat(40), stopped: true, branch: "main" }]) expect(readyResult(row)).toBe(false);
   });
 });
+it("hides a cancelling invitation immediately and ignores late invitation output", async () => {
+  const { store, calls } = fixture();
+  const pending = store.invite(choice);
+  calls[0].row({ state: "waiting", command: "old fixture line", expiresAt: Date.now() + 90_000 });
+  let finishCancel = () => {};
+  calls[0].cancel.mockImplementation(() => new Promise<void>(resolve => { finishCancel = resolve; }));
+  const cancellation = store.cancel(choice.device);
+  expect(store.get(choice.device)?.command).toBeUndefined();
+  calls[0].row({ state: "waiting", command: "late fixture line" });
+  calls[0].row({ state: "checked", label: "studio" }); calls[0].reject(new Error("Stopped"));
+  await pending;
+  expect(store.get(choice.device)?.command).toBeUndefined();
+  expect(store.get(choice.device)?.error).toBeUndefined();
+  expect(calls).toHaveLength(1);
+  finishCancel(); await cancellation;
+  const renewed = store.renew(choice.device);
+  calls[1].row({ state: "waiting", command: "fresh fixture line" });
+  expect(store.get(choice.device)?.cancelled).toBeUndefined();
+  expect(store.get(choice.device)?.command).toBe("fresh fixture line");
+  calls[1].row({ state: "expired" }); calls[1].resolve(); await renewed;
+});
