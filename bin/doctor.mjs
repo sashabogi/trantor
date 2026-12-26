@@ -39,6 +39,10 @@ import { heartbeatService } from "../lib/machine-heartbeat.mjs";
 import { machineLabel } from "../lib/machine-label.mjs";
 import { fetchKimiSignedInMachines, KIMI_LOGIN_CMD, kimiSignedOutMessage, readKimiAuth } from "../lib/kimi-auth.mjs";
 
+import { requireOwnerAccount } from "../lib/identity.mjs";
+try { requireOwnerAccount(); }
+catch (error) { console.error(error.message); process.exit(1); }
+
 const H = homedir();
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const has = (c) => { try { execSync(`command -v ${c}`, { stdio: "ignore", shell: "/bin/sh" }); return true; } catch { return false; } };

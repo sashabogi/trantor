@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { CALLER_REQUIRED, enrollByCaller, projectSigner, readCallerInvites } from "../lib/enroll.mjs";
 import { normalizeUpSeat, parkedSeat } from "../lib/seat-revival.mjs";
 import { releaseDeadSeat } from "../lib/seat-retirement.mjs";
 import { seatProcesses, signalProcesses } from "./crew/processes.mjs";
@@ -58,8 +59,8 @@ try {
   if (overSsh) {
     if (machineSelf().machine !== ctx.env.TRANTOR_EXPECT_MACHINE) throw new Error("SSH reached a different machine; no seat was started.");
     const dir = checkoutFor(ctx.project, ctx.env);
-    if (!dir) throw new Error(`No checkout for ${ctx.project} on this machine. Clone it into the configured projects folder first.`);
-    ctx.dir = dir;
+    if (!dir && !rawArgs.includes("--enroll-account")) throw new Error(`No checkout for ${ctx.project} on this machine. Clone it into the configured projects folder first.`);
+    if (dir) ctx.dir = dir;
   }
 }
 catch (error) { if (jsonMode) output(JSON.stringify(jsonResult(1, { reason: redactKeys(error.message) }))); else console.error(error.message); process.exit(1); }
@@ -83,7 +84,9 @@ function parseUpArgs(args) {
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     const [key, noun] = UP_VALUE_FLAGS[arg] || [];
-    if (arg === "--await-contract") result.awaitContract = true;
+    if (arg === "--enroll-stdin") result.enrollStdin = true;
+    else if (arg === "--enroll-account") result.enrollAccount = true;
+    else if (arg === "--await-contract") result.awaitContract = true;
     else if (arg === "--dry-run") result.dry = true;
     else if (key) {
       result[key] = args[index + 1];
@@ -140,6 +143,9 @@ async function runUp(options, { mustKnowElsewhere = false } = {}) {
     throw new Error(`[crew] ✗ ${requested.disabled.join(", ")} ${requested.disabled.length === 1 ? "is" : "are"} disabled in ~/.agent-bus/config.json — enable the seat in Settings → Agents`);
   }
   notStarted = [...options.specs];
+  if (!ctx.dry && options.enrollStdin && options.invites.seats.length !== options.specs.length) {
+    throw new Error("Invite count does not match the requested seats");
+  }
   if (!ctx.dry) await checkSeatsHere(ctx, options.specs);
   prune(ctx, adapters);
   if (options.persona && !ctx.dry) releaseDeadSeat(ctx, options.persona);
@@ -160,7 +166,7 @@ async function runUp(options, { mustKnowElsewhere = false } = {}) {
       if (!occupied.includes(target) && seatProcesses(ctx, ctx.project, target).length) occupied.push(target);
       const revive = parkedSeat(join(ctx.home, ".agent-bus"), ctx.project, options.persona);
       const available = revive ? occupied.filter(name => name !== options.persona) : occupied;
-      const seat = await claimPersona({ hub: ctx.hub, dir: join(ctx.home, ".agent-bus"), project: ctx.project, ...resolved, name: options.persona, occupied: available, dry: ctx.dry });
+      const seat = await claimPersona({ hub: ctx.hub, dir: join(ctx.home, ".agent-bus"), project: ctx.project, invite: options.invites?.seats[claimed.length], ...resolved, name: options.persona, occupied: available, dry: ctx.dry });
       occupied.push(seat.persona);
       claimed.push({ ...resolved, ...seat, revive });
     }
@@ -235,6 +241,18 @@ async function up(args) {
   const options = parseUpArgs(asked.args);
   if (options.dry) ctx.dry = true;
   if (options.awaitContract) ctx.awaitContract = true;
+  if (options.enrollStdin || options.enrollAccount) {
+    if (!overSsh || !enrollByCaller() || options.dry) throw new Error("Caller enrollment is only accepted by the registered remote account.");
+    if (options.enrollStdin) options.invites = await readCallerInvites({ hub: ctx.hub, project: ctx.project, machine: ctx.env.TRANTOR_EXPECT_MACHINE });
+    try { await projectSigner(ctx.hub, ctx.project, { invite: options.invites?.account }); }
+    catch (error) {
+      if (options.enrollAccount && !options.enrollStdin && error.message.includes(CALLER_REQUIRED)) {
+        return { code: 0, result: { ok: false, needsInvite: true, reason: CALLER_REQUIRED } };
+      }
+      throw error;
+    }
+    if (options.enrollAccount) return { code: 0, result: { ok: true, action: "enroll-account" } };
+  }
   if (!guardCrossProjectUp(ctx)) return { code: 1 };
   if (asked.machine) {
     const result = await startThere(asked.machine, asked.args);

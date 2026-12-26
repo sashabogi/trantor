@@ -164,17 +164,34 @@ export async function routeLease({ req, res, q, P, auth, ctx }) {
   return ctx.json(res, result.status, result.body);
 }
 
-function workerWrite({ state, auth, path, input, project, checkOwner = true }) {
+// The reason a non-orchestrator write is refused, or "" when it may run. One function decides
+// and explains, so the refusal text can never drift from the rule it cites (#18281).
+const NOT_OWNER = "not the card's assignee";
+
+function workerWrite({ state, hosts, auth, path, input, project, checkOwner = true }) {
   const session = auth.identity?.name;
   const peer = state.peers[session];
-  if (!auth.trusted || auth.superseded || peer?.kind !== "agent" || peer.project !== project || peer.pubkey !== auth.pubkey) return false;
+  if (!auth.trusted || auth.superseded || peer?.kind !== "agent" || peer.project !== project || peer.pubkey !== auth.pubkey)
+    return "only an enrolled seat of this project writes here without the orchestrator lease";
   if (path === "/send") {
-    if (input.to === "recorder" || input.kind === "contract" || hasContractText(input.text)) return false;
-    return input.kind !== "ask" || state.tasks.some(t => t.id === cardRefs(input.text)[0] && t.project === project && t.assignee === session);
+    if (input.to === "recorder") return "only the orchestrator may ask the recorder";
+    const asks = input.kind === "ask";
+    if (asks && !state.tasks.some(t => t.id === cardRefs(input.text)[0] && t.project === project && t.assignee === session))
+      return `relay_ask is accepted on a card assigned to you; card #${cardRefs(input.text)[0] ?? "?"} is not yours in ${project}`;
+    // #18281: a question keeps its words on the way to whoever leads. Another seat could take them for an order.
+    const lead = hosts.some(host => host.session === input.to) || state.peers[input.to]?.kind === "orch" || /^(?:owner$|person:)/.test(input.to || "");
+    if (input.kind === "contract" || (hasContractText(input.text) && !(asks && lead)))
+      return "that reads like a work order, and only the orchestrator hands those out. Put a question to the orchestrator with relay_ask, or word it differently";
+    return "";
   }
   const task = state.tasks.find(t => t.id === Number(input.id) && t.project === project);
-  return task && (!checkOwner || task.assignee === session) && (path === "/task/checklist-toggle" ||
-    (path === "/task/update" && !input.delete && input.assignee === undefined && input.status !== "done"));
+  if (!task) return `card #${Number(input.id) || "?"} does not exist in ${project}`;
+  if (checkOwner && task.assignee !== session) return NOT_OWNER;
+  if (path === "/task/checklist-toggle") return "";
+  if (path === "/task/update" && !input.delete && input.assignee === undefined && input.status !== "done") return "";
+  if (input.delete) return "only the orchestrator may delete a card";
+  if (input.assignee !== undefined) return "only the orchestrator may reassign a card";
+  return "only the orchestrator may close a card to done";
 }
 
 function systemSend(ctx, auth, input, project) {
@@ -214,12 +231,22 @@ export async function withLease({ ctx, auth, path, input, project, res, attempt 
     const tickets = ctx.state.projectMeta[project]?.captureKeys || [];
     if (tickets.some(row => row.kind === "card" && row.key.startsWith(input.key + "/"))) return run();
   }
-  if (!configured && workerWrite({ state: ctx.state, auth, path, input, project })) return run();
-  if (!configured && path.startsWith("/task/") &&
-      workerWrite({ state: ctx.state, auth, path, input, project, checkOwner: false })) {
-    const task = ctx.state.tasks.find(t => t.id === Number(input.id) && t.project === project);
-    return ctx.json(res, 403, { code: "not_card_owner",
-      error: `card #${task.id} is assigned to ${task.assignee || "(none)"}; ask your orchestrator to relay_task_assign it to you` });
+  if (!configured) {
+    let refusal = workerWrite({ state: ctx.state, hosts, auth, path, input, project });
+    if (!refusal) return run();
+    if (refusal === NOT_OWNER) {
+      // Own-card writes stay fenced to the assignee — unless the shape itself is orchestrator-only,
+      // which is the truer refusal and keeps the diagnostic from masking it.
+      refusal = workerWrite({ state: ctx.state, hosts, auth, path, input, project, checkOwner: false });
+      if (!refusal) {
+        const task = ctx.state.tasks.find(t => t.id === Number(input.id) && t.project === project);
+        return ctx.json(res, 403, { code: "not_card_owner",
+          error: `card #${task.id} is assigned to ${task.assignee || "(none)"}; ask your orchestrator to relay_task_assign it to you` });
+      }
+    }
+    // A refused seat write names its real reason; "current orchestrator lease required" stays the
+    // orchestrator's answer, whose fix is to hold the lease, not to change the write.
+    return ctx.json(res, 409, { code: "worker_write_refused", error: refusal });
   }
   const generation = input.orchestratorGeneration;
   delete input.orchestratorGeneration;

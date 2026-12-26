@@ -89,7 +89,8 @@ test("assignment remains lease fenced and ownership diagnostics do not mask othe
   const f = fixture();
   await assert.rejects(tool("relay_task_assign", f.api(f.auth))({ id: 1, assignee: "seat:demo" }), /lease required/);
   await f.acquire();
-  await assert.rejects(tool("relay_task_assign", f.api(f.worker))({ id: 1, assignee: "seat:demo" }), /lease required/);
+  // #18281: a refused seat write names the real reason — reassignment is orchestrator-only — not "lease required".
+  await assert.rejects(tool("relay_task_assign", f.api(f.worker))({ id: 1, assignee: "seat:demo" }), /only the orchestrator may reassign/);
   for (const input of [{ id: 1, status: "done" }, { id: 1, delete: true }, { id: 1, assignee: "seat:demo" }, { id: 9, status: "doing" }]) {
     assert.equal((await f.write(f.worker, input)).status, 409);
   }

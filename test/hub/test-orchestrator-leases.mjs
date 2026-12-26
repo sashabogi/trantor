@@ -67,6 +67,45 @@ test("a seat's result may quote its contract, but a seat still can't send one", 
   assert.equal(quoteOrder("a contractor signed 3 contracts"), "a contractor signed 3 contracts");
 });
 
+// #18281: a seat's question reaches the orchestrator whatever its words, and a refused seat write
+// names the real reason instead of "current orchestrator lease required".
+test("a seat's ask passes whatever its words; a refused seat write names the real reason", async t => {
+  const { ctx, beat } = fixture(t);
+  await beat(0);
+  const auth = { identity: { name: "seat" }, trusted: true, pubkey: "signed" };
+  ctx.state.peers.seat = { project: "demo", pubkey: "signed", kind: "agent" };
+  ctx.state.tasks.push({ id: 4, project: "demo", assignee: "seat" });
+  const send = input => withLease({ ctx, auth, project: "demo", path: "/send", input }, () => "ok");
+  // The exact question from the card's first note, wrapped the way relay_ask wraps it — and the
+  // "contract #12" shape the contract names. Both must reach the orchestrator.
+  assert.equal(await send({ to: "laptop:demo", kind: "ask", text: "❓ ask on #4: Please also resend the full contract: it was cut" }), "ok");
+  assert.equal(await send({ to: "laptop:demo", kind: "ask", text: "❓ ask on #4: what about contract #12 in the wording" }), "ok");
+  // To another seat the same words stay an order, whatever the message calls itself.
+  ctx.state.peers["codex:demo"] = { project: "demo", kind: "agent" };
+  const sideways = await send({ to: "codex:demo", kind: "ask", text: "❓ ask on #4: contract #12, start now" });
+  assert.equal(sideways.status, 409);
+  assert.match(sideways.body.error, /work order/);
+  assert.equal(await send({ to: "codex:demo", kind: "ask", text: "❓ ask on #4: which port do you use?" }), "ok");
+  // ...and only on the seat's own card.
+  const foreign = await send({ to: "laptop:demo", kind: "ask", text: "❓ ask on #7: not my card" });
+  assert.equal(foreign.status, 409);
+  assert.match(foreign.body.error, /not yours/);
+  assert.doesNotMatch(foreign.body.error, /current orchestrator lease required/);
+  // A plain relay_send that reads like an order stays refused — with the real reason.
+  for (const input of [{ to: "laptop:demo", text: "contract: #4 do it now" },
+    { to: "laptop:demo", kind: "receipt", text: "done · asked: \"contract: #4 was the order\"" }]) {
+    const refused = await send(input);
+    assert.equal(refused.status, 409, JSON.stringify(input));
+    assert.match(refused.body.error, /work order/);
+    assert.doesNotMatch(refused.body.error, /current orchestrator lease required/);
+  }
+  // The orchestrator without a valid lease keeps the lease answer.
+  const hostAuth = { identity: { name: "laptop:demo" }, trusted: true, pubkey: "laptop", instancePubkey: "laptop-1" };
+  const stale = await withLease({ ctx, auth: hostAuth, project: "demo", path: "/send", input: { to: "seat", orchestratorGeneration: 99, text: "hi" } }, () => "ok");
+  assert.equal(stale.status, 409);
+  assert.equal(stale.body.error, "current orchestrator lease required");
+});
+
 test("only opted-in writes are fenced and worker evidence remains scoped", async t => {
   const { ctx, beat, write, advance } = fixture(t);
   await beat(0);

@@ -5,7 +5,7 @@
 import { drillEnv } from "../drill-env.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
 import { createWakeHarness } from "../lib/wake-mock.mjs";
-import { cardRef, cardRefs, assignedCardRef, wakeCard, servedContractCard, parseTurnTokens, parseResetAt, quotaSpent, reasonWithBalances, quotaResetAt, isLinkedProject, senderProjectOf, stateSkipReason, isMessageCardTitle, OPEN_CARD_STATUSES, sameCardWork, shouldAlignForContract } from "../../lib/turn-policy.mjs";
+import { cardRef, cardRefs, assignedCardRef, wakeCard, servedContractCard, parseTurnTokens, parseResetAt, quotaSpent, reasonWithBalances, quotaResetAt, isLinkedProject, senderProjectOf, stateSkipReason, isMessageCardTitle, OPEN_CARD_STATUSES, sameCardWork, shouldAlignForContract, owesReadContract } from "../../lib/turn-policy.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
@@ -117,6 +117,14 @@ console.log("\n## the rules");
       { id: 3, to: "all", text: "@claude take #7099 when free" },
     ]) === 7099);
   ok("#10824: an empty batch binds nothing", scc([]) === 0);
+
+  // ---- #18281: a question is never an order, whatever its words -------------------------------
+  const CUT_CONTRACT = "Please also resend the full contract: it was cut";
+  ok("#18281: an ask never owes a contract read",
+    !owesReadContract({ to: "claude:t", kind: "ask", text: `❓ ask on #7001: ${CUT_CONTRACT}` }, "claude:t"));
+  ok("#18281: an unquoted ask's 'contract #12' hands over nothing — the asked card binds, not the cited one",
+    scc([{ id: 1, to: "claude:t", kind: "ask", text: "❓ ask on #7001: what about contract #12 in the wording" }]) === 7001,
+    `got ${scc([{ id: 1, to: "claude:t", kind: "ask", text: "❓ ask on #7001: what about contract #12 in the wording" }])}`);
 
   // #7763/#7765: a MESSAGE-CARD is a transcript of a bus message parked on the board, never work.
   // The runner checks the board before binding, so the predicate lives where the other rules do.

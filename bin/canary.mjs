@@ -16,6 +16,10 @@ import {
 } from "../lib/canary/canary.mjs";
 import { reloadLaunchAgent, writeServiceLauncher } from "../lib/launchd.mjs";
 
+import { requireOwnerAccount } from "../lib/identity.mjs";
+try { requireOwnerAccount(); }
+catch (error) { console.error(error.message); process.exit(1); }
+
 const SELF = fileURLToPath(import.meta.url);
 const PROJECT = "trantor";
 const args = process.argv.slice(2);

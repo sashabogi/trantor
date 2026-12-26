@@ -10,7 +10,7 @@ export function releasePersona(options, persona) {
   if (!options.dry) rmSync(join(options.dir, "personas", encodeURIComponent(options.project), `${persona}.json`), { force: true });
 }
 
-export async function claimPersona({ hub, log = console.log, ...options }) {
+export async function claimPersona({ hub, invite, log = console.log, ...options }) {
   if (options.dry) return allocatePersona(options);
   const folder = join(options.dir, "held-personas", encodeURIComponent(hub), encodeURIComponent(options.project));
   const held = existsSync(folder) ? readdirSync(folder).filter(file => file.endsWith(".json")).map(file => file.slice(0, -5)) : [];
@@ -19,7 +19,7 @@ export async function claimPersona({ hub, log = console.log, ...options }) {
   for (let attempt = 0; attempt < CLAIM_LIMIT; attempt++) {
     const seat = allocatePersona({ ...options, occupied });
     let result;
-    try { result = await claimSeatIdentity(hub, `${seat.persona}:${options.project}`, options.project); }
+    try { result = await claimSeatIdentity(hub, `${seat.persona}:${options.project}`, options.project, { invite }); }
     catch (error) {
       releasePersona(options, seat.persona);
       throw error;
