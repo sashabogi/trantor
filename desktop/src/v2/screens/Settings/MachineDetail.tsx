@@ -83,6 +83,8 @@ export function MachineDetail({ machine, detail, report, task, flow, busy, setti
       {(box.action !== "signin" || firstAgent) && <Button variant="primary" onClick={act}>{actionWord}</Button>}
     </div>}
     {task?.kind === "setup" && task.busy && <p role="status" className="m-0 text-v2-body text-[var(--v2-muted)]">Finishing setup. You can close this page.</p>}
+    {task?.refused && <ErrorState title="No projects were added" detail={task.refused}
+      action={show?.answering && (show.trantor.version !== show.trantor.local || task.refused.includes("Update Trantor")) ? { label: "Update", onClick: onUpdate } : undefined} />}
     {unfinished && !box && <ErrorState title="Setup stopped early" detail={unfinished} />}
     {task && !task.busy && task.error && !unfinished && task.kind !== "update" && <ErrorState title={task.kind === "add" ? "Adding projects stopped early" : "Setup stopped early"} detail={task.error} />}
     {show && <MachineProjects show={show} task={task} known={known} busy={held} onAdd={() => setAdding(true)} onRetry={project => onAdd([project])} />}

@@ -13,7 +13,7 @@ export type MachineShow = {
   projects: MachineProject[]; agents: Agent[];
   heartbeat: "ok" | "missing" | "failed" | "unknown"; missing: Missing[]; ready: boolean;
 };
-export type KnownProject = { project: string; bytes: number; copy: "ok" | "no-folder" | "no-commit"; there?: boolean };
+export type KnownProject = { project: string; bytes: number; copy: "ok" | "no-folder" | "no-commit"; there?: boolean | null };
 
 export type Standing = "ready" | "not-ready" | "silent" | "busy";
 export const STANDING = {

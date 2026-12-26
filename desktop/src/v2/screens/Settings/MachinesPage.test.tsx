@@ -482,6 +482,24 @@ describe("adding projects to a machine", () => {
     expect(project("notes")).toContain("Not copied: it has no commit yet.");
     for (const name of ["website", "shop", "notes"]) expect(button(`Try ${name} again`), name).toBeUndefined();
   });
+  it("says once why nothing could be added, and offers the update", async () => {
+    await openDialog();
+    shows = answers({ "studio-mac": studio() });
+    await tick("website"); await tick("notes"); await click("Add 2 projects");
+    await emit(0, { ok: false, reason: "Update Trantor on that machine first, then add projects." });
+    await streams[0].drop("The task did not finish.");
+    expect(text().split("Update Trantor on that machine first, then add projects.")).toHaveLength(2);
+    expect(text()).toContain("No projects were added");
+    expect(project("website")).toBe("");
+    await click("Update");
+    expect(streams[1].args).toEqual(["update", "studio-mac"]);
+    expect(text()).not.toContain("No projects were added");
+  });
+  it("offers a project the machine could not be asked about", async () => {
+    rows = [machine]; shows = answers({ "studio-mac": studio() }); known = [{ project: "notes", bytes: MiB, copy: "ok", there: null }];
+    await openMachine(); await click("Add projects");
+    expect(box("notes").disabled).toBe(false);
+  });
   it("goes on when the page is closed and shows where it is when opened again", async () => {
     await openDialog();
     await tick("website"); await click("Add 1 project");

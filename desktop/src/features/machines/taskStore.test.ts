@@ -157,3 +157,18 @@ describe("a skipped copy", () => {
     expect(await skipped("has no commit yet")).toEqual({ project: "shop", state: "skipped", reason: "has no commit yet" });
   });
 });
+
+describe("add-projects refused before any copy", () => {
+  const reason = "Update Trantor on that machine first, then add projects.";
+  it("keeps the reason once, with no failed copy and nothing left in the queue", async () => {
+    const { calls, tasks } = fixture();
+    const done = tasks.add("a", ["shop", "notes"]);
+    void tasks.add("a", ["website"]);
+    calls[0].row({ ok: false, reason });
+    calls[0].reject(new Error("The task did not finish.")); await done;
+    expect(tasks.get("a")).toMatchObject({ busy: false, refused: reason, copies: [] });
+    expect(tasks.get("a")?.error).toBeUndefined();
+    expect(tasks.get("a")?.unfinished).toBeUndefined();
+    expect(calls).toHaveLength(1);
+  });
+});

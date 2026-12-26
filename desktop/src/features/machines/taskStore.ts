@@ -10,6 +10,8 @@ export type Copy = { project: string; state: CopyState; reason?: string };
 export type MachineTask = {
   label: string; kind: "add" | "update" | "setup"; busy: boolean;
   copies: Copy[]; at?: number; of?: number; steps: Step[]; error?: string;
+  /** Why add-projects would not start at all: said once, not once per project. */
+  refused?: string;
   /** A step after copying failed in this run. */
   broke?: string;
   /** Setup did not finish: kept through later runs until a setup succeeds, so copies are not called done. */
@@ -82,6 +84,13 @@ export function createMachineTasks(stream: Stream) {
     if (!current) return;
     const next = queued.get(label);
     queued.delete(label);
+    const began = current.steps.length > 0 || current.copies.some(copy => args.includes(copy.project) && ["running", "ok", "failed"].includes(copy.state));
+    if (current.kind === "add" && answered && !passed && !began) {
+      // Nothing was copied and the queued ones would hear the same answer.
+      const dropped = current.copies.filter(copy => copy.state !== "waiting");
+      put({ ...current, busy: false, copies: dropped, error: undefined, refused: current.error });
+      return;
+    }
     const unfinished = (copy: Copy) => !next?.has(copy.project) && (copy.state === "waiting" || copy.state === "running");
     // Only what this run left unfinished carries its failure: an old failed copy says nothing about it.
     const carried = current.copies.some(unfinished);
