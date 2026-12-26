@@ -616,6 +616,9 @@ describe("stopping from the page", () => {
     expect(project("notes")).toContain("Copied. Setup is not finished.");
     expect(button("Stop copying")).toBeUndefined();
     expect(button("Finish setup")).toBeTruthy();
+    // The one copy is not enrolled, so a test in it could only fail.
+    expect(text()).toContain("Finish setup first.");
+    expect(button("Run the test").disabled).toBe(true);
   });
   it("stops an update", async () => {
     rows = [machine]; shows = answers({ "studio-mac": ready({ trantor: { version: "0.18.273", local: "0.18.274" } }) });

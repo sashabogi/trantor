@@ -37,7 +37,8 @@ export function MachineAbout({ show, task, flow, busy, onUpdate, onTest, onStop,
   children?: ReactNode; show: MachineShow; task?: MachineTask; flow?: Flow; busy: boolean; onUpdate: () => void; onTest: (project: string, agent: NonNullable<ReturnType<typeof testAgent>>) => void;
 }) {
   // A project that just arrived counts before the machine is read again.
-  const projects = [...new Set([...testProjects(show), ...(task?.copies ?? []).filter(copy => copy.state === "ok" || copy.state === "present").map(copy => copy.project)])];
+  const arrived = [...new Set([...testProjects(show), ...(task?.copies ?? []).filter(copy => copy.state === "ok" || copy.state === "present").map(copy => copy.project)])];
+  const projects = arrived.filter(name => !task?.unfinished?.projects.includes(name));
   const [chosen, setChosen] = useState("");
   const project = projects.includes(chosen) ? chosen : projects[0];
   const agent = testAgent(show);
@@ -45,7 +46,7 @@ export function MachineAbout({ show, task, flow, busy, onUpdate, onTest, onStop,
   const step = task?.kind === "update" ? task.steps.find(row => row.state === "running") : undefined;
   const testing = flow?.phase === "test" && flow.busy;
   const result = testWords(flow);
-  const blocked = !projects.length ? "Add a project first." : !agent ? "Sign in to an agent first." : "";
+  const blocked = !projects.length ? arrived.length ? "Finish setup first." : "Add a project first." : !agent ? "Sign in to an agent first." : "";
   return <Section title="This machine" flush>
     <MachineRowLine title="Trantor on this machine" sub={<>{versionWords(show)}
       {updating && <span role="status" className="block">{step ? `${SETUP_NAMES[step.id]} is working.` : "Updating…"}</span>}
