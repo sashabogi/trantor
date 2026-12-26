@@ -18,6 +18,7 @@ The desktop app shows its own section in "What's new" after an update, and every
 - `trantor machine setup` then installs everything an agent needs in that account, copies the projects you name and starts Trantor's services with the computer, even when nobody is logged in. You can run it again at any time, or repeat a single step.
 - Your owner key stays on your computer. Agents on the new machine get in with a one-time invite that your computer sends when you start them.
 - An account without an owner key can send its machine's health now, and no longer makes up a key named admin.
+- Stopping an agent on another machine really stops it. An agent that hadn't started working yet kept running there, while Trantor said it had stopped.
 - An agent's question reaches the orchestrator whatever words it uses. A refused message says why.
 
 ## CLI 0.18.269 (2026-12-25)

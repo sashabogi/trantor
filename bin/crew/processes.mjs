@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { readTurnState } from "../../lib/turnstate.mjs";
+import { checkoutFor } from "../../lib/project.mjs";
 import { call } from "./core.mjs";
 
 export const runnerRecord = (ctx, project, agent) => join(ctx.seatDir, `${project}-${agent}.runner.json`);
@@ -51,7 +52,7 @@ export function missingLocalRunners(peers, machine, bus, exec = call) {
 
 export function seatProcesses(ctx, project, agent, exec = call) {
   if (ctx.env.CREW_NO_PROC_KILL === "1") return [];
-  let label = agent, dir = ctx.dir;
+  let label = agent, dir = checkoutFor(project, ctx.env) || ctx.dir;
   try {
     const record = JSON.parse(readFileSync(runnerRecord(ctx, project, agent), "utf8"));
     label = record.label;
@@ -73,4 +74,18 @@ export function signalProcesses(pids, signal) {
   for (const pid of pids) {
     try { process.kill(pid, signal); } catch (error) { if (error.code !== "ESRCH") throw error; }
   }
+}
+
+// Keep the original descendants identifiable even when their runner exits and they are reparented.
+export function processWitnesses(pids, exec = call) {
+  if (!pids.length) return new Map();
+  const snapshot = exec("ps", ["-axww", "-o", "pid=,stat=,lstart=,command="]);
+  if (snapshot.status !== 0) throw new Error("could not verify crew processes");
+  const wanted = new Set(pids);
+  const found = new Map();
+  for (const line of snapshot.stdout.split("\n")) {
+    const match = line.trim().match(/^(\d+)\s+(\S+)\s+(.+)$/);
+    if (match && wanted.has(Number(match[1])) && !match[2].startsWith("Z")) found.set(Number(match[1]), match[3]);
+  }
+  return found;
 }

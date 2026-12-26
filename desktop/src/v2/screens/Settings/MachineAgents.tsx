@@ -14,7 +14,7 @@ export function MachineAgents({ flow, store, footer }: { flow: Flow; store: Onbo
   const [chosen, setChosen] = useState<AgentId>();
   const agent = available.find(row => row.id === chosen)?.id ?? available[0]?.id;
   return <div className="flex flex-col gap-3">
-    <h3 tabIndex={-1} style={{ outline: "none" }} className="m-0 text-v2-title">4. Agents</h3>
+    <h3 tabIndex={-1} style={{ outline: "none", boxShadow: "none" }} className="m-0 text-v2-title">4. Agents</h3>
     {(["claude", "codex", "kimi"] as const).map(id => {
       const status = flow.agents.find(row => row.id === id);
       return <div key={id} className="flex items-center gap-3 border-b border-[var(--v2-edge-2)] py-3">

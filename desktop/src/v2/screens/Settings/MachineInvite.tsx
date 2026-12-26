@@ -29,7 +29,7 @@ export function MachineInvite({ flow, store, footer, readScript = readMachineScr
     catch { setError("Copy did not work. Select the line and copy it with your keyboard."); }
   };
   return <div className="flex flex-col gap-3">
-    <h3 tabIndex={-1} style={{ outline: "none" }} className="m-0 text-v2-title">2. Paste one line</h3>
+    <h3 tabIndex={-1} style={{ outline: "none", boxShadow: "none" }} className="m-0 text-v2-title">2. Paste one line</h3>
     {!flow.cancelled && !flow.cancelling && <p>On {flow.name}, open Terminal and paste this line. It asks for that computer's administrator password.</p>}
     {flow.command && !expired && !flow.cancelling && !flow.cancelled && <>
       <div className="flex items-center gap-3 rounded-lg border border-[var(--v2-edge-2)] bg-[var(--v2-terminal)] p-3">

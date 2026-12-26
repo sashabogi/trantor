@@ -67,6 +67,15 @@ export function paneReadAlive(ctx, pane) {
   return herdrCall(ctx, ["pane", "read", pane, "--source", "recent-unwrapped"]).ok;
 }
 
+// A failed command is not evidence of absence (SSH may not have herdr on PATH).
+export function paneGone(ctx, pane) {
+  const result = herdrCall(ctx, ["pane", "list"]);
+  const parsed = parseJsonOutput(result.stdout);
+  const panes = Array.isArray(parsed) ? parsed : parsed?.panes || parsed?.result?.panes;
+  if (!result.ok || !Array.isArray(panes)) throw new Error(`could not verify herdr pane ${pane}: ${result.stderr || "pane list unavailable"}`);
+  return !panes.some(item => (item.pane_id || item.id) === pane);
+}
+
 export function workspacePane(ctx, workspace, preferredCwd) {
   const panes = listPanes(ctx);
   const matches = panes.filter(pane => (pane.workspace_id || pane.workspace || "") === workspace);
@@ -302,5 +311,6 @@ export function createHerdrAdapter(ctx) {
     closePane: id => closePane(ctx, id),
     liveWorkspaces: () => workspaceList(ctx),
     paneAlive: pane => paneAlive(ctx, pane),
+    paneGone: pane => paneGone(ctx, pane),
   };
 }

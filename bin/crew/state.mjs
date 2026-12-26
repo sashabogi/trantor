@@ -1,10 +1,11 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { createInterface } from "node:readline/promises";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { changeRows, parseRow, rowsIn } from "../../lib/crew-rows.mjs";
 import { livingPanes } from "./living.mjs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
-import { seatProcesses, signalProcesses } from "./processes.mjs";
+import { seatProcesses, signalProcesses, processWitnesses } from "./processes.mjs";
 import { call, listPids, run } from "./core.mjs";
 import { hostId } from "../../lib/project.mjs";
 import { seatWorktreeDir } from "../../lib/seat-worktree.mjs";
@@ -56,14 +57,27 @@ async function stopSeatContainers(ctx, project, agent) {
   } catch {}
 }
 
-async function killSeatProcesses(ctx, project, agent) {
-  if (ctx.env.CREW_NO_PROC_KILL === "1" || !project || !agent) return;
+async function killSeatProcesses(ctx, project, agent, processes, signal, pause) {
+  if (ctx.dry || ctx.env.CREW_NO_PROC_KILL === "1" || !project || !agent) return;
   await stopSeatContainers(ctx, project, agent);
-  if (!ctx.dry) signalProcesses(seatProcesses(ctx, project, agent), "SIGKILL");
-  const patterns = [`seats/${project}-${agent}\\.sh`, `crew-runner\\.mjs ${agent} .*/${project}$`];
-  for (const pattern of patterns) {
-    for (const pid of listPids(pattern)) run(ctx, "kill", ["-9", pid], { rendered: `kill -9 ${pid} 2>/dev/null` });
+  const initial = processes(ctx, project, agent);
+  const witnesses = processWitnesses(initial);
+  const remaining = () => {
+    const live = processWitnesses([...witnesses.keys()]);
+    return [...new Set([...processes(ctx, project, agent), ...[...live.keys()].filter(pid => live.get(pid) === witnesses.get(pid))])];
+  };
+  signal(initial, "SIGTERM");
+  if (initial.length) await pause(150);
+  let left = remaining();
+  if (left.length) {
+    signal(left, "SIGKILL");
+    for (let attempt = 0; attempt < 20; attempt++) {
+      await pause(50);
+      left = remaining();
+      if (!left.length) break;
+    }
   }
+  if (left.length) throw new Error(`processes still running after SIGKILL: ${left.join(", ")}`);
 }
 
 function killTerminal(ctx, handle) {
@@ -96,16 +110,21 @@ function parseDownArgs(ctx, args) {
   return parsed;
 }
 
+// Closed by hand or gone with a restart: nothing is left to close. An unanswered herdr proves nothing.
+function workspaceGone(adapters, handle) {
+  const live = adapters.herdr.liveWorkspaces?.();
+  return !!live && !!(live.proven || live.answered) && !live.ids.has(handle);
+}
+
 async function closeRow(ctx, row, selected, orchProjects, adapters, tmuxClosed) {
   const perSeat = selected.length > 0;
   const hasOrch = orchProjects.has(row.project);
   if (row.kind === "cmuxws" && !perSeat && !hasOrch) adapters.cmux.closeWorkspace(row.handle);
   if (row.kind === "cmux" && (perSeat || hasOrch)) adapters.cmux.closePane(row.handle);
-  if (row.kind === "herdrws" && !perSeat && !hasOrch) adapters.herdr.closeWorkspace(row.handle);
-  if (row.kind === "herdr" && (perSeat || hasOrch)) adapters.herdr.closePane(row.handle);
+  if (row.kind === "herdrws" && !perSeat && !hasOrch && adapters.herdr.closeWorkspace(row.handle) === false && !workspaceGone(adapters, row.handle)) throw new Error(`could not close herdr workspace ${row.handle}`);
+  if (row.kind === "herdr" && (perSeat || hasOrch) && adapters.herdr.closePane(row.handle) === false && !adapters.herdr.paneGone?.(row.handle)) throw new Error(`could not close herdr pane ${row.handle}`);
   if (row.kind === "tmux") closeTmux(ctx, row, perSeat, tmuxClosed);
   if ((row.kind === "win" || row.kind === "attach") && !(perSeat && row.kind === "attach")) killTerminal(ctx, row.handle);
-  if (!["cmuxws", "attach", "herdrws", "orch"].includes(row.kind)) await killSeatProcesses(ctx, row.project, row.persona);
 }
 
 function closeTmux(ctx, row, perSeat, seen) {
@@ -141,8 +160,7 @@ export async function unregisterSeat(ctx, project, persona, { session = "" } = {
 }
 
 function localProcess(ctx, processes, persona) {
-  try { return processes(ctx, ctx.project, persona).length > 0; }
-  catch { return false; }
+  return processes(ctx, ctx.project, persona).length > 0;
 }
 
 async function confirmFleetStop() {
@@ -152,7 +170,7 @@ async function confirmFleetStop() {
   finally { prompt.close(); }
 }
 
-export async function down(ctx, args, adapters, { unregister = unregisterSeat, processes = seatProcesses, elsewhere = stopElsewhere, confirmFleet = confirmFleetStop } = {}) {
+export async function down(ctx, args, adapters, { unregister = unregisterSeat, processes = seatProcesses, elsewhere = stopElsewhere, confirmFleet = confirmFleetStop, signal = signalProcesses, pause = sleep } = {}) {
   const placement = takeMachine(args);
   if (placement.machine) throw new Error("down --machine requires the local machine ID. Omit --machine to find a seat on the bus.");
   const options = parseDownArgs(ctx, placement.args);
@@ -178,18 +196,30 @@ export async function down(ctx, args, adapters, { unregister = unregisterSeat, p
     if (living.length) orchProjects.add(project);
   }
   const tmuxClosed = new Set();
-  for (const row of scoped) await closeRow(ctx, row, options.agents, orchProjects, adapters, tmuxClosed);
-  const stays = row => !scoped.some(one => sameRow(one, row)) || (orchProjects.has(row.project) && ["herdrws", "cmuxws", "orch"].includes(row.kind));
-  const kept = rows.filter(stays);
-  editRows(ctx, now => now.filter(stays));
-  const seatRows = scoped.filter(row => !["attach", "cmuxws", "herdrws", "orch"].includes(row.kind));
   const failures = [];
+  const failedRows = new Set();
+  const seatRows = scoped.filter(row => !["attach", "cmuxws", "herdrws", "orch"].includes(row.kind));
+  // Capture and stop descendants before closing the pane can orphan them.
+  for (const row of new Map(seatRows.map(one => [`${one.project}/${one.persona}`, one])).values()) {
+    try { await killSeatProcesses(ctx, row.project, row.persona, processes, signal, pause); }
+    catch (error) {
+      for (const one of seatRows) if (one.project === row.project && one.persona === row.persona) failedRows.add(one);
+      failures.push(`${row.persona}:${row.project}: ${error.message}`);
+    }
+  }
+  for (const row of scoped) {
+    try { await closeRow(ctx, row, options.agents, orchProjects, adapters, tmuxClosed); }
+    catch (error) { failedRows.add(row); failures.push(`${row.persona}:${row.project}: ${error.message}`); }
+  }
   // #14843: a requested seat with no row here may be live on another machine. Stop it there, or
   // fail with the reason; deleting a live seat's hub row is not a stop.
   const remoteStopped = [];
   const staleSeats = [];
   for (const persona of options.agents.filter(persona => !scoped.some(row => row.persona === persona))) {
-    if (!ctx.dry && !localProcess(ctx, processes, persona)) {
+    let local;
+    try { local = ctx.dry || localProcess(ctx, processes, persona); }
+    catch (error) { failures.push(`${persona}: ${error.message}`); continue; }
+    if (!local) {
       if (placement.local || ctx.env?.[DOWN_HERE_ENV] === "1") { failures.push(notRunningHere(persona)); continue; }
       const remote = await elsewhere(ctx, persona);
       if (remote?.error) { failures.push(remote.error); continue; }
@@ -202,17 +232,39 @@ export async function down(ctx, args, adapters, { unregister = unregisterSeat, p
     if (!row.project) continue;
     if (ctx.dry) { console.log(`[dry] unregister ${row.persona}:${row.project}`); continue; }
     try {
+      if (row.stale || processes(ctx, row.project, row.persona).length) await killSeatProcesses(ctx, row.project, row.persona, processes, signal, pause);
+      const related = seatRows.filter(one => one.project === row.project && one.persona === row.persona);
+      for (const one of related) {
+        if (one.kind !== "herdr") continue;
+        const gone = adapters.herdr.paneGone ? adapters.herdr.paneGone(one.handle)
+          : adapters.herdr.paneAlive ? !adapters.herdr.paneAlive(one.handle) : !failedRows.has(one);
+        if (!gone) throw new Error(`herdr pane ${one.handle} is still present`);
+      }
+      if (related.some(one => failedRows.has(one))) throw new Error("seat shutdown failed; tracking retained");
+    } catch (error) {
+      failedRows.add(row);
+      for (const one of seatRows) if (one.project === row.project && one.persona === row.persona) failedRows.add(one);
+      failures.push(`${row.persona}:${row.project}: ${error.message}`);
+      continue;
+    }
+    try {
       const result = await unregister(ctx, row.project, row.persona);
       if (row.stale) console.log(result.removed ? `  removed a stale seat row: ${row.persona}:${row.project}` : `  no hub seat row: ${row.persona}:${row.project}`);
     } catch (error) {
+      failedRows.add(row);
+      for (const one of seatRows) if (one.project === row.project && one.persona === row.persona) failedRows.add(one);
       failures.push(`${row.persona}:${row.project}: hub row removal failed, retry Stop: ${error.message}`);
       console.error(`  ${row.persona}:${row.project}: hub row removal failed: ${error.message}`);
     }
   }
+  const stays = row => !scoped.some(one => sameRow(one, row)) || [...failedRows].some(one => sameRow(one, row)) ||
+    (orchProjects.has(row.project) && ["herdrws", "cmuxws", "orch"].includes(row.kind));
+  const kept = rows.filter(stays);
+  editRows(ctx, now => now.filter(stays));
   if (!ctx.dry) {
     const logDir = join(dirname(ctx.statePath), "logs");
     mkdirSync(logDir, { recursive: true });
-    for (const row of new Map(seatRows.map(row => [`${row.project}/${row.persona}`, row])).values()) {
+    for (const row of new Map([...seats.values()].filter(row => !failedRows.has(row)).map(row => [`${row.project}/${row.persona}`, row])).values()) {
       appendFileSync(join(logDir, `${row.persona}-${row.project}.jsonl`),
         `${JSON.stringify({ ts: Date.now(), agent: row.persona, project: row.project, stopped: true })}\n`);
     }

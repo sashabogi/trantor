@@ -34,7 +34,7 @@ export function MachineAdd({ projects, project, device, onClose, readScript, sto
     {flow?.phase === "invite" && <MachineInvite footer={footer} flow={flow} store={store} readScript={readScript} />}
     {flow?.phase === "setup" && <MachineSteps footer={footer} flow={flow} store={store} />}
     {flow && (flow.phase === "agents" || flow.phase === "test") && <MachineAgents footer={footer} flow={flow} store={store} />}
-    {flow?.phase === "ready" && <div role="status"><h3 tabIndex={-1} style={{ outline: "none" }} className="text-v2-title">Ready</h3><p>The test agent made a commit on its own branch and was stopped. You can start agents on {flow.name}.</p><p className="text-v2-body">Commit {flow.commit?.slice(0, 12)}</p></div>}
+    {flow?.phase === "ready" && <div role="status"><h3 tabIndex={-1} style={{ outline: "none", boxShadow: "none" }} className="text-v2-title">Ready</h3><p>The test agent made a commit on its own branch and was stopped. You can start agents on {flow.name}.</p><p className="text-v2-body">Commit {flow.commit?.slice(0, 12)}</p></div>}
     {flow?.error && !flow.cancelling && !flow.cancelled && !(flow.phase === "setup" && flow.steps.some(step => step.state === "failed")) && <ErrorState title={flow.phase === "invite" ? "Connection needs attention" : "Setup needs attention"} detail={flow.error} />}
     </div>
   </Dialog>;

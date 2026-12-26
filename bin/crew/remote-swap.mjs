@@ -6,8 +6,8 @@ import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isLocalMachine } from "../../lib/machines.mjs";
 import { asString } from "../../lib/decode.mjs";
-import { call, parseJsonOutput } from "./core.mjs";
-import { runnerRecord } from "./processes.mjs";
+import { call, parseJsonOutput, shellQuote } from "./core.mjs";
+import { runnerRecord, matchesRunner } from "./processes.mjs";
 import { busConfig, hubPeer, sshRoutes } from "./remote-down.mjs";
 import { syncLeakDeny } from "./leak-deny-sync.mjs";
 
@@ -29,7 +29,7 @@ export function remoteSwapArgs(options) {
 
 function sshSwap(ctx, ssh, args) {
   const remote = ["env", `${SWAP_HERE_ENV}=1`, `RELAY_PROJECT=${ctx.project}`, "trantor", "swap", ...args, "--json"].join(" ");
-  const r = spawnSync("ssh", [...machineSshArgs(ssh, ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"], { env: ctx.env }), ssh, remote], { encoding: "utf8", timeout: SSH_TIMEOUT_MS, env: ctx.env });
+  const r = spawnSync("ssh", [...machineSshArgs(ssh, ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"], { env: ctx.env }), ssh, `exec "\${SHELL:-/bin/sh}" -lc ${shellQuote(remote)}`], { encoding: "utf8", timeout: SSH_TIMEOUT_MS, env: ctx.env });
   if (r.error) return { ok: false, reason: r.error.code === "ETIMEDOUT" ? `ssh ${ssh} timed out` : `ssh ${ssh}: ${r.error.message}` };
   const json = parseJsonOutput(String(r.stdout || "").trim().split("\n").at(-1) || "");
   if (json?.ok === true || json?.ok === false) return json;
@@ -82,12 +82,12 @@ export function seatDirHere(ctx, persona, exec = call) {
     const record = JSON.parse(readFileSync(runnerRecord(ctx, ctx.project, persona), "utf8"));
     if (asString(record.dir)) return record.dir;
   } catch {}
-  const snapshot = exec("ps", ["-axo", "command="]);
+  const snapshot = exec("ps", ["-axww", "-o", "command="]);
   if (snapshot.status !== 0) return "";
   const suffix = `crew-runner.mjs ${persona} `;
   for (const line of String(snapshot.stdout || "").split("\n")) {
     const at = line.indexOf(suffix);
-    if (at >= 0) return line.slice(at + suffix.length).trim();
+    if (at >= 0 && matchesRunner(line, persona, ctx.dir || "", persona, ctx.project)) return line.slice(at + suffix.length).trim().split(" --")[0];
   }
   return "";
 }

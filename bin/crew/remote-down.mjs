@@ -9,7 +9,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { signedGet } from "../../hooks/lib/api.mjs";
 import { isLocalMachine } from "../../lib/machines.mjs";
 import { asString } from "../../lib/decode.mjs";
-import { parseJsonOutput } from "./core.mjs";
+import { parseJsonOutput, shellQuote } from "./core.mjs";
 
 /** Set on the remote `trantor down`: stop only a seat this machine runs, never a stale-row delete. */
 export const DOWN_HERE_ENV = "TRANTOR_DOWN_HERE";
@@ -41,7 +41,7 @@ export async function hubPeer(ctx, persona) {
 
 function sshDown(ctx, ssh, persona) {
   const remote = `env ${DOWN_HERE_ENV}=1 RELAY_PROJECT=${ctx.project} trantor down ${persona} --json`;
-  const r = spawnSync("ssh", [...machineSshArgs(ssh, ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"], { env: ctx.env }), ssh, remote], { encoding: "utf8", timeout: SSH_TIMEOUT_MS, env: ctx.env });
+  const r = spawnSync("ssh", [...machineSshArgs(ssh, ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"], { env: ctx.env }), ssh, `exec "\${SHELL:-/bin/sh}" -lc ${shellQuote(remote)}`], { encoding: "utf8", timeout: SSH_TIMEOUT_MS, env: ctx.env });
   if (r.error) return { ok: false, reason: r.error.code === "ETIMEDOUT" ? `ssh ${ssh} timed out` : `ssh ${ssh}: ${r.error.message}` };
   const lines = String(r.stdout || "").trim().split("\n");
   const json = parseJsonOutput(lines.at(-1) || "");

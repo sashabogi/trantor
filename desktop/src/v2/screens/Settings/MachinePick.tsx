@@ -39,7 +39,7 @@ export function MachinePick({ projects, project, footer, onContinue }: { project
   };
   const blocked = loading ? "Reading your computers" : error ? "Refresh your computers first" : !device?.online || device.added ? "Choose an online computer" : !name.trim() ? "Give the computer a name" : accountError;
   return <div className="flex flex-col gap-3">
-    <h3 tabIndex={-1} style={{ outline: "none" }} className="m-0 text-v2-title">1. Pick a computer</h3>
+    <h3 tabIndex={-1} style={{ outline: "none", boxShadow: "none" }} className="m-0 text-v2-title">1. Pick a computer</h3>
     <p className="m-0 text-v2-body">Connect both computers to the same Tailscale network.</p>
     {loading && <p role="status">Reading your computers…</p>}
     <div role="group" aria-label="Computers" className="flex flex-col gap-2">{devices.map(row => <Button key={row.id} aria-label={row.host} aria-pressed={device?.id === row.id} aria-describedby={`${descriptionId}-${row.id}-system ${descriptionId}-${row.id}-state`}

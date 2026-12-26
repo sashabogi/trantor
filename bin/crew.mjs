@@ -56,6 +56,12 @@ let overSsh = false;
 try {
   ctx = createContext(command);
   overSsh = command === "up" && ctx.env.TRANTOR_UP_HERE === "1" && Boolean(ctx.env.TRANTOR_EXPECT_MACHINE);
+  if ((command === "down" && ctx.env.TRANTOR_DOWN_HERE === "1") ||
+      (command === "swap" && ctx.env[SWAP_HERE_ENV] === "1")) {
+    const dir = checkoutFor(ctx.project, ctx.env);
+    if (!dir) throw new Error(`No checkout for ${ctx.project} on this machine; nothing was stopped.`);
+    ctx.dir = dir;
+  }
   if (overSsh) {
     if (machineSelf().machine !== ctx.env.TRANTOR_EXPECT_MACHINE) throw new Error("SSH reached a different machine; no seat was started.");
     const dir = checkoutFor(ctx.project, ctx.env);
