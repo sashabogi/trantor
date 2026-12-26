@@ -1,6 +1,6 @@
 // The projects on one machine, each with its own state while it is copied (#18436, screens 2 and 4).
 import { Folder, LoaderCircle, Plus } from "lucide-react";
-import { sentence, sizeText, UNCHECKED, type KnownProject, type MachineShow } from "../../../features/machines/pageModel";
+import { managed, sentence, sizeText, UNCHECKED, type KnownProject, type MachineShow } from "../../../features/machines/pageModel";
 import type { Copy, MachineTask } from "../../../features/machines/taskStore";
 import { Button } from "../../ui/Button";
 import { Icon } from "../../ui/Icon";
@@ -37,7 +37,7 @@ export function MachineProjects({ show, task, known, busy, onAdd, onRetry, onSto
   return <Section title="Projects" flush actions={<>
     {copying && <span role="status" className="mr-1.5 text-v2-small text-[var(--v2-muted)]">Copying {task.at ?? 1} of {task.of ?? copies.length}</span>}
     {copying && <Button aria-label="Stop copying" busy={task.stopping ?? false} busyLabel="Stopping…" onClick={onStop}>Stop</Button>}
-    <Button icon={<Icon icon={Plus} size={14} />} data-add-projects disabled={busy || !show.answering} onClick={onAdd}>Add projects</Button>
+    {managed(show) && <Button icon={<Icon icon={Plus} size={14} />} data-add-projects disabled={busy || !show.answering} onClick={onAdd}>Add projects</Button>}
   </>}>
     {!lines.length && <div className="px-[14px] py-3">
       <p className="m-0 text-v2-body text-[var(--v2-text)]">No projects yet</p>
@@ -51,7 +51,7 @@ export function MachineProjects({ show, task, known, busy, onAdd, onRetry, onSto
           <div className={`text-v2-body ${TONE[row.tone]}`}>{row.words}</div>
         </div>
         {row.running && <Icon icon={LoaderCircle} className="motion-safe:animate-spin text-[var(--v2-muted)]" />}
-        {row.retry && !busy && show.answering && <Button aria-label={`Try ${row.project} again`} onClick={() => onRetry(row.project)}>Try again</Button>}
+        {row.retry && !busy && show.answering && managed(show) && <Button aria-label={`Try ${row.project} again`} onClick={() => onRetry(row.project)}>Try again</Button>}
       </li>)}
     </ul>
   </Section>;

@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, Pencil } from "lucide-react";
 import type { Machine } from "../../../features/machines/api";
-import { agoText, machineFacts, missingBox, standing, type KnownProject, type MachineShow } from "../../../features/machines/pageModel";
+import { agoText, machineFacts, managed, missingBox, standing, type KnownProject, type MachineShow } from "../../../features/machines/pageModel";
 import type { AgentId, Flow } from "../../../features/machines/onboardingTypes";
 import type { MachineTask } from "../../../features/machines/taskStore";
 import type { Detail } from "../../../features/machines/useMachineDetails";
@@ -39,10 +39,10 @@ export type MachineDetailProps = {
   machine: Machine; detail?: Detail; report?: CapacityMachine; task?: MachineTask; flow?: Flow; busy: boolean; settingUp: boolean;
   onBack: () => void; onCheck: () => void; onRemove: () => void; onRenamed: () => void;
   onAdd: (projects: string[]) => void; onFinish: (show: MachineShow) => void; onUpdate: () => void;
-  onTest: (show: MachineShow, project: string, agent: AgentId) => void; onStop: () => void; onStopTest: () => void;
+  onTest: (show: MachineShow, project: string, agent: AgentId) => void; onStop: () => void; onStopTest: () => void; onAddMachine: () => void;
 };
 
-export function MachineDetail({ machine, detail, report, task, flow, busy, settingUp, onBack, onCheck, onRemove, onRenamed, onAdd, onFinish, onUpdate, onTest, onStop, onStopTest }: MachineDetailProps) {
+export function MachineDetail({ machine, detail, report, task, flow, busy, settingUp, onBack, onCheck, onRemove, onRenamed, onAdd, onFinish, onUpdate, onTest, onStop, onStopTest, onAddMachine }: MachineDetailProps) {
   const [adding, setAdding] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [signing, setSigning] = useState<AgentId>();
@@ -51,7 +51,7 @@ export function MachineDetail({ machine, detail, report, task, flow, busy, setti
   const name = machine.name || machine.label;
   const unfinished = task?.unfinished?.reason;
   const now = standing(show, settingUp, unfinished !== undefined);
-  const box = show && show.answering && !busy ? missingBox(show, unfinished) : null;
+  const box = show && show.answering && !busy && managed(show) ? missingBox(show, unfinished) : null;
   const firstAgent = show?.agents.find(row => row.installed === true && row.signedIn !== true)?.id;
   const act = () => {
     if (!show || !box) return;
@@ -75,6 +75,10 @@ export function MachineDetail({ machine, detail, report, task, flow, busy, setti
       <p className="m-0 text-v2-body text-[var(--v2-muted)]">It may be switched off.{show.reason ? ` ${show.reason}` : ""}{report?.ts ? ` Last heard from ${agoText(report.ts)}.` : ""}</p>
       <Button className="mt-2" busy={detail?.loading ?? false} busyLabel="Checking…" onClick={onCheck}>Check again</Button>
     </div>}
+    {show && !managed(show) && <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--v2-edge)] bg-[var(--v2-panel)] px-[14px] py-3">
+      <p className="m-0 min-w-0 flex-1 text-v2-body">This machine was added by hand. Add it again with Add a machine to manage it here.</p>
+      <Button variant="primary" onClick={onAddMachine}>Add a machine</Button>
+    </div>}
     {box && <div data-missing className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--v2-warn-edge)] bg-[var(--v2-warn-soft)] px-[14px] py-3">
       <div className="min-w-0 flex-1">
         <p className="m-0 text-v2-base font-semibold">{box.title}</p>
@@ -88,7 +92,7 @@ export function MachineDetail({ machine, detail, report, task, flow, busy, setti
     </div>}
     {task?.stopError && <ErrorState title="Still running" detail={task.stopError} />}
     {task?.refused && <ErrorState title="No projects were added" detail={task.refused}
-      action={show?.answering && (show.trantor.version !== show.trantor.local || task.refused.includes("Update Trantor")) ? { label: "Update", onClick: onUpdate } : undefined} />}
+      action={show?.answering && managed(show) && (show.trantor.version !== show.trantor.local || task.refused.includes("Update Trantor")) ? { label: "Update", onClick: onUpdate } : undefined} />}
     {unfinished && !box && <ErrorState title="Setup stopped early" detail={unfinished} />}
     {task && !task.busy && task.error && !unfinished && task.kind !== "update" && <ErrorState title={task.kind === "add" ? "Adding projects stopped early" : "Setup stopped early"} detail={task.error} />}
     {show && <MachineProjects show={show} task={task} known={known} busy={held} onAdd={() => setAdding(true)} onRetry={project => onAdd([project])} onStop={onStop} />}

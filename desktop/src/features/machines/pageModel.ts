@@ -10,10 +10,14 @@ export type MachineShow = {
   label: string; name: string; ssh: string; answering: boolean; reason?: string; checkedAt: number | string;
   os: "macOS" | "Linux" | null; memory: number | null;
   trantor: { version: string | null; local: string };
+  /** false: saved by hand, so there is no managed route to set it up over. Absent means true. */
+  managed?: boolean;
   projects: MachineProject[]; agents: Agent[];
   heartbeat: "ok" | "missing" | "failed" | "unknown"; missing: Missing[]; ready: boolean;
 };
 export type KnownProject = { project: string; bytes: number | null; copy: "ok" | "no-folder" | "no-commit"; there?: boolean | null };
+
+export const managed = (show: MachineShow | undefined) => show?.managed !== false;
 
 export type Standing = "ready" | "not-ready" | "silent" | "busy";
 export const STANDING = {

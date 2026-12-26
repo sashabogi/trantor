@@ -667,3 +667,33 @@ describe("sizes that are not known", () => {
     expect(text()).not.toContain("at least");
   });
 });
+
+describe("a machine saved by hand", () => {
+  const byHand = () => studio({ managed: false, projects: [{ project: "website", present: false }], missing: ["tools", "project", "signin"], trantor: { version: "0.18.273", local: "0.18.274" },
+    agents: [{ id: "claude", installed: true, signedIn: false }, { id: "codex", installed: false, signedIn: null }, { id: "kimi", installed: true, signedIn: null }] });
+  const line = "This machine was added by hand. Add it again with Add a machine to manage it here.";
+  it("offers none of what only a joined machine can do, and says why once", async () => {
+    rows = [machine]; shows = answers({ "studio-mac": byHand() });
+    await show();
+    expect(button("Finish setup Studio computer")).toBeUndefined();
+    await click("Open Studio computer");
+    expect(text().split(line)).toHaveLength(2);
+    for (const name of ["Add projects", "Update", "Sign in to Claude", "Sign in to Kimi", "Finish setup", "Try website again"]) expect(button(name), name).toBeUndefined();
+    expect(text()).not.toContain("thing is left");
+    expect(text()).not.toContain("things are left");
+    expect(text()).not.toContain("Sign in when you want");
+    expect(text()).not.toContain("Finish setup to use");
+    for (const name of ["Rename", "Check again", "Remove"]) expect(button(name), name).toBeTruthy();
+  });
+  it("opens Add a machine from that line", async () => {
+    rows = [machine]; shows = answers({ "studio-mac": byHand() });
+    await show(); await click("Open Studio computer"); await click("Add a machine");
+    expect(page().querySelector('[role="dialog"]')?.textContent).toContain("Pick a computer");
+  });
+  it("treats a machine that says nothing about it as joined", async () => {
+    rows = [machine]; shows = answers({ "studio-mac": studio() });
+    await openMachine();
+    expect(text()).not.toContain(line);
+    expect(button("Add projects")).toBeTruthy();
+  });
+});

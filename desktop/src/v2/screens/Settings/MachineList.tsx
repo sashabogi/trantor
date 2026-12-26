@@ -1,6 +1,6 @@
 // Screen 1 (#18436): every machine with one plain state.
 import { Button } from "../../ui/Button";
-import { agoText, blockedLine, projectsPart, signedInNames, signedInPart, standing, type Standing } from "../../../features/machines/pageModel";
+import { agoText, blockedLine, managed, projectsPart, signedInNames, signedInPart, standing, type Standing } from "../../../features/machines/pageModel";
 import { reportLine, workingLine, type MachineState } from "../../../features/machines/machineState";
 import type { Detail } from "../../../features/machines/useMachineDetails";
 import type { Flow } from "../../../features/machines/onboardingTypes";
@@ -32,7 +32,7 @@ function Row({ row, signedIn, onOpen, onRetry }: { row: ListRow; signedIn: strin
   const summary = here ? hereLine(signedIn) : show ? [projectsPart(show), show.answering ? signedInPart(signedInNames(show)) : report?.ts ? `last heard from ${agoText(report.ts)}` : ""].filter(Boolean).join(" · ") : "";
   const working = report ? workingLine(report) : "";
   const third = busy ? taskLine(task) : silent ? "It may be switched off." : now === "not-ready" && show ? blockedLine(unfinished ? { ...show, missing: ["tools"] } : show) : working;
-  const finish = now === "not-ready" && !here;
+  const finish = now === "not-ready" && !here && managed(show);
   return <li data-machine={label} className="flex items-start gap-3 border-b border-[var(--v2-edge)] p-[14px] last:border-0">
     <MachineIcon here={here} os={show?.os} />
     <div className="flex min-w-0 flex-1 flex-col gap-0.5">

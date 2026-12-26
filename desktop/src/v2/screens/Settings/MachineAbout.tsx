@@ -1,6 +1,6 @@
 // "This machine" on a machine's page (#18436): Trantor there, one test agent, and removing it.
 import { useState, type ReactNode } from "react";
-import { testAgent, testProjects, type MachineShow } from "../../../features/machines/pageModel";
+import { managed, testAgent, testProjects, type MachineShow } from "../../../features/machines/pageModel";
 import { SETUP_NAMES, type Flow } from "../../../features/machines/onboardingTypes";
 import type { MachineTask } from "../../../features/machines/taskStore";
 import { Button } from "../../ui/Button";
@@ -53,7 +53,7 @@ export function MachineAbout({ show, task, flow, busy, onUpdate, onTest, onStop,
       {task?.kind === "update" && task.stopped && !task.error && <span role="status" className="block">Update stopped.</span>}
     </>}>
       {updating && <Button aria-label="Stop update" busy={task.stopping ?? false} busyLabel="Stopping…" onClick={onStop}>Stop</Button>}
-      {(show.trantor.version !== show.trantor.local || updating) && <Button busy={updating} busyLabel="Updating…" disabled={busy && !updating} onClick={onUpdate}>Update</Button>}
+      {managed(show) && (show.trantor.version !== show.trantor.local || updating) && <Button busy={updating} busyLabel="Updating…" disabled={busy && !updating} onClick={onUpdate}>Update</Button>}
     </MachineRowLine>
     <MachineRowLine title="Try it with one agent" sub={<>It makes one small commit on its own branch and stops.{blocked && ` ${blocked}`}
       {result && <span role={result.failed ? "alert" : "status"} className={`block ${result.failed ? "text-[var(--v2-bad)]" : ""}`}>{result.text}</span>}

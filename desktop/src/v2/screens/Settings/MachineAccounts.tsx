@@ -1,7 +1,7 @@
 // The agents on one machine and their sign-ins (#18436).
 import { useState } from "react";
 import { BrandMark } from "../../../features/fleet/BrandMark";
-import { agoText, type MachineShow } from "../../../features/machines/pageModel";
+import { agoText, managed, type MachineShow } from "../../../features/machines/pageModel";
 import { AGENT_NAMES, type Agent, type AgentId } from "../../../features/machines/onboardingTypes";
 import { Button } from "../../ui/Button";
 import { Chip } from "../../ui/Chip";
@@ -9,8 +9,12 @@ import { Section } from "../../ui/Section";
 import { MachineLogin } from "./MachineLogin";
 
 type Said = { chip: string; ok?: boolean; sub: string; signIn: boolean };
-function words(agent: Agent, checked: string): Said {
+function words(agent: Agent, checked: string, joined: boolean): Said {
   const name = AGENT_NAMES[agent.id];
+  if (!joined) {
+    const chip = agent.installed === false ? "Not installed" : agent.signedIn === true ? "Signed in" : agent.signedIn === false ? "Not signed in" : "Not confirmed";
+    return { chip, ok: agent.signedIn === true && agent.installed !== false, sub: `Checked ${checked}.`, signIn: false };
+  }
   if (agent.installed === false) return { chip: "Not installed", sub: `Finish setup to use ${name} on this machine.`, signIn: false };
   if (agent.signedIn === true) return { chip: "Signed in", ok: true, sub: `Checked ${checked}.`, signIn: false };
   if (agent.signedIn === false) return { chip: "Not signed in", sub: `Sign in when you want to use ${name} on this machine.`, signIn: true };
@@ -23,7 +27,7 @@ export function MachineAccounts({ show, checking, onCheck }: { show: MachineShow
   return <Section title="Agents" flush actions={<Button busy={checking} busyLabel="Checking…" onClick={onCheck}>Check again</Button>}>
     <ul aria-label="Agents on this machine" className="m-0 list-none p-0">
       {show.agents.map(agent => {
-        const said = words(agent, checked);
+        const said = words(agent, checked, managed(show));
         return <li key={agent.id} data-agent={agent.id} className="flex items-center gap-3 border-b border-[var(--v2-edge)] px-[14px] py-2 last:border-0">
           <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--v2-edge)] bg-[var(--v2-panel-2)]"><BrandMark icon={agent.id} size={16} /></span>
           <div className="min-w-0 flex-1">
