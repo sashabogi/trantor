@@ -4,6 +4,15 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.159 (2026-12-26)
+
+- You can answer an agent that waits at a question in its terminal from the iPhone app. The phone shows the same choices as the terminal, like "Yes" and "No", and Trantor checks that the question is still the same one before it picks. No update of the iPhone app is needed.
+- A question that's still open on screen but could no longer be answered from the phone or the chat becomes answerable again.
+
+## CLI 0.18.275 (2026-12-26)
+
+- When an agent runs several tools at once and one of them asks for permission, the others finishing no longer takes the question off your phone and chat.
+
 ## Trantor 2.1.158 (2026-12-26)
 
 - Answers from the iPhone app get through when your Mac is very busy. Trantor took a slow reply for "no agent is running". Now it asks again for a few seconds, and if there's still no reply it says that your Mac is too busy and that nothing was sent.

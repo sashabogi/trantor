@@ -161,6 +161,7 @@ function writePrompt(input, path, kind, id, question, labels, detail) {
     visible_ts: now,
     ts: now,
   };
+  if (kind === "permission") payload.call = callOf(input);
   // A relay_ask that needs permission first comes back when its own call completes.
   if (stored?.kind === "relay_ask" && isRelayAsk(input.tool_name)) payload.resume = stored;
   writeAtomic(input.session_id, path, payload);
@@ -205,10 +206,23 @@ function writeElicitation(input, path) {
     labels, detail);
 }
 
+const callOf = input => createHash("sha256")
+  .update(JSON.stringify([String(input.tool_name ?? ""), input.tool_input ?? null])).digest("hex").slice(0, 24);
+const serverOf = name => `mcp__${String(name ?? "").replace(/[^A-Za-z0-9_-]/g, "_")}__`;
+
+// Tools run side by side, and any of them can finish while another one waits for a yes. Only the
+// call that was asked about closes the note; without it the phone could show no choices at all.
+function closes(input, stored) {
+  if (String(input.hook_event_name) === "ElicitationResult") return stored.kind === "elicitation";
+  if (stored.kind === "elicitation") return String(input.tool_name ?? "").startsWith(serverOf(stored.detail?.server));
+  if (stored.resume && isRelayAsk(input.tool_name)) return true;
+  return !stored.call || stored.call === callOf(input);
+}
+
 function closePrompt(input, path) {
   let stored = null;
   try { stored = JSON.parse(readFileSync(path, "utf8")); } catch {}
-  if (!PROMPT_KINDS.has(stored?.kind)) return;
+  if (!PROMPT_KINDS.has(stored?.kind) || !closes(input, stored)) return;
   const resume = stored.resume;
   if (resume?.kind === "relay_ask" && isRelayAsk(input.tool_name) &&
       String(input.hook_event_name) === "PostToolUse") {

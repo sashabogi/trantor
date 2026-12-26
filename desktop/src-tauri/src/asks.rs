@@ -1005,7 +1005,7 @@ fn picker_body(recent: &str) -> Result<Vec<&str>, &'static str> {
     Ok(rows.split_off(lower + start))
 }
 
-fn numbered_option(row: &str) -> Option<(usize, &str)> {
+pub(crate) fn numbered_option(row: &str) -> Option<(usize, &str)> {
     let (number, label) = row.trim_start_matches(picker_layout).split_once('.')?;
     let index = number.parse().ok()?;
     Some((index, label.trim_start_matches(picker_layout).trim_start_matches(['☐', '☑', '◯', '○'])))
@@ -1190,6 +1190,38 @@ fn check_idle_picker(
         Some(_) => Err("screen-scrolled"),
         None => Err("screen-scroll-unavailable"),
     }
+}
+
+/// An open question whose note is gone can't be answered from the phone or the chat. The note is written
+/// again from the transcript's question, only while that picker is live on the screen and untouched.
+pub(crate) fn restore_note(
+    dir: &Path,
+    project: &str,
+    session: &str,
+    cwd: &Path,
+    block: &serde_json::Value,
+    screen: impl FnOnce() -> String,
+    offset: impl FnOnce() -> Option<u64>,
+) -> Result<(), &'static str> {
+    if session_sidecar(dir, session).is_some() { return Err("note-open"); }
+    let now = epoch_millis();
+    let note = serde_json::json!({"session_id": session, "project": project, "cwd": cwd, "tool_use_id": block["tool_id"],
+        "kind": "AskUserQuestion", "questions": block["ask"], "event": "PermissionRequest", "visible_ts": now, "ts": now});
+    let ask: AskSidecar = serde_json::from_value(note.clone()).map_err(|_| "note-shape")?;
+    let ask = sidecar_offer(ask, |_| Some(project.into())).map_err(|_| "note-empty")?;
+    let screen = screen();
+    // The keys for an answer count from the first choice of the first question.
+    let untouched = dialog_rows(&screen).iter().any(|row| row.trim_start().starts_with('❯') && matches!(numbered_option(row), Some((1, _))));
+    let mut trace = PromptTrace::new(0, session, ask.tool_use_id.as_deref());
+    match check_idle_picker(&ask, || screen, offset, &mut trace)? {
+        VisibilityProof::Screen(0) if untouched => {}
+        _ => return Err("picker-touched"),
+    }
+    let path = dir.join(format!("{session}.json"));
+    let part = dir.join(format!(".{session}.{}.tmp", std::process::id()));
+    std::fs::write(&part, note.to_string()).and_then(|()| std::fs::rename(&part, &path)).map_err(|_| "note-write")?;
+    crate::app_trace(&format!("ask note restored session={session}"));
+    Ok(())
 }
 
 fn check_pane_visibility(
@@ -2764,6 +2796,27 @@ mod tests {
         assert_eq!(closed[0].session_id, "stale-session");
         assert!(!closed[0].open);
         assert!(logs.into_inner()[0].contains("ask stale removed"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_open_question_without_its_note_gets_it_back_from_the_transcript() {
+        let dir = temp_dir();
+        let block = serde_json::json!({"kind": "tool", "tool": "AskUserQuestion", "tool_id": "toolu_1", "ask": [
+            {"header": "Clinic", "question": "Which clinic should the pictures come from?", "multiSelect": false,
+                "options": [{"label": "Demo clinic", "description": "Made-up patients."}, {"label": "Skip them", "description": ""}]},
+            {"header": "Names", "question": "Swap the names?", "multiSelect": false, "options": [{"label": "Yes", "description": ""}, {"label": "No", "description": ""}]}]});
+        let screen = "────────────────────────\n  Ask  Clinic   Names   Submit\n\n  │ Which clinic should the pictures come from?\n  ❯ 1. Demo clinic\n       Made-up patients.\n    2. Skip them\n    3. Type something else\n\n  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel\n";
+        let restore = |screen: &str, offset| restore_note(&dir, "harbor", "sid", Path::new("/tmp/harbor"), &block, || screen.into(), || offset);
+        assert!(restore("", Some(0)).is_err());
+        assert!(restore(&screen.replace("Demo clinic", "Another clinic"), Some(0)).is_err(), "another question");
+        assert!(restore(&screen.replace("❯ 1. Demo clinic", "  1. Demo clinic").replace("  2. Skip", "❯ 2. Skip"), Some(0)).is_err(), "someone is choosing on the Mac");
+        assert!(restore(screen, Some(3)).is_err(), "scrolled up");
+        assert!(session_sidecar(&dir, "sid").is_none());
+        assert_eq!(restore(screen, Some(0)), Ok(()));
+        let keys = live_answer_keys(&dir, "sid", Some("toolu_1"), vec![AskAnswer { picks: vec![1], other: None }, AskAnswer { picks: vec![0], other: None }]);
+        assert_eq!(keys.as_deref(), Some("\x1b[B\r\r\r"));
+        assert_eq!(restore(screen, Some(0)), Err("note-open"), "a note that is there is never replaced");
         let _ = fs::remove_dir_all(dir);
     }
 

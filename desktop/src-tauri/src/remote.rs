@@ -1,5 +1,5 @@
 //! Phone chat relay (#12130): the transcript decoder and herdr remain the owners of chat and delivery.
-use crate::{asks, chat, herdr, hub, identity, local_sessions, panes, session_check};
+use crate::{asks, chat, herdr, hub, identity, local_sessions, panes, screen_prompt, session_check};
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, VecDeque},
@@ -323,6 +323,7 @@ struct Mirror {
     question: Option<Value>,
     /// When the current blocked spell with no sidecar began: its id and `since` hold while it lasts.
     unknown_since: Option<u64>,
+    note_checked: u64,
     have: usize,
     verify_have: bool,
     published: Vec<Value>,
@@ -474,12 +475,18 @@ impl Mirror {
         let (prompt, question) = match sidecar {
             None => (None, None),
             Some(asks::OpenPrompt::Question(block)) => (None, block),
+            // With several tools at once the note can be about another one, so the screen's own rows win.
+            Some(asks::OpenPrompt::Dialog(prompt)) if prompt["kind"] == "permission" => {
+                let since = prompt["since"].as_u64().unwrap_or(now_ms);
+                (Some(screen_prompt::read(&screen()).map_or(prompt, |live| live.offer(session, since))), None)
+            }
             Some(asks::OpenPrompt::Dialog(prompt)) => (Some(prompt), None),
             Some(asks::OpenPrompt::Unknown) => {
                 let since = *self.unknown_since.get_or_insert(now_ms);
-                (Some(json!({"id": format!("unknown_{session}_{since}"), "kind": "unknown",
-                    "title": UNKNOWN_PROMPT_TITLE, "text": panes::screen_lines(&screen()),
-                    "options": [], "answerable": false, "since": since})), None)
+                let screen = screen();
+                (Some(screen_prompt::read(&screen).map_or_else(|| json!({"id": format!("unknown_{session}_{since}"), "kind": "unknown",
+                    "title": UNKNOWN_PROMPT_TITLE, "text": panes::screen_lines(&screen),
+                    "options": [], "answerable": false, "since": since}), |live| live.offer(session, since))), None)
             }
         };
         if blocked != self.blocked || prompt != self.prompt || question != self.question {
@@ -488,6 +495,14 @@ impl Mirror {
         self.blocked = blocked;
         self.prompt = prompt;
         self.question = question;
+    }
+
+    /// The question the conversation stopped at, when nothing has answered it.
+    fn open_question(&self) -> Option<&Value> {
+        self.turns.last()?["blocks"].as_array()?.iter().rev().find(|block| {
+            block["tool"] == "AskUserQuestion" && block["answer"].is_null() && block["done"] != true
+                && block["ask"].as_array().is_some_and(|ask| !ask.is_empty()) && !is_repl_question(block)
+        })
     }
 
     /// The turns the hub is sent: the transcript's, plus the sidecar's question card on the last
@@ -822,6 +837,28 @@ where
     }
 }
 
+/// A choice on a question that was read from the screen: the same question must still be on it.
+fn answer_screen(prompt: &Value, pane: &str, current: impl Fn() -> bool, begin: impl FnOnce() -> bool) -> Result<bool, String> {
+    let text = |key: &str| prompt[key].as_str().unwrap_or_default();
+    session_check::still(pane, current)?;
+    if !matches!(herdr::pane_scroll(pane, None), Ok(scroll) if scroll.offset_from_bottom == 0) {
+        return Err("The terminal on the Mac is scrolled up, so the question can't be checked. Nothing was typed.".into());
+    }
+    screen_prompt::answer(text("session"), text("toolId"), text("choice"), || panes::visible_screen_checked(pane), |keys| {
+        if !begin() { return Err(CLAIM_LOST.into()); }
+        herdr::send_text(pane, keys)
+    })
+}
+
+fn screen_delivery(answered: Result<bool, String>) -> panes::PromptDelivery {
+    let (outcome, error) = match answered {
+        Ok(true) => ("delivered", None),
+        Ok(false) => ("stale", Some("That prompt was already answered or replaced. Nothing was typed.".to_string())),
+        Err(error) => ("stalled", Some(error)),
+    };
+    panes::PromptDelivery { outcome, error }
+}
+
 /// A claimed answer row that carries `choice` (#15166): one key on the live dialog, or a refusal.
 fn deliver_choice(
     prompt: &Value,
@@ -900,6 +937,11 @@ async fn deliver_claimed(prompt: Value, seat: local_sessions::HerdrSeat, base: S
             .unwrap_or(false);
         if !current || !enabled().load(Ordering::SeqCst) {
             return prompt_result(panes::prompt_delivery(Ok(herdr::PromptOutcome::NoAgent)));
+        }
+        if prompt["toolId"].as_str().is_some_and(|id| id.starts_with(screen_prompt::ID_PREFIX)) {
+            let answered = tokio::task::spawn_blocking(move || answer_screen(&prompt, &pane, || binding.current(), || execution.begin()))
+                .await.unwrap_or_else(|error| Err(error.to_string()));
+            return prompt_result(screen_delivery(answered));
         }
         if prompt["choice"].as_str().is_some_and(|choice| !choice.is_empty()) {
             let pressed = tokio::task::spawn_blocking(move || {
@@ -1311,6 +1353,16 @@ pub(crate) fn start(app: tauri::AppHandle) {
                             } else { asks::OpenPrompt::Unknown },
                             || panes::visible_screen(&seat.surface),
                         );
+                        if binding.agent == "claude" && epoch_millis().saturating_sub(mirror.note_checked) >= 10_000 {
+                            if let Some(question) = mirror.open_question() {
+                                let _ = asks::restore_note(
+                                    &crate::desktop_bus_dir().join("asks"), &seat.project, &session, &binding.worktree, question,
+                                    || panes::visible_screen(&seat.surface),
+                                    || herdr::pane_scroll(&seat.surface, None).ok().map(|scroll| scroll.offset_from_bottom),
+                                );
+                                mirror.note_checked = epoch_millis();
+                            }
+                        }
                     } else {
                         *mirror = Mirror { connection, ..Mirror::default() };
                     }

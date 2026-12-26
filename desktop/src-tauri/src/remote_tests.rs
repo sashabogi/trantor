@@ -1069,7 +1069,8 @@ fn a_blocked_pane_with_a_dialog_sidecar_publishes_an_answerable_prompt() {
     assert_eq!(body["prompt"], Value::Null);
     assert_eq!(body["meta"]["blocked"], false);
 
-    m.observe("sid", Some(&statuses("blocked")), "w1:p1", 5, open, unseen);
+    // A screen that can't be read leaves the note's own two choices.
+    m.observe("sid", Some(&statuses("blocked")), "w1:p1", 5, open, String::new);
     assert!(m.dirty);
     let body = m.payload("trantor", true);
     assert_eq!(body["meta"]["blocked"], true);
@@ -1086,6 +1087,30 @@ fn a_blocked_pane_with_a_dialog_sidecar_publishes_an_answerable_prompt() {
     assert_eq!(prompt["kind"], "elicitation");
     assert_eq!(prompt["text"], "Continue anonymously?");
     assert_eq!(prompt["options"], json!([{"id": "accept", "label": "Accept"}, {"id": "decline", "label": "Decline"}]));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+const LIVE_PERMISSION: &str = "────────────\n Tool use\n Example Notes: Read Comments\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don't ask again\n   3. No\n\n esc to cancel\n";
+
+// Two tools at once: another one finished and took the note away, or the note is about another one.
+#[test]
+fn a_waiting_screen_with_numbered_choices_is_answerable_with_and_without_a_note() {
+    let dir = scratch("prompt-screen");
+    let open = || asks::open_prompt(&dir, "sid");
+    let mut m = mirror();
+    m.observe("sid", Some(&statuses("blocked")), "w1:p1", 900, open, || LIVE_PERMISSION.into());
+    let without = m.payload("trantor", true)["prompt"].clone();
+    assert_eq!(without["answerable"], true);
+    assert_eq!(without["since"], 900);
+    assert_eq!(without["options"].as_array().unwrap().iter().map(|o| o["label"].as_str().unwrap()).collect::<Vec<_>>(),
+        ["Yes", "Yes, and don't ask again", "No"]);
+
+    dialog_sidecar(&dir, "permission", "prompt_1", &["Allow once", "Deny"], json!({"tool": "Bash", "summary": "npm test"}));
+    m.dirty = false;
+    m.observe("sid", Some(&statuses("blocked")), "w1:p1", 2400, open, || LIVE_PERMISSION.into());
+    let with = m.payload("trantor", true)["prompt"].clone();
+    assert_eq!(with["id"], without["id"], "one question, one id, so it alerts once");
+    assert!(!with["text"].as_str().unwrap().contains("npm test"), "never the other tool's words over these choices");
     std::fs::remove_dir_all(dir).unwrap();
 }
 

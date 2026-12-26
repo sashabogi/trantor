@@ -166,6 +166,15 @@ ok(/^prompt_[0-9a-f]{24}$/.test(bashPrompt.tool_use_id) && bashPrompt.event === 
 const bashDone = run(shot("post_tool_use_bash"));
 ok(silent(bashDone) && !existsSync(sidecar), "the tool's PostToolUse closes the permission and prints nothing");
 
+run(shot("permission_request_bash"));
+run(shot("post_tool_use_mcp"));
+run({ ...shot("post_tool_use_bash"), tool_input: { command: "grep -rn total src" } });
+run({ ...shot("post_tool_use_bash"), hook_event_name: "PostToolUseFailure", tool_input: { command: "false" } });
+ok(existsSync(sidecar) && stored().detail.summary === "touch scratch-marker.txt",
+   "another tool that finishes beside it, also of the same kind, leaves an open permission alone");
+run(shot("post_tool_use_bash"));
+ok(!existsSync(sidecar), "its own tool closes it");
+
 run(shot("permission_request_mcp"));
 ok(stored().detail.tool === "mcp__scratch__confirm" && stored().detail.summary === "",
    "a tool call with no input has an empty summary rather than an invented one");
@@ -225,6 +234,8 @@ run(shot("elicitation_url"));
 ok(labels(stored()) === "Decline" && stored().tool_use_id === "elicit-scratch-1" &&
    stored().detail.mode === "url" && stored().detail.url === "https://example.com/scratch-sign-in",
    "a URL elicitation offers Decline only, keeps the server's elicitation id and shows the link");
+run(shot("post_tool_use_bash"));
+ok(existsSync(sidecar), "a tool of another server leaves an open elicitation alone");
 ok(silent(run(shot("post_tool_use_mcp"))) && !existsSync(sidecar),
    "the MCP tool's PostToolUse closes an elicitation a hook answered, where no result event fires");
 run({ ...shot("elicitation_confirm"), message: "" });
