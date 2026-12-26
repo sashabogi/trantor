@@ -2,6 +2,8 @@ name: machine join macOS root drill
 
 on:
   workflow_dispatch:
+  push:
+    branches: [drill/machine-join]
 
 permissions:
   contents: read
