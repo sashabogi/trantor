@@ -4,6 +4,17 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.156 (2026-12-26)
+
+- The chat explains itself. Everything an agent does between two messages is one line now, also when it took many messages to do it. While it works, the line says what it's doing and for how long.
+- Steps that fail stay folded too, with a red "2 failed" next to them. A tap takes you to the first one, and you see what went wrong without opening it.
+- What the agent was thinking is shown in the chat, long thoughts after four lines.
+- The iPhone app gets the same facts from your Mac: what each step does, whether it's finished and the first line of an error. The full output stays on your Mac, and keys and tokens are taken out first.
+
+## CLI 0.18.273 (2026-12-26)
+
+- The hub passes on when each message was said, so the iPhone app can show times. Quiet projects are also sorted by their last message after an update of the hub.
+
 ## Trantor 2.1.155 (2026-12-26)
 
 - Open projects in the sidebar are sorted by activity again. The one where something was last said or a card last moved is on top. Rows stay where they are while your pointer is over the list. It needs a hub on 0.18.272, with an older one the order stays as it was.

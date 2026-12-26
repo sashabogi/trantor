@@ -8,6 +8,7 @@ import { firstError, singleRow, summary, type Call, type Item } from "../../feat
 import type { Block, ToolKind, ToolResult } from "../../features/chat/streaming";
 import type { Link } from "../../shared/linkify";
 import { FadeBox } from "./bits";
+import { workedFor } from "./WorkedFooter";
 import { LinkAnchor } from "./Linked";
 import { useLinks } from "./LinkContext";
 
@@ -43,7 +44,7 @@ function RunningLabel({ call, fallback }: { call?: Call; fallback: string }) {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [started]);
-  return <>{call?.block.say || fallback}{started !== undefined && ` · ${Math.max(0, Math.floor((now - started) / 1000))}s`}</>;
+  return <>{call?.block.say || fallback}{started !== undefined && ` · ${workedFor(Math.max(0, now - started))}`}</>;
 }
 
 // ---- one call ----------------------------------------------------------------
