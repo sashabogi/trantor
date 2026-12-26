@@ -1,18 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { readMachinesConfig, renameMachine } from "../../lib/machines.mjs";
-import { checkMachine, OLD_REMOTE_PROJECT_PRESENT } from "../../lib/machine-check.mjs";
-import { setupMachine } from "../../lib/machine-setup/setup.mjs";
+import { checkMachine, LOCAL_VERSION } from "../../lib/machine-check.mjs";
 import { runCommand } from "../../lib/machine-setup/transport.mjs";
 import { showMachine } from "../../lib/machine-manage/show.mjs";
 import { localProjectRows, machineProjectPresence } from "../../lib/machine-manage/projects.mjs";
 import { addProjects, updateMachine } from "../../lib/machine-manage/changes.mjs";
 import { frame, inventory, snapshot } from "./machine-check-fixture.mjs";
-import { LOCAL_VERSION } from "../../lib/machine-check.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const MACHINE = "studio-mac";
@@ -56,7 +54,7 @@ test("show answers with the machine's own truth and computes ready", () => {
   assert.equal(shown.name, "Studio");
   assert.equal(shown.ssh, SSH);
   assert.equal(shown.answering, true);
-  assert.equal(typeof shown.checkedAt, "number");
+  assert(Number.isFinite(shown.checkedAt));
   assert.equal(shown.os, "Linux");
   assert.equal(shown.memory, 1000);
   assert.deepEqual(shown.trantor, { version: "0.18.175", local: LOCAL_VERSION });
@@ -107,9 +105,13 @@ test("show still answers for an old remote CLI, listing the projects of its hubs
   const legacyMeta = { hubs: [{ project: "legacy", configured: true, address: "https://hub.example" }] };
   const shown = showMachine(MACHINE, { config, check: checked(signedIn, legacyMeta) });
   assert.equal(shown.answering, true);
-  assert.deepEqual(shown.projects, [{ project: "legacy", present: OLD_REMOTE_PROJECT_PRESENT }]);
-  assert.equal(shown.ready, OLD_REMOTE_PROJECT_PRESENT === true, "only a proven checkout counts as present");
-  assert.deepEqual(shown.missing, OLD_REMOTE_PROJECT_PRESENT === true ? [] : ["project"]);
+  assert.deepEqual(shown.projects, [{ project: "legacy", present: null }]);
+  assert.equal(shown.ready, false, "a null present is not a proven checkout and the remote CLI needs the update");
+  assert.deepEqual(shown.missing, ["tools"]);
+  const bare = showMachine(MACHINE, { config, check: checked(signedIn, { hubs: [{ project: "", configured: true, address: "https://hub.example" }] }) });
+  assert.deepEqual(bare.projects, []);
+  assert.deepEqual(bare.missing, ["project"], "an empty project list is the project gap");
+  assert.equal(bare.ready, false);
 });
 
 test("show marks a fresh machine not ready for exactly sign-in", () => {
