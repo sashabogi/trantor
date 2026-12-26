@@ -112,6 +112,22 @@ test("show keeps projects and agents readable when the heartbeat stopped", () =>
   assert.equal(shown.ready, false);
 });
 
+test("show wants a usable hub for each present project, and ignores hubs of absent ones", () => {
+  const config = { machines: { [MACHINE]: { name: "Studio", ssh: SSH } } };
+  const noHubForDemo = {
+    hubs: [{ project: "demo", configured: false, address: null }, { project: "ghost", configured: true, address: "https://hub.example" }],
+    projects: [{ project: "demo", present: true }, { project: "ghost", present: false }],
+  };
+  const shown = showMachine(MACHINE, { config, check: checked(signedIn, noHubForDemo) });
+  assert.equal(shown.ready, false);
+  assert(shown.missing.includes("tools"), JSON.stringify(shown.missing));
+  assert(!shown.missing.includes("project"), "a present project without a hub is a tools gap, not a project gap");
+  assert(!shown.missing.includes("ghost"), "a hub entry for a project that is not there does not block ready");
+  const healed = showMachine(MACHINE, { config, check: checked(signedIn, demoMeta) });
+  assert.equal(healed.ready, true);
+  assert(!healed.missing.includes("tools"));
+});
+
 test("show still answers for an old remote CLI, listing the projects of its hubs", () => {
   const config = { machines: { [MACHINE]: { name: "Studio", ssh: SSH } } };
   const legacyMeta = { hubs: [{ project: "legacy", configured: true, address: "https://hub.example" }] };
