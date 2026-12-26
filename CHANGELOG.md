@@ -4,6 +4,13 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.154 (2026-12-25)
+
+- "Add a machine" in Settings now does the work for you. Pick a computer on your Tailscale network and paste one line on it. Trantor installs everything agents need there, and you see each step as it happens. If a step fails, "Try again" repeats only that one.
+- The agents get an ordinary account on that computer, or one you've already made. They have no administrator rights there, and your owner key stays on your own Mac.
+- Sign in to Claude, Codex or Kimi on the new computer from the same window. A test agent then makes one commit before the computer shows as ready.
+- After you remove a computer, Trantor gives you the line that cleans up there.
+
 ## CLI 0.18.270 (2026-12-25)
 
 - `trantor machine check --ssh <computer>` shows step by step what another computer still needs before agents can run there. It only reads.
