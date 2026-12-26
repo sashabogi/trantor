@@ -4,6 +4,11 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.158 (2026-12-26)
+
+- Answers from the iPhone app get through when your Mac is very busy. Trantor took a slow reply for "no agent is running". Now it asks again for a few seconds, and if there's still no reply it says that your Mac is too busy and that nothing was sent.
+- A question that's still open stays answerable from the phone and the chat. Under the same load it could be thrown away after ten minutes, and then only the terminal could answer it.
+
 ## Trantor 2.1.157 (2026-12-26)
 
 - "Add a machine" works with many projects. With more than 20 ticked, setup stopped before the first step and said the connection had failed. You can tick up to 200 now.

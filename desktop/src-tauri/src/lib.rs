@@ -5,6 +5,7 @@
 mod browser;
 mod code_attribution;
 mod herdr;
+mod session_check;
 mod shell_terminal;
 mod asks;
 #[cfg(debug_assertions)]

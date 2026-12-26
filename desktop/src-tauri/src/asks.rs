@@ -531,7 +531,7 @@ fn scan(dir: &Path) -> Result<AskMap, String> {
     Ok(prune_stale_with(
         found,
         epoch_millis(),
-        live_pane_for_session,
+        ask_pane_for_session,
         |line| crate::app_trace(&line),
     ))
 }
@@ -546,11 +546,12 @@ fn epoch_millis() -> u64 {
 fn prune_stale_with(
     mut found: AskMap,
     now_ms: u64,
-    pane_for: impl Fn(&str) -> Option<String>,
+    pane_for: impl Fn(&str) -> Result<Option<String>, String>,
     log: impl Fn(String),
 ) -> AskMap {
     found.retain(|path, ask| {
-        if now_ms.saturating_sub(ask.ts) <= STALE_AFTER_MS || pane_for(&ask.session_id).is_some() {
+        // Without this file nobody can answer from the phone or the chat, so only a clear no removes it.
+        if now_ms.saturating_sub(ask.ts) <= STALE_AFTER_MS || !matches!(pane_for(&ask.session_id), Ok(None)) {
             return true;
         }
         match std::fs::remove_file(path) {
@@ -713,12 +714,25 @@ fn pane_for_session(raw: &str, session_id: &str) -> Option<String> {
 }
 
 fn live_pane_for_session(session_id: &str) -> Option<String> {
+    ask_pane_for_session(session_id).ok().flatten()
+}
+
+/// Ok(None): herdr knows no such session. Err: herdr was late or gave no list, which says nothing about it.
+fn ask_pane_for_session(session_id: &str) -> Result<Option<String>, String> {
     let output = crate::identity_env::command("herdr")
         .args(["agent", "list"])
         .env("PATH", crate::terminal_path())
         .output_within(crate::bounded::HERDR)
-        .ok()?;
-    pane_for_session(&String::from_utf8_lossy(&output.stdout), session_id)
+        .map_err(|error| error.to_string())?;
+    pane_in_list(&String::from_utf8_lossy(&output.stdout), session_id)
+}
+
+fn pane_in_list(raw: &str, session_id: &str) -> Result<Option<String>, String> {
+    let value: serde_json::Value = serde_json::from_str(raw.trim()).map_err(|error| error.to_string())?;
+    if !value["result"]["agents"].is_array() {
+        return Err("herdr gave no agent list".into());
+    }
+    Ok(pane_for_session(raw, session_id))
 }
 
 #[tauri::command]
@@ -2739,7 +2753,7 @@ mod tests {
         let current = prune_stale_with(
             previous.clone(),
             STALE_AFTER_MS + 2,
-            |session| (session == "live-session").then(|| "w2:p19".to_string()),
+            |session| Ok((session == "live-session").then(|| "w2:p19".to_string())),
             |line| logs.borrow_mut().push(line),
         );
         assert!(!stale_path.exists());
@@ -2750,6 +2764,20 @@ mod tests {
         assert_eq!(closed[0].session_id, "stale-session");
         assert!(!closed[0].open);
         assert!(logs.into_inner()[0].contains("ask stale removed"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_open_question_survives_a_mac_too_busy_to_say_whether_its_session_lives() {
+        let dir = temp_dir();
+        let path = write_ask(&dir, "busy-session", None, "/tmp/trantor");
+        let previous = scan_with(&dir, |_| Some("trantor".to_string()), |_| {}).unwrap();
+        for unclear in ["", "{}", "herdr is not reachable"] {
+            let current = prune_stale_with(previous.clone(), STALE_AFTER_MS + 2, |session| pane_in_list(unclear, session), |_| {});
+            assert_eq!(current.len(), 1, "{unclear}");
+            assert!(path.exists(), "{unclear}");
+        }
+        assert_eq!(pane_in_list(r#"{"result":{"agents":[]}}"#, "busy-session"), Ok(None));
         let _ = fs::remove_dir_all(dir);
     }
 

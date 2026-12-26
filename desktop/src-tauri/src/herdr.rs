@@ -148,6 +148,27 @@ pub fn agent_status(target: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Whether an agent runs in `target`. Err when herdr is late or unreachable: that is no answer.
+pub(crate) fn has_agent(target: &str) -> Result<bool, String> {
+    let req = serde_json::json!({
+        "id": "trantor:agent.get",
+        "method": "agent.get",
+        "params": { "target": target },
+    });
+    agent_in_reply(&request_within(&req, Duration::from_millis(3000))?)
+}
+
+fn agent_in_reply(raw: &str) -> Result<bool, String> {
+    let v: serde_json::Value = serde_json::from_str(raw.trim()).map_err(|e| e.to_string())?;
+    if v["result"]["agent"]["agent_status"].is_string() {
+        return Ok(true);
+    }
+    match v["error"]["code"].as_str() {
+        Some("agent_not_found") => Ok(false),
+        code => Err(format!("herdr: {}", code.unwrap_or("no answer"))),
+    }
+}
+
 /// Every agent herdr knows, as pane id -> lifecycle state, from ONE `agent.list` (#14775): asking
 /// `agent.get` per row failed once per bare-shell pane on every refresh. A pane missing from the
 /// map has no agent; None only when herdr is unreachable or the reply is not an agent list.
@@ -662,6 +683,15 @@ mod tests {
         // Unrelated events and garbage are silently not-ours.
         assert_eq!(status_from_frame(r#"{"data":{"pane_id":"w2:p1B"},"event":"pane_closed"}"#, "w2:p1B"), None);
         assert_eq!(status_from_frame("not json", "w2:p1B"), None);
+    }
+
+    #[test]
+    fn only_a_clear_reply_says_whether_an_agent_runs() {
+        assert_eq!(agent_in_reply(AGENT_GET_WITH_SESSION), Ok(true));
+        assert_eq!(agent_in_reply(NOT_FOUND), Ok(false));
+        for unclear in ["", "{}", r#"{"error":{"code":"internal"}}"#] {
+            assert!(agent_in_reply(unclear).is_err(), "{unclear}");
+        }
     }
 
     #[test]
