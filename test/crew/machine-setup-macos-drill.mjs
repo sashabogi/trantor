@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync, readFileSync, copyFileSync, chmodSync } from 
 import { join } from "node:path";
 import { randomUUID, randomBytes } from "node:crypto";
 import { setupMachine } from "../../lib/machine-setup/setup.mjs";
+import { addProjects } from "../../lib/machine-manage/changes.mjs";
 import { runCommand } from "../../lib/machine-setup/transport.mjs";
 import { pinRoute } from "../../lib/machine-join/storage.mjs";
 import { removalCommand } from "../../lib/machine-join/remove.mjs";
@@ -59,6 +60,26 @@ export async function machineSetupDrill({ root, dir, receipt, publicKey, report,
     assert(second.ok, JSON.stringify(second.steps));
     assert(second.steps.every(row => !row.changed), JSON.stringify(second.steps));
     report.push("Second machine setup: every step ok and unchanged.");
+    // #18435: after setup, two more projects join over add-projects, and show names the only gap.
+    const extra = ["drill-extra-1", "drill-extra-2"];
+    for (const project of extra) {
+      mkdirSync(checkout(project), { recursive: true });
+      const git = args => runCommand("git", ["-C", checkout(project), ...args], { env, timeout: 30_000 });
+      await git(["init", "-b", "fixture"]); await git(["config", "user.name", "Fixture"]); await git(["config", "user.email", "fixture@example.invalid"]);
+      writeFileSync(join(checkout(project), "README.md"), `Disposable copy of ${project}.\n`);
+      await git(["add", "README.md"]); await git(["commit", "-m", "fixture"]);
+    }
+    const added = await addProjects(result.label, { projects: extra }, deps);
+    assert(added.ok, JSON.stringify(added.steps));
+    assert.deepEqual(added.failed, []);
+    for (const project of extra) assert.equal(sudo(["cat", `/Users/agents/development/${project}/README.md`]).stdout, `Disposable copy of ${project}.\n`);
+    const shown = JSON.parse(await runCommand(process.execPath, [join(root, "bin/machine.mjs"), "show", result.label, "--json"], { env, timeout: 90_000 }));
+    assert.equal(shown.ok, true);
+    assert.equal(shown.answering, true);
+    assert(shown.projects.filter(row => row.present).length >= projects.length + extra.length, JSON.stringify(shown.projects.length));
+    assert.deepEqual(shown.missing, ["signin"], JSON.stringify(shown));
+    assert.equal(shown.ready, false);
+    report.push("Machine add-projects over the managed route: two more projects copied after setup; show answers ready false with missing exactly sign-in.");
     assert.notEqual(sudo(["launchctl", "print", `gui/${sudo(["id", "-u", "agents"]).stdout.trim()}`], true).status, 0);
     const service = sudo(["launchctl", "print", "system/com.trantor.machine.agents"]);
     assert.match(service.stdout, /state = running/);
