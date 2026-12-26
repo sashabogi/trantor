@@ -6,6 +6,8 @@ import { heartbeatService, runHeartbeat } from "../lib/machine-heartbeat.mjs";
 import { setupMachine } from "../lib/machine-setup/setup.mjs";
 import { previewJoinScript } from "../lib/machine-join/script.mjs";
 import { inviteMachine } from "../lib/machine-join/invite.mjs";
+import { machineTest } from "../lib/machine-test/run.mjs";
+import { createMachineTestIo } from "../lib/machine-test/real.mjs";
 
 const [action = "list", ...args] = process.argv.slice(2);
 const value = flag => { const at = args.indexOf(flag); return at < 0 ? "" : args[at + 1] || ""; };
@@ -70,6 +72,27 @@ try {
       if (args.includes("--project") && (!project || project.startsWith("-"))) throw new Error("--project needs a name");
       result = heartbeatService(args[0], { project });
     }
+  } else if (action === "test") {
+    // #18303: one fresh seat, one tiny contract, the commit read back over the saved route, then down.
+    const VALUE_FLAGS = new Set(["--project", "--agent"]);
+    let label = "";
+    for (let i = 0; i < args.length; i += 1) {
+      if (VALUE_FLAGS.has(args[i])) { i += 1; continue; }
+      if (!args[i].startsWith("-")) { label = args[i]; break; }
+    }
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    const onPipeError = error => { if (error?.code === "EPIPE") cancel(); };
+    process.once("SIGINT", cancel); process.once("SIGTERM", cancel);
+    process.stdout.on("error", onPipeError);
+    try {
+      const io = createMachineTestIo({
+        signal: controller.signal,
+        emit: line => { try { console.log(JSON.stringify(line)); } catch { controller.abort(); } },
+      });
+      result = await machineTest({ label, project: value("--project"), agent: value("--agent") }, io);
+      process.exitCode = result.ok ? 0 : 1;
+    } finally { process.off("SIGINT", cancel); process.off("SIGTERM", cancel); process.stdout.off("error", onPipeError); }
   } else if (action === "add") result = addMachine({ name: value("--name"), ssh: value("--ssh"), device: value("--device") });
   else if (action === "remove") result = removeMachine(args[0]);
   else if (action === "list") {
@@ -85,8 +108,8 @@ try {
       machines = refreshVersions(machines);
       result = { machines, local: machineSelf(config).machine };
     }
-  } else throw new Error("usage: trantor machine setup <label> [--project <name>] [--step <id>] [--json] | script [--account <name>] [--json] | invite --device <id> --name <name> [--account <existing-user>] [--json] | check --ssh <destination> [--project <name>] [--json] | add --name <name> --ssh <destination> | list [--tailnet] | remove <label> | heartbeat install|status|uninstall");
-  if (!["invite", "setup"].includes(action) && (action !== "check" || args.includes("--json"))) console.log(JSON.stringify({ ok: true, ...result }));
+  } else throw new Error("usage: trantor machine setup <label> [--project <name>] [--step <id>] [--json] | script [--account <name>] [--json] | invite --device <id> --name <name> [--account <existing-user>] [--json] | check --ssh <destination> [--project <name>] [--json] | test <label> --project <name> --agent claude|codex|kimi [--json] | add --name <name> --ssh <destination> | list [--tailnet] | remove <label> | heartbeat install|status|uninstall");
+  if (!["invite", "setup", "test"].includes(action) && (action !== "check" || args.includes("--json"))) console.log(JSON.stringify({ ok: true, ...result }));
 } catch (error) {
   const failure = { ok: false, reason: error.message };
   if (["invite", "setup"].includes(action)) failure.state = "failed";

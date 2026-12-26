@@ -227,3 +227,21 @@ The remote inventory runs in plain `sh`, so it can report missing Node. There ar
 An older Trantor is compatible if `trantor machine self` works: its step stays `ok`, names both versions, and suggests updating. An unreadable version is `unknown`; a broken or unsupported `machine self` is `failed`. Older installations without the extra setup metadata report hub and requested checkout status as `unknown` until updated. The heartbeat status uses its recent successful beat, not just the existence of a service file. Agent entries distinguish installed from missing and signed in from signed out. Claude and Codex use their read-only authentication status commands; only a boolean is returned. Unsupported or unreadable sign-in status, including Kimi and OpenCode, is `unknown`.
 
 `machine add` uses the same report for SSH, OS, tools and health before saving the name. Hub, heartbeat, agent and checkout gaps are setup guidance and do not prevent saving an otherwise usable machine. Checking never saves the machine.
+
+## Test a machine end to end
+
+After adding a machine, prove it can run a seat before trusting it with real cards:
+
+```sh
+trantor machine test <label> --project <name> --agent claude|codex|kimi --json
+```
+
+The command starts one fresh seat on that machine with `trantor up <agent> --machine <label> --await-contract` — no fixed name; the seat is called whatever `trantor up` claims, a name nobody held, so an old test seat can never be in the way — and sends it one small contract over the bus (make a single commit — a small file under `.agent-bus-out/` or an empty commit — and nothing else). Before the contract goes out, the command finds the seat's worktree on that machine with `git worktree list --porcelain` and reads the commit the branch starts from; the contract is verified when the branch has gained exactly that one commit, read from git over the saved SSH route. It never takes the seat's word for it. The whole run is capped at 10 minutes; the seat is stopped with `trantor down` on success, on failure, on the time limit, and on Ctrl+C or a closed pipe.
+
+Each state is one JSON line — `starting`, `working`, `stopping` — and the last line carries the verdict:
+
+```json
+{"ok":true,"commit":"9e71c…","branch":"seat/codex-7","stopped":true,"reason":"","next":""}
+```
+
+`stopped` is `true` only when the seat has left the bus and its process on that machine is gone. A run refuses to start — before anything moves — when the label is not in the registry, the project or agent is unknown, or the machine does not answer. On success the branch and worktree of the test are removed, unless something beyond the test commit is on them. Every failure names one plain reason (`machine does not answer`, `no checkout`, `signed out`, `did not commit in time`) with one next step.
