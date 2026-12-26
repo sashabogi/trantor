@@ -105,9 +105,16 @@ try {
   check("hub gaps, heartbeat failure and missing checkout are truthful", () => {
     assert.equal(step(checkMachine("studio-mac", fake(withMeta({}, { ...metadata, hubs: [{ project: "demo", configured: false, address: null }] }))), "hub").state, "missing");
     const down = checkMachine("studio-mac", runMeta(withMeta(), frame("hub_0", "000", 7)));
-    assert.equal(step(down, "hub").state, "failed"); assert(down.steps.slice(8).every(s => s.state === "waiting"));
+    assert.equal(step(down, "hub").state, "failed");
+    // #18456 C: a failed later step never hides the agents and projects the frames already carried.
+    assert.equal(step(down, "heartbeat").state, "ok");
+    assert.equal(step(down, "agents").state, "unknown");
+    assert.equal(step(down, "projects").state, "ok");
     const beat = checkMachine("studio-mac", runMeta(withMeta({ heartbeat: [JSON.stringify({ installed: true, running: false })] })));
-    assert.equal(step(beat, "heartbeat").state, "failed"); assert(beat.steps.slice(9).every(s => s.state === "waiting"));
+    assert.equal(step(beat, "heartbeat").state, "failed");
+    assert.equal(step(beat, "agents").state, "unknown");
+    assert.equal(step(beat, "agents").agents.find(a => a.id === "codex").installed, true);
+    assert.equal(step(beat, "projects").state, "ok");
     assert.equal(step(checkMachine("studio-mac", runMeta(withMeta({ heartbeat: [JSON.stringify({ installed: false })] }))), "heartbeat").state, "missing");
     assert.equal(step(checkMachine("studio-mac", runMeta(withMeta({}, { ...metadata, projects: [{ project: "demo", present: false }] })), { projects: ["demo"] }), "projects").state, "missing");
   });

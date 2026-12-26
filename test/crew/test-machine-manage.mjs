@@ -101,6 +101,17 @@ test("show tells why a machine does not answer, without blaming a fact it never 
   assert.equal(shown.ready, false);
 });
 
+test("show keeps projects and agents readable when the heartbeat stopped", () => {
+  const config = { machines: { [MACHINE]: { name: "Studio", ssh: SSH } } };
+  const beatDown = { ...signedIn, heartbeat: [JSON.stringify({ installed: true, running: false })] };
+  const shown = showMachine(MACHINE, { config, check: checked(beatDown, demoMeta) });
+  assert.equal(shown.answering, true);
+  assert.deepEqual(shown.projects, [{ project: "demo", present: true }]);
+  assert.equal(shown.agents.find(row => row.id === "claude").signedIn, true);
+  assert.deepEqual(shown.missing, ["heartbeat"]);
+  assert.equal(shown.ready, false);
+});
+
 test("show still answers for an old remote CLI, listing the projects of its hubs", () => {
   const config = { machines: { [MACHINE]: { name: "Studio", ssh: SSH } } };
   const legacyMeta = { hubs: [{ project: "legacy", configured: true, address: "https://hub.example" }] };
