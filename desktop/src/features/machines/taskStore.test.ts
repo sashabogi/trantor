@@ -140,3 +140,20 @@ describe("copied is not done when a later step fails", () => {
     expect(tasks.get("a")?.unfinished).toBeUndefined();
   });
 });
+
+describe("a skipped copy", () => {
+  async function skipped(reason: string) {
+    const { calls, tasks } = fixture();
+    const done = tasks.add("a", ["shop"]);
+    calls[0].row({ id: "projects", project: "shop", state: "skipped", at: 1, of: 1, reason });
+    calls[0].row({ ok: true, label: "a", failed: [] });
+    calls[0].resolve(); await done;
+    return tasks.get("a")?.copies[0];
+  }
+  it("is a success when the project is on the machine already", async () => {
+    expect(await skipped("already on the machine")).toEqual({ project: "shop", state: "present" });
+  });
+  it("keeps any other reason", async () => {
+    expect(await skipped("has no commit yet")).toEqual({ project: "shop", state: "skipped", reason: "has no commit yet" });
+  });
+});

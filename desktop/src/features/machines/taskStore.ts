@@ -4,7 +4,8 @@ import { useSyncExternalStore } from "react";
 import { machineStream } from "./onboardingTransport";
 import { stepId, type Row, type Step, type Stream } from "./onboardingTypes";
 
-export type CopyState = "waiting" | "running" | "ok" | "failed" | "skipped";
+/** present: asked for, but the machine had it already. */
+export type CopyState = "waiting" | "running" | "ok" | "present" | "failed" | "skipped";
 export type Copy = { project: string; state: CopyState; reason?: string };
 export type MachineTask = {
   label: string; kind: "add" | "update" | "setup"; busy: boolean;
@@ -23,7 +24,8 @@ function apply(task: MachineTask, row: Row, later: ReadonlySet<string> | undefin
   const next = { ...task };
   const { project, state } = row;
   if (row.id === "projects" && project && isCopyState(state)) {
-    const copy: Copy = { project, state, reason: row.reason };
+    // The CLI skips what the machine has; that is the outcome asked for, not a problem.
+    const copy: Copy = state === "skipped" && row.reason === "already on the machine" ? { project, state: "present" } : { project, state, reason: row.reason };
     next.copies = next.copies.some(saved => saved.project === project)
       ? next.copies.map(saved => saved.project === project ? copy : saved)
       : [...next.copies, copy];

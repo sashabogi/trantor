@@ -11,10 +11,13 @@ type Line = { project: string; words: string; tone: "ok" | "bad" | "muted"; runn
 function line(project: string, present: boolean | null | undefined, copy: Copy | undefined, bytes: number | undefined, answering: boolean, unfinished: boolean): Line {
   if (copy?.state === "running") return { project, tone: "muted", running: true, words: `Copying now${bytes === undefined ? "" : `, ${sizeText(bytes)}`}. You can close this page.` };
   if (copy?.state === "waiting") return { project, tone: "muted", words: "Waiting to be copied." };
-  if (copy?.state === "failed" || copy?.state === "skipped") return { project, tone: "bad", retry: true, words: copy.reason ? `Not copied: ${sentence(copy.reason)}` : "Not copied." };
+  const why = copy?.reason ? `Not copied: ${copy.reason.startsWith("has ") ? "it " : ""}${sentence(copy.reason)}` : "Not copied.";
+  // A skip will be skipped again until the reason is gone, so it gets no second try.
+  if (copy?.state === "skipped") return { project, tone: "bad", words: why };
+  if (copy?.state === "failed") return { project, tone: "bad", retry: true, words: why };
   if (!answering) return { project, tone: "muted", words: "Can't check while it isn't answering." };
   if (unfinished) return { project, tone: "muted", words: "Copied. Setup is not finished." };
-  if (copy?.state === "ok" || present === true) return { project, tone: "ok", words: "Copied. Agents can work on it." };
+  if (copy?.state === "ok" || copy?.state === "present" || present === true) return { project, tone: "ok", words: "Copied. Agents can work on it." };
   if (present === null) return { project, tone: "muted", words: UNCHECKED };
   return { project, tone: "bad", retry: true, words: "Not copied yet." };
 }

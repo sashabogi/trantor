@@ -468,6 +468,20 @@ describe("adding projects to a machine", () => {
     expect(text()).not.toContain("The owner did not authorize this account.");
     expect(project("website")).toContain("Copied. Agents can work on it.");
   });
+  it("shows a project that was there as on the machine, and gives no second try for the rest", async () => {
+    await openDialog();
+    await tick("website"); await tick("notes"); await tick("shop"); await click("Add 3 projects");
+    shows = answers({ "studio-mac": ready() });
+    await emit(0, { id: "projects", project: "website", state: "skipped", at: 1, of: 3, reason: "already on the machine" },
+      { id: "projects", project: "shop", state: "skipped", at: 2, of: 3, reason: "has no folder on this computer" },
+      { id: "projects", project: "notes", state: "skipped", at: 3, of: 3, reason: "has no commit yet" },
+      { ok: true, label: "studio-mac", failed: [] });
+    await streams[0].finish();
+    expect(project("website")).toContain("Copied. Agents can work on it.");
+    expect(project("shop")).toContain("Not copied: it has no folder on this computer.");
+    expect(project("notes")).toContain("Not copied: it has no commit yet.");
+    for (const name of ["website", "shop", "notes"]) expect(button(`Try ${name} again`), name).toBeUndefined();
+  });
   it("goes on when the page is closed and shows where it is when opened again", async () => {
     await openDialog();
     await tick("website"); await click("Add 1 project");
