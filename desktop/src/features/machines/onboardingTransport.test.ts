@@ -24,6 +24,10 @@ it("releases its listener when start fails", async () => {
   await expect(machineStream(["setup", "studio"], () => {}).done).rejects.toThrow("Already running");
   expect(fake.unlisten).toHaveBeenCalledOnce();
 });
+it("turns the app's own refusal, which is plain text, into an Error the window can show", async () => {
+  fake.start.mockRejectedValueOnce("Unsupported machine task");
+  await expect(machineStream(["setup", "studio"], () => {}).done).rejects.toEqual(new Error("Unsupported machine task"));
+});
 it("cancels by run ID and waits for the terminal event", async () => {
   const stream = machineStream(["invite", "--device", "node-1", "--name", "Studio"], () => {}); await tick();
   const runId = fake.start.mock.calls[0][1];

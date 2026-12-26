@@ -68,7 +68,8 @@ fn name(value: &str) -> bool {
     !value.trim().is_empty() && value.chars().count() <= 80 && !value.chars().any(char::is_control)
 }
 fn project_options(args: &[&str]) -> bool {
-    args.len() <= 40 && args.len() % 2 == 0
+    // 100 projects, the same limit as checkProjects in the CLI.
+    args.len() <= 200 && args.len() % 2 == 0
         && args.chunks(2).all(|pair| pair[0] == "--project" && atom(pair[1]))
 }
 fn allowed(args: &[String]) -> bool {
@@ -239,6 +240,14 @@ mod tests {
         assert!(!account("root"));
         assert!(allowed(&args(&["machine", "test", "studio", "--project", "demo", "--agent", "codex", "--json"])));
         assert!(!allowed(&args(&["machine", "test", "studio", "--project", "demo", "--agent", "other", "--json"])));
+        let many = |count: usize| -> Vec<String> {
+            let mut all = args(&["machine", "setup", "studio"]);
+            for n in 0..count { all.extend(["--project".to_string(), format!("project-{n}")]); }
+            all.push("--json".into());
+            all
+        };
+        assert!(allowed(&many(36)), "everything the window offers can be ticked");
+        assert!(!allowed(&many(101)));
         for bad in [args(&["machine", "setup", "studio", "--step", "all", "--json"]), args(&["machine", "setup", "studio", "--project", "--all", "--json"]), args(&["machine", "invite", "--device", "x", "--name", "Name", "--account", "root;id", "--json"]), args(&["up", "codex", "--json"])] { assert!(!allowed(&bad)); }
     }
     #[test]

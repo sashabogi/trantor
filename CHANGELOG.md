@@ -4,6 +4,15 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.157 (2026-12-26)
+
+- "Add a machine" works with many projects. With more than 20 ticked, setup stopped before the first step and said the connection had failed. You can tick up to 100 now.
+- When Trantor itself refuses a step there, you see its reason instead of "The connection failed".
+
+## CLI 0.18.274 (2026-12-26)
+
+- `trantor machine setup` and `machine check` take up to 100 projects, it was 20.
+
 ## Trantor 2.1.156 (2026-12-26)
 
 - The chat explains itself. Everything an agent does between two messages is one line now, also when it took many messages to do it. While it works, the line says what it's doing and for how long.

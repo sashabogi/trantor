@@ -27,7 +27,7 @@ export function createMachineStream(transport: MachineTransport): Stream {
         stopListening = unlisten;
         if (cancelled) { unlisten(); resolve(); return; }
         await transport.start(["machine", ...args, "--json"], runId);
-      }).catch(error => { stopListening?.(); reject(error); });
+      }).catch((error: Error | string) => { stopListening?.(); reject(error instanceof Error ? error : new Error(error)); });
     });
     return { done, cancel: async () => { cancelled = true; await started; await transport.cancel(runId); } };
   };
