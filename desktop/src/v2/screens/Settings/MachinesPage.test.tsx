@@ -4,10 +4,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { onboardingStore } from "../../../features/machines/onboardingStore";
+import { stubMemoryStorage } from "../../ui/memoryStorage.testkit";
 import { MachinesPage } from "./MachinesPage";
 import { SeatPicker } from "../Agents/SeatPicker";
 import { MachineName } from "../../../features/machines/MachineName";
-import { machineApi, type Machine } from "../../../features/machines/api";
+import { machineApi, type Machine, type MachineRemoval } from "../../../features/machines/api";
 import { crewApi } from "../../../features/workspace/crewControlApi";
 import type { CapacityMachine, SwitchCapacityReport } from "../../../shared/api/capacity";
 import type { Crew } from "../Workspace/useCrew";
@@ -21,6 +22,7 @@ let root: Root;
 let calls: string[][];
 let rows: Machine[];
 let failure: string;
+let removal: MachineRemoval;
 let sshConfigHost: string | undefined;
 let capacity: () => Promise<SwitchCapacityReport>;
 const client = { capacity: () => capacity() };
@@ -35,6 +37,8 @@ function input(label: string, value: string) {
   act(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(element, value); element.dispatchEvent(new Event("input", { bubbles: true })); });
 }
 beforeEach(() => {
+  stubMemoryStorage();
+  removal = {};
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   calls = []; rows = []; failure = ""; capacity = async () => ({ ts: Date.now(), budgets: { providers: [] }, machines: [] }); sshConfigHost = undefined;
   mockIPC((command, payload) => {
@@ -50,11 +54,11 @@ beforeEach(() => {
     if (args[1] === "list" && args.includes("--tailnet")) return JSON.stringify({ ok: true, devices: [{ id: "device-1", host: "studio", sshConfigHost, ssh: "192.0.2.45", dns: "studio.tail.test", online: true, os: "macOS" }, { id: "device-2", host: "laptop", ssh: "laptop.tail.test", online: false, os: "linux" }] });
     if (args[1] === "list") return JSON.stringify({ ok: true, machines: rows, local: "my-laptop" });
     if (args[1] === "add") { if (failure) return JSON.stringify({ ok: false, reason: failure }); rows = [{ ...machine, name: args[3], ssh: args[5] }]; return JSON.stringify({ ok: true, ...rows[0] }); }
-    if (args[1] === "remove") { rows = []; return JSON.stringify({ ok: true }); }
+    if (args[1] === "remove") { if (failure) return JSON.stringify({ ok: false, reason: failure }); rows = []; return JSON.stringify({ ok: true, ...removal }); }
     throw new Error(`Unexpected command ${args.join(" ")}`);
   });
 });
-afterEach(() => { act(() => root.unmount()); host.remove(); clearMocks(); vi.restoreAllMocks(); });
+afterEach(() => { act(() => root.unmount()); host.remove(); clearMocks(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 async function openAdd() {
   await act(async () => root.render(<MachinesPage client={client} project="demo" projects={["demo"]} />)); await flush();
@@ -98,10 +102,57 @@ describe("machine setup", () => {
     expect(calls).toContainEqual(["machine", "remove", "studio-mac", "--json"]);
     expect(calls.some(args => args[0] === "down")).toBe(false);
     expect(rows).toEqual([]);
+    expect(host.querySelector('[role="dialog"], [role="alertdialog"]')).toBeNull();
   });
   it("shows the saved operator name for a seat location without changing its route ID", async () => {
     rows = [machine]; await act(async () => root.render(<MachineName label="studio-mac" />)); await flush();
     expect(host.textContent).toBe("Studio computer");
+  });
+});
+
+async function removeMachine() {
+  rows = [machine];
+  await act(async () => root.render(<MachinesPage client={client} project="demo" projects={["demo"]} />)); await flush();
+  await click("Remove Studio computer"); await click("Remove machine");
+}
+
+describe("machine removal cleanup", () => {
+  it.each([true, false])("keeps cleanup available after refresh until explicit close (created: %s)", async accountCreated => {
+    removal = { command: "echo cleanup-fixture", accountCreated };
+    const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    await removeMachine();
+    expect(host.querySelector('[data-machine="studio-mac"]')).toBeNull();
+    expect(host.querySelector('[role="dialog"]')?.textContent).toContain("Studio computer removed");
+    expect(host.querySelector("pre")?.textContent).toBe(removal.command);
+    expect(host.textContent).toContain("Terminal on Studio computer");
+    expect(host.textContent).toContain(accountCreated ? "delete the account created for agents" : "remove only Trantor’s key and services");
+    await click("Copy");
+    expect(copy).toHaveBeenCalledWith(removal.command);
+    expect(host.querySelector("pre")?.textContent).toBe(removal.command);
+    expect(calls.filter(args => args[1] === "remove")).toHaveLength(1);
+    expect(calls.every(args => args[0] === "machine" && ["list", "remove"].includes(args[1]))).toBe(true);
+    await click("Close");
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+  });
+  it("keeps the selectable line when clipboard access fails", async () => {
+    removal = { command: "echo cleanup-fixture", accountCreated: false };
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("clipboard unavailable"));
+    await removeMachine(); await click("Copy");
+    expect(host.textContent).toContain("Select the line and copy it with your keyboard.");
+    expect(host.querySelector("pre")?.getAttribute("tabindex")).toBe("0");
+    expect(host.querySelector("pre")?.textContent).toBe(removal.command);
+    expect(calls.filter(args => args[1] === "remove")).toHaveLength(1);
+  });
+  it("keeps a failed removal open and lets it be retried", async () => {
+    failure = "Saved route could not be updated";
+    await removeMachine();
+    expect(host.textContent).toContain("Machine could not be removed");
+    expect(rows).toHaveLength(1);
+    failure = "";
+    removal = { command: "echo cleanup-fixture", accountCreated: true };
+    await click("Remove machine");
+    expect(host.querySelector("pre")?.textContent).toBe(removal.command);
+    expect(rows).toEqual([]);
   });
 });
 

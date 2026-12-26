@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { reportIfTrantorCliCompatibilityError } from "../../shared/api/trantorCliCompatibility";
 
 export type Machine = { label: string; name: string; ssh: string; versions?: string; available?: boolean; reason?: string };
+export type MachineRemoval = { command?: string; accountCreated?: boolean };
 export type TailnetDevice = { id: string; host: string; ssh: string; dns?: string; sshConfigHost?: string; online: boolean; os: string };
 export async function machineCommand<T>(args: string[]): Promise<T> {
   let raw: string;
@@ -20,6 +21,6 @@ export const machineApi = {
   list: () => machineCommand<{ machines: Machine[]; local: string }>(["list"]),
   tailnet: () => machineCommand<{ devices: TailnetDevice[] }>(["list", "--tailnet"]),
   add: (name: string, ssh: string, device: string) => machineCommand<Machine>(["add", "--name", name, "--ssh", ssh, "--device", device]),
-  remove: (label: string) => machineCommand(["remove", label]),
+  remove: (label: string) => machineCommand<MachineRemoval>(["remove", label]),
   placements: (project: string) => machineCommand<{ machines: Machine[]; local: string }>(["list", "--placement", "--project", project]),
 };

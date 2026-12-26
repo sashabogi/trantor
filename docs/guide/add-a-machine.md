@@ -204,6 +204,8 @@ The other machine needs rsync and Node. Its Trantor version doesn't matter, beca
 
 In Settings → Machines, choose **Remove** beside its name and confirm. This deletes the saved route on the computer running the app; it neither stops remote seats nor deletes their work. Stop seats first if you no longer need them. Remote controls require the route, so add it again to regain access.
 
+For a machine added with an invitation, the dialog then shows a cleanup line. **Copy** it and paste it into Terminal on that computer. It deletes the account Trantor created for agents; if the account already existed, it removes only Trantor’s key and services. Nothing runs there automatically. The line stays available until you close the dialog. Machines without invitation setup have no cleanup line.
+
 ```sh
 trantor machine remove <routing-id> --json
 ```
