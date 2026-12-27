@@ -1269,6 +1269,7 @@ async function runTurn(prompt, isFirst, trigger = "kickoff", opts = {}) {
   const secrets = resolveSecrets(process.env);
   // #13923: the instance stamp rides the turn shell so the CLI's own MCP server (relay_board mine)
   // fences inherited assignments with the SAME clock the runner's own-card resolution uses.
+  // Inbox hooks and MCP also use it: mail arriving during CLI startup belongs to this runner.
   const bootStamp = `export TRANTOR_SEAT_BOOT_TS=${BOOT_TS}\n`;
   cmd = withEnvFiles(withSecretExports(seatSignalPrefix(TURN_DIR) + bootStamp + cmd, Object.keys(secrets)), envs);
   log(`turn starting (${isFirst ? "fresh session" : "resume"})${MODEL ? ` · model=${MODEL}` : ""}`);
@@ -2082,14 +2083,16 @@ async function resolveWakeCard(messages, { session }) {
     log,
   });
   worktreeStatus.start();
-  const unmerged = createUnmergedReporter({
+  // Managed machine copies deliberately have no remotes; the inviting machine pushes to them.
+  const unmerged = gitOut(["remote"], TURN_DIR).split("\n").includes("origin") ? createUnmergedReporter({
     cwd: TURN_DIR, branch: `seat/${PERSONA}`, session: SESSION, seat: PERSONA, project: PROJ,
     post: async report => {
       const result = await api("/unmerged", report);
       if (!result?.ok) throw new Error(result?.error || "hub rejected unmerged report");
     }, log,
-  });
-  unmerged.start();
+  }) : null;
+  if (unmerged) unmerged.start();
+  else log("unmerged reporting skipped: this checkout has no origin remote");
   // #7778: the session's own inbox read got there first, so the poll stands down on these.
   const alreadyRead = m => {
     if (finished.has(m.id)) return true;
@@ -2115,7 +2118,7 @@ async function resolveWakeCard(messages, { session }) {
   if (!releaseState && !RUNNER_ARGV.includes("--await-contract") && !refreshSwapInbox && !pendingWake.length) {
     stateSkip("kickoff");
     const ec0 = await runTurn(composedTurn({ base: KICKOFF, lessons: turnContract(LESSONS_RAW, "").lessons }), !runnerOption("resume"), runnerOption("resume") ? "reboot resume" : "kickoff", { orchestrator: await orchestratorTarget() });
-    await unmerged.turnEnded().catch(error => log(`unmerged report failed: ${error.message}`));
+    await unmerged?.turnEnded().catch(error => log(`unmerged report failed: ${error.message}`));
     if (ec0) {
       await reportUnaskedFailure(ec0, "kickoff", pendingWake.length, pendingWake);
       if (runTurn.memoryFailure) retryAt = await parkSeat(runTurn.memoryFailure.reason, pendingWake.length, 0, { evidence: runTurn.memoryFailure.evidence });
@@ -2292,7 +2295,7 @@ async function resolveWakeCard(messages, { session }) {
     if (!refreshSwapInbox && caughtUp && !parkState && PULSE_MS && Date.now() - lastTurnAt >= PULSE_MS) {
       stateSkip("pulse");
       const ecp = await runTurn(composedTurn({ base: PULSE_PROMPT + "\n\n", ...turnContract(LESSONS_RAW, PULSE_PROMPT) }), false, "pulse", { orchestrator: await orchestratorTarget() });
-      await unmerged.turnEnded().catch(error => log(`unmerged report failed: ${error.message}`));
+      await unmerged?.turnEnded().catch(error => log(`unmerged report failed: ${error.message}`));
       // #7778: a pulse turn is also a clean boundary when it succeeds — same reconcile rule.
       if (ecp) {
         await reportUnaskedFailure(ecp, "pulse");
@@ -2805,7 +2808,7 @@ async function resolveWakeCard(messages, { session }) {
         : await runTurn(prompt, fresh, deliveryFails ? `${trigger} (redelivery)` : trigger, { judgeOutcome: askJudge, assigners, orchestrator: turnOrch });
     }
     finally { stopDutyNudgeWatcher(); }
-    await unmerged.turnEnded().catch(error => log(`unmerged report failed: ${error.message}`));
+    await unmerged?.turnEnded().catch(error => log(`unmerged report failed: ${error.message}`));
     const secs = Math.round((Date.now() - tStart) / 1000);
     const trial = !!parkState?.trial;
     if (trial && !ec) await unpark("a turn ran", wakeForTurn);

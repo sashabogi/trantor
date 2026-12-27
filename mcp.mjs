@@ -19,7 +19,7 @@ import { resolveProject, hostId, resolveHubInfo, nonSeatReason, orchWriterSid, r
 import { processYieldsLease } from "./lib/helper-host.mjs";
 import { writeHandoff } from "./hooks/lib/handoff.mjs";
 import { signedPost, signedGet } from "./hooks/lib/api.mjs";
-import { ledgerPaths, anchorCursor, readCursor, writeCursor, recordRendered } from "./hooks/lib/inbox-ledger.mjs";
+import { ledgerPaths, inboxStart, anchorCursor, readCursor, writeCursor, recordRendered } from "./hooks/lib/inbox-ledger.mjs";
 import { formatInboxPage, fmtMessage } from "./hooks/lib/inbox-page.mjs";
 import { assertNoSecrets } from "./lib/scrub.mjs";
 import { isAddressablePeer, registeredOrchestrator } from "./lib/orchestrator-target.mjs";
@@ -58,9 +58,9 @@ const INBOX_SEED_TIMEOUT_MS = Number(process.env.RELAY_INBOX_FIRST_TIMEOUT_MS ||
 let cursor = 0;
 // First-call guard: a new MCP process must NOT replay the historical backlog the instant
 // relay_inbox/relay_wait is called (one project got 2,379 msgs / 520KB back). The seed anchors to
-// BOOT, never to the first call — a "now" seed swallowed #7282. PEEK only: the hooks own the
+// runner start (MCP boot without a runner), never to the first call — a "now" seed swallowed #7282. PEEK only: the hooks own the
 // delivery ledger; a non-peek seed here marked unseen messages delivered.
-const BOOT_TS = Date.now();
+const BOOT_TS = inboxStart();
 // #13923: when the SEAT INSTANCE (the runner) started, stamped into the turn shell's env. A seat
 // name is reused across instances, so "cards assigned to my name" must not cross this line: an
 // assignment made before it belongs to a predecessor that happened to wear the same name. 0 = no

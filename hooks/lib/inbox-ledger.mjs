@@ -1,5 +1,5 @@
 // The local inbox ledger every reader in a session shares (inbox-deliver, stop-inbox, sessionstart, mcp).
-// Invariant (#7282): the cursor seeds at SESSION START, never at the first successful poll, so a slow
+// Invariant (#7282): the cursor seeds at runner start (session start when standalone), never at the first successful poll, so a slow
 // first poll cannot turn messages that arrived on this session's watch into silently-delivered backlog.
 // The start stamp is written before any network I/O, so it cannot fail.
 import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, unlinkSync, appendFileSync, statSync } from "node:fs";
@@ -21,7 +21,13 @@ export function ledgerPaths(session, instanceId, dir = join(homedir(), ".agent-b
   };
 }
 
-// Session start as this ledger knows it: the stamp if one exists, else now (written for next time).
+// A runner owns the inbox before its CLI finishes starting, and keeps this clock across turns.
+export function inboxStart(now = Date.now()) {
+  const runner = Number(process.env.TRANTOR_SEAT_BOOT_TS);
+  return Number.isFinite(runner) && runner > 0 ? runner : now;
+}
+
+// Session start as this ledger knows it: the stamp if one exists, else the owning runner or now.
 export function ensureStart(paths, now = Date.now()) {
   try {
     if (existsSync(paths.startFile)) {
@@ -29,13 +35,15 @@ export function ensureStart(paths, now = Date.now()) {
       if (Number.isFinite(t) && t > 0) return t;
     }
   } catch {}
-  try { mkdirSync(paths.dir, { recursive: true }); writeFileSync(paths.startFile, String(now)); } catch {}
-  return now;
+  const start = inboxStart(now);
+  try { mkdirSync(paths.dir, { recursive: true }); writeFileSync(paths.startFile, String(start)); } catch {}
+  return start;
 }
 
 // The cursor a fresh ledger starts from: the newest message that predates session start. Anything
 // after it is on this session's watch and gets delivered by the normal path.
 export function anchorCursor(messages, startTs) {
+  startTs = inboxStart(startTs);
   let anchor = 0;
   for (const m of messages || []) {
     if (Number(m.ts) <= startTs && Number(m.id) > anchor) anchor = Number(m.id);

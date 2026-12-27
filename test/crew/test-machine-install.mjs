@@ -436,3 +436,28 @@ test("a stale provisional label cannot select a different join identity", async 
   await assert.rejects(setupMachine(provisional, { step: "enroll" }, w.deps), /no longer belongs/);
   assert.equal(w.calls.length, 0);
 });
+
+test('enroll without --project discovers the projects registered on the remote machine', async t => {
+  const w = fakeSetup(t), enrolled = [];
+  const run = w.deps.run;
+  w.deps.run = async (command, args, options) => {
+    if (command === 'ssh' && args.at(-1).includes('machine self --json --check-data')) {
+      return JSON.stringify({ check: { listed: true, projects: [{ project: 'sample', present: true }, { project: 'gone', present: false }] } });
+    }
+    return run(command, args, options);
+  };
+  w.deps.enroll = async ({ project }) => { enrolled.push(project); return { ok: true, changed: true }; };
+  const result = await setupMachine('fixture', { step: 'enroll' }, w.deps);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(enrolled, ['sample']);
+  assert.deepEqual(result.steps.find(row => row.id === 'enroll').projects, [{ project: 'sample', state: 'ok' }]);
+});
+
+test('enroll without registered projects explains that nothing can be enrolled', async t => {
+  const w = fakeSetup(t);
+  const run = w.deps.run;
+  w.deps.run = async (command, args, options) => command === 'ssh' && args.at(-1).includes('machine self --json --check-data')
+    ? JSON.stringify({ check: { listed: true, projects: [] } }) : run(command, args, options);
+  w.deps.enroll = async () => assert.fail('empty enrollment must not run');
+  await assert.rejects(setupMachine('fixture', { step: 'enroll' }, w.deps), /No projects are registered on this machine/);
+});

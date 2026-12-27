@@ -231,6 +231,6 @@ test("a branch containing another integration branch counts only this seat's own
 test("the production runner wires turn-end and idle reporting", () => {
   const source = fs.readFileSync(join(ROOT, "bin/crew-runner.mjs"), "utf8");
   assert.match(source, /createUnmergedReporter/);
-  assert.match(source, /unmerged\.turnEnded\(\)/);
+  assert.match(source, /unmerged\?\.turnEnded\(\)/);
   assert.match(source, /unmerged\.start\(\)/);
 });
