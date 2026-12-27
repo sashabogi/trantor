@@ -15,6 +15,8 @@ use tauri::Emitter;
 
 #[path = "remote_crew.rs"]
 mod crew;
+#[path = "remote_history.rs"]
+pub(crate) mod history;
 #[path = "remote_controls.rs"]
 mod controls;
 
@@ -656,6 +658,11 @@ pub(crate) fn stream_event(base: &str, raw: &str) {
     let Ok(event) = serde_json::from_str::<Value>(raw) else {
         return;
     };
+    // Archived chats do not require a running seat or a project window.
+    if event["type"] == "history.requested" {
+        history::requested(base, &event);
+        return;
+    }
     if event["type"] != "chat.prompt" {
         return;
     }
@@ -1311,12 +1318,17 @@ pub(crate) fn start(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut mirrors: HashMap<(String, String), Mirror> = HashMap::new();
         let mut clock = SampleClock::default();
+        let mut next_streams = Instant::now();
         loop {
             if !enabled().load(Ordering::SeqCst) {
                 mirrors.clear();
                 clock = SampleClock::default();
                 tokio::time::sleep(TICK).await;
                 continue;
+            }
+            if Instant::now() >= next_streams {
+                next_streams = Instant::now() + Duration::from_secs(60);
+                history::listen(&app).await;
             }
             let woke = clock.woke(SystemTime::now(), Instant::now());
             let sampled = tokio::task::spawn_blocking(move || {

@@ -9,6 +9,11 @@ function parse(args) {
   const allowed = { list: ['limit', 'before'], show: ['chat', 'around', 'limit'], search: ['query', 'limit'], forget: ['chat'], 'index-worker': [] };
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--json') continue;
+    // Keep literal flags such as --help inside one argument through the CLI dispatcher.
+    if (command === 'search' && args[i].startsWith('--query=')) {
+      options.query = args[i].slice('--query='.length);
+      continue;
+    }
     const key = args[i].slice(2);
     if (!args[i].startsWith('--') || !['project', ...allowed[command]].includes(key) || args[i + 1] === undefined || args[i + 1].startsWith('--')) throw new Error(USAGE);
     options[key] = args[++i];

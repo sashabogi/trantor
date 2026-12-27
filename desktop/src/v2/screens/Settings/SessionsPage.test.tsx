@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from "react";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SessionsPage } from "./SessionsPage";
@@ -21,7 +22,7 @@ beforeEach(() => {
   });
   host = document.createElement("div"); document.body.append(host); root = createRoot(host); fixture = configFixture();
 });
-afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
+afterEach(() => { act(() => root.unmount()); host.remove(); clearMocks(); vi.unstubAllGlobals(); });
 const render = (query = "") => act(async () => root.render(<SessionsPage query={query} project="alpha" projects={["alpha", "beta"]} api={fixture.api} />));
 
 it.each([
@@ -144,4 +145,51 @@ it("shows per-project probes and their edit path without executing or editing co
 
 it.each(["review", "memory", "Show system messages", "hide seats idle", "resumeOnRestore", "frozenProjects", "paneRetireHours", "contextWarnFrac", "contextWindow", "autoHandoffPrompt", "handoffPromptTimeout", "batonSpawn", "batonClose", "autoCloseOriginal", "operatorNames", "probes"])("search finds Sessions and handoffs for %s", query => {
   expect(filterSections(query).map(section => section.id)).toContain("sessions");
+});
+
+it("finds the history controls and saves the Mac preference", async () => {
+  for (const query of ["history.enabled", "Keep past chats for search", "Delete saved chats"]) {
+    expect(filterSections(query).map(section => section.id)).toContain("sessions");
+    await render(query);
+    expect(host.querySelector('[data-settings-key="history.enabled"]')).toBeTruthy();
+    expect(host.textContent).not.toContain("Terminal prompts in Chat");
+  }
+  const toggle = host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Keep past chats for search"]')!;
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  await act(async () => toggle.click());
+  expect(fixture.calls).toContainEqual(["set", "history.enabled", "false"]);
+  expect(host.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("false");
+});
+
+it("confirms deletion for the open project, even with history off", async () => {
+  const calls: unknown[] = [];
+  mockIPC((command, args) => { calls.push([command, args]); });
+  fixture.values.set("history.enabled", false);
+  await render("Delete saved chats");
+  await click(host, "Delete saved chats");
+  expect(host.textContent).toContain("Delete saved chats for alpha?");
+  await click(host, "Cancel");
+  expect(calls).toEqual([]);
+  await click(host, "Delete saved chats");
+  await click(host, "Delete");
+  expect(calls).toEqual([["history_forget", { project: "alpha" }]]);
+  expect(host.textContent).toContain("Deleted saved chats for alpha.");
+});
+
+it("drops an open confirmation on project switch and never falls back to the first project", async () => {
+  await render("history.enabled");
+  await click(host, "Delete saved chats");
+  await act(async () => root.render(<SessionsPage query="history.enabled" project="" projects={["alpha"]} api={fixture.api} />));
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(host.querySelector<HTMLButtonElement>('button[data-variant="danger"]')?.disabled).toBe(true);
+});
+
+it("keeps the confirmation open on failure without echoing CLI details", async () => {
+  mockIPC(() => { throw new Error("private diagnostic"); });
+  await render("history.enabled");
+  await click(host, "Delete saved chats");
+  await click(host, "Delete");
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("Could not delete");
+  expect(host.textContent).not.toContain("private diagnostic");
+  await click(host, "Cancel");
 });

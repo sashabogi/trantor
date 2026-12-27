@@ -41,6 +41,11 @@ try {
   equal(JSON.parse(list.stdout).total, 4);
   const search = await cli(['search', '--project', 'harbor', '--query', '"blue bridge"', '--json']);
   equal(JSON.parse(search.stdout).total, 8);
+  for (const query of ['-blue', '--blue', '--help']) {
+    const literal = await cli(['history', 'search', '--project', 'harbor', '--query=' + query, '--json'], 'bin/cli.mjs');
+    equal(literal.code, 0);
+    equal(JSON.parse(literal.stdout).total, query === '--help' ? 0 : 8);
+  }
   appendFileSync(own.claude, JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: 'Recently appended answer' } }) + '\n');
   const fresh = JSON.parse((await cli(['search', '--project', 'harbor', '--query', 'recently'])).stdout);
   equal(fresh.indexing, false);
@@ -55,6 +60,14 @@ try {
   equal(JSON.parse((await cli(['list', '--project', 'harbor'])).stdout).enabled, false);
   json(join(home, '.agent-bus/config.json'), { history: { enabled: true } });
   equal(JSON.parse((await cli(['forget', '--project', 'harbor', '--chat', 'codex:codex'])).stdout).forgotten, 1);
+  equal(JSON.parse((await cli(['list', '--project', 'harbor'])).stdout).total, 3);
+  stores(home, 'bay', '-bay');
+  equal((await cli(['index-worker', '--project', 'bay'])).code, 0);
+  json(join(home, '.agent-bus/config.json'), { history: { enabled: false } });
+  const forget = await cli(['history', 'forget', '--project', 'bay', '--json'], 'bin/cli.mjs');
+  equal(JSON.parse(forget.stdout).forgotten, 4);
+  json(join(home, '.agent-bus/config.json'), { history: { enabled: true } });
+  equal(JSON.parse((await cli(['list', '--project', 'bay'])).stdout).total, 0);
   equal(JSON.parse((await cli(['list', '--project', 'harbor'])).stdout).total, 3);
   await removeHistory('harbor', env);
   equal(existsSync(join(home, '.agent-bus/history/harbor.db')), false);

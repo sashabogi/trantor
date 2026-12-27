@@ -4,7 +4,7 @@ import { createConfigApi, type ConfigEntry, type ConfigInvoke, type ConfigList, 
 
 export function configFixture() {
   const defaults = new Map<string, ConfigValue>(Object.entries({
-    "seatRetirement.idleHours": 2, "seatRetirement.keep.alpha": [], "seatRetirement.keep.beta": [],
+    "history.enabled": true, "seatRetirement.idleHours": 2, "seatRetirement.keep.alpha": [], "seatRetirement.keep.beta": [],
     "projects.alpha.commitAuthor": null, "projects.beta.commitAuthor": null,
     resumeOnRestore: [], frozenProjects: [], paneRetireHours: 24, contextWarnFrac: 0.9, contextWindow: 0,
     autoHandoffPrompt: false, handoffPromptTimeout: 25, batonSpawn: true, batonClose: true, autoCloseOriginal: false, operatorNames: [],
@@ -13,7 +13,7 @@ export function configFixture() {
   const calls: string[][] = [];
   const failures = new Set<string>();
   const types = new Map<string, ConfigEntry["type"]>(Object.entries({
-    "seatRetirement.idleHours": "number", "seatRetirement.keep.alpha": "string[]", "seatRetirement.keep.beta": "string[]",
+    "history.enabled": "boolean", "seatRetirement.idleHours": "number", "seatRetirement.keep.alpha": "string[]", "seatRetirement.keep.beta": "string[]",
     "projects.alpha.commitAuthor": "object", "projects.beta.commitAuthor": "object", resumeOnRestore: "string[]", frozenProjects: "string[]",
     paneRetireHours: "number", contextWarnFrac: "number", contextWindow: "number", autoHandoffPrompt: "boolean", handoffPromptTimeout: "number",
     batonSpawn: "boolean", batonClose: "boolean", autoCloseOriginal: "boolean", operatorNames: "string[]",

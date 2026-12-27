@@ -290,6 +290,7 @@ pub fn run() {
             phone_publish::phone_preview_targets,
             remote::relay_chat_get,
             remote::relay_chat_set,
+            remote::history::history_forget,
             capture_intake,
             doctor,
             crate::extensions::extensions_inventory,
