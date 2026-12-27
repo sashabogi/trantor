@@ -140,8 +140,12 @@ test("show still answers for an old remote CLI, listing the projects of its hubs
   assert.deepEqual(shown.missing, ["tools"]);
   const bare = showMachine(MACHINE, { config, check: checked(signedIn, { hubs: [{ project: "", configured: true, address: "https://hub.example" }] }) });
   assert.deepEqual(bare.projects, []);
-  assert.deepEqual(bare.missing, ["project"], "an empty project list is the project gap");
+  assert.deepEqual(bare.missing, ["tools"], "it can't list its projects, which is not the same as having none");
   assert.equal(bare.ready, false);
+  const empty = showMachine(MACHINE, { config, check: checked(signedIn, { hubs: [{ project: "", configured: true, address: "https://hub.example" }], projects: [] }) });
+  assert.deepEqual(empty.missing, ["tools"], "an older one sends an empty list whatever is there");
+  const none = showMachine(MACHINE, { config, check: checked(signedIn, { hubs: [{ project: "", configured: true, address: "https://hub.example" }], listed: true, projects: [] }) });
+  assert.deepEqual(none.missing, ["project"]);
 });
 
 test("show marks a fresh machine not ready for exactly sign-in", () => {
@@ -231,10 +235,30 @@ test("machine projects --for reads there from the machine's own list, one call",
   assert.deepEqual(rows.find(row => row.project === "beta").there, false);
 });
 
-test("an old CLI answers the machine list with nothing there, and a broken answer is an error", async t => {
+test("a machine with one hub address for all lists the projects in its folder", async t => {
+  const w = fixture(t);
+  const git = (dir, args) => runCommand("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-C", dir, ...args], { env: w.env, timeout: 30_000 });
+  for (const name of ["alpha", "bare", "notes"]) mkdirSync(join(w.home, "development", name), { recursive: true });
+  await git(join(w.home, "development", "alpha"), ["init", "-b", "fixture"]);
+  await git(join(w.home, "development", "alpha"), ["commit", "--allow-empty", "-m", "fixture"]);
+  await git(join(w.home, "development", "bare"), ["init", "-b", "fixture"]);
+  writeFileSync(join(w.bus, "config.json"), JSON.stringify({ url: "https://hub.example" }));
+  delete w.env.RELAY_URL;
+  const answer = JSON.parse(await runCommand(process.execPath, [join(root, "bin/machine.mjs"), "self", "--json", "--check-data"], { env: w.env, timeout: 30_000 })).check;
+  assert.deepEqual(answer.projects, [{ project: "alpha", present: true }]);
+  assert.equal(answer.listed, true);
+  assert.deepEqual(answer.hubs, [{ project: "alpha", address: "https://hub.example", configured: true }]);
+  // Here a repository without a commit is offered with its reason, and a plain folder is no project.
+  const rows = await localProjectRows({ env: w.env, config: { url: "https://hub.example" } });
+  assert.deepEqual(rows.map(row => [row.project, row.copy]), [["alpha", "ok"], ["bare", "no-commit"]]);
+});
+
+test("an old CLI's empty list is not known, and a broken answer is an error", async t => {
   const w = await sizedWorld(t, ["alpha"]);
   const old = await machineProjectPresence("fixture", { env: w.env, config: w.config, run: async () => JSON.stringify({ machine: "fixture", check: { hubs: [], projects: [] } }) });
-  assert.equal(old.size, 0);
+  assert.equal(old, null);
+  const none = await machineProjectPresence("fixture", { env: w.env, config: w.config, run: async () => JSON.stringify({ machine: "fixture", check: { hubs: [], listed: true, projects: [] } }) });
+  assert.equal(none.size, 0);
   await assert.rejects(machineProjectPresence("fixture", { env: w.env, config: w.config, run: async () => "not json" }), /self report/);
   await assert.rejects(machineProjectPresence("missing", { env: w.env, config: w.config, run: async () => "" }), /not found/i);
 });
@@ -375,7 +399,7 @@ function fakeSetup(t, options = {}) {
     }
     assert.equal(command, "ssh"); assert.equal(args[0], "-F");
     const remote = String(args.at(-1));
-    if (remote.includes("machine self --json --check-data")) return JSON.stringify({ machine: "fixture", check: { hubs: [], projects: [...present].map(project => ({ project, present: true })) } });
+    if (remote.includes("machine self --json --check-data")) return JSON.stringify({ machine: "fixture", check: { hubs: [], listed: true, projects: [...present].map(project => ({ project, present: true })) } });
     if (options.fail === current) throw new Error("The fixture step failed.");
     if (options.drop === current && !dropped) { dropped = true; const error = new Error("Connection lost"); error.connectionLost = true; throw error; }
     const input = shellInput(opts.input);

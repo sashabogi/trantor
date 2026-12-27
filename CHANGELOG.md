@@ -15,6 +15,7 @@ The desktop app shows its own section in "What's new" after an update, and every
 ## CLI 0.18.276 (2026-12-26)
 
 - New: `trantor machine show`, `machine projects`, `machine add-projects`, `machine rename` and `machine update`.
+- A machine reports every project in its projects folder, also when one hub address serves them all.
 - `machine check` counts a project as there only when its copy is complete, and a stopped heartbeat no longer hides which projects and agents a machine has.
 - Repeating a copy that broke off finishes it. A project folder you chose on the other machine stays as it is.
 

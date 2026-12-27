@@ -1,6 +1,6 @@
 // The projects on one machine, each with its own state while it is copied (#18436, screens 2 and 4).
 import { Folder, LoaderCircle, Plus } from "lucide-react";
-import { managed, sentence, sizeText, UNCHECKED, type KnownProject, type MachineShow } from "../../../features/machines/pageModel";
+import { managed, sentence, sizeText, UNCHECKED, UNLISTED, type KnownProject, type MachineShow } from "../../../features/machines/pageModel";
 import type { Copy, MachineTask } from "../../../features/machines/taskStore";
 import { Button } from "../../ui/Button";
 import { Icon } from "../../ui/Icon";
@@ -40,7 +40,7 @@ export function MachineProjects({ show, task, known, busy, onAdd, onRetry, onSto
     {managed(show) && <Button icon={<Icon icon={Plus} size={14} />} data-add-projects disabled={busy || !show.answering} onClick={onAdd}>Add projects</Button>}
   </>}>
     {!lines.length && <div className="px-[14px] py-3">
-      <p className="m-0 text-v2-body text-[var(--v2-text)]">No projects yet</p>
+      <p className="m-0 text-v2-body text-[var(--v2-text)]">{!show.answering || show.missing.includes("project") ? "No projects yet" : UNLISTED}</p>
       <p className="m-0 text-v2-body text-[var(--v2-muted)]">An agent on this machine works in a copy of the project. Nothing is copied until you choose it.</p>
     </div>}
     <ul aria-label="Projects on this machine" className="m-0 list-none p-0">

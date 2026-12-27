@@ -5,6 +5,8 @@ import { AGENT_NAMES } from "./onboardingTypes";
 /** present is null when the Trantor on that machine is too old to say. */
 export type MachineProject = { project: string; present: boolean | null };
 export const UNCHECKED = "Not checked, update Trantor there";
+/** It has projects or it hasn't: a Trantor that old can't tell. */
+export const UNLISTED = "Projects not known, update Trantor there";
 export type Missing = "project" | "signin" | "heartbeat" | "tools";
 export type MachineShow = {
   label: string; name: string; ssh: string; answering: boolean; reason?: string; checkedAt: number | string;
@@ -43,7 +45,7 @@ export function plural(count: number, one: string): string { return `${count} ${
 export function projectsPart(show: MachineShow): string {
   if (!show.answering) return show.projects.length ? plural(show.projects.length, "project") : "";
   const count = show.projects.filter(row => row.present !== false).length;
-  return count ? plural(count, "project") : "No projects on it yet";
+  return count ? plural(count, "project") : show.missing.includes("project") ? "No projects on it yet" : UNLISTED;
 }
 export function signedInPart(names: readonly string[]): string {
   return names.length ? `${listed(names)} signed in` : "No agent signed in";
