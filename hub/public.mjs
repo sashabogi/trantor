@@ -5,11 +5,11 @@ const ALLOWED = new Set([
   ...["/health", "/projects", "/catchup", "/tasks", "/card", "/events", "/stream",
     "/inbox", "/poll", "/recent", "/peers", "/holds", "/verify-gates", "/proposals",
     "/balances", "/economics", "/capacity", "/session/chat", "/session/prompt", "/session/prompts/status", "/crew/roster",
-    "/phone/history", "/phone/preview/targets", "/phone/preview/snapshot", "/phone/changes", "/phone/changes/diff",
+    "/needs-you", "/phone/history", "/phone/preview/targets", "/phone/preview/snapshot", "/phone/changes", "/phone/changes/diff",
     "/machines/health", "/_op", "/notification/resolve"]
     .map(path => `GET ${path}`),
   ...["/enroll", "/task", "/task/update", "/task/checklist-toggle", "/task/try-answer", "/send", "/delivered",
-    "/verify-gate", "/hold/decide", "/proposal/decide", "/session/prompt", "/session/prompt/cancel", "/session/answer", "/session/control",
+    "/needs-you/defer", "/verify-gate", "/hold/decide", "/proposal/decide", "/session/prompt", "/session/prompt/cancel", "/session/answer", "/session/control",
     "/phone/history", "/crew/command", "/project/start", "/device/register", "/device/unregister",
     "/device/live-activity/register", "/device/live-activity/unregister"].map(path => `POST ${path}`),
 ]);

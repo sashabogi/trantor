@@ -8,6 +8,7 @@ import { publicView } from "../lib/identity.mjs";
 
 export function createEventRuntime({ state, markDirty, AUTH_MODE, ONLINE_MS, canon, scopeAllows, notifier = null, leases }) {
 const streams = [];
+let changeObserver = null;
 // live file claims: "project file session" -> { project, file, session, ts }. Ephemeral like
 // presence — see the /claim handler for the design.
 const CLAIM_TTL_MS = Number(process.env.RELAY_CLAIM_TTL_MS || 10 * 60 * 1000);
@@ -128,6 +129,7 @@ function inboxResponse(auth, messages, cursor, rewound = false, deliveredUpTo = 
 // SSE event ("event: ev") so an existing consumer's default onmessage handler — which expects a bus
 // message and nothing else — can never see it. Backwards-safe by construction.
 function pushEventToStreams(ev) {
+  if (ev.type !== "needs-you.changed") changeObserver?.(ev);
   for (const s of streams) {
     if (!s.events || (s.readsEvent && !s.readsEvent(ev)) || s.res.writableEnded || s.res.destroyed) continue;
     if (s.personFeed && !isActivityEvent(ev)) continue;
@@ -189,6 +191,7 @@ function appendCardEvent(type, task, by, from = null, to = null, extra = {}, aut
 }
 
   return {
+    observeChanges: observer => { changeObserver = observer; },
     streams, fileClaims, CLAIM_TTL_MS, now, fmtAge, pruneClaims, touch,
     sweepPresence, healthOf, deliverable, markDelivered, pushToStreams,
     inboxWindow, inboxResponse, pushEventToStreams, appendEvent,

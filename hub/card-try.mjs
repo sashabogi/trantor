@@ -1,5 +1,6 @@
 // #17891: a card that is ready for the operator to try. An orchestrator says what to try and what to
 // look for, and the card waits for the operator until they answer (routes/try-answer.mjs).
+import { supersedeTries } from "./try-build.mjs";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { assertNoSecrets } from "../lib/scrub.mjs";
@@ -46,7 +47,8 @@ function endTry(card, reason, { state, now, by }) {
 }
 
 /// The same words again are a repeated request, not a new question, so its id and time stay.
-export function applyTry(card, change, { state, appendTaskLog, now }) {
+export function applyTry(card, change, ctx) {
+  const { state, appendTaskLog, now } = ctx;
   if (!change || (change.tryIt ? same(card.tryIt, change.tryIt) : !card.tryIt)) return;
   if (card.tryIt) endTry(card, change.tryIt ? "asked again with other words" : "no longer waiting to be tried", { state, now, by: change.by });
   if (!change.tryIt) {
@@ -56,6 +58,7 @@ export function applyTry(card, change, { state, appendTaskLog, now }) {
   card.tryIt = { ...change.tryIt, id: randomUUID(), by: change.by, at: now() };
   openRequest(state, { type: "try", ref: card.tryIt.id, project: card.project, card: card.id, asker: change.by, to: "owner",
     input: change.tryIt, at: card.tryIt.at });
+  supersedeTries(card, ctx);
   const { what, lookFor, build } = card.tryIt;
   appendTaskLog(card, change.by, `ready to try: ${what}. Look for: ${lookFor}${build ? ` (${build})` : ""}`);
 }

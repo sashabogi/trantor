@@ -271,7 +271,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       if (tryIt?.error) return json(res, tryIt.code, { error: tryIt.error });
       const t = fileCard(ctx, b, { project: proj0, status: st0, ts: ts0, capture, signer: auth?.identity?.name || b.by });
       applyGate(t, gate, appendTaskLog);
-      applyTry(t, tryIt, { state, appendTaskLog, now });
+      applyTry(t, tryIt, ctx);
       if (ctx.leases?.policies.has(proj0) && capture && t.source === "capture") {
         appendEvent("capture.new", proj0, t.by, { taskId: t.id });
       }
@@ -423,7 +423,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       if (b.summary !== undefined) t.summary = String(b.summary).slice(0, 220);
       if (b.drill !== undefined) { const dr = cleanDrill(b.drill); if (dr) t.drill = dr; else delete t.drill; }   // #6452: set or clear the drill line
       applyGate(t, gate, appendTaskLog);
-      applyTry(t, tryIt, { state, appendTaskLog, now });
+      applyTry(t, tryIt, ctx);
       // #5624: full checklist replace (null clears). Item-level toggles ride /task/checklist-toggle.
       if (b.checklist !== undefined) {
         const cl = cleanChecklist(b.checklist);

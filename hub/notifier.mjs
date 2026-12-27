@@ -1,3 +1,4 @@
+import { createNeedsYouBadges } from "./needs-you-badges.mjs";
 import http2 from "node:http2";
 import { notificationReference } from "./routes/notifications.mjs";
 import { createPrivateKey, sign } from "node:crypto";
@@ -135,7 +136,7 @@ function alertFor(event, state) {
 }
 
 export function createNotifier({ state, markDirty, canRead, transport = apnsTransport,
-  env = process.env, now = Date.now, log = line => process.stderr.write(`[trantor] ${line}\n`) }) {
+  badgeCount = null, timers = {}, env = process.env, now = Date.now, log = line => process.stderr.write(`[trantor] ${line}\n`) }) {
   const keyId = String(env.APNS_KEY_ID || "");
   const teamId = String(env.APNS_TEAM_ID || "");
   let keyText = String(env.APNS_PRIVATE_KEY || env.APNS_KEY || "").replace(/\\n/g, "\n");
@@ -180,7 +181,7 @@ export function createNotifier({ state, markDirty, canRead, transport = apnsTran
     const ref = notificationReference(state, device.pubkey, delivery, markDirty);
     // Let the app refresh its widget with the existing alert, without a second
     // push. Alert + content-available still uses push type alert / priority 10.
-    const aps = delivery.silent
+    const aps = delivery.badge !== undefined ? { badge: delivery.badge, "content-available": 1 } : delivery.silent
       ? { "content-available": 1 }
       : { alert: { title: delivery.title, body: privatePreview ? "Open Trantor" : delivery.body || delivery.project }, sound: "default", "content-available": 1 };
     if (delivery.category) aps.category = delivery.category;
@@ -224,6 +225,10 @@ export function createNotifier({ state, markDirty, canRead, transport = apnsTran
       log("push failed: transport error");
     }
   }
+
+  const badges = createNeedsYouBadges({ state, count: badgeCount, now, ...timers,
+    send: (device, badge) => send(device, { kind: "needs-you", id: 0, project: "", badge, collapse: "needs-you-badge" }) });
+  const refreshBadges = () => privateKey ? badges.refresh() : Promise.resolve();
 
   function notifyActivities(event) {
     return Promise.resolve().then(() => activityObserver?.(event))
@@ -269,6 +274,6 @@ export function createNotifier({ state, markDirty, canRead, transport = apnsTran
     }
   }
 
-  return { notify, notifyActivities, sendActivity, configured: !!privateKey,
+  return { notify, notifyActivities, sendActivity, refreshBadges, close: badges.close, configured: !!privateKey,
     observeActivities: callback => { activityObserver = callback; } };
 }

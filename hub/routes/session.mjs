@@ -1,3 +1,4 @@
+import { chatNeedsYou } from '../needs-you.mjs';
 import { createChatActivityRecorder } from "../project-activity.mjs";
 import { createPhoneHistoryRuntime } from "./phone-history.mjs";
 import { parseDiffComment } from "./phone-preview.mjs";
@@ -95,7 +96,7 @@ export function createSessionRuntime({ state, markDirty, appendEvent, pushEventT
     // A different session resets the mirror (handoff/compaction): the desktop then sends its
     // whole window, and stale turns from the previous session must not survive the switch.
     if (!m || m.session !== session) {
-      m = { session, total: 0, turns: new Map(), have: 0, meta: {}, prompt: null, updatedAt: 0, host: "" };
+      m = { session, total: 0, turns: new Map(), questionSince: new Map(), have: 0, meta: {}, prompt: null, updatedAt: 0, host: "" };
       mirrors.set(project, m);
       asked.delete(project);   // a session switch orphans the old asks; its alerts go stale on the phone
     }
@@ -114,6 +115,10 @@ export function createSessionRuntime({ state, markDirty, appendEvent, pushEventT
       if (t.queued) clean.queued = true;
       const said = Number(t.ts);
       if (Number.isFinite(said) && said > 0) clean.ts = said;
+      for (const block of clean.blocks) {
+        const toolId = String(block?.toolId || block?.tool_id || "");
+        if (toolId && !m.questionSince.has(toolId)) m.questionSince.set(toolId, now());
+      }
       received.push(clean);
       m.turns.set(idx, clean);
       if (idx + 1 > m.have) m.have = idx + 1;
@@ -135,6 +140,7 @@ export function createSessionRuntime({ state, markDirty, appendEvent, pushEventT
     };
     if (meta.agent === "claude" || meta.agent === "codex") m.meta.agent = meta.agent;
     m.prompt = normalized.prompt;
+    if (m.prompt && !m.prompt.since) m.prompt.since = previousPrompt?.id === m.prompt.id ? previousPrompt.since : now();
     m.updatedAt = now();
     m.host = String(b.host || auth?.identity?.name || "").slice(0, 120);
     const previous = savedHost(project);
@@ -769,5 +775,6 @@ function pruneMachinesHealth() {
       ...[...machinesHealth.values()].map(row => ({ machine: row.machine, seen: row.ts }))];
   }
 
-  return { route, forgetChat, expireQueued, queueProjectStart, cancelPrompt, machineReports, findNotificationAsk, listNotificationAsks };
+  return { route, forgetChat, expireQueued, queueProjectStart, cancelPrompt, machineReports, findNotificationAsk, listNotificationAsks,
+    listNeedsYouChat: () => chatNeedsYou(mirrors, state) };
 }

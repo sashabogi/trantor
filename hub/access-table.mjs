@@ -31,6 +31,8 @@ const answers = { person: "answer a question put to a person" };
 const recorder = { person: "speak for who recorded a ticket" };
 
 export const ACCESS = Object.freeze([
+  get("/needs-you", "read", "declared", byRoute),
+  post("/needs-you/defer", "read", "none", { ...byRoute, ...approves }),
   get("/", "public", "declared"),
   get("/ui", "public", "declared"),
   row("*", "/health", "public", "declared"),

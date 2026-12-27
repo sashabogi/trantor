@@ -34,6 +34,7 @@ import { routeTryAnswer } from "./hub/routes/try-answer.mjs";
 import { routeReviews } from "./hub/routes/reviews.mjs";
 import { createLiveActivities } from "./hub/live-activities.mjs";
 import { routeLiveActivities } from "./hub/routes/live-activities.mjs";
+import { createNeedsYouRuntime } from "./hub/routes/needs-you.mjs";
 import { routeNotifications } from "./hub/routes/notifications.mjs";
 import { routeDevices } from "./hub/routes/devices.mjs";
 import { createSessionRuntime } from "./hub/routes/session.mjs";
@@ -113,7 +114,9 @@ const authRuntime = createAuthRuntime({
   state: store.state, markDirty: store.markDirty, AUTH_MODE, SUPERSEDE_GRACE_MS,
   LOOPBACK_BIND, ENROLL_MODE, seenNonces, diagnostics, stored: store.stored, saving: () => store.persistHealth.view().ok,
 });
-const notifier = createNotifier({ state: store.state, markDirty: store.markDirty, canRead: authRuntime.canRead });
+let needsYou;
+const notifier = createNotifier({ state: store.state, markDirty: store.markDirty, canRead: authRuntime.canRead,
+  badgeCount: (identity, muted) => needsYou?.badgeCount(identity, muted) ?? 0 });
 const events = createEventRuntime({ state: store.state, markDirty: store.markDirty, AUTH_MODE, ONLINE_MS, canon: authRuntime.canon, scopeAllows: authRuntime.scopeAllows, notifier, leases });
 const relayMeter = createRelayMeter({ appendEvent: events.appendEvent, now: events.now });
 if (SMOKE) {
@@ -208,6 +211,7 @@ const sessionChat = createSessionRuntime({
   appendEvent: events.appendEvent, pushEventToStreams: events.pushEventToStreams, notifier,
   attachmentsDir: join(DATA_DIR, "attachments"),
 });
+context.listNeedsYouChat = sessionChat.listNeedsYouChat;
 context.findNotificationAsk = (project, toolId) => sessionChat.findNotificationAsk(project, toolId);
 context.queueProjectStart = sessionChat.queueProjectStart;
 context.cancelPrompt = sessionChat.cancelPrompt;
@@ -223,8 +227,12 @@ const liveActivities = createLiveActivities({ state: store.state, markDirty: sto
   listAsks: () => sessionChat.listNotificationAsks() });
 notifier.observeActivities(liveActivities.notify);
 context.liveActivities = liveActivities;
+context.notifyNeedsYou = () => notifier.refreshBadges();
+needsYou = createNeedsYouRuntime(context);
+events.observeChanges(needsYou.changed);
+needsYou.refresh();
 const phonePreview = createPhonePreviewRuntime();
-const routes = [phonePreview.route, routeLease, routeLiveActivities, routeNotifications, routeGitPolicy, routeSeatChecks, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeUnmerged, routeDevices, routeAdmin, routePeople, routeIntake, routeTryAnswer, routeRequests, routeProposals, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
+const routes = [needsYou.route, phonePreview.route, routeLease, routeLiveActivities, routeNotifications, routeGitPolicy, routeSeatChecks, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeUnmerged, routeDevices, routeAdmin, routePeople, routeIntake, routeTryAnswer, routeRequests, routeProposals, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
 
 const publicAuth = createAuthRuntime({
   state: store.state, markDirty: store.markDirty, AUTH_MODE: "enforce", SUPERSEDE_GRACE_MS,
@@ -237,6 +245,7 @@ function requestHandler(runtime, ctx, gate = null) {
     diagnostics.beginRequest(req);
     const finish = () => diagnostics.endRequest(req, res);
     res.once("finish", finish);
+    if (req.method !== "GET") res.once("finish", () => needsYou.afterWrite(req.method, new URL(req.url, "http://x").pathname, res.statusCode));
     res.once("close", finish);
     try {
       const u = new URL(req.url, "http://x");
