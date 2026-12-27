@@ -362,6 +362,21 @@ test("a project already on the machine still goes through enroll and services, s
   assert.equal(rows.at(-1).reason, "already on the machine");
 });
 
+test("add-projects reports refused enrollment for a kept copy and continues with the other projects", async t => {
+  const w = fakeSetup(t, {}), enrolled = [];
+  w.present.add("one");
+  w.deps.enroll = async ({ project }) => {
+    enrolled.push(project);
+    return project === "one" ? { ok: false, reason: "The owner refused this project." } : { ok: true };
+  };
+  const result = await addProjects("fixture", { projects: ["one", "two"] }, w.deps);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.failed, ["one"]);
+  assert.deepEqual(enrolled.sort(), ["one", "two"]);
+  assert.equal(result.steps.find(row => row.id === "services").state, "ok");
+  assert.deepEqual(result.steps.find(row => row.id === "enroll").projects.map(row => [row.project, row.state]), [["two", "ok"], ["one", "failed"]]);
+});
+
 test("a project folder the machine already configured is kept while it exists", ordinary, async t => {
   const w = fixture(t);
   const chosen = join(w.home, "chosen");

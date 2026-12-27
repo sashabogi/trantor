@@ -172,11 +172,11 @@ export async function enrollRemoteMachine({ project, hub, machine, route, config
   };
   try {
     const present = await remote();
-    if (present.ok) return { ok: true };
+    if (present.ok) return { ok: true, changed: false };
     if (present.needsInvite) {
       const input = await callerPacket(hub, project, machine, 0);
       const joined = await remote(input);
-      if (joined.ok) return { ok: true };
+      if (joined.ok) return { ok: true, changed: true };
       return { ok: false, reason: enrollReason(joined.reason) };
     }
     return { ok: false, reason: enrollReason(present.reason) };

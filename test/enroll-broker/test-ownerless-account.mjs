@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ownerKey } from "../../lib/identity.mjs";
+import { ownerKey, keyFile } from "../../lib/identity.mjs";
 import { sendHeartbeat } from "../../lib/machine-heartbeat.mjs";
 import { enrollWorld } from "../lib/enroll-world.mjs";
 
 const humans = bus => readdirSync(join(bus, "keys")).filter(file => file.endsWith(".json")).filter(file => JSON.parse(readFileSync(join(bus, "keys", file))).kind === "human");
+const accountKey = w => keyFile(join(w.seatBus, "keys"), JSON.parse(readFileSync(join(w.seatBus, "account-signers/demo.json"))).name);
 
 test("socket account heartbeat enrolls its project signer without a seat", async t => {
   const w = await enrollWorld(t);
@@ -95,10 +96,10 @@ test("caller crew key sends heartbeats without a seat or another invitation", as
   const w = await enrollWorld(t);
   markCaller(w);
   const first = await projectSigner(w.hub.base, "demo", { invite: await invite(w) });
-  assert.equal(first.name, "crew:demo");
+  assert.match(first.name, /^crew-[a-f0-9]{12}:demo$/);
   assert.equal((await projectSigner(w.hub.base, "demo")).pubkey, first.pubkey);
   assert.equal(await sendHeartbeat("demo", { config: callerConfig, hub: w.hub.base, host: "worker" }), true);
-  assert.deepEqual(readdirSync(join(w.seatBus, "keys")), ["crew_demo.json"]);
+  assert.equal(readdirSync(join(w.seatBus, "keys")).length, 1);
   assert.deepEqual((await w.held(first)).scopes, [{ project: "demo", role: "write" }]);
 });
 
@@ -130,7 +131,7 @@ test("setup helper sends one project-scoped five-minute invite only on registere
     assert.equal(command, "ssh");
     if (!options.input) {
       process.env.AGENT_BUS_DIR = w.seatBus;
-      const present = load("crew:demo");
+      const present = await projectSigner(w.hub.base, "demo").catch(() => null);
       process.env.AGENT_BUS_DIR = w.ownerBus;
       return JSON.stringify(present ? { ok: true } : { ok: false, needsInvite: true });
     }
@@ -145,7 +146,7 @@ test("setup helper sends one project-scoped five-minute invite only on registere
     return '{"ok":true}';
   };
   const options = { project: "demo", hub: w.hub.base, machine: "worker", route: "agents@worker", config, env: {}, run };
-  assert.deepEqual(await enrollRemoteMachine(options), { ok: true });
+  assert.deepEqual(await enrollRemoteMachine(options), { ok: true, changed: true });
   assert.deepEqual(minted, [{ scopes: [{ project: "demo", role: "write" }], kind: "agent", ttlSec: 300, replace: false }]);
   for (const change of [{ machine: "unknown" }, { route: "elsewhere" }, { config: { machines: { worker: { ssh: "agents@worker" } } } }]) {
     const refused = await enrollRemoteMachine({ ...options, ...change });
@@ -153,7 +154,7 @@ test("setup helper sends one project-scoped five-minute invite only on registere
     assert.match(refused.reason, /registered SSH route/);
   }
   assert.equal(calls, 2);
-  assert.deepEqual(await enrollRemoteMachine(options), { ok: true });
+  assert.deepEqual(await enrollRemoteMachine(options), { ok: true, changed: false });
   assert.equal(calls, 3);
   assert.equal(minted.length, 1);
 });
@@ -301,10 +302,10 @@ test("remote account setup works without a checkout and missing invitations star
   const setup = await w.run(["--enroll-account", "--enroll-stdin"], await w.packet(0));
   assert.equal(setup.code, 0, setup.stdout + setup.stderr);
   assert.equal(setup.row.action, "enroll-account");
-  const before = readFileSync(join(w.seatBus, "keys", "crew_demo.json"), "utf8");
+  const before = readFileSync(accountKey(w), "utf8");
   const repeat = await w.run(["--enroll-account"]);
   assert.equal(repeat.code, 0, repeat.stdout + repeat.stderr);
-  assert.equal(readFileSync(join(w.seatBus, "keys", "crew_demo.json"), "utf8"), before);
+  assert.equal(readFileSync(accountKey(w), "utf8"), before);
   assert.equal(w.launches(), "");
   writeFileSync(join(w.seatBus, "config.json"), JSON.stringify(w.config));
   const refused = await w.run(["codex"]);
@@ -329,7 +330,7 @@ test("setup uses the configured managed SSH route and returns transport refusals
     assert.equal(settings.input, undefined);
     return '{"ok":true}';
   } });
-  assert.deepEqual(result, { ok: true });
+  assert.deepEqual(result, { ok: true, changed: false });
   const refused = await enrollRemoteMachine({ ...options, run: async () => { throw new Error("connection failed"); } });
   assert.equal(refused.ok, false);
   assert.match(refused.reason, /: connection failed$/);
@@ -353,10 +354,10 @@ exec '${process.execPath}' '${join(root, "bin/crew.mjs")}' up --enroll-account -
   const options = { project: "demo", hub: w.hub.base, machine: "worker", route: "agents@worker",
     config: { machines: { worker: { ssh: "agents@worker", enrollBy: "caller" } } },
     env: drillEnv({ HOME: w.dir, AGENT_BUS_DIR: w.ownerBus, PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`, NODE_OPTIONS: "" }) };
-  assert.deepEqual(await enrollRemoteMachine(options), { ok: true });
-  const path = join(w.seatBus, "keys", "crew_demo.json");
+  assert.deepEqual(await enrollRemoteMachine(options), { ok: true, changed: true });
+  const path = accountKey(w);
   const before = readFileSync(path, "utf8");
-  assert.deepEqual(await enrollRemoteMachine(options), { ok: true });
+  assert.deepEqual(await enrollRemoteMachine(options), { ok: true, changed: false });
   assert.equal(readFileSync(path, "utf8"), before);
   assert.equal(w.launches(), "");
 });

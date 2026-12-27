@@ -361,6 +361,35 @@ test("caller enrollment receives only the registered route and reports first use
   assert(accepted.ok); assert.equal(Object.hasOwn(accepted.steps.find(row => row.id === "enroll"), "changed"), false);
 });
 
+test("one refused enrollment names each outcome and still starts services for accepted projects", async t => {
+  const w = fakeSetup(t), attempted = [], outcomes = [];
+  w.deps.projectResult = row => outcomes.push(row);
+  w.deps.enroll = async ({ project }) => {
+    attempted.push(project);
+    if (project === "refused") return { ok: false, reason: "The owner refused this project." };
+    if (project === "offline") throw new Error("The hub did not answer.");
+    return { ok: true, changed: true };
+  };
+  const result = await setupMachine("fixture", { projects: ["refused", "sample", "offline", "last"] }, w.deps);
+  assert.equal(result.ok, false);
+  assert.deepEqual(attempted, ["refused", "sample", "offline", "last"]);
+  const enrollment = result.steps.find(row => row.id === "enroll");
+  assert.deepEqual(enrollment.projects, [
+    { project: "refused", state: "failed", reason: "The owner refused this project." },
+    { project: "sample", state: "ok" },
+    { project: "offline", state: "failed", reason: "The hub did not answer." },
+    { project: "last", state: "ok" },
+  ]);
+  assert.match(enrollment.reason, /refused .*owner refused.*offline .*hub did not answer/);
+  assert.deepEqual(w.events.filter(row => row.id === "enroll" && row.project).map(row => row.reason), [
+    "refused: The owner refused this project.", "sample: enrolled", "offline: The hub did not answer.", "last: enrolled",
+  ]);
+  assert.equal(result.steps.find(row => row.id === "services").state, "ok");
+  const service = w.calls.find(row => row.id === "services" && shellInput(row.opts.input).includes("projectsFile"));
+  assert.match(shellInput(service.opts.input), /\["sample","last"\]/);
+  assert.deepEqual(outcomes.filter(row => row.state === "failed").map(row => row.project), ["refused", "offline"]);
+});
+
 test("provisional setup adopts the remote ID before enrollment and accepts the old join label on retry", async t => {
   const w = fakeSetup(t), entry = w.config.machines.fixture, provisional = `joined-${entry.join.id}`;
   w.config.machines = { [provisional]: entry };

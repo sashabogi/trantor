@@ -13,12 +13,12 @@ test("trantor up reads the taken names with a key of the account, which has no m
   const names = await remoteOccupied({ hub: w.hub.base, project: "demo", env: {} });
   assert.deepEqual(names.filter(name => name !== "crew"), ["codex"]);
   const signer = await projectSigner(w.hub.base, "demo");
-  assert.equal(signer.name, "crew:demo");
+  assert.match(signer.name, /^crew-[a-f0-9]{12}:demo$/);
   assert.deepEqual((await w.held(signer)).scopes, [{ project: "demo", role: "write" }]);
   assert.equal((await w.call(signer, "POST", "/invite", { scopes: [{ project: "demo", role: "write" }] })).status, 403);
 });
 
 test("a project outside the service's list says so", async t => {
   const w = await enrollWorld(t);
-  await assert.rejects(projectSigner(w.hub.base, "secret"), /did not let this account into secret \(service-project\)/);
+  await assert.rejects(projectSigner(w.hub.base, "secret"), /enrollment service is not set up for this project \(service-project\)/);
 });
