@@ -44,6 +44,8 @@ it("signing in again does not close from the previous success", async () => {
   act(() => root!.unmount()); root = createRoot(host);
   await w.mount();
   expect(w.open).toHaveBeenCalledTimes(2);
-  // The new command can confirm immediately, but it must open first.
-  expect(w.stop).toHaveBeenCalledTimes(2);
+  await act(async () => vi.advanceTimersByTimeAsync(9000));
+  expect(w.close).toHaveBeenCalledOnce();
+  expect(w.stop).toHaveBeenCalledOnce();
+  expect(store.get("dialog-fixture", "codex")?.state).toBe("waiting");
 });
