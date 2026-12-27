@@ -4,9 +4,9 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
-## Trantor — Unreleased
+## Trantor 2.1.166 (2026-12-27)
 
-- Search Sessions in a project to find words said inside chats, with matching lines below the session matches.
+- Search in Sessions now finds words said inside a chat, not only titles. The line it found is shown below the title matches, and a click opens the chat. This works in the Project view, the other two still search titles.
 
 ## Trantor 2.1.165 (2026-12-27)
 
@@ -16,9 +16,12 @@ The desktop app shows its own section in "What's new" after an update, and every
 - Show on an older question opens it in full view. It used to open behind the message box, with only its top edge visible.
 - The chat no longer prints Claude Code's note about how far it scaled a picture down.
 
+## CLI 0.18.282 (2026-12-27)
+
+- Past chats of crew agents are listed with the agent's name and its task. Their titles used to be the start rules every agent gets, so most of the list looked the same. Chats already in the list get their new titles by themselves.
+
 ## CLI 0.18.281 (2026-12-27)
 
-- Past crew chats show their seat and task instead of startup rules, including chats already indexed.
 - A message you send while an agent is still starting shows up for it right away.
 - `trantor patrol` no longer calls open windows dead. It used to list the main window of every project.
 - `trantor machine setup --step enroll` without a project takes the projects that machine already has. It used to say ok and do nothing.
