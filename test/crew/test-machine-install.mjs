@@ -60,6 +60,9 @@ function fakeSetup(t, options = {}) {
     if (options.fail === current) throw new Error("The fixture step failed.");
     if (options.drop === current && !dropped) { dropped = true; const error = new Error("Connection lost"); error.connectionLost = true; throw error; }
     const input = shellInput(opts.input);
+    if (input.includes("const selected =")) return "unchanged";
+    const wanted = /const wanted = (.*);/.exec(input);
+    if (wanted) return wanted[1];
     if (current === "trantor" && input.includes("echo needed")) return finished.has(current) ? "unchanged" : "needed";
     if (current === "trantor" && !input.includes("trantor.sha256")) return "";
     const result = finished.has(current) ? "unchanged" : "changed"; finished.add(current); return result;
@@ -119,7 +122,8 @@ test("a project that can't be copied is named and doesn't hold up the machine", 
   assert.match(row.reason, /pinned-only has no folder on this computer/); assert.match(row.reason, /empty has no commit yet/);
 });
 test("one failed copy doesn't stop the others, and the step says which one it was", async t => {
-  const w = fakeSetup(t), run = w.deps.run, pushed = [];
+  const w = fakeSetup(t), run = w.deps.run, pushed = [], enrolled = [];
+  w.deps.enroll = async ({ project }) => { enrolled.push(project); return { ok: true }; };
   w.deps.checkout = project => join(w.home, project);
   w.deps.run = async (command, args, opts) => {
     if (command === "git" && args.includes("push")) {
@@ -132,6 +136,7 @@ test("one failed copy doesn't stop the others, and the step says which one it wa
   };
   const result = await setupMachine("fixture", { projects: ["one", "broken", "two"] }, w.deps);
   assert.equal(pushed.length, 2); assert(!result.ok);
+  assert.deepEqual(enrolled, ["one", "two"]);
   const row = result.steps.find(step => step.id === "projects");
   assert.equal(row.state, "failed"); assert.match(row.reason, /1 of 3 .*broken/);
   assert(w.events.some(event => event.id === "projects" && event.state === "running" && event.reason === "Copying 2 of 3: broken"));
@@ -149,6 +154,10 @@ test("PATH/config scripts execute idempotently and preserve unrelated configurat
   writeFileSync(join(w.home, ".bashrc"), "[ -z \"$PS1\" ] && return\n# existing\n");
   writeFileSync(join(w.home, ".agent-bus/config.json"), JSON.stringify({ keep: "yes" }));
   const run = script => spawnSync("/bin/sh", ["-s"], { input: script, env: w.env, timeout: 10_000, encoding: "utf8" });
+  const sample = join(w.home, "development/sample");
+  mkdirSync(sample, { recursive: true });
+  assert.equal(spawnSync("git", ["init", "-q", sample]).status, 0);
+  assert.equal(spawnSync("git", ["-C", sample, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm", "fixture"]).status, 0);
   for (const script of [pathScript, configScript([{ project: "sample", hub: "https://hub.example" }])]) {
     const first = run(script); assert.equal(first.status, 0, first.stderr); assert.match(first.stdout, /changed/);
     const second = run(script); assert.equal(second.status, 0, second.stderr); assert.match(second.stdout, /^unchanged\s*$/);
@@ -250,6 +259,14 @@ test("supervisor starts only account children, backs off failures, and stops its
   assert.equal(status().children.herdr.next, 2000);
   clock = 1999; tick(); assert.equal(children.length, 3);
   clock = 2000; tick(); assert.equal(children.length, 4);
+  const heartbeat = children[2];
+  const retired = new Promise(resolve => heartbeat.once("exit", resolve));
+  writeFileSync(join(w.home, ".local/share/trantor-machine/projects.json"), '[]');
+  tick(); await retired;
+  assert(!status().children["heartbeat:sample"]);
+  assert(!status().children.heartbeat);
+  clock += 60000; tick();
+  assert.equal(children.length, 4, "removed projects never restart a heartbeat");
   await stop();
   for (const child of children) assert.throws(() => process.kill(child.pid, 0), /ESRCH/);
 });
@@ -339,9 +356,9 @@ test("caller enrollment receives only the registered route and reports first use
   const second = await setupMachine("fixture", { projects: ["sample"], step: "enroll" }, w.deps);
   assert(second.ok); assert(!second.steps.find(row => row.id === "enroll").changed);
   const failed = await setupMachine("fixture", { projects: ["sample"], step: "enroll" }, { ...w.deps, enroll: async () => ({ ok: false, reason: "The owner refused enrollment." }) });
-  assert(!failed.ok); assert.match(failed.steps[0].reason, /owner refused/);
+  assert(!failed.ok); assert.match(failed.steps.find(row => row.id === "enroll").reason, /owner refused/);
   const accepted = await setupMachine("fixture", { projects: ["sample"], step: "enroll" }, { ...w.deps, enroll: async () => ({ ok: true }) });
-  assert(accepted.ok); assert.equal(Object.hasOwn(accepted.steps[0], "changed"), false);
+  assert(accepted.ok); assert.equal(Object.hasOwn(accepted.steps.find(row => row.id === "enroll"), "changed"), false);
 });
 
 test("provisional setup adopts the remote ID before enrollment and accepts the old join label on retry", async t => {
@@ -376,8 +393,8 @@ test("a single step resolves identity first; invalid IDs and collisions stop bef
     assert.equal(calls, self === "fixture" ? 1 : 0);
     if (self !== "fixture") {
       assert.equal(readFileSync(file, "utf8"), before);
-      assert.equal(result.steps.length, 1);
-      assert.match(result.steps[0].reason, self === "occupied" ? /already used/ : /invalid routing ID/);
+      assert.equal(result.steps.length, 2);
+      assert.match(result.steps.at(-1).reason, self === "occupied" ? /already used/ : /invalid routing ID/);
     }
   }
 });

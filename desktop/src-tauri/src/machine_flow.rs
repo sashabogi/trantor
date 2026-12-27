@@ -8,7 +8,7 @@ const EVENT: &str = "machine-flow";
 const LIMIT: u64 = 256 * 1024;
 // add-projects sends two rows for each of up to 200 projects, then the setup steps.
 const MAX_ROWS: usize = 1024;
-const STEPS: &[&str] = &["node", "path", "trantor", "herdr", "claude", "codex", "kimi", "config", "projects", "enroll", "services", "check"];
+const STEPS: &[&str] = &["git", "node", "path", "trantor", "herdr", "claude", "codex", "kimi", "config", "projects", "enroll", "services", "check"];
 #[derive(Default)]
 pub(crate) struct MachineFlows(Mutex<HashMap<String, (String, oneshot::Sender<()>)>>);
 #[derive(Clone, Serialize)]
@@ -218,7 +218,17 @@ fn login_args(machine: &str, agent: &str, config: &Value, bus: &std::path::Path)
     let id = entry["join"]["id"].as_str().filter(|v| v.len() == 36 && v.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-'))
         .ok_or("This machine has no managed SSH connection. Add it first.")?;
     let path = bus.join("machine-ssh").join(id).join("config");
-    Ok(vec!["-F".into(), path.to_string_lossy().into(), "-tt".into(), "-o".into(), "BatchMode=yes".into(), "-o".into(), "ConnectTimeout=10".into(), "-o".into(), "ControlMaster=no".into(), "-o".into(), "ControlPath=none".into(), route.into(), format!("exec \"${{SHELL:-/bin/sh}}\" -lc '{login}'")])
+    // This deadline lives on the remote host as well: a lost connection cannot orphan a login.
+    let script = format!(r#"const {{spawn}}=require("node:child_process");
+const child=spawn("/bin/sh",["-lc","{login}"],{{stdio:"inherit",detached:true}});
+const stop=()=>{{if(child.pid){{try{{process.kill(-child.pid,"SIGKILL")}}catch{{}}}}}};
+const timer=setTimeout(()=>{{console.error("Sign-in was not confirmed within ten minutes.");stop()}},600000);
+for(const signal of ["SIGHUP","SIGINT","SIGTERM"])process.once(signal,()=>{{stop();clearTimeout(timer);process.exit(1)}});
+child.once("error",()=>{{clearTimeout(timer);console.error("Could not start the sign-in command.");process.exitCode=1}});
+child.once("exit",code=>{{clearTimeout(timer);stop();process.exitCode=code??1}});"#);
+    let remote = format!("exec node -e '{}'", script.replace('\'', "'\\''"));
+    let remote = format!("exec \"${{SHELL:-/bin/sh}}\" -lc '{}'", remote.replace('\'', "'\\''"));
+    Ok(vec!["-F".into(), path.to_string_lossy().into(), "-tt".into(), "-o".into(), "BatchMode=yes".into(), "-o".into(), "ConnectTimeout=10".into(), "-o".into(), "ControlMaster=no".into(), "-o".into(), "ControlPath=none".into(), route.into(), remote])
 }
 fn private_config(path: &std::path::Path) -> Result<(), String> {
     let info = std::fs::symlink_metadata(path).map_err(|_| "The saved SSH configuration is missing. Add the machine again.")?;
@@ -236,9 +246,19 @@ pub(crate) async fn machine_login_open(machine: String, agent: String, on_bytes:
     let mut command = portable_pty::CommandBuilder::new("ssh");
     command.args(args);
     command.env("TERM", "xterm-256color");
-    terminals.attach_shell(command, Arc::new(move |bytes| { let _ = on_bytes.send(bytes); }), Arc::new(move |sub, code| {
-        let _ = app.emit("machine-login-exit", json!({"sub": sub, "code": code}));
-    }))
+    let (ended, end) = oneshot::channel();
+    let ended = Mutex::new(Some(ended));
+    let events = app.clone();
+    let sub = terminals.attach_shell(command, Arc::new(move |bytes| { let _ = on_bytes.send(bytes); }), Arc::new(move |sub, code| {
+        let _ = events.emit("machine-login-exit", json!({"sub": sub, "code": code}));
+        if let Ok(mut sender) = ended.lock() { if let Some(sender) = sender.take() { let _ = sender.send(()); } }
+    }))?;
+    // The terminal manager also owns this child during app shutdown. The webview is not its owner.
+    tauri::async_runtime::spawn(async move {
+        let _ = tokio::time::timeout(Duration::from_secs(600), end).await;
+        let _ = tauri::async_runtime::spawn_blocking(move || app.state::<crate::terminal::TerminalManager>().detach(sub)).await;
+    });
+    Ok(sub)
 }
 
 #[cfg(test)]

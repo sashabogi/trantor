@@ -17,6 +17,9 @@ const save = () => writeFileSync(statePath, JSON.stringify(state));
 const out = text => process.stdout.write(String(text) + '\n');
 const mutate = () => { state.changes.push([name, ...args]); save(); };
 switch (name) {
+  case 'git': out('git version 2.43.0'); break;
+  case 'softwareupdate': process.exit(1);
+  case 'xcode-select': process.exit(1);
   case 'uname': out(state.system); break;
   case 'tailscale':
     if (state.tailscaleFails) process.exit(1);
@@ -123,7 +126,7 @@ export function sandbox(t, options = {}) {
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const bin = join(directory, "bin"); mkdirSync(bin);
   if (!options.missingHome) mkdirSync(join(directory, "home"));
-  for (const name of ["uname", "tailscale", "ifconfig", "ip", "id", "stat", "sudo", "dscl", "getent", "uuidgen", "useradd", "userdel", "loginctl", "install", "createhomedir", "sysadminctl", "dseditgroup", "launchctl", "nc", "sleep", "systemctl", "sshd", "ssh-keygen", "curl"]) {
+  for (const name of ["git", "softwareupdate", "xcode-select", "uname", "tailscale", "ifconfig", "ip", "id", "stat", "sudo", "dscl", "getent", "uuidgen", "useradd", "userdel", "loginctl", "install", "createhomedir", "sysadminctl", "dseditgroup", "launchctl", "nc", "sleep", "systemctl", "sshd", "ssh-keygen", "curl"]) {
     writeFileSync(join(bin, name), `#!${process.execPath}\n${stub}`, { mode: 0o755 });
   }
   const keygen = spawnSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", join(directory, "public-fixture")], { timeout: 10_000 });
@@ -137,6 +140,7 @@ export function sandbox(t, options = {}) {
   const replySecret = randomBytes(32).toString("hex");
   const source = joinScript({ account: options.account || "agents", existingAccount: !!options.existingAccount, address: options.address || "100.100.0.2", publicKey, origin: "http://100.100.0.1:12345", replySecret });
   const script = source.replace('PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin', `PATH='${bin}:/usr/bin:/bin'`)
+    .replaceAll('/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress', directory + '/clt-marker')
     .replaceAll('/var/db/trantor-machine-join', directory + '/records')
     .replaceAll('/var/lib/trantor-machine-join', directory + '/records')
     .replaceAll('/Users/$account', directory + '/Users/$account')

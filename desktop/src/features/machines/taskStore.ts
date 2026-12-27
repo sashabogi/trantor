@@ -106,7 +106,8 @@ export function createMachineTasks(stream: Stream) {
       put({ ...current, busy: false, stopping: false, stopError: undefined, stopped: true, copies, unfinished, error: current.broke });
       return;
     }
-    const began = current.steps.length > 0 || current.copies.some(copy => args.includes(copy.project) && ["running", "ok", "failed"].includes(copy.state));
+    const sharedFailure = current.steps.some(step => step.id === "git" && step.state === "failed");
+    const began = !sharedFailure && current.steps.length > 0 || current.copies.some(copy => args.includes(copy.project) && ["running", "ok", "failed"].includes(copy.state));
     if (current.kind === "add" && answered && !passed && !began) {
       // Nothing was copied and the queued ones would hear the same answer.
       const dropped = current.copies.filter(copy => copy.state !== "waiting");

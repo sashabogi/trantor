@@ -366,6 +366,8 @@ test("a project folder the machine already configured is kept while it exists", 
   const w = fixture(t);
   const chosen = join(w.home, "chosen");
   mkdirSync(chosen, { recursive: true });
+  assert.equal(spawnSync("git", ["init", "-q", chosen]).status, 0);
+  assert.equal(spawnSync("git", ["-C", chosen, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm", "fixture"]).status, 0);
   writeFileSync(join(w.bus, "config.json"), JSON.stringify({ hubs: { sample: "https://old.example" }, projectFolders: { sample: chosen, gone: join(w.home, "gone") } }));
   const script = configScript([{ project: "sample", hub: "https://hub.example" }, { project: "gone", hub: "https://hub.example" }]);
   const run = () => spawnSync("/bin/sh", ["-s"], { input: script, env: w.env, encoding: "utf8", timeout: 10_000 });
@@ -373,7 +375,7 @@ test("a project folder the machine already configured is kept while it exists", 
   assert.equal(first.status, 0, first.stderr);
   const config = JSON.parse(readFileSync(join(w.bus, "config.json"), "utf8"));
   assert.equal(config.projectFolders.sample, chosen, "the machine's own folder wins");
-  assert.equal(config.projectFolders.gone, join(w.home, "development", "gone"), "a folder that is gone would never count as copied");
+  assert.equal(config.projectFolders.gone, undefined, "a folder without a copy must not be registered");
   assert.equal(config.hubs.sample, "https://hub.example");
 });
 
@@ -482,7 +484,7 @@ test("update runs trantor, services and check over the existing setup, and repea
   const w = fakeSetup(t, {});
   const first = await updateMachine("fixture", w.deps);
   assert.equal(first.ok, true);
-  assert.deepEqual(first.steps.map(row => row.id), ["trantor", "services", "check"]);
+  assert.deepEqual(first.steps.map(row => row.id), ["git", "trantor", "services", "check"]);
   assert(first.steps.every(row => row.state === "ok"));
   const second = await updateMachine("fixture", w.deps);
   assert.equal(second.ok, true);
@@ -559,7 +561,7 @@ let input = ""; process.stdin.on("data", b => input += b); process.stdin.on("end
   const updated = cli(["update", "fixture"]);
   assert.equal(updated.status, 0, updated.stdout + updated.stderr);
   const updateRows = lines(updated.stdout);
-  assert.deepEqual(updateRows.slice(0, -1).map(row => [row.id, row.state]), [["trantor", "running"], ["trantor", "ok"], ["services", "running"], ["services", "ok"], ["check", "running"], ["check", "ok"]]);
+  assert.deepEqual(updateRows.slice(0, -1).map(row => [row.id, row.state]), [["git", "running"], ["git", "ok"], ["trantor", "running"], ["trantor", "ok"], ["services", "running"], ["services", "ok"], ["check", "running"], ["check", "ok"]]);
   assert.deepEqual(Object.keys(updateRows.at(-1)), ["ok", "label", "steps"]);
 
   const unknown = cli(["show", "missing"]);

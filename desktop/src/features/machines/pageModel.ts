@@ -7,9 +7,9 @@ export type MachineProject = { project: string; present: boolean | null };
 export const UNCHECKED = "Not checked, update Trantor there";
 /** It has projects or it hasn't: a Trantor that old can't tell. */
 export const UNLISTED = "Projects not known, update Trantor there";
-export type Missing = "project" | "signin" | "heartbeat" | "tools";
+export type Missing = "git" | "project" | "signin" | "heartbeat" | "tools";
 export type MachineShow = {
-  label: string; name: string; ssh: string; answering: boolean; reason?: string; checkedAt: number | string;
+  label: string; name: string; ssh: string; answering: boolean; reason?: string; gitInstall?: string; checkedAt: number | string;
   os: "macOS" | "Linux" | null; memory: number | null;
   trantor: { version: string | null; local: string };
   /** false: saved by hand, so there is no managed route to set it up over. Absent means true. */
@@ -59,7 +59,7 @@ type Need = "setup" | "project" | "signin";
 export function needs(show: MachineShow): Need[] {
   const has = (item: Missing) => show.missing.includes(item);
   const found: Need[] = [];
-  if (has("tools") || (has("heartbeat") && !has("project"))) found.push("setup");
+  if (has("git") || has("tools") || (has("heartbeat") && !has("project"))) found.push("setup");
   if (has("project")) found.push("project");
   if (has("signin")) found.push("signin");
   return found;

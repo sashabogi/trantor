@@ -700,3 +700,14 @@ describe("a machine saved by hand", () => {
     expect(button("Add projects")).toBeTruthy();
   });
 });
+it("shows missing Git once at the top with the command to copy", async () => {
+  rows = [machine];
+  const reason = "Git is missing on this Mac. On that Mac, open Terminal, run xcode-select --install and click Install. Then try again.";
+  shows = answers({ "studio-mac": studio({ missing: ["git", "project"], reason, gitInstall: "xcode-select --install" }) });
+  const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  await openMachine();
+  expect(text().split(reason)).toHaveLength(2);
+  expect(page().querySelector('[data-missing]')?.textContent).toContain("Git needs to be installed");
+  await click("Copy command");
+  expect(copy).toHaveBeenCalledWith("xcode-select --install");
+});

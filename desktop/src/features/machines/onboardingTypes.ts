@@ -1,7 +1,7 @@
 export const SETUP_NAMES = {
-  node: "Node", path: "Command path", trantor: "Trantor", herdr: "Agent terminals",
-  claude: "Claude", codex: "Codex", kimi: "Kimi", config: "Machine settings",
-  projects: "Project copies", enroll: "Project access", services: "Start with the computer", check: "Final check",
+  git: "Git", node: "Node", path: "Command path", trantor: "Trantor", herdr: "Agent terminals",
+  claude: "Claude", codex: "Codex", kimi: "Kimi", projects: "Project copies",
+  config: "Machine settings", enroll: "Project access", services: "Start with the computer", check: "Final check",
 };
 export type StepId = keyof typeof SETUP_NAMES;
 export type Step = { id: StepId; state: string; reason?: string; next?: string };

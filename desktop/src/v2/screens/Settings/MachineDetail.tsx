@@ -51,7 +51,11 @@ export function MachineDetail({ machine, detail, report, task, flow, busy, setti
   const name = machine.name || machine.label;
   const unfinished = task?.unfinished?.reason;
   const now = standing(show, settingUp, unfinished !== undefined);
-  const box = show && show.answering && !busy && managed(show) ? missingBox(show, unfinished) : null;
+  const gitStep = task?.steps.find(row => row.id === "git" && row.state === "failed");
+  const gitMissing = show?.missing.includes("git") || !!gitStep;
+  const gitReason = gitStep?.reason || show?.reason;
+  const gitInstall = gitStep?.next || show?.gitInstall;
+  const box = !gitMissing && show && show.answering && !busy && managed(show) ? missingBox(show, unfinished) : null;
   const firstAgent = show?.agents.find(row => row.installed === true && row.signedIn !== true)?.id;
   const act = () => {
     if (!show || !box) return;
@@ -70,7 +74,7 @@ export function MachineDetail({ machine, detail, report, task, flow, busy, setti
     <MachinePageHead title={name} sub={show ? machineFacts(show) : ""} chip={<StandingChip standing={now} />} onBack={onBack} onRename={() => setRenaming(true)} />
     {!show && !detail?.error && <p role="status" className="m-0 text-v2-body text-[var(--v2-muted)]">Checking this machine…</p>}
     {detail?.error && <ErrorState title="Couldn't check this machine" detail={detail.error} onRetry={onCheck} />}
-    {show && !show.answering && <div className="rounded-xl border border-[var(--v2-edge)] bg-[var(--v2-panel)] px-[14px] py-3">
+    {show && !show.answering && !gitMissing && <div className="rounded-xl border border-[var(--v2-edge)] bg-[var(--v2-panel)] px-[14px] py-3">
       <p role="status" className="m-0 text-v2-base font-semibold">This machine isn't answering</p>
       <p className="m-0 text-v2-body text-[var(--v2-muted)]">It may be switched off.{show.reason ? ` ${show.reason}` : ""}{report?.ts ? ` Last heard from ${agoText(report.ts)}.` : ""}</p>
       <Button className="mt-2" busy={detail?.loading ?? false} busyLabel="Checking…" onClick={onCheck}>Check again</Button>
@@ -78,6 +82,12 @@ export function MachineDetail({ machine, detail, report, task, flow, busy, setti
     {show && !managed(show) && <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--v2-edge)] bg-[var(--v2-panel)] px-[14px] py-3">
       <p className="m-0 min-w-0 flex-1 text-v2-body">This machine was added by hand. Add it again with Add a machine to manage it here.</p>
       <Button variant="primary" onClick={onAddMachine}>Add a machine</Button>
+    </div>}
+    {gitMissing && <div data-missing className="rounded-xl border border-[var(--v2-warn-edge)] bg-[var(--v2-warn-soft)] px-[14px] py-3">
+      <p className="m-0 text-v2-base font-semibold">Git needs to be installed</p>
+      <p className="text-v2-body">{gitReason}</p>
+      {gitInstall && <div className="flex items-center gap-2"><code>{gitInstall}</code><Button onClick={() => void navigator.clipboard.writeText(gitInstall)}>Copy command</Button></div>}
+      <Button onClick={onCheck}>Check again</Button>
     </div>}
     {box && <div data-missing className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--v2-warn-edge)] bg-[var(--v2-warn-soft)] px-[14px] py-3">
       <div className="min-w-0 flex-1">
@@ -91,10 +101,10 @@ export function MachineDetail({ machine, detail, report, task, flow, busy, setti
       <Button aria-label="Stop setup" busy={task.stopping ?? false} busyLabel="Stopping…" onClick={onStop}>Stop</Button>
     </div>}
     {task?.stopError && <ErrorState title="Still running" detail={task.stopError} />}
-    {task?.refused && <ErrorState title="No projects were added" detail={task.refused}
+    {task?.refused && !gitMissing && <ErrorState title="No projects were added" detail={task.refused}
       action={show?.answering && managed(show) && (show.trantor.version !== show.trantor.local || task.refused.includes("Update Trantor")) ? { label: "Update", onClick: onUpdate } : undefined} />}
-    {unfinished && !box && <ErrorState title="Setup stopped early" detail={unfinished} />}
-    {task && !task.busy && task.error && !unfinished && task.kind !== "update" && <ErrorState title={task.kind === "add" ? "Adding projects stopped early" : "Setup stopped early"} detail={task.error} />}
+    {unfinished && !box && !gitMissing && <ErrorState title="Setup stopped early" detail={unfinished} />}
+    {task && !task.busy && task.error && !unfinished && !gitMissing && task.kind !== "update" && <ErrorState title={task.kind === "add" ? "Adding projects stopped early" : "Setup stopped early"} detail={task.error} />}
     {show && <MachineProjects show={show} task={task} known={known} busy={held} onAdd={() => setAdding(true)} onRetry={project => onAdd([project])} onStop={onStop} />}
     {show?.answering && <MachineAccounts show={show} checking={detail?.loading ?? false} onCheck={onCheck} />}
     {show?.answering

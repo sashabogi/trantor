@@ -72,7 +72,7 @@ try {
   check("an incompatible Trantor fails and leaves every later step waiting", () => {
     const r = checkMachine("studio-mac", fake(inventory({ self: ["unknown command", 1] })));
     assert.equal(step(r, "trantor").state, "failed");
-    assert(r.steps.slice(6).every(s => s.state === "waiting"));
+    assert(r.steps.slice(r.steps.findIndex(s => s.id === "trantor") + 1).every(s => s.state === "waiting"));
   });
   check("a machine with as many projects as an operator has reports all of them", () => {
     const projects = Array.from({ length: 200 }, (_, n) => `a-project-with-a-long-name-${n}`);
@@ -172,7 +172,7 @@ try {
     const env = { ...process.env, PATH: `${fixtureBin}:${process.env.PATH}`, AGENT_BUS_DIR: dir };
     const command = args => spawnSync(process.execPath, [join(root, "bin/machine.mjs"), "check", "--ssh", "studio-mac", ...args], { env, encoding: "utf8", timeout: 10000 });
     const before = readFileSync(join(dir, "config.json"), "utf8");
-    assert.equal(JSON.parse(command(["--json"]).stdout).steps.length, 11);
+    assert.equal(JSON.parse(command(["--json"]).stdout).steps.length, 12);
     assert.match(command([]).stdout, /reachable: ok/);
     assert.equal(readFileSync(join(dir, "config.json"), "utf8"), before);
     assert.equal(command(["--project"]).status, 1);

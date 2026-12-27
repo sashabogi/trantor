@@ -219,3 +219,12 @@ describe("stopping", () => {
     expect(tasks.get("a")?.error).toBeUndefined();
   });
 });
+it("shows a missing Git failure once and drops the waiting copy rows", async () => {
+  const { calls, tasks } = fixture();
+  const done = tasks.add("a", ["one", "two"]);
+  calls[0].row({ id: "git", state: "failed", reason: "Git is missing on this Mac." });
+  calls[0].row({ ok: false, failed: [] });
+  calls[0].resolve(); await done;
+  expect(tasks.get("a")?.copies).toEqual([]);
+  expect(tasks.get("a")?.refused).toBe("Git is missing on this Mac.");
+});
