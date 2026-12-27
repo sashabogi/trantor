@@ -4,6 +4,11 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.167 (2026-12-27)
+
+- Your own answer to an agent's question goes through again when it's longer than about 60 characters. Claude Code took it for pasted text and dropped the Enter, so the words stayed in the terminal and nothing was sent. The same fix covers answers from the iPhone.
+- If words from an earlier try are still in the terminal, Send replaces them. It used to switch to the terminal without sending anything.
+
 ## Trantor 2.1.166 (2026-12-27)
 
 - Search in Sessions now finds words said inside a chat, not only titles. The line it found is shown below the title matches, and a click opens the chat. This works in the Project view, the other two still search titles.

@@ -381,7 +381,7 @@ pub(crate) fn ask_answer(target: String, data: String) -> Result<(), String> {
     if target.trim().is_empty() {
         return Err("no pane".into());
     }
-    herdr::send_text(&chat_pane(&target)?, &data)
+    crate::ask_type::type_answer(&chat_pane(&target)?, &data)
 }
 
 // herdr agent.prompt owns delivery truth and refuses blocked agents before bytes land.

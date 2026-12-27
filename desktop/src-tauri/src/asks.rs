@@ -755,6 +755,8 @@ struct PromptTrace {
     status: String,
     sidecar: String,
     screen: String,
+    /// The row the picker's cursor stands on, counted from its first choice.
+    cursor: usize,
 }
 
 impl PromptTrace {
@@ -765,6 +767,7 @@ impl PromptTrace {
             status: "unread".into(),
             sidecar: "sidecar=unread".into(),
             screen: "screen=unread".into(),
+            cursor: 0,
         }
     }
 
@@ -901,7 +904,11 @@ fn send_prompt_answer(
                 VisibilityProof::Hook => 0,
                 VisibilityProof::Screen(tab) => tab,
             };
-            send("\x1b[D".repeat(tab) + &keys)
+            // The keys count from the first choice. In the box for own words Left only moves in the text, and words that
+            // are still there would stand before the new ones: Ctrl-U takes them out.
+            let own_words = ask.questions.get(tab).is_some_and(|question| trace.cursor == question.options.len());
+            let clear = if own_words { "\x15" } else { "" };
+            send(format!("{clear}{}{}{keys}", "\x1b[A".repeat(trace.cursor), "\x1b[D".repeat(tab)))
         }
         (None, Some(choice), Some(_)) if choice != "cancel" => {
             let id = id.ok_or_else(|| trace.stale("dialog-id-missing"))?;
@@ -971,13 +978,13 @@ fn compact(text: &str) -> String {
     text.chars().filter(|&ch| !picker_layout(ch)).collect()
 }
 
-// Navigation hints can wrap across three rows in a narrow pane.
+// Navigation hints can wrap across three rows in a narrow pane. On the row for own words Enter submits instead of selects.
 fn picker_footer(rows: &[&str]) -> Option<std::ops::Range<usize>> {
     for start in (0..rows.len()).rev() {
         let mut hint = String::new();
         for (offset, row) in rows[start..].iter().take(3).enumerate() {
             hint.push_str(&compact(row).to_ascii_lowercase());
-            if hint.split('·').any(|key| matches!(key, "entertoselect" | "spacetoselect")) {
+            if hint.split('·').any(|key| matches!(key, "entertoselect" | "spacetoselect" | "entertosubmit")) {
                 return Some(start..start + offset + 1);
             }
         }
@@ -1094,6 +1101,10 @@ fn picker_labels_match(rows: &[&str], options: &[AskOption]) -> bool {
     })
 }
 
+fn picker_cursor(rows: &[&str]) -> usize {
+    rows.iter().find(|row| row.trim_start().starts_with('❯')).and_then(|row| numbered_option(row)).map_or(0, |(number, _)| number.saturating_sub(1))
+}
+
 // Only a question and its own numbered labels in the same tab count. The
 // descriptions wrap freely and can mention labels from other questions.
 fn picker_tab(rows: &[&str], questions: &[AskQuestion]) -> Result<usize, &'static str> {
@@ -1156,6 +1167,7 @@ fn check_visibility(
         trace.screen.push_str(&format!(" missing={missing}"));
     }
     let tab = result?;
+    trace.cursor = picker_cursor(body.as_deref().unwrap_or_default());
     // The history includes rows outside the viewport. Never send while the user is scrolled up.
     match offset_from_bottom() {
         Some(0) => Ok(VisibilityProof::Screen(tab)),
@@ -1186,6 +1198,7 @@ fn check_idle_picker(
     }
     let body = picker_body(&screen).map_err(|_| "screen-question")?;
     let tab = picker_tab(&body, &ask.questions)?;
+    trace.cursor = picker_cursor(&body);
     match offset() {
         Some(0) => Ok(VisibilityProof::Screen(tab)),
         Some(_) => Err("screen-scrolled"),
@@ -1349,7 +1362,7 @@ pub(crate) async fn chat_prompt_answer(request: ChatPromptAnswer) -> Result<(), 
             &dir,
             request,
             current,
-            |keys| crate::herdr::send_text(&binding.pane, &keys),
+            |keys| crate::ask_type::type_answer(&binding.pane, &keys),
             |keys| crate::panes::press_keys(&binding.pane, keys),
         )
     })
@@ -2274,6 +2287,12 @@ mod tests {
             assert_eq!(send(&overflow, "done", 1, Some(1)), (Err("screen-scrolled".into()), None));
             assert_eq!(send(&overflow, "done", 1, None), (Err("screen-scroll-unavailable".into()), None));
         }
+        // #18588, Claude Code 2.1.358: an answer that was typed but never submitted. The hint on that row says submit.
+        let rows: Vec<_> = open[0].lines().collect();
+        let end = rows.iter().rposition(|row| row.contains("enter to select")).unwrap();
+        let typed = rows[..end].join("\n").replace('❯', " ")
+            + "\n  ❯ 3. The words of the first try.\n\n  ↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel";
+        assert_eq!(send(&typed, "done", 1, Some(0)), (Ok(()), Some("\x15\x1b[A\x1b[A\x1b[B\r".into())));
         let replaced = format!("{}{}", open[0], open[1].replace("Chat failed", "Skip"));
         assert_eq!(send(&replaced, "done", 1, Some(0)), (Err("screen-option".into()), None));
         let (_, clipped) = open[0].split_once("1. Chat worked").unwrap();

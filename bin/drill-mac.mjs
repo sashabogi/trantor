@@ -11,7 +11,7 @@ import { createBrowserClient } from "../lib/browser-client.mjs";
 import { asString } from "../lib/decode.mjs";
 import { shellQuote } from "./crew/core.mjs";
 import { checkSocketHome, startDrillHub, stopChild } from "./drill-seams.mjs";
-import { browser, chat, CHECKS, restored, terminal, until, windowFixture, workspace } from "./drill-mac-checks.mjs";
+import { browser, chat, CHECKS, ownWords, restored, terminal, until, windowFixture, workspace } from "./drill-mac-checks.mjs";
 import { reportPath, runReported } from "./drill-mac-report.mjs";
 
 const ROOT = dirname(import.meta.dirname);
@@ -245,18 +245,22 @@ export async function exercise(binary, record) {
         return browser(ctx, mode);
       });
     }
-    await check("chat-answer", async () => {
+    const inPane = async (name, run) => {
       try {
         if (paneFailure) throw paneFailure;
-        await app("app_navigate", { screen: "dashboard" });
-        return await chat(ctx);
+        return await run();
       } catch (error) {
         if (!ctx.readPane) throw error;
-        const file = join(home, "failed-pane.txt");
+        const file = join(home, `failed-pane-${name}.txt`);
         writeFileSync(file, ctx.readPane(), { mode: 0o600 });
         throw new Error(`${error.message} (pane captured at ${file})`);
       }
-    });
+    };
+    await check("chat-answer", () => inPane("chat-answer", async () => {
+      await app("app_navigate", { screen: "dashboard" });
+      return chat(ctx);
+    }));
+    await check("chat-own-words", () => inPane("chat-own-words", () => ownWords(ctx, results["chat-answer"].evidence?.session)));
   } catch (error) {
     for (const name of CHECKS) {
       if (!results[name]) await check(name, () => { throw error; });

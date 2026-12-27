@@ -8,6 +8,7 @@ mod herdr;
 mod session_check;
 mod screen_prompt;
 mod shell_terminal;
+mod ask_type;
 mod asks;
 #[cfg(debug_assertions)]
 pub use asks::probe_picker;

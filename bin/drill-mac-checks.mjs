@@ -2,7 +2,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { asString } from "../lib/decode.mjs";
 
-export const CHECKS = ["window-prev", "window-fullscreen", "terminal", "browser-wide", "browser-side", "chat-answer"];
+export const CHECKS = ["window-prev", "window-fullscreen", "terminal", "browser-wide", "browser-side", "chat-answer", "chat-own-words"];
 
 export async function until(label, read, timeout = 12000) {
   const end = Date.now() + timeout;
@@ -216,4 +216,29 @@ export async function chat({ app, marker, startClaude, prompt, readPane, transcr
   await app("app_click", { name: pick });
   await until("matching AskUserQuestion tool result in Claude's session", () => answered(transcript(session), marker, pick), 60000);
   return { session, pick };
+}
+
+/** An answer in the person's own words, long enough for Claude Code to take it for a paste (#18588). */
+export async function ownWords({ app, marker, prompt, readPane, transcript }, session) {
+  if (!session) throw new Error("The ready answer did not go through, so there is no session to ask again");
+  const question = `Which harbor ${marker}?`, pick = `North-${marker}`;
+  const words = `Take the small harbor behind the lighthouse instead, and tell me when the boats ${marker} are moved.`;
+  prompt(`Use AskUserQuestion once now. Ask "${question}" with header "Harbor", single-select choices "South" and "${pick}" in this order. After the answer print only the word done.`);
+  const picker = () => {
+    const screen = readPane();
+    return screen.includes(pick) && /enter\s+to\s+select/i.test(screen);
+  };
+  await until("the second picker in the pane", picker, 90000);
+  const field = '[data-testid="ask-card"] input[placeholder^="Other"]:enabled';
+  await until("the field for own words", async () => {
+    const { text } = await app("app_read", { selector: '[data-testid="ask-card"]' });
+    return text.includes(pick) && await app("app_read", { selector: field }).then(() => true);
+  });
+  await app("app_type", { selector: field, text: words });
+  await until("the enabled Send button", () => app("app_read", { selector: `${field} + button:enabled` }));
+  await app("app_click", { selector: `${field} + button:enabled` });
+  await until("own words as the answer in Claude's session", () => transcript(session).split("\n")
+    .some(line => line.includes('"tool_result"') && line.includes(words)), 20000);
+  await app("app_read", { selector: '[aria-label="Session view"] button:nth-of-type(1)[aria-pressed="true"]' });
+  return { session, words: words.length };
 }
