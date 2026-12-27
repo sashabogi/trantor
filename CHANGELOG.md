@@ -4,6 +4,12 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.279 (2026-12-27)
+
+- You can add the same project to more than one extra machine. The second one used to be refused with "name-held", and its agents couldn't work in that project. Machines you already added keep their access.
+- If one project is refused while you add several, the others still go through, and Trantor names the one that failed and why.
+- New: `trantor history` lists, shows and searches the past chats of a project, from Claude, Codex, Kimi and OpenCode. It reads the chats on this computer and keeps its index here. `trantor history forget` removes it, and `trantor config set history.enabled false` turns it off.
+
 ## Trantor 2.1.163 (2026-12-27)
 
 - The settings menu is readable. Every page has an icon and one line, the open page is clearly marked, and Machines shows how many machines aren't ready yet. While you search, the matching settings show up under their page.
