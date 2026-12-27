@@ -5,6 +5,7 @@ import { runInNewContext } from "node:vm";
 import { composePrompt } from "../../bin/crew-payload.mjs";
 import { turnClocks } from "../../lib/turn-policy.mjs";
 import { burnCeiling } from "../../lib/burn-guard.mjs";
+import { BUDGET_PREFIX } from "../../lib/crew-preamble.mjs";
 
 const source = readFileSync(new URL("../../bin/crew-runner.mjs", import.meta.url), "utf8");
 const composition = source.slice(source.indexOf("function composedTurn("), source.indexOf('\nconst CARD_REF_RE'));
@@ -12,7 +13,7 @@ function prompt(env = {}, override = {}, extra = {}, counted = 1234) {
   const clocks = turnClocks(override, env);
   const step = Math.ceil(clocks.turnMaxMs / 2);
   return runInNewContext(`${composition}\ncomposedTurn(input)`, {
-    composePrompt, log() {}, CLOCKS: clocks,
+    composePrompt, BUDGET_PREFIX, log() {}, CLOCKS: clocks,
     TURN_MAX_MS: clocks.turnMaxMs, TURN_CEILING_MS: clocks.ceilingMs,
     TURN_EXTEND_MS: step,
     TURN_EXTENSIONS_MAX: step > 0 ? Math.max(0, Math.floor((clocks.ceilingMs - clocks.turnMaxMs) / step)) : 0,
