@@ -22,7 +22,7 @@ import { Composer, EchoConversation, type Provenance } from "./Composer";
 import { dialModel, projectModelApi, useLiveSessionModel, type ConfiguredModel } from "./projectModel";
 import { MarkdownText } from "./MarkdownText";
 import { OperatorAsk } from "./OperatorAsk";
-import { mayBeSettled, sidecarAskCovered } from "./operatorAsks";
+import { mayBeSettled, personWroteAt, sidecarAskCovered } from "./operatorAsks";
 import { useOpenAsks } from "../inbox/openAsks";
 import { MultiAskCard } from "./MultiAskCard";
 import { hasSeveralQuestions, type AskAnswerOut } from "./askPicks";
@@ -1117,7 +1117,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
   // sidecar's bare copy of the same question rather than printing beside it.
   const openAsks = useOpenAsks(project);
   // #17760: an answer typed in the chat folds the questions asked before it.
-  const wroteAt = useMemo(() => [...chat.turns].reverse().find(t => t.role === "user" && t.ts !== undefined)?.ts ?? null, [chat.turns]);
+  const wroteAt = useMemo(() => personWroteAt(chat.turns), [chat.turns]);
   const askWaits = seat === "orchestrator" && !machine && openAsks.some(ask => !mayBeSettled(ask.ts, wroteAt));
   const bareAsk = busAsk ? activeLiveAsk?.questions[0]?.question : undefined;
   const sidecarCovered = bareAsk !== undefined && sidecarAskCovered(openAsks, bareAsk);

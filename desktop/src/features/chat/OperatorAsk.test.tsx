@@ -219,11 +219,22 @@ describe("OperatorAsk in Chat", () => {
     fakeHub([ask(52931)]);
     await mount(wrote(52931, Date.now()));
     expect(card()?.hasAttribute("data-folded")).toBe(true);
-    expect(card()?.textContent).toContain(`Asked before your last message: ${QUESTION}`);
+    expect(card()?.textContent).toContain(`Still waiting for your answer${QUESTION}`);
     expect(button("Push now")).toBeNull();
     expect(host.querySelector('[data-testid="operator-ask"] input')).toBeNull();
     await click(button("Show"));
     expect(button("Push now")).not.toBeNull();
+  });
+
+  // Answering the first question woke the session, and that wake-up folded all the others.
+  it("keeps the other questions open when an answer or a nudge wakes the session", async () => {
+    fakeHub([ask(52935), ask(52936)]);
+    const wake = '<cross-session-message from="trantor:wake">\nYour Trantor bus inbox has unread message ids #1.\n</cross-session-message>';
+    const nudge = `Another Claude session sent a message:\n${wake.replace("trantor:wake", "uds:/tmp/a.sock")}\n\nThis came from another Claude session — not typed by your user.`;
+    await mount([...prose(52935), ...[wake, nudge].map((text): Turn => ({ role: "user", blocks: [{ kind: "text", text }], ts: Date.now() }))]);
+    const cards = [...host.querySelectorAll('[data-testid="operator-ask"]')];
+    expect(cards).toHaveLength(2);
+    expect(cards.filter(one => one.hasAttribute("data-folded"))).toHaveLength(0);
   });
 
   // The card opened behind the message box and only moved up when the next line of the chat arrived.

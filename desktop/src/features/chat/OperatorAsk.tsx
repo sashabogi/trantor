@@ -64,11 +64,15 @@ function AskCard({ item, settled, onAnswer, onDismiss, onOpened }: {
   const close = <IconButton label="Dismiss question" title="Dismiss without answering. It leaves the Inbox and your phone too." size={22}
     onClick={() => void dismiss()}><UIIcon icon={X} size={14} aria-hidden /></IconButton>;
   if (settled && !unfolded) return (
-    <section data-testid="operator-ask" data-ask-id={message.id} data-folded aria-label={`Earlier question from ${who}`} className="flex flex-col gap-1">
-      <div className="flex items-center gap-2 text-v2-small text-[var(--v2-muted)]">
-        <UIIcon icon={MessageCircleQuestion} size={14} aria-hidden className="shrink-0" />
-        <span className="min-w-0 flex-1 truncate" title={message.text}>Asked before your last message: {message.text.replace(/^❓\s*ask on #\d+:\s*/, "")}</span>
-        <Button size="sm" variant="quiet" onClick={() => setUnfolded(true)}>Show</Button>
+    <section data-testid="operator-ask" data-ask-id={message.id} data-folded aria-label={`Earlier question from ${who}`}
+      className="flex flex-col gap-1 rounded-xl border border-[var(--v2-warn)] bg-[var(--v2-warn-panel)] px-3 py-2">
+      <div className="flex items-center gap-3">
+        <UIIcon icon={MessageCircleQuestion} size={16} aria-hidden className="shrink-0 text-[var(--v2-warn)]" />
+        <div className="min-w-0 flex-1" title={message.text}>
+          <div className="text-v2-small font-medium text-[var(--v2-warn)]">Still waiting for your answer</div>
+          <div className="line-clamp-2 text-v2-base leading-[1.45] text-[var(--v2-text)] [overflow-wrap:anywhere]">{message.text.replace(/^❓\s*ask on #\d+:\s*/, "")}</div>
+        </div>
+        <Button size="sm" onClick={() => setUnfolded(true)}>Show</Button>
         {close}
       </div>
       {error && <div role="alert" className="text-v2-small text-[var(--v2-bad)]">{error}</div>}

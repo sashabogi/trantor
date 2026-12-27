@@ -7,6 +7,8 @@ The desktop app shows its own section in "What's new" after an update, and every
 ## Trantor 2.1.165 (2026-12-27)
 
 - Answering a permission question from the iPhone works again when Claude Code counts down in it. The ticking time made it a new question every few seconds, so your answer was dropped while you confirmed with Touch ID. You don't need a new iPhone build for this.
+- Answering one question no longer folds the others. The wake-up that reaches the agent afterwards counted as something you had written, and so did every automatic nudge.
+- A folded question is easy to see: a yellow frame, "Still waiting for your answer" and the question in normal size.
 - Show on an older question opens it in full view. It used to open behind the message box, with only its top edge visible.
 - The chat no longer prints Claude Code's note about how far it scaled a picture down.
 
