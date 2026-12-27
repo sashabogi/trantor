@@ -2,7 +2,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { asString } from "../lib/decode.mjs";
 
-export const CHECKS = ["window-prev", "window-fullscreen", "terminal", "browser-wide", "browser-side", "chat-answer", "chat-own-words"];
+export const CHECKS = ["window-prev", "window-fullscreen", "terminal", "browser-wide", "browser-side", "chat-answer", "chat-own-words", "phone-answer-late"];
 
 export async function until(label, read, timeout = 12000) {
   const end = Date.now() + timeout;
@@ -241,4 +241,36 @@ export async function ownWords({ app, marker, prompt, readPane, transcript }, se
     .some(line => line.includes('"tool_result"') && line.includes(words)), 20000);
   await app("app_read", { selector: '[aria-label="Session view"] button:nth-of-type(1)[aria-pressed="true"]' });
   return { session, words: words.length };
+}
+
+/** The phone answers while herdr is frozen, which is how an overloaded Mac looks to the app (#18597). */
+export async function phoneAnswerLate({ marker, prompt, readPane, transcript, openAsk, asOwner, freezeHerdr }, session, frozenMs = 60_000) {
+  if (!session) throw new Error("The ready answer did not go through, so there is no session to ask again");
+  const pick = `East-${marker}`;
+  prompt(`Use AskUserQuestion once now. Ask "Which pier ${marker}?" with header "Pier", single-select choices "West" and "${pick}" in this order. After the answer print only the word done.`);
+  await until("the third picker in the pane", () => {
+    const screen = readPane();
+    return screen.includes(pick) && /enter\s+to\s+select/i.test(screen);
+  }, 90000);
+  const toolId = await until("the open question's id", () => {
+    const ask = openAsk(session);
+    return JSON.stringify(ask).includes(pick) && asString(ask.tool_use_id);
+  });
+  const thaw = freezeHerdr();
+  let id;
+  try {
+    const sent = await asOwner("POST", "/session/answer", { session, toolId, answers: [{ picks: [1] }] });
+    id = sent.id;
+    if (!Number.isInteger(id)) throw new Error(`The hub did not take the answer: ${JSON.stringify(sent).slice(0, 200)}`);
+    await sleep(frozenMs);
+  } finally { thaw(); }
+  const delivered = await until("the phone's answer in Claude's session", async () => {
+    if (answered(transcript(session), marker, pick)) return true;
+    const row = await asOwner("GET", `/session/prompt?id=${id}`);
+    const { status, error } = row.prompt ?? row;
+    // A refusal is final, so waiting longer proves nothing.
+    return error ? { refused: `${status}: ${error}` } : false;
+  }, 60000);
+  if (delivered.refused) throw new Error(`The phone's answer was dropped (${delivered.refused})`);
+  return { session, pick, frozenMs };
 }

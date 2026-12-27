@@ -11,7 +11,7 @@ import { createBrowserClient } from "../lib/browser-client.mjs";
 import { asString } from "../lib/decode.mjs";
 import { shellQuote } from "./crew/core.mjs";
 import { checkSocketHome, startDrillHub, stopChild } from "./drill-seams.mjs";
-import { browser, chat, CHECKS, ownWords, restored, terminal, until, windowFixture, workspace } from "./drill-mac-checks.mjs";
+import { browser, chat, CHECKS, ownWords, phoneAnswerLate, restored, terminal, until, windowFixture, workspace } from "./drill-mac-checks.mjs";
 import { reportPath, runReported } from "./drill-mac-report.mjs";
 
 const ROOT = dirname(import.meta.dirname);
@@ -137,6 +137,12 @@ async function privatePane(env, bus, project, children) {
   const readPane = () => pane("read", "--source", "recent", "--lines", "100", "--format", "text");
   return {
     pane, readPane, scroll: offset => scrollPane(socket, id, offset),
+    openAsk: sid => JSON.parse(read(join(bus, "asks", `${sid}.json`))),
+    freezeHerdr: () => {
+      const pid = server.pid();
+      process.kill(pid, "SIGSTOP");
+      return () => process.kill(pid, "SIGCONT");
+    },
     startClaude: async () => {
       if (!serverEnv.CLAUDE_CODE_OAUTH_TOKEN) throw new Error("No Claude OAuth login available to the private pane");
       claudeSettings(env.HOME, project);
@@ -172,6 +178,14 @@ export async function configureDrillProject(hub, bus) {
     }, owner);
     if (!response.ok) throw new Error(`Private drill ${path} failed (${response.status})`);
   }
+  // Requests signed the way the phone's are.
+  return async (method, path, data) => {
+    const response = await sfetch(hub.url + path, {
+      method, signal: AbortSignal.timeout(5000),
+      ...(data && { headers: { "content-type": "application/json" }, body: JSON.stringify({ project: PROJECT, ...data }) }),
+    }, owner);
+    return response.json();
+  };
 }
 
 async function setup(home, children) {
@@ -182,7 +196,7 @@ async function setup(home, children) {
   const project = join(env.TRANTOR_DEV_ROOT, PROJECT);
   for (const dir of [project, env.TMPDIR, dirname(checkSocketHome(home))]) mkdirSync(dir, { recursive: true });
   run("git", ["init", "-q", project], { env });
-  await configureDrillProject(hub, bus);
+  const asOwner = await configureDrillProject(hub, bus);
   // The app's local_hub_ensure starts a second hub on the default port for literal localhost pins.
   const url = hub.url.replace("127.0.0.1", "127.1");
   json(join(bus, "config.json"), {
@@ -192,7 +206,7 @@ async function setup(home, children) {
   run("/usr/bin/swiftc", ["-module-cache-path", join(home, "modules"), join(import.meta.dirname, "drill-mac-frames.swift"), "-o", probe], { env, timeout: 90000 });
   const frames = (...args) => JSON.parse(run(probe, args, { env, timeout: 5000 }));
   const app = createBrowserClient({ project: PROJECT, busDir: bus, session: randomUUID(), label: PROJECT, timeoutMs: 8000, waitMs: 0 });
-  return { app, env, bus, project, frames, url: `${hub.url}/health`, marker: randomBytes(4).toString("hex") };
+  return { app, asOwner, env, bus, project, frames, url: `${hub.url}/health`, marker: randomBytes(4).toString("hex") };
 }
 
 export async function exercise(binary, record) {
@@ -261,6 +275,7 @@ export async function exercise(binary, record) {
       return chat(ctx);
     }));
     await check("chat-own-words", () => inPane("chat-own-words", () => ownWords(ctx, results["chat-answer"].evidence?.session)));
+    await check("phone-answer-late", () => inPane("phone-answer-late", () => phoneAnswerLate(ctx, results["chat-answer"].evidence?.session)));
   } catch (error) {
     for (const name of CHECKS) {
       if (!results[name]) await check(name, () => { throw error; });

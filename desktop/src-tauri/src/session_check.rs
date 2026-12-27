@@ -1,92 +1,103 @@
-//! Is the session still there? On a busy Mac herdr answers late or not at all, and that is no answer.
-//! Taking it for "no" told the person that no agent was running and threw away an open question.
-use std::time::Duration;
+//! A late herdr reply is not proof that the session disappeared.
+use std::time::{Duration, Instant};
 
 pub(crate) const BUSY: &str =
     "Your Mac is too busy to check this session right now. Nothing was sent. Try again in a minute.";
-const CHECKS: usize = 5;
+pub(crate) const LIMIT: Duration = Duration::from_secs(120);
 const BETWEEN: Duration = Duration::from_secs(2);
+const MAX_PAUSE: Duration = Duration::from_secs(10);
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Found<T> {
     Here(T),
-    /// Herdr says no agent runs in the pane.
     Gone,
-    /// An agent runs there, in another conversation.
     Changed,
-    /// Herdr never said.
     Unknown,
+    Cancelled,
+}
+
+/// All checks for one claimed delivery share a deadline, including checks after downloads.
+#[derive(Clone, Copy)]
+pub(crate) struct Check {
+    started: Instant,
+    clock: fn() -> Instant,
+    pause: fn(Duration),
+}
+
+impl Check {
+    pub(crate) fn new() -> Self {
+        Self::with_clock(Instant::now, std::thread::sleep)
+    }
+
+    pub(crate) fn with_clock(clock: fn() -> Instant, pause: fn(Duration)) -> Self {
+        Self { started: clock(), clock, pause }
+    }
+
+    pub(crate) fn find<T>(&self, pane: &str, look: impl Fn() -> Option<T>, active: impl Fn() -> bool) -> Found<T> {
+        self.find_with(look, || crate::herdr::has_agent(pane), active)
+    }
+
+    pub(crate) fn find_with<T>(&self, look: impl Fn() -> Option<T>, has_agent: impl Fn() -> Result<bool, String>, active: impl Fn() -> bool) -> Found<T> {
+        find_with(look, has_agent, &active,
+            || (self.clock)().saturating_duration_since(self.started),
+            |duration| {
+                let until = (self.clock)() + duration;
+                while active() && (self.clock)() < until {
+                    (self.pause)(until.saturating_duration_since((self.clock)()).min(Duration::from_millis(100)));
+                }
+            })
+    }
+
+    /// None means the read has not answered; it never authorizes typing or proves a changed question.
+    pub(crate) fn retry<T>(&self, read: impl Fn() -> Option<T>, active: impl Fn() -> bool) -> Result<T, String> {
+        match self.find_with(read, || Err(String::new()), active) {
+            Found::Here(value) => Ok(value),
+            Found::Cancelled => Err("Phone delivery was cancelled; nothing was typed.".into()),
+            _ => Err(BUSY.into()),
+        }
+    }
+
+    pub(crate) fn still(&self, pane: &str, current: impl Fn() -> bool, active: impl Fn() -> bool) -> Result<(), String> {
+        match self.find(pane, || current().then_some(()), active) {
+            Found::Here(()) => Ok(()),
+            Found::Unknown => Err(BUSY.into()),
+            Found::Cancelled => Err("Phone delivery was cancelled; nothing was typed.".into()),
+            Found::Gone | Found::Changed => Err("Chat session changed".into()),
+        }
+    }
 }
 
 fn find_with<T>(
     look: impl Fn() -> Option<T>,
     has_agent: impl Fn() -> Result<bool, String>,
-    wait: impl Fn(),
+    active: impl Fn() -> bool,
+    elapsed: impl Fn() -> Duration,
+    wait: impl Fn(Duration),
 ) -> Found<T> {
-    let mut last = Found::Unknown;
-    for check in 0..CHECKS {
-        if check > 0 {
-            wait();
-        }
-        if let Some(found) = look() {
-            return Found::Here(found);
-        }
-        last = match has_agent() {
+    let mut last: Found<T> = Found::Unknown;
+    let mut pause = BETWEEN;
+    loop {
+        if !active() { return Found::Cancelled; }
+        if elapsed() >= LIMIT { return Found::Unknown; }
+        let found = look();
+        if !active() { return Found::Cancelled; }
+        if elapsed() >= LIMIT { return Found::Unknown; }
+        if let Some(found) = found { return Found::Here(found); }
+        let agent = has_agent();
+        if !active() { return Found::Cancelled; }
+        if elapsed() >= LIMIT { return Found::Unknown; }
+        last = match agent {
             Ok(false) => return Found::Gone,
-            // The look before may only have been late, so it takes two to say that it changed.
+            // A missed look may be late: require another look before calling it changed.
             Ok(true) if matches!(last, Found::Changed) => return Found::Changed,
             Ok(true) => Found::Changed,
             Err(_) => Found::Unknown,
         };
-    }
-    last
-}
-
-/// Looks for a session in `pane` until herdr gives a clear answer or ten seconds are over.
-pub(crate) fn find<T>(pane: &str, look: impl Fn() -> Option<T>) -> Found<T> {
-    find_with(look, || crate::herdr::has_agent(pane), || std::thread::sleep(BETWEEN))
-}
-
-/// Err is what to tell the person when the session isn't the one they answered.
-pub(crate) fn still(pane: &str, current: impl Fn() -> bool) -> Result<(), String> {
-    match find(pane, || current().then_some(())) {
-        Found::Here(()) => Ok(()),
-        Found::Unknown => Err(BUSY.into()),
-        Found::Gone | Found::Changed => Err("Chat session changed".into()),
+        wait(pause.min(LIMIT.saturating_sub(elapsed())));
+        pause = (pause * 2).min(MAX_PAUSE);
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::cell::Cell;
-
-    fn run(looks: &[Option<u8>], agent: &[Result<bool, String>]) -> (Found<u8>, usize) {
-        let (at, waits) = (Cell::new(0), Cell::new(0));
-        let found = find_with(
-            || looks.get(at.get()).copied().flatten(),
-            || {
-                let answer = agent[at.get().min(agent.len() - 1)].clone();
-                at.set(at.get() + 1);
-                answer
-            },
-            || waits.set(waits.get() + 1),
-        );
-        (found, waits.get())
-    }
-
-    #[test]
-    fn a_late_answer_is_not_a_no() {
-        let late = || Err("herdr socket read failed: timed out".to_string());
-        assert_eq!(run(&[], &[late()]), (Found::Unknown, CHECKS - 1));
-        assert_eq!(run(&[None, None, Some(7)], &[late(), late()]), (Found::Here(7), 2));
-        assert_eq!(run(&[None, Some(7)], &[Ok(true)]), (Found::Here(7), 1), "only the first look was late");
-    }
-
-    #[test]
-    fn a_clear_answer_ends_it_at_once() {
-        assert_eq!(run(&[Some(7)], &[Ok(true)]), (Found::Here(7), 0));
-        assert_eq!(run(&[], &[Ok(false)]), (Found::Gone, 0));
-        assert_eq!(run(&[], &[Ok(true)]), (Found::Changed, 1));
-    }
-}
+#[path = "session_check_tests.rs"]
+mod tests;

@@ -4,6 +4,11 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.168 (2026-12-27)
+
+- An answer or message from the iPhone is no longer dropped when your Mac is overloaded. Trantor keeps it for up to two minutes and sends it once the agent's session responds. It used to give up after a few seconds, so you had to answer again.
+- A slow Mac no longer gets the wrong reason. "The terminal is scrolled up" and "already answered" now only appear when that's what happened.
+
 ## Trantor 2.1.167 (2026-12-27)
 
 - Your own answer to an agent's question goes through again when it's longer than about 60 characters. Claude Code took it for pasted text and dropped the Enter, so the words stayed in the terminal and nothing was sent. The same fix covers answers from the iPhone.

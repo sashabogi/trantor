@@ -19,6 +19,9 @@ mod crew;
 pub(crate) mod history;
 #[path = "remote_controls.rs"]
 mod controls;
+#[path = "remote_delivery.rs"]
+mod delivery;
+use delivery::deliver_claimed;
 
 const WINDOW: usize = 400;
 const PUBLISH_BYTES: usize = 64 * 1024;
@@ -740,6 +743,10 @@ const CLAIM_CANCELLED: u8 = 2;
 struct ClaimExecution(Arc<AtomicU8>);
 
 impl ClaimExecution {
+    fn waiting(&self) -> bool {
+        self.0.load(Ordering::SeqCst) == CLAIM_WAITING
+    }
+
     fn begin(&self) -> bool {
         self.0.compare_exchange(CLAIM_WAITING, CLAIM_EXECUTING, Ordering::SeqCst, Ordering::SeqCst).is_ok()
     }
@@ -758,10 +765,18 @@ async fn execute_with_renewal(
     execution: ClaimExecution,
     interval: Duration,
 ) -> Value {
+    execute_with_renewal_after(hub, host, id, operation, execution, || tokio::time::sleep(interval)).await
+}
+
+async fn execute_with_renewal_after<F: std::future::Future<Output = ()>>(
+    hub: &impl Hub, host: &str, id: &Value,
+    operation: impl std::future::Future<Output = Value>, execution: ClaimExecution,
+    wait: impl Fn() -> F,
+) -> Value {
     tokio::pin!(operation);
     let renewals = async {
         loop {
-            tokio::time::sleep(interval).await;
+            wait().await;
             let result = hub.request("POST", "/session/prompt/claim",
                 Some(json!({"id": id, "host": host, "renew": true}))).await;
             if matches!(&result, Ok((409, _))) {
@@ -806,11 +821,7 @@ where
     .await
 }
 
-async fn deliver_answer<F, Fut>(prompt: &Value, dir: &Path, send: F) -> panes::PromptDelivery
-where
-    F: FnOnce(String, String) -> Fut,
-    Fut: std::future::Future<Output = Result<(), String>>,
-{
+fn answer_keys(prompt: &Value, dir: &Path) -> Result<(String, String), panes::PromptDelivery> {
     let session = prompt["session"].as_str().unwrap_or_default();
     let tool_id = prompt["toolId"].as_str().unwrap_or_default();
     let answers = match prompt.get("answers") {
@@ -823,40 +834,38 @@ where
         .ok()
         .and_then(|answers| asks::live_answer_keys(dir, session, Some(tool_id), answers));
     let Some(keys) = keys else {
-        return panes::PromptDelivery {
+        return Err(panes::PromptDelivery {
             outcome: "stale",
             error: Some("That question was already answered or replaced.".into()),
-        };
+        });
     };
     if keys.is_empty() {
-        return panes::PromptDelivery {
+        return Err(panes::PromptDelivery {
             outcome: "not_ready",
             error: Some("No answer was selected.".into()),
-        };
+        });
     }
-    match send(session.into(), keys).await {
-        Ok(()) => panes::PromptDelivery {
-            outcome: "delivered",
-            error: None,
-        },
-        Err(error) => panes::PromptDelivery {
-            outcome: "stalled",
-            error: Some(error),
-        },
-    }
+    Ok((session.into(), keys))
 }
 
-/// A choice on a question that was read from the screen: the same question must still be on it.
-fn answer_screen(prompt: &Value, pane: &str, current: impl Fn() -> bool, begin: impl FnOnce() -> bool) -> Result<bool, String> {
-    let text = |key: &str| prompt[key].as_str().unwrap_or_default();
-    session_check::still(pane, current)?;
-    if !matches!(herdr::pane_scroll(pane, None), Ok(scroll) if scroll.offset_from_bottom == 0) {
-        return Err("The terminal on the Mac is scrolled up, so the question can't be checked. Nothing was typed.".into());
+#[cfg(test)]
+async fn deliver_answer<F, Fut>(prompt: &Value, dir: &Path, send: F) -> panes::PromptDelivery
+where
+    F: FnOnce(String, String) -> Fut,
+    Fut: std::future::Future<Output = Result<(), String>>,
+{
+    let (session, keys) = match answer_keys(prompt, dir) {
+        Ok(answer) => answer,
+        Err(delivery) => return delivery,
+    };
+    answer_result(send(session, keys).await)
+}
+
+fn answer_result(result: Result<(), String>) -> panes::PromptDelivery {
+    match result {
+        Ok(()) => panes::PromptDelivery { outcome: "delivered", error: None },
+        Err(error) => panes::PromptDelivery { outcome: "stalled", error: Some(error) },
     }
-    screen_prompt::answer(text("session"), text("toolId"), text("choice"), || panes::visible_screen_checked(pane), |keys| {
-        if !begin() { return Err(CLAIM_LOST.into()); }
-        herdr::send_text(pane, keys)
-    })
 }
 
 fn screen_delivery(answered: Result<bool, String>) -> panes::PromptDelivery {
@@ -912,116 +921,6 @@ fn queued_path(project: &str) -> Result<String, String> {
         url.path(),
         url.query().unwrap_or_default()
     ))
-}
-
-async fn deliver_claimed(prompt: Value, seat: local_sessions::HerdrSeat, base: String, execution: ClaimExecution) -> Value {
-    if prompt["kind"] == "control" {
-        return controls::deliver(&prompt, &seat, &execution).await;
-    }
-    if prompt["kind"] == "crew" {
-        return crew::deliver(&prompt, &seat, enabled(), &crew::LiveRunner, &execution).await;
-    }
-    let bound_seat = seat.clone();
-    let expected = prompt["session"].as_str().unwrap_or_default().to_string();
-    let found = tokio::task::spawn_blocking(move || {
-        session_check::find(&bound_seat.surface, || {
-            chat::ChatBinding::resolve(&bound_seat.project, &bound_seat.agent, None)
-                .filter(|b| b.matches_request(&bound_seat.project, &bound_seat.surface, Some(&expected)))
-        })
-    }).await.unwrap_or(session_check::Found::Unknown);
-    let binding = match found {
-        session_check::Found::Here(binding) => binding,
-        // #17631: with nothing running there is no other session to protect, so the hub can hold it.
-        session_check::Found::Gone => return prompt_result(panes::prompt_delivery(Ok(herdr::PromptOutcome::NoAgent))),
-        session_check::Found::Changed => return json!({"outcome":"not_ready", "error":"The session changed; refresh before sending."}),
-        session_check::Found::Unknown => return json!({"outcome":"not_ready", "error":session_check::BUSY}),
-    };
-    if prompt["kind"] == "answer" {
-        if binding.agent != "claude" {
-            return json!({"outcome":"not_ready", "error":"Answer this prompt in the session's terminal on the Mac."});
-        }
-        let pane = seat.surface.clone();
-        let current = tokio::task::spawn_blocking(move || still_hosted(&seat))
-            .await
-            .unwrap_or(false);
-        if !current || !enabled().load(Ordering::SeqCst) {
-            return prompt_result(panes::prompt_delivery(Ok(herdr::PromptOutcome::NoAgent)));
-        }
-        if prompt["toolId"].as_str().is_some_and(|id| id.starts_with(screen_prompt::ID_PREFIX)) {
-            let answered = tokio::task::spawn_blocking(move || answer_screen(&prompt, &pane, || binding.current(), || execution.begin()))
-                .await.unwrap_or_else(|error| Err(error.to_string()));
-            return prompt_result(screen_delivery(answered));
-        }
-        if prompt["choice"].as_str().is_some_and(|choice| !choice.is_empty()) {
-            let pressed = tokio::task::spawn_blocking(move || {
-                deliver_choice(
-                    &prompt,
-                    &crate::desktop_bus_dir().join("asks"),
-                    || pane_blocked(&pane),
-                    |keys| {
-                        session_check::still(&pane, || binding.current())?;
-                        if !execution.begin() { return Err(CLAIM_LOST.into()); }
-                        panes::press_keys(&pane, keys)
-                    },
-                )
-            })
-            .await;
-            return prompt_result(pressed.unwrap_or_else(|error| panes::PromptDelivery {
-                outcome: "stalled",
-                error: Some(error.to_string()),
-            }));
-        }
-        return prompt_result(
-            deliver_answer(
-                &prompt,
-                &crate::desktop_bus_dir().join("asks"),
-                |session, keys| async move {
-                    tokio::task::spawn_blocking(move || session_check::still(&binding.pane, || binding.current()))
-                        .await.map_err(|error| error.to_string())??;
-                    if !execution.begin() { return Err(CLAIM_LOST.into()); }
-                    asks::ask_answer_session(session, keys).await
-                },
-            )
-            .await,
-        );
-    }
-    let dir = attachments_dir(&prompt_project(&prompt));
-    deliver_prompt_claimed(
-        &LiveFetcher { base },
-        prompt,
-        seat,
-        &dir,
-        move |surface, text| async move {
-            tokio::task::spawn_blocking(move || {
-                if !enabled().load(Ordering::SeqCst) {
-                    return panes::PromptDelivery {
-                        outcome: "not_ready",
-                        error: Some("Phone relay is off; nothing was typed.".into()),
-                    };
-                }
-                if !binding.current() && herdr::agent_status(&surface).is_some() {
-                    return panes::PromptDelivery {
-                        outcome: "not_ready",
-                        error: Some("The session changed; refresh before sending.".into()),
-                    };
-                }
-                if binding.current() && still_hosted_surface(&surface) {
-                    if !execution.begin() {
-                        return panes::PromptDelivery { outcome: "not_ready", error: Some(CLAIM_LOST.into()) };
-                    }
-                    panes::for_phone(panes::deliver_prompt(&surface, &text))
-                } else {
-                    panes::prompt_delivery(Ok(herdr::PromptOutcome::NoAgent))
-                }
-            })
-            .await
-            .unwrap_or_else(|error| panes::PromptDelivery {
-                outcome: "stalled",
-                error: Some(error.to_string()),
-            })
-        },
-    )
-    .await
 }
 
 fn prompt_project(prompt: &Value) -> String {
