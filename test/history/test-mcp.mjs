@@ -129,6 +129,14 @@ try {
     if (!empty.ready()) await empty.update();
     check(empty.ready(), 'an empty completed index is warm');
   } finally { empty.close(); }
+  const seatCwd = join(home, '.agent-bus/worktrees/harbor/codex-21');
+  mkdirSync(seatCwd, { recursive: true });
+  lines(join(home, '.codex/sessions/seat.jsonl'), [
+    { type: 'session_meta', payload: { id: 'seat', cwd: seatCwd } },
+    { type: 'response_item', timestamp: at, payload: { role: 'user', content: 'Contract for card #42. Repair the violet bridge' } },
+  ]);
+  check(data(await ready({ limit: 100 })).chats.find(c => c.chat === 'codex:seat').seat === 'codex-21', 'agent tool lists seat');
+  check(data(await ready({ query: 'violet' })).hits.every(hit => hit.seat === 'codex-21'), 'agent tool search includes seat');
   json(join(home, '.agent-bus/config.json'), { history: { enabled: false } });
   check(text(await call()).includes('history.enabled=false'), 'disabled status reported');
   check(text(await call({ query: 'bridge' })).includes('History is off'), 'disabled search reports off');

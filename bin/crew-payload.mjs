@@ -1,3 +1,4 @@
+import { RULES_PREFIX, RUNTIME_PREFIX, LESSONS_PREFIX } from '../lib/crew-preamble.mjs';
 // Payload composition for crew-runner turn prompts — pure, unit-testable (card #5683).
 // A fresh codex seat burned 306k tokens re-feeding the FULL lessons block plus an unbounded
 // broadcast backlog every turn, so every section here is capped and the assembled prompt has ONE
@@ -86,7 +87,7 @@ export function pickLessons(lessons, trigger = "", caps = PAYLOAD_CAPS) {
   }
   if (!lines.length) return { text: "", kept: 0, total: list.length };
   return {
-    text: "\n\nLESSONS from previous crews (hard-won — follow them):\n" + lines.join("\n"),
+    text: `\n\n${LESSONS_PREFIX}\n` + lines.join("\n"),
     kept: lines.length,
     total: list.length,
   };
@@ -145,7 +146,7 @@ export function contractVariant(value, { persona = "", agent = "" } = {}) {
 
 // The full seat rules. No card numbers in the text: a model read "newest one (#7763)" as its card (#15738).
 export function seatRules({ session = "", turnDir = "", proj = "" } = {}) {
-  return `Rules: you are ${session} on the trantor crew. Goal: your card, committed and checked, ready to verify. When this message is done, end your turn; the runner wakes you; never loop relay_wait.
+  return `${RULES_PREFIX}${session} on the trantor crew. Goal: your card, committed and checked, ready to verify. When this message is done, end your turn; the runner wakes you; never loop relay_wait.
 Start: read your card, relay_board with card:<id>, never the whole board. No card in the wake: relay_board with mine:true first, and work your newest one. After long reading, commit a WIP note.
 Branch: your assigned files, on \`seat/<persona>\` only; never create branches, merge or push to main. The runner has already aligned your seat branch to the contract's \`base: <sha>\` and saved unharvested commits to harvest/<card>. Never \`git reset\`, \`rebase\` or \`checkout\` your seat branch yourself: that drops finished work; use \`trantor sync\`. If HEAD lacks the base, send \`cannot resolve base <sha>\` and move the card to blocked.
 Path discipline: build from ${turnDir} with absolute paths; scratch goes in its .agent-bus-out/, never ~/.agent-bus.
@@ -160,7 +161,7 @@ Limits: act only in ${proj}; another project needs the operator's \`trantor poli
 // seat branch, the project line, the shared-machine test boundary no heavy-gate shim covers for a node
 // suite, stopping what the seat started). The doc lists what was dropped and why.
 export function leanRules({ session = "", turnDir = "", proj = "" } = {}) {
-  return `Runtime: you are ${session}, a seat on the trantor crew for project ${proj}, working in ${turnDir}. A runner wakes you on each message. Work until you end your turn. Nothing else is decided for you: how you approach the task, what you read, how you verify it and how you use your context are yours to manage.
+  return `${RUNTIME_PREFIX}${session}, a seat on the trantor crew for project ${proj}, working in ${turnDir}. A runner wakes you on each message. Work until you end your turn. Nothing else is decided for you: how you approach the task, what you read, how you verify it and how you use your context are yours to manage.
 
 Your work is a card on the hub board. relay_board with card:<id> reads it (mine:true lists your cards when a wake names none). relay_task_move with a note records progress: move the card to testing once your work is committed and checked, with a note saying what you did and \`verified at <sha>\`; the orchestrator closes it. relay_send reaches another session. relay_ask(<card>, <question>) blocks until answered. On unclear or conflicting Capture tickets, ask your orchestrator via relay_ask. Never assume. Only the orchestrator asks the recorder.
 

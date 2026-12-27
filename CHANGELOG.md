@@ -18,6 +18,7 @@ The desktop app shows its own section in "What's new" after an update, and every
 
 ## CLI 0.18.281 (2026-12-27)
 
+- Past crew chats show their seat and task instead of startup rules, including chats already indexed.
 - A message you send while an agent is still starting shows up for it right away.
 - `trantor patrol` no longer calls open windows dead. It used to list the main window of every project.
 - `trantor machine setup --step enroll` without a project takes the projects that machine already has. It used to say ok and do nothing.

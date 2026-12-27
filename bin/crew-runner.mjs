@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { BUDGET_PREFIX, BUS_MESSAGE, BUS_MESSAGES } from '../lib/crew-preamble.mjs';
 import { restorePark, nextPark, quotaCheckDue, resetByBalance, reviewQuotaPark, parkDescription, parkReceipt, recordParkReceipt } from "../lib/runner-park.mjs";
 import { chooseQuotaContinuation, loadQuotaCapabilities } from "../lib/quota-continuation.mjs";
 import { mayAct } from "../lib/autonomy.mjs";
@@ -1846,7 +1847,7 @@ function composedTurn({ base = "", wakeText = "", ctxText = "", againText = "", 
   const tokens = CARD_TOKEN_BUDGET > 0
     ? `per-card token budget: ${CARD_TOKEN_BUDGET.toLocaleString("en-US")} tokens since the last commit; ${cardTokens.toLocaleString("en-US")} counted, ${Math.max(0, CARD_TOKEN_BUDGET - cardTokens).toLocaleString("en-US")} remaining at turn start. A commit resets this counter; the runner checks it after each turn and holds further turns on an over-budget card.`
     : "per-card token budget: disabled.";
-  const budget = `RUNNER BUDGET — ${time} A silent turn can still stop after ${duration(CLOCKS.watchdogMs)}. ${tokens} Use the available budget to complete and verify the card; finish as soon as the work is verified. Do not spend time just to fill the box.\n\n`;
+  const budget = `${BUDGET_PREFIX}${time} A silent turn can still stop after ${duration(CLOCKS.watchdogMs)}. ${tokens} Use the available budget to complete and verify the card; finish as soon as the work is verified. Do not spend time just to fill the box.\n\n`;
   const built = composePrompt([
     { name: "rules", text: rulesText, trim: "drop", order: 3 },
     { name: "lessons", text: lessons?.text || "", trim: "drop", order: 2 },
@@ -2619,7 +2620,7 @@ async function resolveWakeCard(messages, { session }) {
     const wakeCapped = capWake(wakeForTurn);
     const bcastCapped = capBcast(pendingBcast);
     const wakeText = wakeCapped.text
-      ? `NEW BUS MESSAGE${wakeForTurn.length > 1 ? "S" : ""} for you:\n${wakeCapped.text}\n`
+      ? `${wakeForTurn.length > 1 ? BUS_MESSAGES : BUS_MESSAGE}\n${wakeCapped.text}\n`
       : "";
     const ctxText = bcastCapped.text
       ? `\nFYI broadcasts since your last turn (context only):\n${bcastCapped.text}\n`

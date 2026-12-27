@@ -1,3 +1,4 @@
+import { TAKEOVER_PREFIX, BUS_MESSAGE, BUS_MESSAGES } from '../../lib/crew-preamble.mjs';
 // The focus card's title, derived from an operator prompt (#16829). Pure text rules, no I/O: the
 // UserPromptSubmit hook (hooks/prompt-focus.mjs) decides WHETHER a prompt is a focus and what the
 // card is called from here, and test/hooks/test-focus-title.mjs exercises the same functions.
@@ -26,10 +27,10 @@ export const isHarnessInjection = (t, transcript = false) => HARNESS_MARKERS.som
 // ordinary prompts and used to become every session's focus card and header (#16829).
 // desktop/src/v2/screens/Workspace/sessionTitle.ts carries the same list for the Chat header.
 const BOILERPLATE_PREFIXES = [
-  "You have just taken over via handoff",
+  TAKEOVER_PREFIX,
   "You just joined (your arrival was",
-  "NEW BUS MESSAGE for you:",
-  "NEW BUS MESSAGES for you:",
+  BUS_MESSAGE,
+  BUS_MESSAGES,
   "MECHANICAL DUTY NUDGE REQUIREMENT",
   /^You just joined\.\s+1\)\s+relay_send\b/,
   /^You were just woken via Trantor\./,

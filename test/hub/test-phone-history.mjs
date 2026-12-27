@@ -21,7 +21,7 @@ const streams = [];
 function check(value, message) { assert.ok(value, message); console.log(`ok ${++passed} - ${message}`); }
 async function boot() {
   proc = spawn(process.execPath, ['--import', TICKS_PRELOAD, join(root, 'hub.mjs')], {
-    cwd: root, env: { ...drillEnv(), HOME: dir, RELAY_DATA_DIR: dir, RELAY_PORT: String(port),
+    cwd: root, env: { ...drillEnv(), HOME: dir, AGENT_BUS_DIR: join(dir, 'bus'), RELAY_DATA_DIR: dir, RELAY_PORT: String(port),
       RELAY_PUBLIC_PORT: String(publicPort), RELAY_AUTH: 'enforce', RELAY_ENROLL: 'invite',
       RELAY_BOOTSTRAP_TOKEN: 'history-test', RELAY_STORE: 'json', TRANTOR_NO_UPDATE_CHECK: '1' },
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
@@ -133,10 +133,13 @@ try {
   check((await request(owner, '/phone/history/claim', { id, renew: true })).status === 409, 'repeat claim and renewal refused');
   check((await request(owner, '/phone/history/answer', { id, status: 'done' })).status === 400, 'missing answer refused');
   check((await request(owner, '/phone/history/answer', { id, status: 'no-answer', answer: emptyList })).status === 400, 'ambiguous answer and no-answer refused');
-  const hit = { chat: 'c', turn: 1, role: 'person', at: 'time', text: 'private-answer-18519-needle', title: 'Past chat' };
+  const hit = { chat: 'c', turn: 1, role: 'person', at: 'time', text: 'private-answer-18519-needle', title: 'Past chat', seat: 'codex-21' };
   const answer = { hits: [hit], total: 1, chats: 1, ...progress };
   for (const bad of [emptyList, { ...answer, hits: Array(51).fill(hit) }, { ...answer, hits: [{ ...hit, turn: 0 }] }, { ...answer, hits: [{ ...hit, role: 'user' }] }]) {
     check((await request(owner, '/phone/history/answer', { id, answer: bad })).status === 400, 'answer shape and hit bound enforced');
+  }
+  for (const seat of ['', 'x'.repeat(61), 'seat/name', 'seat.name', 21, null]) {
+    check((await request(owner, '/phone/history/answer', { id, answer: { ...answer, hits: [{ ...hit, seat }] } })).status === 400, 'invalid search seat refused');
   }
   check((await request(owner, '/phone/history/answer', { id, answer: { ...answer, hits: [{ ...hit, text: 'ü'.repeat(140000) }] } })).status === 413, 'answer byte cap counts UTF-8 bytes');
   check((await request(owner, '/phone/history/answer', { id, answer })).status === 200, 'search answer accepted');
@@ -205,10 +208,13 @@ try {
   assert.deepEqual((await request(phone, phonePath(show))).data.answer, showAnswer);
   const list = await ask();
   check((await request(owner, '/phone/history/claim', { id: list })).data.request.limit === 50, 'list default requests 50 chats');
-  const chat = { chat: 'c', agent: 'codex', title: 'A chat', startedAt: '', endedAt: '', turns: 1, ended: 'ended' };
+  const chat = { chat: 'c', agent: 'codex', title: 'A chat', seat: 'codex-21', startedAt: '', endedAt: '', turns: 1, ended: 'ended' };
   check((await request(owner, '/phone/history/answer', { id: list, answer: { ...emptyList, chats: Array(51).fill(chat) } })).status === 400, 'list bounded to 50 chats');
   for (const ended of [true, 'unknown']) {
     check((await request(owner, '/phone/history/answer', { id: list, answer: { ...emptyList, chats: [{ ...chat, ended }] } })).status === 400, 'invalid lifecycle value refused');
+  }
+  for (const seat of ['', 'x'.repeat(61), 'seat/name', 'seat.name', 21, null]) {
+    check((await request(owner, '/phone/history/answer', { id: list, answer: { ...emptyList, chats: [{ ...chat, seat }] } })).status === 400, 'invalid list seat refused');
   }
   const listAnswer = { ...emptyList, chats: [chat], total: 1, next: 'cursor' };
   check((await request(owner, '/phone/history/answer', { id: list, answer: listAnswer })).status === 200, 'list answer preserves chat metadata and cursor');

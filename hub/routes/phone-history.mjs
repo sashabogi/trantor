@@ -1,3 +1,4 @@
+import { SEAT_NAME } from '../../lib/crew-preamble.mjs';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 
@@ -25,12 +26,13 @@ const questionSchema = z.object({ project: z.string().min(1).max(80), op: z.enum
   query: text.max(4096).optional(), chat: text.min(1).max(512).optional(), before: text.max(2048).optional(),
   around: count.positive().optional(), limit: count.positive().max(100).optional() });
 const progress = { indexing: z.boolean(), done: count, of: count };
+const seat = text.max(60).regex(SEAT_NAME).optional();
 const turn = { turn: count.positive(), role: z.enum(['person', 'agent', 'note']), at: text, text };
 const answers = {
-  list: z.object({ chats: z.array(z.object({ chat: text, agent: text, title: text, startedAt: text,
+  list: z.object({ chats: z.array(z.object({ chat: text, agent: text, seat, title: text, startedAt: text,
     endedAt: text.nullable(), turns: count, ended: z.enum(['handed-over', 'open', 'stopped', 'ended']) })).max(50), total: count, next: text.nullable(), ...progress }),
   show: z.object({ chat: text, total: count, turns: z.array(z.object(turn)).max(100), ...progress }),
-  search: z.object({ hits: z.array(z.object({ chat: text, ...turn, title: text })).max(50), total: count, chats: count, ...progress }),
+  search: z.object({ hits: z.array(z.object({ chat: text, ...turn, seat, title: text })).max(50), total: count, chats: count, ...progress }),
 };
 const off = z.object({ enabled: z.literal(false), message: text });
 
