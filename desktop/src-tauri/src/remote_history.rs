@@ -113,7 +113,26 @@ fn argv(project: &str, request: &Value) -> Option<Vec<String>> {
         }
         _ => return None,
     }
+    if matches!(op, "list" | "search") && request["excludeSeats"] == true {
+        args.push("--exclude-seats".into());
+    }
     Some(args)
+}
+
+#[derive(Debug)]
+enum CliFailure {
+    Failed,
+    UnsupportedSeatFilter,
+}
+
+fn refused_seat_filter(args: &[String], code: Option<i32>, stdout: &[u8], stderr: &[u8]) -> bool {
+    const OLD_USAGE: &str = "History command failed. Check its arguments, local store access, and SQLite availability. trantor history list|show|search|forget --project <name> [--chat <id>] [--query <words>] [--around <turn>] [--limit n] [--before cursor] --json";
+    // Old history parses arguments before opening storage; this flag always fails there.
+    // Match its complete diagnostic, not the generic prefix shared with storage failures.
+    args.last().is_some_and(|arg| arg == "--exclude-seats")
+        && code == Some(1)
+        && stdout.is_empty()
+        && std::str::from_utf8(stderr).is_ok_and(|text| text.trim() == OLD_USAGE)
 }
 
 async fn read_cli(
@@ -121,23 +140,38 @@ async fn read_cli(
     args: &[String],
     cap: usize,
     deadline: tokio::time::Instant,
-) -> Option<Value> {
+) -> Result<Value, CliFailure> {
     if tokio::time::Instant::now() >= deadline {
-        return None;
+        return Err(CliFailure::Failed);
     }
     command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .kill_on_drop(true);
     #[cfg(unix)]
     command.process_group(0);
-    let mut child = command.spawn().ok()?;
-    let mut stdout = child.stdout.take()?.take(cap as u64 + 1);
+    let mut child = command.spawn().map_err(|_| CliFailure::Failed)?;
+    let mut stdout = child.stdout.take().ok_or(CliFailure::Failed)?.take(cap as u64 + 1);
+    let mut stderr = child.stderr.take().ok_or(CliFailure::Failed)?;
     let mut bytes = Vec::new();
+    let mut diagnostic = Vec::new();
     let result = tokio::time::timeout_at(deadline, async {
-        if stdout.read_to_end(&mut bytes).await.ok()? > cap {
+        let (out, ()) = tokio::try_join!(
+            stdout.read_to_end(&mut bytes),
+            async {
+                let mut chunk = [0; 1024];
+                loop {
+                    let count = stderr.read(&mut chunk).await?;
+                    if count == 0 { break; }
+                    let keep = count.min(4097 - diagnostic.len());
+                    diagnostic.extend_from_slice(&chunk[..keep]);
+                }
+                Ok::<(), std::io::Error>(())
+            },
+        ).ok()?;
+        if out > cap {
             return None;
         }
         child.wait().await.ok()
@@ -152,12 +186,16 @@ async fn read_cli(
             }
         }
         let _ = child.kill().await;
-        return None;
+        return Err(CliFailure::Failed);
     };
     if !status.success() {
-        return None;
+        return Err(if refused_seat_filter(args, status.code(), &bytes, &diagnostic) {
+            CliFailure::UnsupportedSeatFilter
+        } else {
+            CliFailure::Failed
+        });
     }
-    serde_json::from_slice(&bytes).ok()
+    serde_json::from_slice(&bytes).map_err(|_| CliFailure::Failed)
 }
 
 fn fit(request: &Value, mut value: Value) -> Option<Value> {
@@ -201,7 +239,7 @@ async fn answer(
     project: &str,
     id: &str,
     on: &AtomicBool,
-    command: impl FnOnce() -> Command,
+    mut command: impl FnMut() -> Command,
     timeout: Duration,
 ) {
     if !on.load(Ordering::SeqCst) {
@@ -232,7 +270,17 @@ async fn answer(
         } else {
             ANSWER_BYTES
         };
-        fit(request, read_cli(command(), &args, cap, deadline).await?)
+        let value = match read_cli(command(), &args, cap, deadline).await {
+            Ok(value) => value,
+            Err(CliFailure::UnsupportedSeatFilter)
+                if on.load(Ordering::SeqCst) && tokio::time::Instant::now() < deadline =>
+            {
+                let legacy = &args[..args.len() - 1];
+                read_cli(command(), legacy, cap, deadline).await.ok()?
+            }
+            Err(_) => return None,
+        };
+        fit(request, value)
     }
     .await;
     let failed = || json!({"id":id, "status":"no-answer"});
@@ -277,7 +325,7 @@ async fn search(
     let _slot = tokio::time::timeout_at(deadline, READS.acquire())
         .await.map_err(|_| failure)?.map_err(|_| failure)?;
     // Local reads do not depend on the phone's permission switch or a hub claim.
-    let value = read_cli(command(), &args, ANSWER_BYTES, deadline).await.ok_or(failure)?;
+    let value = read_cli(command(), &args, ANSWER_BYTES, deadline).await.map_err(|_| failure)?;
     let value = fit(&request, value).ok_or(failure)?;
     Ok(value.to_string())
 }

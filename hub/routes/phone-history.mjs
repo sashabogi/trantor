@@ -5,6 +5,8 @@ import { z } from 'zod';
 /* Wire contract (#18519), all calls signed; phone needs project approver, Mac project owner (same as crew claims).
 Phone POST /phone/history {"project":"alpha","op":"search","query":"words","limit":50} -> 200 {"id":"<uuid>"}.
 Other questions: {"project":"alpha","op":"list","before":"<cursor>","limit":50} or {"project":"alpha","op":"show","chat":"<chat>","around":1,"limit":100}; optional fields may be omitted.
+List/search may include "excludeSeats":true to omit crew chats before paging and counting. Omitted/false keeps all chats.
+Older hubs drop this unknown field; older Macs ignore it: both still answer with inclusive pages.
 Only the addressed Mac's GET /stream?events=1 receives event: ev, data: {"type":"history.requested","project":"alpha","host":"studio-mac","id":"<uuid>","ts":123}.
 Mac POST /phone/history/claim {"id":"<uuid>"} -> 200 {"ok":true,"request":{"id":"<uuid>","project":"alpha","op":"search","query":"words","limit":50}}; defaults are 50 list/search, 100 show.
 Mac POST /phone/history/answer {"id":"<uuid>","answer":{"hits":[],"total":0,"chats":0,"indexing":false,"done":0,"of":0}} -> 200 {"ok":true}.
@@ -24,7 +26,7 @@ const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const text = z.string();
 const questionSchema = z.object({ project: z.string().min(1).max(80), op: z.enum(['list', 'show', 'search']),
   query: text.max(4096).optional(), chat: text.min(1).max(512).optional(), before: text.max(2048).optional(),
-  around: count.positive().optional(), limit: count.positive().max(100).optional() });
+  excludeSeats: z.boolean().optional(), around: count.positive().optional(), limit: count.positive().max(100).optional() });
 const progress = { indexing: z.boolean(), done: count, of: count };
 const seat = text.max(60).regex(SEAT_NAME).optional();
 const turn = { turn: count.positive(), role: z.enum(['person', 'agent', 'note']), at: text, text };

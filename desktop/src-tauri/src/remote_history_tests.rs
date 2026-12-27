@@ -36,7 +36,7 @@ fn cli(script: &str) -> Command {
     cmd
 }
 
-async fn ask(mut request: Value, command: impl FnOnce() -> Command, timeout: Duration) -> Value {
+async fn ask(mut request: Value, command: impl FnMut() -> Command, timeout: Duration) -> Value {
     request["id"] = json!("q");
     request["project"] = json!("closed");
     let hub = FakeHub {
@@ -173,9 +173,10 @@ async fn missing_old_or_crashed_cli_reveals_no_diagnostics() {
         cli("console.log('usage: old CLI')"),
         cli("console.error('private'); process.exit(1)"),
     ] {
+        let mut command = Some(command);
         let body = ask(
             json!({"op":"search","query":"private"}),
-            || command,
+            || command.take().expect("failed command must not retry"),
             CLI_TIMEOUT,
         )
         .await;
@@ -268,5 +269,113 @@ async fn local_search_bounds_output_and_time_and_hides_cli_failures() {
         "setTimeout(() => {}, 10000)"] {
         let result = search("alpha", "words", None, || cli(script), Duration::from_millis(300)).await;
         assert_eq!(result.unwrap_err(), "The conversations could not be searched.");
+    }
+}
+
+#[test]
+fn own_history_filter_is_opt_in_for_lists_and_searches_only() {
+    for op in ["list", "search"] {
+        let mut request = json!({"op":op,"query":"amber"});
+        let legacy = argv("harbor", &request).unwrap();
+        assert!(!legacy.iter().any(|arg| arg == "--exclude-seats"));
+        request["excludeSeats"] = json!(false);
+        assert_eq!(argv("harbor", &request).unwrap(), legacy);
+        request["excludeSeats"] = json!(true);
+        let mut filtered = legacy;
+        filtered.push("--exclude-seats".into());
+        assert_eq!(argv("harbor", &request).unwrap(), filtered);
+    }
+    let show = json!({"op":"show","chat":"codex:own","excludeSeats":true});
+    assert!(!argv("harbor", &show).unwrap().iter().any(|arg| arg == "--exclude-seats"));
+}
+
+#[tokio::test]
+async fn claimed_own_history_question_passes_filter_to_cli() {
+    for op in ["list", "search"] {
+        let body = ask(
+            json!({"op":op,"query":"amber","excludeSeats":true}),
+            || cli(r#"
+                if (!process.argv.includes('--exclude-seats')) process.exit(7);
+                const list = process.argv.includes('list');
+                console.log(JSON.stringify({
+                    ...(list ? {chats:[],next:null} : {hits:[],chats:0}),
+                    total:0,indexing:false,done:0,of:0
+                }));
+            "#),
+            Duration::from_secs(5),
+        ).await;
+        assert_eq!(body["answer"]["total"], 0);
+        assert!(body.get("status").is_none());
+    }
+}
+
+const OLD_HISTORY_USAGE: &str = "History command failed. Check its arguments, local store access, and SQLite availability. trantor history list|show|search|forget --project <name> [--chat <id>] [--query <words>] [--around <turn>] [--limit n] [--before cursor] --json";
+
+#[tokio::test]
+async fn old_cli_option_refusal_retries_list_and_search_once() {
+    use std::cell::Cell;
+    for op in ["list", "search"] {
+        let attempts = Cell::new(0);
+        let script = format!(r#"
+            if (process.argv.includes('--exclude-seats')) {{
+                console.error({}); process.exit(1);
+            }}
+            const expected = ['history',{},'--project','closed','--limit','7','--json'];
+            if ({} === 'search') expected.push('--query=--amber');
+            else expected.push('--before','cursor');
+            if (JSON.stringify(process.argv.slice(1)) !== JSON.stringify(expected)) process.exit(8);
+            const page = process.argv.includes('list') ? {{chats:[],next:null}} : {{hits:[],chats:0}};
+            console.log(JSON.stringify({{...page,total:0,indexing:false,done:0,of:0}}));
+        "#, json!(OLD_HISTORY_USAGE), json!(op), json!(op));
+        let body = ask(json!({"op":op,"query":"--amber","before":"cursor","limit":7,"excludeSeats":true}), || {
+            attempts.set(attempts.get() + 1);
+            cli(&script)
+        }, CLI_TIMEOUT).await;
+        assert_eq!(attempts.get(), 2);
+        assert_eq!(body["answer"]["total"], 0);
+    }
+}
+
+#[tokio::test]
+async fn cli_failures_and_timeouts_never_retry_the_filter() {
+    use std::cell::Cell;
+    let old = json!(OLD_HISTORY_USAGE);
+    for script in [
+        "console.error('database unavailable'); process.exit(1)".to_owned(),
+        format!("console.error({old} + ' [--exclude-seats]'); process.exit(1)"),
+        format!("console.error({old}); process.exit(2)"),
+        format!("console.error({old}); console.log('partial'); process.exit(1)"),
+        format!("console.error({old}); setTimeout(() => {{}}, 10000)"),
+        "console.log('invalid JSON')".to_owned(),
+        "console.error('x'.repeat(100000)); process.exit(1)".to_owned(),
+    ] {
+        let attempts = Cell::new(0);
+        let body = ask(json!({"op":"list","excludeSeats":true}), || {
+            attempts.set(attempts.get() + 1);
+            cli(&script)
+        }, Duration::from_millis(500)).await;
+        assert_eq!(attempts.get(), 1);
+        assert_eq!(body, json!({"id":"q","status":"no-answer"}));
+    }
+}
+
+#[tokio::test]
+async fn legacy_retry_cannot_repeat_or_reset_the_deadline() {
+    use std::cell::Cell;
+    for slow in [false, true] {
+        let attempts = Cell::new(0);
+        let body = ask(json!({"op":"search","query":"amber","excludeSeats":true}), || {
+            let attempt = attempts.get() + 1;
+            attempts.set(attempt);
+            assert!(attempt <= 2);
+            if !slow || attempt == 1 {
+                cli(&format!("setTimeout(() => {{ console.error({}); process.exit(1); }}, {})",
+                    json!(OLD_HISTORY_USAGE), if slow { 600 } else { 0 }))
+            } else {
+                cli("setTimeout(() => console.log(JSON.stringify({hits:[],total:0,chats:0,indexing:false,done:0,of:0})), 600)")
+            }
+        }, Duration::from_millis(1100)).await;
+        assert_eq!(attempts.get(), 2);
+        assert_eq!(body, json!({"id":"q","status":"no-answer"}));
     }
 }

@@ -2,13 +2,17 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { openHistory } from '../lib/history/index.mjs';
-const USAGE = 'trantor history list|show|search|forget --project <name> [--chat <id>] [--query <words>] [--around <turn>] [--limit n] [--before cursor] --json';
+const USAGE = 'trantor history list|show|search|forget --project <name> [--chat <id>] [--query <words>] [--around <turn>] [--limit n] [--before cursor] [--exclude-seats] --json';
 function parse(args) {
   const command = args.shift(), options = {};
   if (!['list', 'show', 'search', 'forget', 'index-worker'].includes(command)) throw new Error(USAGE);
   const allowed = { list: ['limit', 'before'], show: ['chat', 'around', 'limit'], search: ['query', 'limit'], forget: ['chat'], 'index-worker': [] };
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--json') continue;
+    if (args[i] === '--exclude-seats' && ['list', 'search'].includes(command)) {
+      options.excludeSeats = true;
+      continue;
+    }
     // Keep literal flags such as --help inside one argument through the CLI dispatcher.
     if (command === 'search' && args[i].startsWith('--query=')) {
       options.query = args[i].slice('--query='.length);
