@@ -7,6 +7,7 @@
 //             route   the role on any project; the route itself checks every row it shows or changes
 //             shared  the role on any project; the whole fleet gets the same answer
 //             home    those with the role on their own project
+
 // person    what only a person's key may do, whatever the role
 // duty      the duty seat may do this in every project; it may read everywhere anyway
 // crosses   the project acted on, which may be another than the signer's when the owner linked the two (#6228)
