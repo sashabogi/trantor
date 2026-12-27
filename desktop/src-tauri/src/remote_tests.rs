@@ -1263,6 +1263,21 @@ fn a_working_pane_ignores_ordinary_question_and_dialog_sidecars() {
 
 // #15696 (1): an ordinary ask's own transcript block wins; the sidecar never adds a second card
 #[test]
+fn a_question_stays_open_while_messages_arrive_after_it() {
+    let ask = json!({"role": "assistant", "blocks": [{"kind": "tool", "tool": "AskUserQuestion", "tool_id": "toolu_1",
+        "ask": [{"question": "Which clinic?", "options": []}]}]});
+    let message = json!({"role": "user", "blocks": [{"kind": "text", "text": "<cross-session-message from=\"helper\">Two points</cross-session-message>"}]});
+    let mut mirror = Mirror { turns: vec![ask.clone(), message.clone()], ..Mirror::default() };
+    assert_eq!(mirror.open_question().unwrap()["tool_id"], "toolu_1");
+    mirror.turns.push(json!({"role": "assistant", "blocks": [{"kind": "text", "text": "Going on"}]}));
+    assert!(mirror.open_question().is_none(), "the agent went on");
+    let mut answered = ask;
+    answered["blocks"][0]["answer"] = json!("Demo clinic");
+    mirror.turns = vec![answered, message];
+    assert!(mirror.open_question().is_none());
+}
+
+#[test]
 fn a_transcript_question_block_is_never_doubled_by_its_sidecar() {
     let dir = scratch("prompt-question");
     repl_ask_sidecar(&dir);

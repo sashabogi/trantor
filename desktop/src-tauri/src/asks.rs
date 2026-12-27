@@ -1178,7 +1178,8 @@ fn check_idle_picker(
         return Err("visibility-status");
     }
     let screen = visible();
-    let rows: Vec<_> = screen.lines().map(str::trim).filter(|row| !row.is_empty()).collect();
+    // Under the picker Claude Code draws a rule with the session's name.
+    let rows: Vec<_> = dialog_rows(&screen).into_iter().map(str::trim).filter(|row| !row.is_empty()).collect();
     trace.screen = format!("source=visible lines={}", rows.len());
     if picker_footer(&rows).is_none_or(|footer| footer.end != rows.len()) {
         return Err("screen-footer");
@@ -2812,8 +2813,11 @@ mod tests {
         assert!(restore(&screen.replace("Demo clinic", "Another clinic"), Some(0)).is_err(), "another question");
         assert!(restore(&screen.replace("❯ 1. Demo clinic", "  1. Demo clinic").replace("  2. Skip", "❯ 2. Skip"), Some(0)).is_err(), "someone is choosing on the Mac");
         assert!(restore(screen, Some(3)).is_err(), "scrolled up");
+        assert!(restore(&format!("{screen}more output\n"), Some(0)).is_err(), "the picker is no longer the last thing");
         assert!(session_sidecar(&dir, "sid").is_none());
-        assert_eq!(restore(screen, Some(0)), Ok(()));
+        // As Claude Code 2.1.358 draws it, with the session's name under the picker.
+        let named = format!("› Message from @helper: two points to check\n{screen}──────────────────── harbor · Studio phase 2: navigation ─\n");
+        assert_eq!(restore(&named, Some(0)), Ok(()));
         let keys = live_answer_keys(&dir, "sid", Some("toolu_1"), vec![AskAnswer { picks: vec![1], other: None }, AskAnswer { picks: vec![0], other: None }]);
         assert_eq!(keys.as_deref(), Some("\x1b[B\r\r\r"));
         assert_eq!(restore(screen, Some(0)), Err("note-open"), "a note that is there is never replaced");

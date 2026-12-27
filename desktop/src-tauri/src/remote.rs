@@ -499,7 +499,9 @@ impl Mirror {
 
     /// The question the conversation stopped at, when nothing has answered it.
     fn open_question(&self) -> Option<&Value> {
-        self.turns.last()?["blocks"].as_array()?.iter().rev().find(|block| {
+        // Messages of other agents and queued ones still arrive while it waits; only the agent going on ends it.
+        let asked = self.turns.iter().rev().find(|turn| turn["role"] == "assistant")?;
+        asked["blocks"].as_array()?.iter().rev().find(|block| {
             block["tool"] == "AskUserQuestion" && block["answer"].is_null() && block["done"] != true
                 && block["ask"].as_array().is_some_and(|ask| !ask.is_empty()) && !is_repl_question(block)
         })

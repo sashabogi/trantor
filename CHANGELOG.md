@@ -4,6 +4,10 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.161 (2026-12-26)
+
+- A question that's still open on your Mac can be answered from the iPhone app and the chat again, also when messages from other agents arrived after it. The answer was refused with "That question was already answered or replaced".
+
 ## Trantor 2.1.160 (2026-12-26)
 
 - Every machine has its own page in Settings > Machines now, also one you added long ago. It says in plain words if the machine is ready and what's still missing, and the button beside it does the next step.
