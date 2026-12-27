@@ -4,6 +4,19 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.163 (2026-12-27)
+
+- The settings menu is readable. Every page has an icon and one line, the open page is clearly marked, and Machines shows how many machines aren't ready yet. While you search, the matching settings show up under their page.
+- Adding projects to a computer without Git stops once and tells you what to install there, with the line to copy. It used to fail for every project and blame the connection.
+- Signing in an agent on another computer: the window closes by itself once it worked, and closing it early no longer ends the sign-in.
+
+## CLI 0.18.278 (2026-12-27)
+
+- `trantor machine setup`, `add-projects`, `check` and `show` check for Git before anything else.
+- The line you run on a new Mac installs Apple's Command Line Tools when they're missing.
+- A project counts as added only after its copy arrived. Empty folders of an earlier failed run are cleaned up, folders with files in them stay.
+- A step that fails names the real reason.
+
 ## Trantor 2.1.162 (2026-12-26)
 
 - Handing a chat over to a fresh one works again while its helpers are still running. The new chat opens beside the old one within seconds, and the old one stays open until its helpers are done. Before, nothing happened for ten minutes and then Trantor gave up without telling you. Needs CLI 0.18.277.
