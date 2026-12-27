@@ -230,3 +230,43 @@ async fn forget_deletes_only_the_selected_project_and_checks_the_receipt() {
     assert!(forget(cli("console.log('usage')"), "alpha").await.is_err());
     assert!(history_forget("--help".into()).await.is_err());
 }
+
+#[tokio::test]
+async fn local_search_uses_the_shared_literal_args_and_preserves_progress() {
+    let result = search("alpha", "--help $(false) '", Some(9), || cli(r#"
+        const expected = ["history","search","--project","alpha","--limit","9","--json","--query=--help $(false) '"];
+        if (JSON.stringify(process.argv.slice(1)) !== JSON.stringify(expected)) process.exit(1);
+        console.log(JSON.stringify({hits:[],total:0,chats:0,indexing:true,done:3,of:7}));
+    "#), CLI_TIMEOUT).await.unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&result).unwrap(),
+        json!({"hits":[],"total":0,"chats":0,"indexing":true,"done":3,"of":7}));
+}
+
+#[tokio::test]
+async fn local_search_has_no_phone_permission_gate() {
+    let on = AtomicBool::new(false);
+    answer(&FakeHub { claim: (200, json!({})), calls: Mutex::default() },
+        "alpha", "q", &on, || panic!("phone is off"), CLI_TIMEOUT).await;
+    let result = search("alpha", "words", None, || cli(r#"
+        console.log(JSON.stringify({hits:[],total:0,chats:0,indexing:false,done:1,of:1}));
+    "#), CLI_TIMEOUT).await;
+    assert!(result.is_ok());
+}
+
+#[tokio::test]
+async fn local_search_rejects_invalid_inputs_without_starting_a_process() {
+    for (project, query, limit) in [("--help", "words", 10), ("alpha", " ", 10),
+        ("alpha", "words", 0), ("alpha", "words", 51)] {
+        assert!(search(project, query, Some(limit), || panic!("invalid input"), CLI_TIMEOUT).await.is_err());
+    }
+}
+
+#[tokio::test]
+async fn local_search_bounds_output_and_time_and_hides_cli_failures() {
+    for script in ["console.log('x'.repeat(300000))", "console.log('usage')",
+        "console.error('private'); process.exit(1)", "console.log('{}')",
+        "setTimeout(() => {}, 10000)"] {
+        let result = search("alpha", "words", None, || cli(script), Duration::from_millis(300)).await;
+        assert_eq!(result.unwrap_err(), "The conversations could not be searched.");
+    }
+}

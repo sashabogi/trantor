@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { harnessLabel, parseSessionsListing, sessionAge, sessionMatches, storeLabel, type SessionRow } from "./sessionsApi";
+import { foundMessageIndex, parseHistorySearch, type HistoryHit, harnessLabel, parseSessionsListing, sessionAge, sessionMatches, storeLabel, type SessionRow } from "./sessionsApi";
 
 const row: SessionRow = {
   id: "s1",
@@ -40,5 +40,38 @@ describe("session history presentation", () => {
     expect(harnessLabel("claude")).toBe("Claude");
     expect(harnessLabel("opencode")).toBe("OpenCode");
     expect(harnessLabel("kimi")).toBe("Kimi");
+  });
+});
+
+describe("conversation search parsing", () => {
+  const hit = { chat: "codex:one", turn: 2, role: "agent", at: "2026-12-01T12:00:00Z", text: "found words", title: "A chat" };
+  const result = { hits: [hit], total: 1, chats: 1, indexing: false, done: 2, of: 2 };
+
+  it("preserves typed hits and index progress", () => {
+    expect(parseHistorySearch(JSON.stringify(result))).toEqual(result);
+    expect(parseHistorySearch(JSON.stringify({ ...result, hits: [], indexing: true }))).toMatchObject({ indexing: true, hits: [] });
+  });
+
+  it("refuses a malformed row rather than trusting a partial result", () => {
+    for (const bad of [null, {}, { ...hit, chat: "unqualified" }, { ...hit, chat: "unknown:x" },
+      { ...hit, turn: 0 }, { ...hit, turn: 1.5 }, { ...hit, role: "user" }, { ...hit, at: "" },
+      { ...hit, text: 1 }, { ...hit, title: null }]) {
+      expect(() => parseHistorySearch(JSON.stringify({ ...result, hits: [hit, bad] }))).toThrow();
+    }
+    for (const bad of [null, [], {}, { ...result, hits: {} }, { ...result, total: "1" },
+      { ...result, chats: -1 }, { ...result, done: 0.5 }, { ...result, of: null },
+      { ...result, indexing: "false" }, { enabled: false, message: "History is off" }]) {
+      expect(() => parseHistorySearch(JSON.stringify(bad))).toThrow();
+    }
+  });
+
+  it("only maps a found turn when the transcript's text and role agree", () => {
+    const messages = [{ role: "user" as const, text: "question" }, { role: "assistant" as const, text: "We found words here" }];
+    const found: HistoryHit = { ...hit, role: "agent", text: "…found words…" };
+    expect(foundMessageIndex(messages, found)).toBe(1);
+    expect(foundMessageIndex(messages, { ...found, turn: 1 })).toBe(-1);
+    expect(foundMessageIndex(messages, { ...found, role: "person" })).toBe(-1);
+    expect(foundMessageIndex(messages, { ...found, text: "something else" })).toBe(-1);
+    expect(foundMessageIndex(messages, { ...found, role: "note" })).toBe(-1);
   });
 });

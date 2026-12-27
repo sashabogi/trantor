@@ -291,6 +291,7 @@ pub fn run() {
             remote::relay_chat_get,
             remote::relay_chat_set,
             remote::history::history_forget,
+            remote::history::history_search,
             capture_intake,
             doctor,
             crate::extensions::extensions_inventory,

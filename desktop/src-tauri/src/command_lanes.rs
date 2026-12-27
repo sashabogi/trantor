@@ -64,6 +64,8 @@ pub(crate) fn lane(command: &str, arg: impl Fn(&str) -> Option<String>) -> Lane 
         Lane::Ordered(format!("{group}:{}", arg(name).unwrap_or_default()))
     };
     match command {
+        // Async history reads yield while the bounded CLI process runs.
+        "history_search" => Lane::Main,
         "ask_answer" | "pane_keys" | "pane_send" => keyed("pane", "target"),
         "term_resize" | "term_write" => keyed("term", "sub"),
         c if ANY.contains(&c) => Lane::Any,

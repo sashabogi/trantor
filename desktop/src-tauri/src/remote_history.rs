@@ -252,6 +252,37 @@ async fn answer(
 }
 
 #[tauri::command]
+pub(crate) async fn history_search(
+    project: String,
+    query: String,
+    limit: Option<u64>,
+) -> Result<String, String> {
+    search(&project, &query, limit, crate::trantor_cli::async_command, CLI_TIMEOUT).await
+}
+
+async fn search(
+    project: &str,
+    query: &str,
+    limit: Option<u64>,
+    command: impl FnOnce() -> Command,
+    timeout: Duration,
+) -> Result<String, String> {
+    let failure = "The conversations could not be searched.";
+    if !valid_project(project) {
+        return Err("Open a project first.".into());
+    }
+    let request = json!({"op":"search", "query":query, "limit":limit.unwrap_or(50)});
+    let args = argv(project, &request).ok_or(failure)?;
+    let deadline = tokio::time::Instant::now() + timeout;
+    let _slot = tokio::time::timeout_at(deadline, READS.acquire())
+        .await.map_err(|_| failure)?.map_err(|_| failure)?;
+    // Local reads do not depend on the phone's permission switch or a hub claim.
+    let value = read_cli(command(), &args, ANSWER_BYTES, deadline).await.ok_or(failure)?;
+    let value = fit(&request, value).ok_or(failure)?;
+    Ok(value.to_string())
+}
+
+#[tauri::command]
 pub(crate) async fn history_forget(project: String) -> Result<(), String> {
     if !valid_project(&project) {
         return Err("Open a project first.".into());

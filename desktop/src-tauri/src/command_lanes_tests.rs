@@ -169,3 +169,8 @@ fn a_job_that_runs_too_long_is_named_once() {
     release.send(()).unwrap();
     started.recv_timeout(SOON).unwrap();
 }
+
+#[test]
+fn local_history_search_yields_as_an_async_command() {
+    assert_eq!(plain("history_search"), Lane::Main);
+}
