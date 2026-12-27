@@ -16,7 +16,7 @@ The desktop app shows its own section in "What's new" after an update, and every
 - Show on an older question opens it in full view. It used to open behind the message box, with only its top edge visible.
 - The chat no longer prints Claude Code's note about how far it scaled a picture down.
 
-## CLI 0.18.282 (2026-12-27)
+## CLI 0.18.283 (2026-12-27)
 
 - Past chats of crew agents are listed with the agent's name and its task. Their titles used to be the start rules every agent gets, so most of the list looked the same. Chats already in the list get their new titles by themselves.
 
