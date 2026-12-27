@@ -1,4 +1,3 @@
-import { herdrTrackingAlive } from "../../lib/herdr-tracking.mjs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createInterface } from "node:readline/promises";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -309,8 +308,6 @@ export function prune(ctx, adapters) {
   if (!rows.length || ctx.dry) return;
   const cmuxLive = adapters.cmux.liveWorkspaces();
   const herdrLive = adapters.herdr.liveWorkspaces();
-  const tracking = rows.some(row => ["herdrws", "orch"].includes(row.kind))
-    ? adapters.herdr.trackingInventory?.() : null;
   // Asking each pane takes time, so only what was found dead is taken out of the rows as they are by then.
   const dead = rows.filter(row => !lives(row));
   if (dead.length) editRows(ctx, now => now.filter(row => !dead.some(one => sameRow(one, row))));
@@ -320,11 +317,18 @@ export function prune(ctx, adapters) {
     if (row.kind === "tmux") return call("tmux", ["has-session", "-t", `trantor:${row.project}`]).ok;
     if (row.kind === "cmuxws") return !cmuxLive.proven || cmuxLive.ids.has(row.handle);
     if (row.kind === "cmux") return !cmuxLive.proven || cmuxLive.names.has(`trantor:${row.project}`);
-    if (["herdrws", "orch"].includes(row.kind)) return herdrTrackingAlive(row, tracking) !== false;
+    if (row.kind === "herdrws") return !(herdrLive.proven || herdrLive.answered) || herdrLive.ids.has(row.handle);
     // Workspace first (the cmux 0.17.61 lesson: pane ids there were not a liveness fact), then
     // the one per-pane fact herdr does state plainly: a pane whose terminal is gone answers
     // process-info with pane_not_found. A pane that merely hosts a shell stays.
-    if (row.kind === "herdr") {
+    if (row.kind === "orch" && adapters.herdr.listedPanes) {
+      // A workspace can be renamed while its main window lives on, so a listed pane needs no matching name.
+      // herdr also lists panes without a terminal: those can't be read and are dead. No list proves nothing.
+      const panes = adapters.herdr.listedPanes();
+      if (panes === null) return true;
+      return (panes.includes(row.handle) || herdrLive.names.has(`trantor:${row.project}`)) && adapters.herdr.paneAlive(row.handle);
+    }
+    if (["herdr", "orch"].includes(row.kind)) {
       if (!herdrLive.proven) return !herdrLive.answered || !adapters.herdr.paneAlive || adapters.herdr.paneAlive(row.handle);
       return herdrLive.names.has(`trantor:${row.project}`) && (!adapters.herdr.paneAlive || adapters.herdr.paneAlive(row.handle));
     }

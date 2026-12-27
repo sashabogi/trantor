@@ -311,7 +311,7 @@ export function createHerdrAdapter(ctx) {
     closeWorkspace: id => closeWorkspace(ctx, id),
     closePane: id => closePane(ctx, id),
     liveWorkspaces: () => workspaceList(ctx),
-    trackingInventory: () => herdrTracking(ctx.env),
+    listedPanes: () => herdrTracking(ctx.env).panes,
     paneAlive: pane => paneAlive(ctx, pane),
     paneGone: pane => paneGone(ctx, pane),
   };

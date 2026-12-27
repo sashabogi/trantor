@@ -35,8 +35,9 @@ const stubs = {
 const fs = require("node:fs");
 const state = JSON.parse(fs.readFileSync(process.env.STUB_HERDR_JSON, "utf8"));
 const kind = process.argv[2];
-if (process.argv[3] !== "list") process.exit(2);
 const value = state[kind];
+if (kind === "pane" && process.argv[3] === "read") process.exit(value?.result?.panes?.some(pane => pane?.pane_id === process.argv[4]) ? 0 : 1);
+if (process.argv[3] !== "list") process.exit(2);
 if (value === "fail") process.exit(1);
 if (value === "timeout") { setTimeout(() => process.exit(0), 2500); }
 else if (value === "malformed") { console.log("not json"); }
