@@ -673,7 +673,8 @@ fn closing_the_slot_hides_even_a_failed_page_with_a_late_native_show() {
     r.core.apply_event("p", BackendEvent::LoadFailed(NavigationFailure {
         url: "https://example.com/".into(), reason: "Offline".into(), stopped: false,
     }));
-    assert_eq!(r.fake.last("visible p pg1").as_deref(), Some("visible p pg1 false"));
+    // The thread that reported the load can be the one that hides the page, a moment later.
+    wait_for("the failed page to be hidden", || r.fake.last("visible p pg1").as_deref() == Some("visible p pg1 false"));
     // A queued AppKit show can land after the failure callback hid the page.
     r.fake.set_visible("p", "pg1", true).expect("delayed native show");
     r.core.set_visible("p", false).expect("close");
