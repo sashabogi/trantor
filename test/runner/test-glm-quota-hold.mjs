@@ -30,7 +30,13 @@ test('GLM holds the owed contract once, names quota and reset, then resumes auto
   const output = new URL('../../.agent-bus-out/', import.meta.url);
   mkdirSync(output, { recursive: true });
   const root = mkdtempSync(new URL('glm-hold-', output).pathname);
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  // One hook, in this order: the runner still writes here until it is stopped.
+  let runner, hub;
+  t.after(async () => {
+    if (runner) await killRunner(runner);
+    hub?.closeAllConnections(); hub?.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
   const home = join(root, 'home'), repo = join(root, 'repo'), bin = join(root, 'bin');
   for (const dir of [home, repo, bin]) mkdirSync(dir, { recursive: true });
   const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'ignore' });
@@ -67,7 +73,7 @@ globalThis.fetch = async (url, opts) => {
   return original(url, opts);
 };`);
   const sends = []; let handed = false;
-  const hub = http.createServer((req, res) => {
+  hub = http.createServer((req, res) => {
     let body = ''; req.on('data', part => body += part);
     req.on('end', () => {
       const url = new URL(req.url, 'http://test');
@@ -86,9 +92,8 @@ globalThis.fetch = async (url, opts) => {
     });
   });
   await new Promise(resolve => hub.listen(0, '127.0.0.1', resolve));
-  t.after(() => { hub.closeAllConnections(); hub.close(); });
   let logs = '';
-  const runner = spawnRunner(['bin/crew-runner.mjs', 'glm', repo], {
+  runner = spawnRunner(['bin/crew-runner.mjs', 'glm', repo], {
     cwd: process.cwd(), stdio: ['ignore', 'pipe', 'pipe'],
     env: drillEnv({ HOME: home, PATH: `${bin}:${process.env.PATH}`, NODE_OPTIONS: `--import=${pathToFileURL(hook)}`,
       ZAI_API_KEY: 'test-key', TRANTOR_NO_KEYCHAIN: '1', TRANTOR_NO_DESKTOP_NOTIFY: '1', RELAY_HOST_ID: 'drillhost',
@@ -97,7 +102,6 @@ globalThis.fetch = async (url, opts) => {
       TRANTOR_TURN_WATCHDOG_MS: '2500', TRANTOR_TURN_MAX_MS: '20000', TRANTOR_TURN_CEILING_MS: '20000', TRANTOR_RETRY_MS: '100' }),
   });
   runner.stdout.on('data', part => logs += part); runner.stderr.on('data', part => logs += part);
-  t.after(() => killRunner(runner));
   const waitFor = (condition, what) => whileRunning(runner, condition, what, () => logs);
   const count = () => existsSync(turns) ? readFileSync(turns, 'utf8').trim().split('\n').length : 0;
   await waitFor(() => sends.some(row => /PARKED/.test(row.text)), 'the park notice');
