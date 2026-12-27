@@ -86,7 +86,8 @@ fn every_git_call_says_whether_it_reads_or_changes() {
 fn only_reads_are_stopped() {
     let readers = [
         "ci_status.rs", "extensions.rs", "git_pr.rs", "local_servers.rs", "machine_flow.rs",
-        "preview_probe.rs", "problems.rs", "remote_crew.rs", "setup.rs", "trantor_cli.rs",
+        "preview_probe.rs", "problems.rs", "remote_crew.rs", "remote_history.rs", "setup.rs",
+        "trantor_cli.rs",
     ];
     assert_eq!(files_with("kill_on_drop(true)"), readers.map(str::to_string).into());
     let twice = std::fs::read_to_string(

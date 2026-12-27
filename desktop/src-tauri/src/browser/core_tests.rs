@@ -688,7 +688,8 @@ fn closing_the_slot_hides_even_a_failed_page_with_a_late_native_show() {
 #[test]
 fn closing_the_slot_during_restore_keeps_the_page_hidden_until_reopen() {
     let (_dir, r) = relaunched("close-during-restore");
-    r.fake.open_delay_ms.store(100, std::sync::atomic::Ordering::SeqCst);
+    // long enough that a busy machine still closes the slot while the page is opening
+    r.fake.open_delay_ms.store(1500, std::sync::atomic::Ordering::SeqCst);
     let core = r.core.clone();
     let opening = std::thread::spawn(move || core.open("p", None, R));
     wait_for("restore to start", || opens(&r) > 0);
