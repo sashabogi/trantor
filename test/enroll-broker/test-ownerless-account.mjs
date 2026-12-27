@@ -293,6 +293,34 @@ test("remote CLI consumes stdin, retries a held name and starts with the accepte
   assert.deepEqual(humans(w.seatBus), []);
 });
 
+for (const count of [10, 40, 120]) {
+  test(`remote CLI keeps its caller invite through ${count} held names`, async t => {
+    const w = await cliFixture(t);
+    const old = seatKey("codex:demo");
+    await w.takeAsOwner(old);
+    for (let n = 2; n <= count; n++) await w.takeAsOwner(seatKey(`codex-${n}:demo`));
+    const input = await w.packet(1);
+    const r = await w.run(["codex", "--enroll-stdin"], input);
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    const suffix = Number(r.row.seat.split("-").at(-1));
+    assert(suffix > count && suffix <= 999);
+    assert.match(w.launches(), new RegExp(`crew-runner.mjs ${r.row.seat}`));
+    assert.notEqual((await w.call(old, "GET", "/peer?session=codex%3Ademo")).status, 401);
+    for (const token of [JSON.parse(input).account, ...JSON.parse(input).seats]) assert.equal((r.stdout + r.stderr).includes(token), false);
+  });
+}
+
+test("two remote starts with separate caller packets claim different names", async t => {
+  const w = await cliFixture(t);
+  for (let n = 1; n <= 40; n++) await w.takeAsOwner(seatKey(`${n === 1 ? "codex" : `codex-${n}`}:demo`));
+  // Enroll the shared account before racing the two independent seat invitations.
+  assert.equal((await w.run(["--enroll-account", "--enroll-stdin"], await w.packet(0))).code, 0);
+  const packets = await Promise.all([w.packet(1), w.packet(1)]);
+  const results = await Promise.all(packets.map(packet => w.run(["codex", "--enroll-stdin"], packet)));
+  for (const r of results) assert.equal(r.code, 0, r.stdout + r.stderr);
+  assert.notEqual(results[0].row.seat, results[1].row.seat);
+});
+
 test("remote account setup works without a checkout and missing invitations start nothing", async t => {
   const w = await cliFixture(t);
   writeFileSync(join(w.seatBus, "config.json"), JSON.stringify({ enrollBy: "caller", machineLabel: "worker" }));

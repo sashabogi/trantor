@@ -86,17 +86,32 @@ test("a stopped service stops the start without asking for another name, then re
   assert.equal((await w.run("codex")).row.seat, "codex");
 });
 
-test("ten held names stop the search and the next start skips them locally", async t => {
+for (const count of [10, 40, 120]) {
+  test(`${count} offline held names need only a handful of local claims`, async t => {
+    const w = await fixture(t);
+    const old = [];
+    for (let n = 1; n <= count; n++) {
+      const key = seatKey(`${n === 1 ? "codex" : `codex-${n}`}:demo`);
+      old.push(key);
+      assert.equal((await w.takeAsOwner(key)).status, 200);
+    }
+    const r = await w.run("codex");
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    const suffix = Number(r.row.seat.split("-").at(-1));
+    assert(suffix > count && suffix <= 999);
+    assert(w.log.length <= 8, `only ${w.log.length} enrollment requests`);
+    assert.match(w.launches(), new RegExp(`crew-runner.mjs ${r.row.seat}`));
+    for (const key of old) assert.notEqual((await w.call(key, "GET", `/peer?session=${encodeURIComponent(key.name)}`)).status, 401);
+  });
+}
+
+test("simultaneous local starts reserve different free names", async t => {
   const w = await fixture(t);
-  for (let n = 1; n <= 10; n++) await w.takeAsOwner(seatKey(`${n === 1 ? "codex" : `codex-${n}`}:demo`));
-  const r = await w.run("codex");
-  assert.equal(r.code, 1);
-  assert.equal(r.row.nothingStarted, true);
-  assert.match(r.row.reason, /10 names.*search limit/);
-  assert.doesNotMatch(w.launches(), /new-session|send-keys/);
-  assert.equal(w.log.filter(line => line.startsWith("issued")).length, 10);
-  assert.equal((await w.run("codex")).row.seat, "codex-11");
-  assert.equal(w.log.filter(line => line.startsWith("issued")).length, 11);
+  for (let n = 1; n <= 40; n++) await w.takeAsOwner(seatKey(`${n === 1 ? "codex" : `codex-${n}`}:demo`));
+  const results = await Promise.all([w.run("codex"), w.run("codex")]);
+  for (const r of results) assert.equal(r.code, 0, r.stdout + r.stderr);
+  assert.notEqual(results[0].row.seat, results[1].row.seat);
+  assert(w.log.length <= 14);
 });
 
 test("ordinary service account keeps its requested name and dry run never enrols", async t => {
@@ -147,16 +162,16 @@ test("a runner refused by the service exits before taking a turn", async t => {
   assert.equal(existsSync(join(w.dir, "provider.log")), false, "the provider was never invoked");
 });
 
-test("an owner account takes back its name from an offline holder", async t => {
+test("an owner account preserves the offline holder and claims a free name", async t => {
   const w = await fixture(t), old = seatKey("codex:demo");
   await w.takeAsOwner(old);
   writeFileSync(keyFile(join(w.seatBus, "keys"), w.owner.name), JSON.stringify(w.owner), { mode: 0o600 });
   writeFileSync(join(w.seatBus, "config.json"), JSON.stringify({ ownerIdentity: w.owner.name }));
   const r = await w.run("codex");
   assert.equal(r.code, 0, r.stderr);
-  assert.equal(r.row.seat, "codex");
+  assert.equal(r.row.seat, "codex-2");
   assert.equal(w.log.length, 0);
-  assert.equal((await w.call(old, "GET", "/peer?session=codex%3Ademo")).status, 401);
+  assert.notEqual((await w.call(old, "GET", "/peer?session=codex%3Ademo")).status, 401);
 });
 
 test("a loopback account without a service or owner still enrols", async t => {
