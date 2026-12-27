@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { ledgerPaths, parseCursor, readCursorStrict, writeCursor } from "../../hooks/lib/inbox-ledger.mjs";
+import { ledgerPaths, parseCursor, readCursorStrict, writeCursor, renderedBefore } from "../../hooks/lib/inbox-ledger.mjs";
 import { INBOX_HOOK_LIMIT } from "../../hooks/lib/inbox-page.mjs";
 import { drillEnv } from "../drill-env.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
@@ -115,7 +115,7 @@ function createMockHub() {
     req.on("data", (c) => (raw += c));
     req.on("end", () => {
       const u = new URL(req.url, "http://127.0.0.1");
-      if (req.method === "GET" && u.pathname === "/inbox") {
+      if (req.method === "GET" && ["/inbox", "/poll"].includes(u.pathname)) {
         const session = u.searchParams.get("session") || "";
         const since = Number(u.searchParams.get("since") || 0);
         const peek = u.searchParams.get("peek") === "1";
@@ -239,6 +239,10 @@ try {
       readCursorStrict(sessPaths).value === 437,
       JSON.stringify(readCursorStrict(sessPaths)));
 
+    const shownIds = initial.result.structuredContent.messages.map(m => m.id).sort((a,b) => a-b);
+    ok("MCP exact ledger contains only its bounded page, not all 437 claimed ids",
+      [...renderedBefore(sessPaths, 0, Date.now()+1)].sort((a,b) => a-b).join(",") === shownIds.join(","));
+
     // Force ONE relay_inbox timeout on /inbox?since=437.
     mock.stallInbox(1);
     const timedOut = await mcp.rpc("tools/call", { name: "relay_inbox", arguments: {} });
@@ -249,6 +253,9 @@ try {
     ok("timed-out relay_inbox never moves or resets the saved cursor",
       readCursorStrict(sessPaths).value === 437,
       JSON.stringify(readCursorStrict(sessPaths)));
+
+    ok("timed-out MCP read adds no rendered ids",
+      [...renderedBefore(sessPaths, 0, Date.now()+1)].sort((a,b) => a-b).join(",") === shownIds.join(","));
 
     // Immediately run PostToolUse hook (even with NO prior per-instance cursor file, matching an
     // old session whose startFile is from 12-06!). Must inject NOTHING old.
@@ -281,6 +288,10 @@ try {
       (mcpAfter?.result?.content?.[0]?.text || "") === "(no new messages)",
       mcpAfter?.result?.content?.[0]?.text);
 
+    const waiting = mock.post("peer:trantor", SESSION, "wait result is really rendered");
+    const waitResult = await mcp.rpc("tools/call", { name: "relay_wait", arguments: { timeout: 0 } });
+    ok("relay_wait records only messages in its rendered result", !waitResult.result?.isError
+      && renderedBefore(sessPaths, 0, Date.now()+1).has(waiting.id));
     mcp.proc.kill();
   }
 
@@ -418,6 +429,9 @@ try {
     ok(`burst of 45 new messages is capped to ${INBOX_HOOK_LIMIT} rendered lines`,
       msgLines.length === INBOX_HOOK_LIMIT,
       `got ${msgLines.length} lines`);
+    const shown = renderedBefore(ledgerPaths(SESSION, "", join(home, ".agent-bus")), 0, Date.now()+1);
+    ok("hook exact ledger excludes the hidden part of a capped burst",
+      [...shown].join(",") === burstIds.slice(-INBOX_HOOK_LIMIT).join(","));
     ok(`includes '${expectedHidden} older not shown' with before-cursor #${expectedOldestShownId}`,
       bctx.includes(`${expectedHidden} older not shown`) && bctx.includes(`relay_inbox({before:${expectedOldestShownId}})`),
       bctx.split("\n").slice(0, 6).join(" | "));

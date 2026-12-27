@@ -67,7 +67,7 @@ export function formatHookMessages(messages, {
   sanitize = (s) => String(s == null ? "" : s).replace(/[\x00-\x1f\x7f-\x9f]/g, " "),
 } = {}) {
   const list = Array.isArray(messages) ? messages : [];
-  if (!list.length) return { lines: [], shown: 0, hidden: 0, before: 0 };
+  if (!list.length) return { lines: [], shown: 0, hidden: 0, before: 0, messages: [] };
   const cap = Math.max(1, Number(limit) || INBOX_HOOK_LIMIT);
   const maxChars = Math.max(200, Number(capChars) || INBOX_HOOK_CHARS);
 
@@ -97,5 +97,5 @@ export function formatHookMessages(messages, {
       ? `… ${hidden} older not shown — relay_inbox({before:${before}}) for more`
       : `… ${hidden} older not shown`);
   }
-  return { lines, shown, hidden, before };
+  return { lines, shown, hidden, before, messages: picked.map(p => p.m) };
 }

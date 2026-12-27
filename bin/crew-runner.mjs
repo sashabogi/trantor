@@ -83,6 +83,7 @@ import { installedVersion, newerVersion } from "../lib/release-restart.mjs";
 import { NewerSeatState, openSeatState } from "../lib/seat-state.mjs";
 import { finishedSince, firstPosition } from "../lib/seat-catchup.mjs";
 import { HubRefusal } from "../lib/hub-refusal.mjs";
+import { ledgerPaths, renderedBefore, lastModelOutputAt } from "../hooks/lib/inbox-ledger.mjs";
 import { RESUME_MARK, releaseStateFrom, saveForRelease } from "../lib/seat-resume.mjs";
 import { startLine } from "../lib/seat-wait.mjs";
 import { createOutbox } from "../lib/outbox.mjs";
@@ -2013,6 +2014,8 @@ async function resolveWakeCard(messages, { session }) {
   await api("/register", { session: SESSION, project: PROJ, status: "crew member booting", persona: PERSONA, agent: AGENT, llm: AGENT, model: MODEL, kind: "agent", adapterVersion: CREW_ADAPTER_VERSION }).catch(() => {});
   const savedAnswer = restored.ask && await askAnswer(restored.ask, owedWake);
   awaitingAsk = savedAnswer || (!owedWake.length && restoredPrune.dropped.length) ? null : restored.ask;
+  // Legacy entries are valid only for mail predating this seat start. New mail needs evidence;
+  // an upgrade must not resurrect a historical backlog whose cursor was already consumed.
   seenLedger = restored.seen;
   let pendingWake = owedWake;
   let pendingBcast = restored.bcast.filter(m => !isExpiredHubAlert(m) && !isReceipt(m) && !isStatusBroadcast(m));
@@ -2093,7 +2096,7 @@ async function resolveWakeCard(messages, { session }) {
     const entry = seenLedger.find(e => e.id === m.id);
     // Moved after the message was sent. A bare id is from a release that took the seat's word for it.
     const moved = (entry?.completedCards || []).filter(row => Array.isArray(row) && row[1] >= m.ts).map(row => row[0]);
-    return entry && !owesReadContract(m, SESSION, moved);
+    return entry && (entry.handled === true || Number(m.ts) <= BOOT_TS) && !owesReadContract(m, SESSION, moved);
   };
   outbox.start();   // between turns; during one the watchdog does it (bin/turn-watchdog.mjs)
   // #17851: a finished card's check, run between turns; a failure comes back through this queue.
@@ -2476,28 +2479,37 @@ async function resolveWakeCard(messages, { session }) {
     log("parked — waiting for the next message");
   }
 
-  // The pending batch is cleared ONLY on exit 0; any other outcome leaves it queued on disk with a
-  // backoff. #7778: the session's inbox read and this /poll are two readers of one bus with no shared
-  // cursor, so a message answered mid-turn was woken AGAIN. The hub's deliveredUpTo is the ledger both
-  // write: at a CLEAN boundary the ids it covers join the seen-set; a failed or parked turn marks nothing.
+  // A hub cursor records a network claim, not a model read. A late hook, a timed-out MCP
+  // result, or a bounded inbox page can claim messages the model never saw (#18521). Only
+  // exact replies, completed contracts, or a rendered id followed by model output justify
+  // suppressing a fresh turn. Late rendering without subsequent model output buys another turn.
   async function reconcileSessionReads(upToCursor) {
     try {
-      const peer = await api(`/peer?session=${encodeURIComponent(SESSION)}`);
-      const readUpTo = Number(peer?.deliveredUpTo || 0);
-      // A delta wider than one turn could plausibly carry is a corrupt or rewound ledger: mark
-      // nothing. Non-marking only risks the duplicate this fixes, never a lost message.
-      // What was handed out before this start was not read by a turn of this runner.
       const from = Math.max(upToCursor, handedBefore);
-      if (!(readUpTo > from) || readUpTo - from > 10000) return 0;
-      const moves = await api(`/events?by=${encodeURIComponent(SESSION)}&type=moved&limit=200`).then(r => r?.events || [], () => []);
-      const turnCompletedCards = moves.filter(e => ["testing", "done"].includes(e.to)).map(e => [e.taskId, e.ts]);
-      for (let id = from + 1; id <= readUpTo; id++) seenLedger.push({ id, ts: Date.now(), completedCards: turnCompletedCards });
-      seenLedger = seenLedger.filter(e => e.id > upToCursor).slice(-500);
-      // persist HERE, at every caller: a runner killed seconds after the boundary is exactly the
-      // restart the restored seen-set exists for.
+      const [inbox, recent, moves] = await Promise.all([
+        api(`/inbox?session=${encodeURIComponent(SESSION)}&since=${from}&peek=1`),
+        api("/recent?limit=200").catch(() => ({ messages: [] })),
+        api(`/events?by=${encodeURIComponent(SESSION)}&type=moved&limit=200`).catch(() => ({ events: [] })),
+      ]);
+      const turnCompletedCards = (moves?.events || []).filter(e => ["testing", "done"].includes(e.to)).map(e => [e.taskId, e.ts]);
+      const replies = (recent?.messages || []).filter(m => m.from === SESSION && Number(m.re) > 0
+        && !["status", "receipt", "ask", "cancel"].includes(m.kind));
+      const lastOutput = lastModelOutputAt({ driver: cli.pinned ? "opencode" : DRIVER, home: homedir(),
+        cwd: TURN_DIR, sid, since: lastTurnStartedAt, transcriptDir: TRANSCRIPT_DIR, db: OC_DB });
+      const shown = renderedBefore(ledgerPaths(SESSION, ""), Math.max(BOOT_TS, lastTurnStartedAt), lastOutput);
+      const handled = (inbox?.messages || []).filter(m => {
+        if (!(m.id > from) || m.from === SESSION || m.to !== SESSION || !shouldWake(m)
+          || ["ack", "receipt"].includes(m.kind) || !(Number(m.ts) > BOOT_TS)) return false;
+        const moved = turnCompletedCards.filter(row => row[1] >= m.ts).map(row => row[0]);
+        if (owesReadContract(m, SESSION)) return !owesReadContract(m, SESSION, moved);
+        return shown.has(Number(m.id)) || replies.some(reply => Number(reply.re) === Number(m.id) && reply.to === m.from && reply.ts >= m.ts);
+      });
+      if (!handled.length) return 0;
+      for (const m of handled) seenLedger.push({ id: m.id, ts: Date.now(), completedCards: turnCompletedCards, handled: true });
+      seenLedger = [...new Map(seenLedger.filter(e => e.id > upToCursor).map(e => [e.id, e])).values()].slice(-500);
       savePending(pendingWake, pendingBcast);
-      log(`dedupe: message id(s) ${from + 1}..${readUpTo} were read by the session — context dedupes; contracts require their card in testing or done`);
-      return readUpTo - from;
+      log(`dedupe: handled message id(s) ${handled.map(m => `#${m.id}`).join(", ")} — reply, completed contract, or subsequent model output verified`);
+      return handled.length;
     } catch { return 0; }
   }
   // #15362: a cancel with re = an owed id ends that entry and buys no turn itself. It wins wherever the two are:

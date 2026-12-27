@@ -28,7 +28,7 @@ const hub = http.createServer((req, res) => {
     const reply = (o) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
     if (req.method === "POST" && P === "/send") {
       let b = {}; try { b = JSON.parse(buf); } catch {}
-      const msg = { id: ++state.seq, ts: Date.now(), from: b.from || "anon", to: b.to || "all", text: b.text || "", kind: b.kind, wake: b.wake };
+      const msg = { id: ++state.seq, ts: Date.now(), from: b.from || "anon", to: b.to || "all", text: b.text || "", kind: b.kind, wake: b.wake, re: b.re };
       state.messages.push(msg);
       return reply({ ok: true, id: msg.id });
     }
@@ -56,6 +56,10 @@ const hub = http.createServer((req, res) => {
       }
       return setTimeout(() => reply({ messages: [], cursor: since }), 150);
     }
+    if (P === "/recent") {
+      if (state.recentDown) { res.writeHead(503); return res.end("{}"); }
+      return reply({ messages: state.messages.slice(-200) });
+    }
     if (P === "/peer") return reply({ session: q.get("session"), deliveredUpTo: state.dUT });
     if (P === "/events") return reply({ events: q.get("type") === "moved" ? state.moves : [], latest: 0 });
     if (P === "/lessons") return reply({ lessons: [] });
@@ -72,8 +76,8 @@ const PROJ = "tt-dedupe";
 const PROBE1 = "DEDUPE-PROBE #4242: answer this clarification in place, then end your turn";
 const PROBE2 = "SECOND-PROBE #4243: one more ask, needing its own turn";
 
-async function drill({ sessionRead = false, failWakeTurns = 0, lateProbe = false, restart = false, probe = PROBE1, kind, wake, outcome = "", moved = null }) {
-  state.seq = 0; state.messages = []; state.dUT = 0; state.events = []; state.inboxDown = false; state.moves = [];
+async function drill({ sessionRead = false, handled = true, ordinary = false, replyTo = "operator@mac", replyKind, recentDown = false, failWakeTurns = 0, lateProbe = false, restart = false, probe = PROBE1, kind, wake, outcome = "", moved = null, rendered = "", pageSize = 0, legacy = "" }) {
+  state.seq = 0; state.messages = []; state.dUT = 0; state.events = []; state.inboxDown = false; state.moves = []; state.recentDown = recentDown;
   const work = mkdtempSync(join(tmpdir(), "tt-dedupe-"));
   const HOME = join(work, "home");
   const BUS = join(HOME, ".agent-bus");
@@ -82,10 +86,27 @@ async function drill({ sessionRead = false, failWakeTurns = 0, lateProbe = false
   const LOGF = join(work, "turns.log"), CNTF = join(work, "count");
   const KICKMARK = join(work, "kickoff-live"), RELEASE = join(work, "release");
   const PENDF = join(BUS, `pending-codex-${PROJ}.json`);
+  const renderedFile = join(BUS, `inbox-rendered-codex_${PROJ}.jsonl`);
+  const evidenceScript = join(work, "model-output.mjs");
+  writeFileSync(evidenceScript, `
+import { mkdirSync, writeFileSync, appendFileSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+const now = Date.now(), day = new Date(now);
+const dir = join(process.env.HOME, ".codex", "sessions", String(day.getFullYear()), String(day.getMonth()+1).padStart(2,"0"), String(day.getDate()).padStart(2,"0"));
+mkdirSync(dir, {recursive:true});
+const file = join(dir, "rollout-drill.jsonl");
+writeFileSync(file, JSON.stringify({timestamp:new Date(now).toISOString(),type:"session_meta",payload:{cwd:${JSON.stringify(work)}}})+"\\n"
+ + JSON.stringify({timestamp:new Date(now).toISOString(),type:"response_item",payload:{type:"message",role:"assistant",content:[{type:"output_text",text:"All set."}]}})+"\\n");
+if (${JSON.stringify(rendered)} === "late") {
+ await new Promise(resolve => setTimeout(resolve, 20));
+ const ids = JSON.parse(readFileSync(${JSON.stringify(join(work, "render-ids.json"))}, "utf8"));
+ appendFileSync(${JSON.stringify(renderedFile)}, JSON.stringify({ids,at:Date.now(),source:"stop"})+"\\n");
+}
+`);
   writeFileSync(join(fakebin, "codex"), `#!/bin/sh
 P="$HOME/.agent-bus/turn-codex-${PROJ}.txt"
 { echo "===TURN ts=$(date +%s)==="; cat "$P"; } >> "${LOGF}"
-if ! grep -q "NEW BUS MESSAGE" "$P"; then
+if ${ordinary ? 'grep -q "SEED-TURN"' : '! grep -q "NEW BUS MESSAGE"'} "$P"; then
   : > "${KICKMARK}"
   i=0
   while [ ! -f "${RELEASE}" ] && [ "$i" -lt 6000 ]; do sleep 0.02; i=$((i+1)); done
@@ -96,6 +117,7 @@ if grep -q "NEW BUS MESSAGE" "$P"; then
 fi
 # #7759: the success fixture answers past the substantive floor — this drill tests delivery
 # dedupe, not turn validity.
+node "${evidenceScript}"
 echo "${outcome}"
 echo "the probe was handled: card moved, the fix landed in the worktree, and the gate ran green,"
 echo "so this turn consumed its wake message and ends here."
@@ -111,19 +133,36 @@ exit 0
   // the seat record knowing the id as consumed IS the boundary reconcile having consumed it —
   // both the restart gate and the late-probe gate hang off that event, not off a clock.
   const seenHas = (id) => consumed(PENDF, id);
+  if (legacy) writeFileSync(PENDF, JSON.stringify({ cursor: 0, wake: [], bcast: [], seen:
+    Array.from({ length: 50 }, (_, i) => ({ id: i + 1, ts: Date.now() - 10000, completedCards: [] })) }));
   let runner = spawnRunner();
   const session = `codex:${PROJ}`;
   let probe1Id = 0;
-  await whileRunning(runner, () => existsSync(KICKMARK), "the kickoff turn");
+  if (ordinary) {
+    await morePolls(runner, () => state.polls, 2);
+    await post("/send", { from: "operator@mac", to: session, text: "SEED-TURN: check the project and report the result" });
+  }
+  await whileRunning(runner, () => existsSync(KICKMARK), ordinary ? "an ordinary turn" : "the kickoff turn");
   const sent = await post("/send", { from: "operator@mac", to: session, text: probe, kind, wake });
   probe1Id = sent.id;
+  if (legacy === "old") state.messages.find(m => m.id === probe1Id).ts = Date.now() - 60000;
   if (moved) state.moves = [{ type: "moved", ts: Date.now() + (moved.late || 0), taskId: moved.card, to: moved.to }];
+  const pageProbes = [];
+  if (pageSize) for (let i = 0; i < 13; i++) {
+    const text = `PAGE-PROBE-${i}: a note for this seat`;
+    const message = await post("/send", { from: "operator@mac", to: session, text });
+    pageProbes.push({ id: message.id, text });
+  }
   if (sessionRead) {
     // the session reads it through its OWN inbox path (the seat's relay_inbox call in the live
     // incident). Non-peek read, so the hub ledger advances — the other path has now consumed it.
     const r = await (await fetch(`${HUB}/inbox?session=${encodeURIComponent(session)}&since=0`)).json();
     if (!r.messages.length) console.log("  FAIL  the session-side read got an empty inbox — drill window missed");
   }
+  const renderedIds = [probe1Id, ...pageProbes.map(m => m.id)].slice(pageSize ? -pageSize : 0);
+  writeFileSync(join(work, "render-ids.json"), JSON.stringify(renderedIds));
+  if (rendered === "mid") writeFileSync(renderedFile, JSON.stringify({ ids: renderedIds, at: Date.now(), source: "inbox" }) + "\n");
+  if (sessionRead && handled) await post("/send", { from: session, to: replyTo, re: probe1Id, kind: replyKind, text: "Answered the probe", wake: false });
   writeFileSync(RELEASE, "go\n");
   let fileHadSeen = false;
   if (restart) {
@@ -149,6 +188,7 @@ exit 0
   const turns = read(LOGF).split("===TURN").filter(t => t.trim());
   return {
     probe1Turns: turns.filter(t => t.includes(probe)),
+    pageTurns: [probe, ...pageProbes.map(m => m.text)].map(text => turns.filter(t => t.includes(text)).length),
     probe2Turns: turns.filter(t => t.includes("SECOND-PROBE")),
     fileHadSeen, PENDF, pendingLeft: owes(PENDF),
     probe1Consumed: seenHas(probe1Id),
@@ -172,6 +212,49 @@ exit 0
   ok("the seat record knows the consumed id", r.probe1Consumed);
   ok("the sender hears nothing — the seat DID turn on the message, so no demotion notice",
     true, "(guarded by the filter order; a demotion here would lie)");
+}
+
+// #18521: a network claim is not proof that the tool result reached the model.
+// This is also what the old Stop hook did to a message arriving between peek and claim.
+{
+  const r = await drill({ sessionRead: true, handled: false });
+  ok("#18521: a claimed but unanswered message gets a fresh turn",
+    r.probe1Turns.length === 1, `got ${r.probe1Turns.length} runner wake(s)`);
+}
+
+for (const spec of [
+  { name: "ordinary turn recovers an unseen claim", ordinary: true, handled: false, expected: 1 },
+  { name: "ordinary turn suppresses a handled reply", ordinary: true, expected: 0 },
+  { name: "a reply to another sender is not proof", replyTo: "someone-else", expected: 1 },
+  { name: "a status with re is not an answer", replyKind: "status", expected: 1 },
+  { name: "missing reply evidence errs toward redelivery", recentDown: true, expected: 1 },
+]) {
+  const r = await drill({ sessionRead: true, ...spec });
+  ok(`#18521: ${spec.name}`, r.probe1Turns.length === spec.expected,
+    `got ${r.probe1Turns.length} runner wake(s), expected ${spec.expected}`);
+}
+
+// Exact rendering evidence, independently of replies and the hub's claimed range.
+for (const spec of [
+  { rendered: "mid", ordinary: false, expected: 0 },
+  { rendered: "late", ordinary: false, expected: 1 },
+  { rendered: "mid", ordinary: true, expected: 0 },
+  { rendered: "late", ordinary: true, expected: 1 },
+]) {
+  const r = await drill({ ...spec, sessionRead: true, handled: false, probe: "READ-ONLY-NOTE: no reply needed" });
+  ok(`#18521: ${spec.ordinary ? "ordinary" : "kickoff"} ${spec.rendered} rendered note needs ${spec.expected} extra turns`,
+    r.probe1Turns.length === spec.expected, JSON.stringify(r.probe1Turns));
+}
+{
+  const r = await drill({ sessionRead: true, handled: false, rendered: "mid", pageSize: 10, probe: "PAGE-PROBE-FIRST: a note for this seat" });
+  ok("#18521: ten shown out of fourteen suppress exactly ten, the four hidden messages come again",
+    r.pageTurns.join(",") === "1,1,1,1,0,0,0,0,0,0,0,0,0,0", JSON.stringify(r.pageTurns));
+}
+
+for (const legacy of ["old", "fresh"]) {
+  const r = await drill({ legacy, sessionRead: true, handled: false, probe: "LEGACY-NOTE: a range claimed me" });
+  ok(`#18521: legacy ${legacy} mail ${legacy === "old" ? "stays consumed across upgrade" : "needs new evidence"}`,
+    r.probe1Turns.length === (legacy === "old" ? 0 : 1), `${r.probe1Turns.length} extra turns`);
 }
 
 // ---- drill 2 (control): nobody reads the probe mid-turn. The runner's wake is the one

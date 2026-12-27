@@ -259,8 +259,8 @@ test("a message from the assigner stops the check, goes first and uses no round"
 
 test("killed right after the turn, before its messages are let go: nothing is lost and nothing is repeated", async () => {
   let armed = false, held = false;
-  // The runner asks for its own row at the end of a clean turn, before it writes the empty queue.
-  const link = await between(req => armed && !held && req.url.startsWith("/peer?") && (held = true) ? "hold" : "");
+  // The runner checks exact replies at the clean boundary, before it writes the empty queue.
+  const link = await between(req => armed && !held && req.url.startsWith("/recent?") && (held = true) ? "hold" : "");
   const s = await scenario("window", { through: link.base, turns: [["good"], ["again"]] });
   try {
     armed = true;

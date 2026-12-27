@@ -19,7 +19,7 @@ import { resolveProject, hostId, resolveHubInfo, nonSeatReason, orchWriterSid, r
 import { processYieldsLease } from "./lib/helper-host.mjs";
 import { writeHandoff } from "./hooks/lib/handoff.mjs";
 import { signedPost, signedGet } from "./hooks/lib/api.mjs";
-import { ledgerPaths, anchorCursor, readCursor, writeCursor } from "./hooks/lib/inbox-ledger.mjs";
+import { ledgerPaths, anchorCursor, readCursor, writeCursor, recordRendered } from "./hooks/lib/inbox-ledger.mjs";
 import { formatInboxPage, fmtMessage } from "./hooks/lib/inbox-page.mjs";
 import { assertNoSecrets } from "./lib/scrub.mjs";
 import { isAddressablePeer, registeredOrchestrator } from "./lib/orchestrator-target.mjs";
@@ -973,6 +973,7 @@ server.registerTool("relay_inbox", {
     // History paging peeks from 0 and filters: it must not advance the delivery ledger.
     const { messages } = await peekInbox(0, Number(process.env.RELAY_INBOX_TIMEOUT_MS));
     const page = formatInboxPage((messages || []).filter(m => Number(m.id) < before));
+    recordRendered(sessionLedger, page.messages, "inbox");
     return { content: [{ type: "text", text: page.text || `(nothing older than #${before})` }],
       structuredContent: { messages: page.messages.map(inboxMessage), shown: page.shown, hidden: page.hidden, before: page.before, cursor } };
   }
@@ -983,6 +984,7 @@ server.registerTool("relay_inbox", {
   const fresh = (res?.messages || []).filter(m => Number(m?.id) > floor);
   adoptInboxCursor(res, fresh);
   const page = formatInboxPage(fresh);
+  recordRendered(sessionLedger, page.messages, "inbox");
   return { content: [{ type: "text", text: page.text || "(no new messages)" }],
     structuredContent: { messages: page.messages.map(inboxMessage), shown: page.shown, hidden: page.hidden, before: page.before, cursor } };
 });
@@ -1003,7 +1005,9 @@ server.tool("relay_wait", "Long-poll up to `timeout` seconds for the next messag
     const floor = res?.rewound ? 0 : cursor;
     const fresh = (res?.messages || []).filter(m => Number(m?.id) > floor);
     adoptInboxCursor(res, fresh);
-    return { content: [{ type: "text", text: fresh.length ? fresh.map(fmt).join("\n") : "(timed out, no message)" }] };
+    const text = fresh.length ? fresh.map(fmt).join("\n") : "(timed out, no message)";
+    recordRendered(sessionLedger, fresh, "wait");
+    return { content: [{ type: "text", text }] };
   });
 
 const HEARTBEAT_MS = Number(process.env.RELAY_HEARTBEAT_MS || 60 * 1000);

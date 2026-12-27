@@ -9,8 +9,8 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { resolveProject, hostId, busDir } from "../lib/project.mjs";
-import { signedGet } from "./lib/api.mjs";   // signed: enforce hubs 401 unsigned reads — unsigned, T2 delivery is silently dead
-import { ledgerPaths, ensureStart, anchorCursor, readCursor, readCursorStrict, writeCursor } from "./lib/inbox-ledger.mjs";
+import { signedGet, signedPost } from "./lib/api.mjs";   // signed: enforce hubs 401 unsigned reads — unsigned, T2 delivery is silently dead
+import { ledgerPaths, ensureStart, anchorCursor, readCursor, readCursorStrict, writeCursor, recordRendered } from "./lib/inbox-ledger.mjs";
 import { readArm, clearArm, markHandedOff, subagentsActive } from "./lib/handoff.mjs";
 import { hostHere } from "../lib/helper-host.mjs";
 import { unfiledQuestionTurn } from "./lib/await-operator.mjs";
@@ -235,14 +235,11 @@ async function main() {
     return stalledContractCheck({ session, project, instanceId });
   }
 
-  // Committed now: claim delivery for real so neither inbox-deliver nor the deferred waker repeats it.
-  let next = Math.max(floor, ...direct.map(m => Number(m?.id) || 0));
+  // Acknowledge only this snapshot. A second consuming GET could claim a newer message
+  // that is absent from the reason below. The hub keeps its range cursor; local evidence is exact.
+  const next = Math.max(floor, ...direct.map(m => Number(m.id) || 0));
   try {
-    const claim = await signedGet(`/inbox?session=${encodeURIComponent(session)}&since=${cursor}`, { timeoutMs: FETCH_TIMEOUT_MS, session, instance: instanceId, project });
-    if (claim.ok) {
-      const claimed = Number(claim.json?.cursor);
-      if (Number.isSafeInteger(claimed) && claimed > next) next = claimed;
-    }
+    await signedPost("/delivered", { session, upTo: next }, { timeoutMs: FETCH_TIMEOUT_MS, session, instance: instanceId, project });
   } catch {}
   writeCursor(paths, next);
   if (sessionPaths !== paths) writeCursor(sessionPaths, next);
@@ -255,6 +252,7 @@ async function main() {
     `and do whatever they need. If it only needs an acknowledgement, send a short one. ` +
     `Then you may stop — this check will not block you a second time.`;
 
+  recordRendered(sessionPaths, direct, "stop");
   process.stdout.write(JSON.stringify({ decision: "block", reason }));
   process.exit(0);
 }

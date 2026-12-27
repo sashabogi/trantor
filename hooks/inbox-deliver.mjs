@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { resolveProject, hostId, busDir } from "../lib/project.mjs";
 import { signedGet } from "./lib/api.mjs";   // signed: enforce hubs 401 unsigned reads — unsigned, T1 delivery is silently dead
-import { ledgerPaths, ensureStart, anchorCursor, readCursor, readCursorStrict, writeCursor } from "./lib/inbox-ledger.mjs";
+import { ledgerPaths, ensureStart, anchorCursor, readCursor, readCursorStrict, writeCursor, recordRendered } from "./lib/inbox-ledger.mjs";
 import { hostHere } from "../lib/helper-host.mjs";
 import { formatHookMessages, INBOX_HOOK_LIMIT, INBOX_HOOK_CHARS } from "./lib/inbox-page.mjs";
 
@@ -190,7 +190,7 @@ async function main(stdinRaw) {
 
   if (!messages.length) return "{}";
 
-  const { lines } = formatHookMessages(messages, {
+  const { lines, messages: rendered } = formatHookMessages(messages, {
     session,
     limit: MAX_INJECT,
     capChars: MAX_INJECT_CHARS,
@@ -206,6 +206,7 @@ async function main(stdinRaw) {
     `If a message just needs an ack, send a short one. You can keep working after responding.\n` +
     `</trantor-inbox>\n`;
 
+  recordRendered(sessionPaths, rendered, "hook");
   return emit(ctx);
 }
 
