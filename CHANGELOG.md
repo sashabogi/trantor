@@ -4,6 +4,12 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.165 (2026-12-27)
+
+- Answering a permission question from the iPhone works again when Claude Code counts down in it. The ticking time made it a new question every few seconds, so your answer was dropped while you confirmed with Touch ID. You don't need a new iPhone build for this.
+- Show on an older question opens it in full view. It used to open behind the message box, with only its top edge visible.
+- The chat no longer prints Claude Code's note about how far it scaled a picture down.
+
 ## CLI 0.18.281 (2026-12-27)
 
 - A message you send while an agent is still starting shows up for it right away.

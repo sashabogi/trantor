@@ -78,10 +78,33 @@ pub(crate) fn read(screen: &str) -> Option<ScreenPrompt> {
     })
 }
 
+/// Claude Code counts down inside the question ("will automatically block this request in 1:18"). The time
+/// left is not part of what is asked: with it in the id, a question became a new one every few seconds and an
+/// answer that waited for Touch ID was thrown away. Only that sentence is touched, never the command above it.
+fn without_countdown(text: &str) -> String {
+    const PHRASE: &str = "Claude Code will automatically ";
+    let Some(at) = text.rfind(PHRASE) else { return text.to_string() };
+    let (asked, sentence) = text.split_at(at);
+    let mut out = asked.to_string();
+    let mut after_in = false;
+    // A shorter time can also move the line breaks of this sentence.
+    for word in sentence.split_whitespace() {
+        let time = after_in && word.starts_with(|c: char| c.is_ascii_digit())
+            && word.chars().all(|c| c.is_ascii_digit() || matches!(c, ':' | 'h' | 'm' | 's' | ',' | '.'));
+        if !time {
+            after_in = word == "in";
+            out.push_str(word);
+            out.push(' ');
+        }
+    }
+    out
+}
+
 impl ScreenPrompt {
     fn id(&self, session: &str) -> String {
         let mut hash = std::collections::hash_map::DefaultHasher::new();
-        (session, &self.question).hash(&mut hash);
+        let Question { title, text, options } = &self.question;
+        (session, title, without_countdown(text), options).hash(&mut hash);
         format!("{ID_PREFIX}{:016x}", hash.finish())
     }
 
@@ -160,6 +183,32 @@ mod tests {
         }
         assert_eq!(read(&TWO_TOOLS.replace("1. Yes", "1. [ ] One")), None, "boxes need more than one key");
         assert_eq!(read(&TWO_TOOLS.replace("1. Yes", "1. ☐ One")), None);
+    }
+
+    /// The operator's screen of 2026-12-27: the answer was dropped while Touch ID was open.
+    const COUNTDOWN: &str = "────────────────────────────\n Bash command\n\n   npm run build; tail -5 build.log\n   Run the production build\n\n Claude Code can't be sure it read this command the way the shell will.\n ⚠ Claude Code will automatically block this request in 1:18, to avoid\n holding up an unattended session\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel · Tab to amend\n";
+
+    #[test]
+    fn a_countdown_leaves_the_question_the_same() {
+        let offer = |screen: &str| read(screen).unwrap().offer("sid", 7);
+        let first = offer(COUNTDOWN);
+        assert!(first["text"].as_str().unwrap().contains("1:18"), "the person still sees the time left");
+        for later in ["1:15", "0:59", "45s", "1m 5s"] {
+            let screen = COUNTDOWN.replace("1:18", later);
+            assert_eq!(offer(&screen)["id"], first["id"], "{later}");
+            let sent = std::cell::RefCell::new(String::new());
+            let id = first["id"].as_str().unwrap();
+            assert_eq!(answer("sid", id, "row:0", || Ok(screen), |keys| { *sent.borrow_mut() = keys.into(); Ok(()) }), Ok(true));
+            assert_eq!(*sent.borrow(), "\r");
+        }
+        let wrapped = COUNTDOWN.replace("in 1:18, to avoid\n holding", "in 9s, to avoid holding");
+        assert_eq!(offer(&wrapped)["id"], first["id"], "the line can break elsewhere");
+        for other in [("tail -5", "tail -50"), ("npm run build;", "npm run deploy;"), ("block this request", "allow this request")] {
+            assert_ne!(offer(&COUNTDOWN.replace(other.0, other.1))["id"], first["id"], "{} is another question", other.1);
+        }
+        // The same words inside a command are the command.
+        let quoted = COUNTDOWN.replace("npm run build;", "echo Claude Code will automatically run in 5; ");
+        assert_ne!(offer(&quoted)["id"], offer(&quoted.replace("run in 5", "run in 6"))["id"]);
     }
 
     #[test]
