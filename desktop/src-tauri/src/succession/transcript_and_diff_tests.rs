@@ -192,6 +192,19 @@ fn is_meta_user_entry_renders_as_system_divider() {
 }
 
 #[test]
+fn the_picture_scale_note_stays_out_of_the_chat() {
+    let note = "[Image: original 6160x776, displayed at 2576x325. Multiply coordinates by 2.39 to map to original image.]";
+    for content in [serde_json::json!(note), serde_json::json!([{ "type": "text", "text": note }])] {
+        let row = serde_json::json!({ "type": "user", "isMeta": true, "message": { "content": content } }).to_string();
+        let snap = decode_chat_lines_with_context_window([row], 1, 0);
+        assert!(snap.turns.is_empty(), "neither a divider nor a message: {}", snap.turns.len());
+    }
+    let asked = serde_json::json!({ "type": "user", "message": { "content": format!("{note}\nwhat does this line mean?") } }).to_string();
+    let snap = decode_chat_lines_with_context_window([asked], 1, 0);
+    assert_eq!(snap.turns[0].role, "user");
+}
+
+#[test]
 fn a_message_starting_with_an_absolute_path_stays_user_speech() {
     // The first live file-drop regression: "/Users/…" matched a bare starts_with('/'),
     // rendered as bookkeeping, and the delivery receipt declared a delivered message lost.

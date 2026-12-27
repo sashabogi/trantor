@@ -268,7 +268,12 @@ pub(crate) fn is_harness_injection(t: &str) -> bool {
         "NEW BUS MESSAGES for you:",
     ];
     let t = t.trim_start();
-    MARKERS.iter().any(|m| t.starts_with(m))
+    MARKERS.iter().any(|m| t.starts_with(m)) || is_picture_scale_note(t)
+}
+
+/// Claude Code tells the model how far it scaled a picture down. Nobody reads that in the chat.
+fn is_picture_scale_note(t: &str) -> bool {
+    t.starts_with("[Image: original ") && t.contains(", displayed at ") && t.trim_end().ends_with(']') && !t.trim_end().contains('\n')
 }
 
 /// A paste typed into the terminal arrives wrapped in `<pasted_content id="…">…</pasted_content>`
@@ -367,7 +372,7 @@ pub(crate) fn idle_compaction_row(v: &serde_json::Value) -> bool {
 pub(crate) fn bookkeeping_divider_text(v: &serde_json::Value, content: &serde_json::Value) -> Option<String> {
     if v.get("isMeta").and_then(|m| m.as_bool()).unwrap_or(false) {
         let text = text_content(content);
-        return if text.trim().is_empty() {
+        return if text.trim().is_empty() || is_picture_scale_note(text.trim()) {
             None
         } else {
             Some(text)

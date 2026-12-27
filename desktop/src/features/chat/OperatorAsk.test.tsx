@@ -226,6 +226,26 @@ describe("OperatorAsk in Chat", () => {
     expect(button("Push now")).not.toBeNull();
   });
 
+  // The card opened behind the message box and only moved up when the next line of the chat arrived.
+  it("brings the whole question into view on Show, at the end of the chat and further up", async () => {
+    fakeHub([ask(52934)]);
+    const watched: Element[] = [];
+    vi.stubGlobal("ResizeObserver", class { observe(el: Element) { watched.push(el); } unobserve() {} disconnect() {} });
+    const near = vi.fn();
+    vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(near);
+    await mount(wrote(52934, Date.now()));
+    expect(watched.some(el => el.contains(card()) && el.matches("[data-chat-cards]"))).toBe(true);
+    const box = host.querySelector<HTMLElement>("[data-chat-cards]")!.parentElement!;
+    let top = 400;
+    Object.defineProperties(box, {
+      clientHeight: { configurable: true, get: () => 300 }, scrollHeight: { configurable: true, get: () => button("Push now") ? 860 : 700 },
+      scrollTop: { configurable: true, get: () => top, set: (value: number) => { top = value; } },
+    });
+    await click(button("Show"));
+    expect(top).toBe(860);
+    expect(near).not.toHaveBeenCalled();
+  });
+
   it("stays open for a question asked after the operator's last message", async () => {
     fakeHub([ask(52932)]);
     await mount(wrote(52932, Date.now() - 120_000));

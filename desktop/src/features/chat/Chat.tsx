@@ -539,6 +539,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
   const v2 = variant === "v2";
   const { chat, visible, setChat, bindTranscript, invalidateTranscript, onSwitchState, switching } = useConversationTranscript(deps, project, seat, machine, sessionId);
   const [switchHost, setSwitchHost] = useState<HTMLDivElement | null>(null);
+  const [cardsHost, setCardsHost] = useState<HTMLDivElement | null>(null);
   const [liveAsks, setLiveAsks] = useState<Record<string, OrchAsk>>({});
   const [revision, rebind] = useState(0);
   const scope = useMemo(() => ({ project, seat, machine, sessionId, revision }), [project, seat, machine, sessionId, revision]);
@@ -709,13 +710,19 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
     const observer = "ResizeObserver" in globalThis ? new ResizeObserver(restoreScroll) : null;
     observer?.observe(el);
     if (content.current) observer?.observe(content.current);
+    // questions sit below the conversation, so opening one doesn't resize it
+    if (cardsHost) observer?.observe(cardsHost);
     if (switchHost) observer?.observe(switchHost);
     return () => {
       window.removeEventListener("resize", restoreScroll);
       el.removeEventListener(READER_JUMP_EVENT, noteReaderInput);
       observer?.disconnect();
     };
-  }, [chatVisible, noteReaderInput, restoreScroll, switchHost]);
+  }, [chatVisible, noteReaderInput, restoreScroll, cardsHost, switchHost]);
+  const showCard = useCallback((card: HTMLElement) => {
+    if (readingTop.current === null) restoreScroll();
+    else card.scrollIntoView?.({ block: "nearest" });
+  }, [restoreScroll]);
   useLayoutEffect(() => {
     if (v2) restoreScroll();
   }, [v2, restoreScroll, scope, chat.turns.length, echoes.length]);
@@ -1639,6 +1646,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
         )}
         {!history && !v2 && <EchoConversation project={project} target={target} userTexts={userTexts} working={working} onSent={sync}
           send={(text, target) => invokeFn("pane_send", { target, text })} />}
+        <div ref={setCardsHost} data-chat-cards>
         {activeLiveAsk && !sidecarCovered && (
           <div key={JSON.stringify([askKey(activeLiveAsk), activeLiveAsk.ts, activeLiveAsk.questions])} className={`mb-3 ${v2 ? "px-4" : ""}`}>
             <div className="mb-1 text-[length:calc(10.5px*var(--chat-scale,1))] uppercase tracking-wider text-tr-muted">
@@ -1648,10 +1656,11 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
               : <LiveAskCard ask={activeLiveAsk} onAnswer={answerAsk} invokeFn={invokeFn} />}
           </div>
         )}
-        <OperatorAsk project={project} enabled={!history && seat === "orchestrator" && !machine} className={v2 ? "px-4" : ""} wroteAt={wroteAt} />
+        <OperatorAsk project={project} enabled={!history && seat === "orchestrator" && !machine} className={v2 ? "px-4" : ""} wroteAt={wroteAt} onOpened={showCard} />
         {showTerminal && !(seat === "orchestrator" && !machine && startupTrust) && <TerminalPrompt key={dialog ? JSON.stringify([live?.ts, dialog]) : "terminal"}
           dialog={dialog} preview={unknown ? preview : ""} open={onOpenTerminal ?? (() => openWorkspaceSeat(project, seat))}
           choose={dialog && offered?.visible && offered.target === binding?.pane ? choice => answerAsk(offered, { choice }) : undefined} />}
+        </div>
         {!history && v2 && <div ref={setSwitchHost} className="px-4" data-switch-transcript />}
         <div ref={foot} />
       </div>

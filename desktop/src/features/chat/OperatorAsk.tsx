@@ -2,7 +2,7 @@
 // message the Inbox could always answer — but the operator was reading Chat, which only printed it.
 // This is that question inside the conversation: its quick answers or a reply, sent exactly as the
 // Inbox sends it (a reply with `re` set to the ask), so the hub, the Inbox and the phone see one answer.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Check, MessageCircleQuestion, X } from "lucide-react";
 import { HubClient, hubForProject, type Message } from "../../shared/api/client";
 import { useTasks } from "../../shared/tasks";
@@ -31,11 +31,15 @@ function useProjectClient(project: string | null): HubClient | null {
   return project && resolved?.project === project ? resolved.client : null;
 }
 
-function AskCard({ item, settled, onAnswer, onDismiss }: {
+function AskCard({ item, settled, onAnswer, onDismiss, onOpened }: {
   item: MessageItem; settled: boolean; onAnswer: (text: string) => Promise<void>; onDismiss: () => Promise<void>;
+  onOpened?: (card: HTMLElement) => void;
 }) {
   // #17760: folded, an old question keeps no answer button to press by mistake.
   const [unfolded, setUnfolded] = useState(false);
+  const opened = useRef<HTMLElement | null>(null);
+  // The answers are the reason to press Show, so they must not open behind the message box.
+  useLayoutEffect(() => { if (unfolded && opened.current) onOpened?.(opened.current); }, [unfolded, onOpened]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [sending, setSending] = useState<string | null>(null);
@@ -71,7 +75,7 @@ function AskCard({ item, settled, onAnswer, onDismiss }: {
     </section>
   );
   return (
-    <section data-testid="operator-ask" data-ask-id={message.id} aria-label={`Question from ${who}`}
+    <section ref={opened} data-testid="operator-ask" data-ask-id={message.id} aria-label={`Question from ${who}`}
       className="flex flex-col gap-2 rounded-xl border border-[var(--v2-warn-edge)] bg-[var(--v2-panel)] px-3 py-2.5">
       <div className="flex items-center gap-2 text-v2-small text-[var(--v2-muted)]">
         <UIIcon icon={MessageCircleQuestion} size={14} aria-hidden className="shrink-0 text-[var(--v2-warn)]" />
@@ -101,7 +105,9 @@ function AskCard({ item, settled, onAnswer, onDismiss }: {
   );
 }
 
-function OpenAsks({ project, client, className, wroteAt }: { project: string; client: HubClient; className: string; wroteAt: number | null }) {
+function OpenAsks({ project, client, className, wroteAt, onOpened }: {
+  project: string; client: HubClient; className: string; wroteAt: number | null; onOpened?: (card: HTMLElement) => void;
+}) {
   const data = useInboxData(client);
   const cards = useTasks(client);
   // An answer recorded anywhere (the Inbox, another window) drops the ask here at once.
@@ -138,7 +144,7 @@ function OpenAsks({ project, client, className, wroteAt }: { project: string; cl
   return (
     <div data-operator-asks className={`flex flex-col gap-2 ${className}`}>
       {asks.map(item => <AskCard key={item.key} item={item} settled={mayBeSettled(item.ts, wroteAt)}
-        onAnswer={text => reply(item.message, text)} onDismiss={() => dismiss(item.message)} />)}
+        onAnswer={text => reply(item.message, text)} onDismiss={() => dismiss(item.message)} onOpened={onOpened} />)}
       {shown && (
         <div role="status" data-testid="operator-ask-answered" className="flex items-start gap-2 text-v2-small text-[var(--v2-muted)]">
           <UIIcon icon={Check} size={14} aria-hidden className="mt-0.5 shrink-0 text-[var(--v2-ok)]" />
@@ -151,10 +157,11 @@ function OpenAsks({ project, client, className, wroteAt }: { project: string; cl
 
 /** The project's open operator asks, answerable where the operator reads them. `enabled` is false for
  *  a session history or a seat's chat; `className` carries the host's horizontal padding. */
-export function OperatorAsk({ project, enabled = true, className = "", wroteAt = null }: {
+export function OperatorAsk({ project, enabled = true, className = "", wroteAt = null, onOpened }: {
   project: string; enabled?: boolean; className?: string; /** When the operator last wrote in this chat. */ wroteAt?: number | null;
+  /** A folded question was opened: the host brings it into view. */ onOpened?: (card: HTMLElement) => void;
 }) {
   const client = useProjectClient(enabled ? project : null);
   if (!client) return null;
-  return <OpenAsks project={project} client={client} className={className} wroteAt={wroteAt} />;
+  return <OpenAsks project={project} client={client} className={className} wroteAt={wroteAt} onOpened={onOpened} />;
 }
