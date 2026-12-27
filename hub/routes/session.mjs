@@ -1,4 +1,5 @@
 import { createChatActivityRecorder } from "../project-activity.mjs";
+import { createPhoneHistoryRuntime } from "./phone-history.mjs";
 import { parseDiffComment } from "./phone-preview.mjs";
 import { hashId } from "../notifier.mjs";
 import { orchestratorPresence } from "../orchestrator.mjs";
@@ -45,6 +46,7 @@ export function createSessionRuntime({ state, markDirty, appendEvent, pushEventT
   const now = () => Date.now();
   const chatActivity = createChatActivityRecorder({ state, markDirty, now });
   state.chatHosts ??= {};
+  const history = createPhoneHistoryRuntime({ state, pushEventToStreams });
   const mirrors = new Map();     // project -> { session, total, turns: Map(idx->turn), have, meta, updatedAt, host }
   const { findPrompt, phonePromptView, isLivePrompt, attachmentPath, unlinkAttachments,
     parseAttachments, storeAttachments, expireQueued, trimPrompts, queueFull, queueProjectStart,
@@ -218,6 +220,7 @@ function pruneMachinesHealth() {
   const MACHINE_LABEL = /^[a-z0-9-]{1,24}$/;
 
   async function route({ req, res, q, P, auth, ctx }) {
+    if (await history.route({ req, res, q, P, auth, ctx })) return true;
     const isChat = P === "/session/chat";
     const isPrompts = P === "/session/prompts";
     const isPrompt = P === "/session/prompt" || P === "/session/prompt/claim" || P === "/session/prompt/ack" || P === "/session/prompt/cancel";

@@ -151,7 +151,9 @@ function routeMessageViews({ req, res, q, P, auth, ctx }) {
       const entry = {
         session, res, events: q.events === "1", personFeed: q.audience === "person",
         readsMessage: m => inboxReadable(auth, m, session),
-        readsEvent: ev => canRead(auth, ev.project || ""),
+        readsEvent: ev => ev.type === "history.requested"
+          ? auth?.identity?.name === ev.host && ctx.scopeAllows(auth.identity, ev.project, "owner")
+          : canRead(auth, ev.project || ""),
       };
       streams.push(entry);
       const ka = setInterval(() => {
