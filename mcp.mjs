@@ -29,6 +29,7 @@ import { deploymentVerdict, verifiedSha, appendDeployment } from "./lib/deploy-v
 import { createBrowserClient, BrowserError } from "./lib/browser-client.mjs";
 import { appClick, appControlTool, appNavigate, appRead, appScreenshotTool, appWindow } from "./lib/app-screenshot.mjs";
 import { readFile } from "node:fs/promises";
+import { registerHistoryTool } from "./lib/history/tool.mjs";
 
 import { dep } from "./lib/dep.mjs";
 import { createSender, unsavedNote } from "./lib/send-once.mjs";
@@ -156,6 +157,7 @@ const sendMessage = createSender({ post: payload => api("POST", "/send", payload
 const fmt = fmtMessage;
 
 const server = new McpServer({ name: "trantor", version: "0.1.0" });
+registerHistoryTool(server, z, { project: PROJECT, session: SESSION });
 
 const browser = createBrowserClient({ session: SESSION, project: PROJECT,
   label: process.env.TRANTOR_ORCH === PROJECT ? "orchestrator" : SESSION.split(":")[0] });
