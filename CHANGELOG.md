@@ -4,6 +4,14 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.281 (2026-12-27)
+
+- A message you send while an agent is still starting shows up for it right away.
+- `trantor patrol` no longer calls open windows dead. It used to list the main window of every project.
+- `trantor machine setup --step enroll` without a project takes the projects that machine already has. It used to say ok and do nothing.
+- Agents on an added machine stop logging a Git error at every start.
+- With the hub updated too, a new question also refreshes the iPhone widgets while the app is closed.
+
 ## Trantor 2.1.164 (2026-12-27)
 
 - Your Mac can answer when your iPhone asks for past chats, also for projects that aren't open. The search screens come with a later iPhone build. Needs CLI 0.18.280.
