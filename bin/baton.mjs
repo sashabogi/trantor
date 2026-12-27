@@ -9,7 +9,7 @@ import { homedir } from "node:os";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { checkHandoffArgs } from "./baton-args.mjs";
-import { writeHandoff, spawnBaton, resolveHandoffSurface, armBaton, contextUsage, controllingTty, turnInFlight, lastRowMidTurn, armMaxMs, sessionProcessState, stdinCarriesMarkdown } from "../hooks/lib/handoff.mjs";
+import { writeHandoff, spawnBaton, resolveHandoffSurface, armBaton, contextUsage, controllingTty, turnInFlight, lastRowMidTurn, armMaxMs, sessionProcessState, stdinCarriesMarkdown, hasOrchPane, paneSurfaceEnv } from "../hooks/lib/handoff.mjs";
 import { loadPendingHandoff } from "../hooks/lib/handoff-claims.mjs";
 import { handoffDir } from "../lib/project.mjs";
 import { hostsSession } from "../lib/helper-host.mjs";
@@ -94,8 +94,8 @@ function autoBaton() {
   // process would ever run. Write now; the record describes a session that is over.
   const processState = sessionProcessState(sessionId);
   if (processState === "dead") console.log(`session ${sessionId} has no live process — at its boundary, writing now`);
-  // The app says so when it keeps helpers running through a handoff; then only the turn itself counts (#17989).
-  const helpersKept = process.env.TRANTOR_HELPERS_KEPT === "1";
+  // Helpers keep running through a handoff in a pane, the app's and the typed one; then only the turn itself counts (#17989).
+  const helpersKept = process.env.TRANTOR_HELPERS_KEPT === "1" || !!paneSurfaceEnv() || hasOrchPane(project);
   if (!force && processState !== "dead" && (helpersKept ? lastRowMidTurn(transcript) : turnInFlight(transcript))) {
     armBaton(sessionId, {
       projectDir: cwd,

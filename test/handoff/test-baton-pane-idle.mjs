@@ -54,4 +54,17 @@ for (const [name, tail] of [['finished', finished], ['interrupted', interrupted]
     assert.equal(drill(tail, 'working').reopened, false);
   });
 }
+const ago = ms => ({ timestamp: new Date(Date.now() - ms).toISOString() });
+const summary = (extra = {}) => row('system', { subtype: 'stop_hook_summary', hookErrors: [], preventedContinuation: false, ...extra });
+test('Stop hooks that let the turn go end it', () => assert.equal(drill(`${finished}\n${summary()}`).reopened, true));
+test('a Stop hook that objects does not end the turn', () => assert.equal(drill(`${finished}\n${summary({ hookErrors: ['more to do'] })}`).reopened, false));
+for (const [name, next] of [['a hidden prompt', row('user', { isMeta: true, message: { content: 'wake' } })], ['a queued message', row('queue-operation', { operation: 'enqueue' })]]) {
+  test(`${name} after the Stop hooks may be a new turn`, () => assert.equal(drill(`${finished}\n${summary()}\n${next}`).reopened, false));
+}
+for (const [name, type, message] of [['finished', 'assistant', JSON.parse(finished).message], ['interrupted', 'user', JSON.parse(interrupted).message]]) {
+  test(`a ${name} turn is over once nothing follows it for a minute`, () => {
+    assert.equal(drill(row(type, { message, ...ago(90_000) })).reopened, true);
+    assert.equal(drill(row(type, { message, ...ago(10_000) })).reopened, false);
+  });
+}
 test('new work during process lookup closes the gate again', () => assert.equal(drill(ended, 'working', { restart: true }).reopened, false));

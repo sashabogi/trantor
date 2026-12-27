@@ -165,7 +165,7 @@ async function waitForBoundary(pane) {
         return info;
       }
     }
-    if (Date.now() > deadline) { log(`idle deadline passed (still ${status}) — giving up, handoff waits on disk`); process.exit(1); }
+    if (Date.now() > deadline) { const why = `idle deadline passed (still ${status}) — giving up, handoff waits on disk`; log(why); console.error(why); process.exit(1); }
     await sleep(3000);
   }
 }

@@ -13,6 +13,8 @@ export const PROJECT = "sample", LEAD = "testbox:sample", OLD = "old-session", N
 
 const at = ms => new Date(ms).toISOString();
 export const turnEnded = (ms = Date.now()) => ({ type: "system", subtype: "turn_duration", timestamp: at(ms) });
+/** What Claude Code leaves instead while helpers still work: only its Stop hooks' summary, and no turn_duration. */
+export const letGo = (ms = Date.now(), more = {}) => ({ type: "system", subtype: "stop_hook_summary", hookCount: 7, hookErrors: [], preventedContinuation: false, stopReason: "", timestamp: at(ms), ...more });
 export const says = (text, ms = Date.now()) => ({ type: "assistant", uuid: `final-${ms}`, timestamp: at(ms), message: { id: `m-${ms}`, stop_reason: "end_turn", content: [{ type: "text", text }] } });
 export const asks = (text, ms = Date.now()) => ({ type: "user", timestamp: at(ms), message: { content: text } });
 export const calls = (name, id, input = {}, ms = Date.now()) => ({ type: "assistant", timestamp: at(ms), message: { stop_reason: "tool_use", content: [{ type: "tool_use", id, name, input }] } });
@@ -68,7 +70,7 @@ if (verb === "pane run") {
 }
 if (verb === "pane close") { delete state.panes[id]; save(); }
 if (verb === "pane process-info") out({ process_info: { shell_pid: 1, foreground_processes: [pane.pid && alive(pane.pid) ? { name: "claude", pid: pane.pid, cmdline: "claude" } : { name: "zsh", pid: 1 }] } });
-if (verb === "agent get") { if (!pane.agent || (pane.pid && !alive(pane.pid))) { console.log(JSON.stringify({ error: { code: "agent_not_found" } })); process.exit(1); } out({ agent: { agent_status: "idle" } }); }
+if (verb === "agent get") { if (!pane.agent || (pane.pid && !alive(pane.pid))) { console.log(JSON.stringify({ error: { code: "agent_not_found" } })); process.exit(1); } out({ agent: { agent_status: pane.status || "idle" } }); }
 out({});
 `;
 

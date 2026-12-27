@@ -8,7 +8,7 @@ import { join, basename, dirname } from "node:path";
 import { homedir, hostname } from "node:os";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { armBaton, readArm, clearArm, noticeDue, LAST_NOTICE_FRAC, readConfig, contextUsage, warnFrac, alreadyHandedOff, markHandedOff, controllingTty, terminalWindowForTty, subagentsActive, armMaxMs } from "./lib/handoff.mjs";
+import { armBaton, readArm, clearArm, noticeDue, LAST_NOTICE_FRAC, readConfig, paneSurfaceEnv, contextUsage, warnFrac, alreadyHandedOff, markHandedOff, controllingTty, terminalWindowForTty, subagentsActive, armMaxMs } from "./lib/handoff.mjs";
 import { resolveProject, hostId } from "../lib/project.mjs";
 import { installedVersion } from "./lib/update-check.mjs";   // report our hook version so the hub can flag stale sessions
 import { signedPost } from "./lib/api.mjs";
@@ -87,7 +87,9 @@ async function maybeEarlyWarn(stdinRaw, session) {
 
     // Mid-build guard: never fire an auto baton-pass while this session is orchestrating sub-agents.
     // Defer without markHandedOff, so the baton genuinely retries on a later heartbeat.
-    if (subagentsActive(transcript)) {
+    // In a pane the helpers live on beside the successor (#17989), so they hold nothing up.
+    const helpersKept = !!paneSurfaceEnv();
+    if (!helpersKept && subagentsActive(transcript)) {
       process.stderr.write(`[trantor] context ${Math.round(usage.frac * 100)}% but sub-agents active — deferring baton pass\n`);
       return;
     }
@@ -139,7 +141,7 @@ async function maybeEarlyWarn(stdinRaw, session) {
     process.stderr.write(`[trantor] context ${Math.round(usage.frac * 100)}% of ${usage.window} — arming the baton for the next turn boundary (window ${windowId || "?"})\n`);
     // Arming does NOT markHandedOff: that guard would short-circuit this block and starve the backstop.
     // It is marked where the baton fires (here on the backstop, in Stop on the normal path).
-    armBaton(sessionId, { projectDir, transcript, reason: "context-warn", windowId, tty, tokens: usage.tokens });
+    armBaton(sessionId, { projectDir, transcript, reason: "context-warn", windowId, tty, tokens: usage.tokens, helpersKept });
     // Tell the RUNNING agent (once, at arm time): wrap up and author the boundary handoff yourself.
     tellAgent(sessionId, readArm(sessionId), "armed", usage.frac);
   } catch {}

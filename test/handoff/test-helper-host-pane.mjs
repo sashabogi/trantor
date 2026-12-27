@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { ended, eventually } from "../lib/waits.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
-import { answers, asks, calls, helperWorld, launched, LEAD, lines, NEW, OLD, PROJECT, says, turnEnded } from "../lib/helper-world.mjs";
+import { answers, asks, calls, helperWorld, launched, LEAD, letGo, lines, NEW, OLD, PROJECT, says, turnEnded } from "../lib/helper-world.mjs";
 
 scrubIdentityEnv();
 let hub, world;
@@ -40,6 +40,37 @@ test("with a helper in a long silent tool call the old process stays and the suc
   assert.equal(panes["W1:p2"].name, "orchestrator · sample");
   assert.doesNotMatch(panes["W1:p2"].command, new RegExp(OLD), "the successor is a new session");
   assert.deepEqual(world.prompts.map(prompt => prompt.target), ["W1:p2"], "the kickoff goes to the successor");
+});
+
+// As Claude Code really leaves it: helpers at work, no turn_duration row, and herdr says working all along.
+async function busyLooking(rows) {
+  world = await helperWorld();
+  world.old.helper("alpha", [asks("go"), calls("Bash", "t1", { command: "make" })]);
+  world.old.parent([asks("start"), launched("tool-alpha", "alpha"), ...rows]);
+  world.changeHerdr(state => { state.panes["W1:p1"].status = "working"; });
+}
+
+test("a finished turn is handed over although herdr says working for the helpers", async () => {
+  await busyLooking([says("Alpha is building."), letGo()]);
+  const ran = await world.baton([], { extra: { TRANTOR_BATON_IDLE_DEADLINE_S: "5" } });
+  assert.equal(ran.code, 0, world.log());
+  assert.equal(world.orchPane(), "W1:p2");
+  assert.equal(world.running(), true);
+});
+
+test("a turn that a Stop hook sent on is not handed over", async () => {
+  await busyLooking([says("Alpha is building."), letGo(Date.now(), { hookErrors: ["You have mail"] })]);
+  assert.equal((await world.baton([], { extra: { TRANTOR_BATON_IDLE_DEADLINE_S: "1" } })).code, 1);
+  assert.equal(world.orchPane(), "W1:p1");
+});
+
+test("the typed command hands over with helpers at work instead of only arming", async () => {
+  await busyLooking([says("Alpha is building."), letGo()]);
+  const ran = await world.run("bin/baton.mjs", [], { extra: { ...world.orchestrator, TRANTOR_NO_SCROOGE: "1" } });
+  assert.equal(ran.code, 0, ran.stderr);
+  assert.doesNotMatch(ran.stdout, /armed — it fires/);
+  await eventually(() => world.orchPane() === "W1:p2", "the successor's pane");
+  assert.equal(world.running(), true);
 });
 
 test("the successor is told which helpers still run, gets the report by bus, and then the old session leaves", async () => {
@@ -200,8 +231,8 @@ test("when nothing on disk says whether helpers work, nothing is ended", async (
 test("the app's question is answered without touching a session that has no helpers at work", async () => {
   world = await helperWorld();
   world.old.parent([calls("mcp__relay__relay_wait", "t1")]);
-  const ran = await world.run("bin/baton.mjs", ["--beside-helpers"]);
-  assert.match(ran.stdout, /helpers none/);
+  const ran = await world.run("bin/baton.mjs", ["--beside-helpers"], { extra: world.orchestrator });
+  assert.match(ran.stdout, /helpers none/, ran.stderr + world.log());
   assert.equal(world.running(), true);
   assert.deepEqual(Object.keys(world.herdr()), ["W1:p1"]);
 });

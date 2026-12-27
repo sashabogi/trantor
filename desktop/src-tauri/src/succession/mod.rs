@@ -43,6 +43,21 @@ pub(crate) fn helpers_hosted(ran: Result<(String, String), String>) -> Result<bo
     }
 }
 
+const BESIDE_HELPERS: &str = "helpers still work: the old session stays open for them, the new one opened beside it";
+
+/// With helpers at work the CLI opens the successor beside the old session and prompts it; nothing is ended.
+async fn handed_over_beside(project: &str, dir: &Path) -> Result<bool, String> {
+    let mut beside = trantor_cli::async_command();
+    beside.args(["handoff", "--beside-helpers"]).current_dir(dir);
+    let hosted = helpers_hosted(run_command_output(beside, "trantor handoff --beside-helpers").await)
+        .inspect_err(|why| app_trace(&format!("handoff[{project}]: stopped before anything was ended: {why}")))?;
+    if hosted {
+        app_trace(&format!("handoff[{project}]: helpers at work, successor opened beside the old session"));
+        crate::handoff_state::chain_stage(project, "OPENED", None);
+    }
+    Ok(hosted)
+}
+
 pub(crate) fn write_only_flag_rejected(stderr: &str) -> bool {
     stderr.contains("--write-only")
 }
@@ -454,6 +469,11 @@ async fn run_handoff(project: String, reason: Option<String>) -> Result<String, 
     // KICKOFF_CADENCE, bounded by HANDOFF_IDLE_DEADLINE; a deadline pass still ends the session
     // (the chain stays bounded) and the label names which side of the gate the kill happened on.
     crate::handoff_state::chain_stage(&project, "WRITTEN", None);
+    // #17989: herdr says working as long as helpers run, so with any at work this gate only costs time.
+    // The CLI waits for the end of the turn itself and opens the successor beside the old session.
+    if handed_over_beside(&project, &dir).await? {
+        return Ok(BESIDE_HELPERS.into());
+    }
     let gate_started = Instant::now();
     let gate_outcome = loop {
         let status = {
@@ -470,14 +490,9 @@ async fn run_handoff(project: String, reason: Option<String>) -> Result<String, 
     let gate_secs = gate_started.elapsed().as_secs();
     app_trace(&format!("handoff[{project}]: idle gate {} after {gate_secs}s", match gate_outcome { IdleGateOutcome::Idle => "passed", IdleGateOutcome::Deadline => "deadline" }));
 
-    // #17989: helpers run inside the old session. With any at work the CLI opens the successor
-    // beside it and prompts it; nothing is ended here.
-    let mut beside = trantor_cli::async_command();
-    beside.args(["handoff", "--beside-helpers"]).current_dir(&dir);
-    if helpers_hosted(run_command_output(beside, "trantor handoff --beside-helpers").await)? {
-        app_trace(&format!("handoff[{project}]: helpers at work, successor opened beside the old session"));
-        crate::handoff_state::chain_stage(&project, "OPENED", None);
-        return Ok("helpers still work: the old session stays open for them, the new one opened beside it".into());
+    // Asked again: a helper may have started while the gate waited, and the next step ends the session.
+    if handed_over_beside(&project, &dir).await? {
+        return Ok(BESIDE_HELPERS.into());
     }
 
     let mut info = identity_env::async_command("herdr");

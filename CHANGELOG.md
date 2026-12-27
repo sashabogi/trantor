@@ -4,6 +4,15 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.162 (2026-12-26)
+
+- Handing a chat over to a fresh one works again while its helpers are still running. The new chat opens beside the old one within seconds, and the old one stays open until its helpers are done. Before, nothing happened for ten minutes and then Trantor gave up without telling you. Needs CLI 0.18.277.
+
+## CLI 0.18.277 (2026-12-26)
+
+- `trantor handoff` hands over right away while helpers are running. It only noted the handoff for later before, and the automatic handoff waited for an end of the turn that Claude Code doesn't report while helpers work.
+- A handoff that gives up says why.
+
 ## Trantor 2.1.161 (2026-12-26)
 
 - A question that's still open on your Mac can be answered from the iPhone app and the chat again, also when messages from other agents arrived after it. The answer was refused with "That question was already answered or replaced".
