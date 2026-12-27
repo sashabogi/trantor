@@ -4,6 +4,18 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.164 (2026-12-27)
+
+- Your Mac can answer when your iPhone asks for past chats, also for projects that aren't open. The search screens come with a later iPhone build. Needs CLI 0.18.280.
+- Settings, Sessions and handoffs: a switch to keep past chats for search, and a button that deletes the saved chats of the open project. The original chats in Claude, Codex and the others stay where they are.
+
+## CLI 0.18.280 (2026-12-27)
+
+- A message that arrives just as an agent finishes its turn is no longer lost. It used to be marked as read without the agent seeing it, and the agent stayed idle.
+- Agents can look up what was said earlier in their own project, on the same computer, before they ask you again.
+- An agent starts on another machine even when the usual names are taken. Trantor finds a free one, and it no longer takes a name from the machine that holds it.
+- Deleted chats stay deleted. A chat you removed from the search could come back after you removed all of them.
+
 ## CLI 0.18.279 (2026-12-27)
 
 - You can add the same project to more than one extra machine. The second one used to be refused with "name-held", and its agents couldn't work in that project. Machines you already added keep their access.
