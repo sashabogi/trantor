@@ -3,7 +3,7 @@ import { CREW_SETTINGS_WORDS } from "./CrewSettings";
 import { FLEET_SETTINGS_WORDS } from "./FleetSettings";
 import { createContext, useContext } from "react";
 import type { ConfigMetadata } from "../../../shared/api/config";
-import { settingText, settingsIn } from "./settingPlaces";
+import { settingLabel, settingText, settingsIn } from "./settingPlaces";
 
 export type SectionId =
   | "chat" | "general" | "notifications" | "keyboard" | "accounts" | "phone" | "prompts"
@@ -67,6 +67,13 @@ export function filterSections(query: string, schema: readonly ConfigMetadata[] 
   const described = schema.filter(entry => rowMatches(query, entry.key, entry.doc));
   return SECTIONS.filter(section => described.some(entry => settingsIn(section.id).includes(entry.key))
     || rowMatches(query, section.label, section.desc, section.group, section.rows.join(" ")));
+}
+
+export const MAX_HITS = 4;
+/** The settings of one page whose own name matches, shown under it in the menu while searching. */
+export function settingHits(section: string, query: string): { key: string; label: string }[] {
+  if (!query.trim()) return [];
+  return settingsIn(section).map(key => ({ key, label: settingLabel(key) })).filter(({ label }) => !!label && rowMatches(query, label)).slice(0, MAX_HITS);
 }
 
 /** The rows of one page that the search keeps; a search that only matched the page keeps every row (#14268). */

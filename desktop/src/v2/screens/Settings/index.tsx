@@ -23,6 +23,7 @@ import { SourceControlPage } from "./SourceControlPage";
 import { SECTIONS, SettingsSchemaContext, filterSections, rowMatches, type SectionId } from "./sections";
 import { takeSettingsSection, watchSettingsSection } from "../../shell/settingsIntent";
 import { useSettingsData } from "./useSettingsData";
+import { useNotReady } from "../../../features/machines/useNotReady";
 import { settingLabel } from "./settingPlaces";
 
 function sameConfigKey(schemaKey: string, actual: string): boolean {
@@ -34,6 +35,8 @@ function sameConfigKey(schemaKey: string, actual: string): boolean {
 export function SettingsScreen({ client, project, onNavigate, onStartProject }: ScreenProps) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState<SectionId>(() => takeSettingsSection() ?? "general");
+  const [picked, setPicked] = useState<string>();
+  const [notReady, setNotReady] = useNotReady(active === "machines");
   const [schema, setSchema] = useState<readonly ConfigMetadata[]>([]);
   const page = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -66,6 +69,7 @@ export function SettingsScreen({ client, project, onNavigate, onStartProject }: 
       const controls = [...root.querySelectorAll<HTMLElement>("[data-settings-key]")];
       const registryTarget = controls.find(control => {
         const key = control.getAttribute("data-settings-key") ?? "";
+        if (picked) return sameConfigKey(picked, key);
         return schema.some(entry => sameConfigKey(entry.key, key) && rowMatches(query, entry.key, settingLabel(entry.key), entry.doc));
       });
       const target = registryTarget ?? root.querySelector<HTMLElement>("[data-settings-control]")
@@ -81,17 +85,17 @@ export function SettingsScreen({ client, project, onNavigate, onStartProject }: 
     observer.observe(root, { childList: true, subtree: true });
     const timer = setTimeout(() => { clear(); observer.disconnect(); }, 1600);
     return () => { clearTimeout(timer); observer.disconnect(); clear(); };
-  }, [active, query, matches, schema]);
+  }, [active, query, matches, schema, picked]);
   const def = SECTIONS.find(s => s.id === active);
 
   return (
     <div className="flex min-h-0 flex-1">
-      <SettingsNav sections={matches} active={active} query={query} onQuery={setQuery} onPick={setActive} />
+      <SettingsNav sections={matches} active={active} query={query} notReady={notReady} onQuery={q => { setPicked(undefined); setQuery(q); }} onPick={(id, key) => { setPicked(key); setActive(id); }} />
       <div data-settings-content className="v2-settings-content min-w-0 flex-1 overflow-auto">
         <div ref={page} data-settings-page className="v2-settings-page flex max-w-[860px] flex-col">
           {/* Machines draws its own header: a machine's page has its name there instead. */}
-          {(active !== "machines" || !matches.length) && <PageHeader title={def?.label ?? "Settings"} subtitle={def?.desc ?? ""} />}
-          {matches.length ? <SettingsSchemaContext.Provider value={schema}><Page id={active} props={{ client, project, onStartProject }} data={data} query={query} onNavigate={onNavigate} /></SettingsSchemaContext.Provider> : <p className="text-v2-base text-[var(--v2-muted)]">Try another setting name.</p>}
+          {(active !== "machines" || !matches.length) && <PageHeader title={def?.label ?? "Settings"} subtitle={def ? def.desc[0].toUpperCase() + def.desc.slice(1) : ""} />}
+          {matches.length ? <SettingsSchemaContext.Provider value={schema}><Page id={active} props={{ client, project, onStartProject }} data={data} query={query} onNavigate={onNavigate} onNotReady={setNotReady} /></SettingsSchemaContext.Provider> : <p className="text-v2-base text-[var(--v2-muted)]">Try another setting name.</p>}
         </div>
       </div>
     </div>
@@ -104,9 +108,10 @@ type PageProps = {
   data: ReturnType<typeof useSettingsData>;
   query: string;
   onNavigate: ScreenProps["onNavigate"];
+  onNotReady: (count: number) => void;
 };
 
-function Page({ id, props, data, query, onNavigate }: PageProps) {
+function Page({ id, props, data, query, onNavigate, onNotReady }: PageProps) {
   switch (id) {
     case "chat": return <ChatPage project={props.project} projects={data.projects} />;
     case "sites": return <SitesPage project={props.project} projects={data.projects} />;
@@ -128,7 +133,7 @@ function Page({ id, props, data, query, onNavigate }: PageProps) {
         <Button onClick={() => onNavigate("extensions")}>Open Extensions</Button>
       </div>
     );
-    case "machines": return <MachinesPage client={props.client} query={query} project={props.project} projects={data.projects} />;
+    case "machines": return <MachinesPage onNotReady={onNotReady} client={props.client} query={query} project={props.project} projects={data.projects} />;
     case "hub": return <HubPage onStartProject={props.onStartProject} />;
     case "identity": return <IdentityPage me={data.me} />;
     case "privacy": return <PrivacyPage query={query} />;

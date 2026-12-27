@@ -6,7 +6,7 @@ import { refreshMachineNames } from "../../../features/machines/MachineName";
 import { machineStates } from "../../../features/machines/machineState";
 import { onboardingStore, useMachineFlows, type OnboardingStore } from "../../../features/machines/onboardingStore";
 import { machineTasks, useMachineTasks, type MachineTasks } from "../../../features/machines/taskStore";
-import { testProjects, type MachineShow } from "../../../features/machines/pageModel";
+import { standing, testProjects, type MachineShow } from "../../../features/machines/pageModel";
 import { useMachineDetails } from "../../../features/machines/useMachineDetails";
 import { useMachineReports, type MachinesClient } from "../../../features/machines/useMachineReports";
 import { useSignedInHere } from "../../../features/machines/useSignedInHere";
@@ -26,9 +26,9 @@ import { LocalMachineSettings, MACHINE_WORDS } from "./OperatorSettings";
 import { rowMatches } from "./sections";
 
 export type { MachinesClient };
-type Props = { client: MachinesClient; query?: string; project: string; projects: string[]; tasks?: MachineTasks; onboarding?: OnboardingStore };
+type Props = { client: MachinesClient; query?: string; project: string; projects: string[]; tasks?: MachineTasks; onboarding?: OnboardingStore; onNotReady?: (count: number) => void };
 
-export function MachinesPage({ client, query = "", project, projects, tasks = machineTasks, onboarding = onboardingStore }: Props) {
+export function MachinesPage({ client, query = "", project, projects, tasks = machineTasks, onboarding = onboardingStore, onNotReady }: Props) {
   const [machines, setMachines] = useState<Machine[]>([]);
   const [local, setLocal] = useState("");
   const [adding, setAdding] = useState(false);
@@ -76,6 +76,9 @@ export function MachinesPage({ client, query = "", project, projects, tasks = ma
 
   const settingUp = (label: string) => running.some(task => task.label === label && task.busy)
     || flows.some(flow => flow.label === label && flow.busy && (flow.phase === "invite" || flow.phase === "setup"));
+  const allRead = !loading && !error && added.every(row => details[row.label] && !details[row.label].loading);
+  const notReady = added.filter(row => standing(details[row.label]?.show, settingUp(row.label)) === "not-ready").length;
+  useEffect(() => { if (allRead) onNotReady?.(notReady); }, [allRead, notReady, onNotReady]);
   const busy = (label: string) => working.split("|").includes(label);
   // This Mac is listed even when the machine list can't be read: its settings live on its page.
   const states = loading ? [] : machineStates(machines, local || HERE_PAGE, reports ?? []);

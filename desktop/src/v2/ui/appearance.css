@@ -14,8 +14,9 @@
 .v2-density-card { gap: calc(var(--v2-density-space) - 2px); padding: var(--v2-density-space) calc(var(--v2-density-space) + 2px); }
 .v2-density-row { padding: calc(var(--v2-density-space) * .5 - 1px) calc(var(--v2-density-space) * .5); }
 .v2-settings-row { gap: calc(var(--v2-density-space) * 2); padding: var(--v2-density-space) calc(var(--v2-density-space) + 6px); }
-.v2-settings-nav { gap: calc(var(--v2-density-space) * 1.5); padding: var(--v2-density-space); }
-.v2-settings-nav-row { padding: calc(var(--v2-density-space) * .5) calc(var(--v2-density-space) * .5 + 2px); }
+.v2-settings-nav { gap: calc(var(--v2-density-space) * 1.75); padding: calc(var(--v2-density-space) * 1.5) calc(var(--v2-density-space) + 2px); }
+.v2-settings-nav-row { min-height: calc(var(--v2-control-height) + 5px); padding: 0 10px; }
+.v2-settings-nav-row .v2-icon { color: var(--v2-muted); }
 .v2-settings-content { padding: calc(var(--v2-density-space) * 2) calc(var(--v2-density-space) * 4); }
 .v2-settings-page { gap: calc(var(--v2-density-space) * 2); }
 .v2-control { min-height: var(--v2-control-height); line-height: 1.4; transition: background-color var(--v2-motion-instant) var(--v2-ease), transform var(--v2-motion-instant) var(--v2-ease); }
@@ -67,4 +68,9 @@
 .v2-nav-row { background: transparent; color: var(--v2-text-2); }
 .v2-nav-row:hover { background: var(--v2-raised); }
 .v2-nav-row[data-selected="true"] { background: var(--v2-accent-soft); color: var(--v2-text); box-shadow: inset 3px 0 var(--v2-accent-text); }
+/* #18502: the open settings page stands out by itself, not by a tint you have to look for. */
+.v2-settings-nav-row[data-selected="true"], .v2-settings-nav-row[data-selected="true"]:hover { background: var(--v2-accent-solid); color: #fff; font-weight: 600; box-shadow: none; }
+.v2-settings-nav-row[data-selected="true"] .v2-icon { color: inherit; }
+.v2-settings-nav-count { background: var(--v2-warn-soft); color: var(--v2-warn); }
+[data-selected="true"] > .v2-settings-nav-count { background: rgba(255, 255, 255, .22); color: inherit; }
 .v2-nav-row[data-selected="true"]:hover { outline: 1px solid var(--v2-control-edge); outline-offset: -1px; }
