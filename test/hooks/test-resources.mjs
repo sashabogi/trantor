@@ -2,7 +2,7 @@
 import "../isolate-bus.mjs";
 // Fake process and multiplexer executables keep resource cleanup inside the fixture tree.
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -28,7 +28,20 @@ process.env.STUB_CMUX_JSON = CMUX_JSON;
 delete process.env.CREW_DRY_RUN;
 
 // ── stub executables (separate processes, never in-process) ───────────────────
+const HERDR_JSON = join(TMP, "herdr.json");
+process.env.STUB_HERDR_JSON = HERDR_JSON;
 const stubs = {
+  herdr: `#!/usr/bin/env node
+const fs = require("node:fs");
+const state = JSON.parse(fs.readFileSync(process.env.STUB_HERDR_JSON, "utf8"));
+const kind = process.argv[2];
+if (process.argv[3] !== "list") process.exit(2);
+const value = state[kind];
+if (value === "fail") process.exit(1);
+if (value === "timeout") { setTimeout(() => process.exit(0), 2500); }
+else if (value === "malformed") { console.log("not json"); }
+else console.log(JSON.stringify(value));
+`,
   ps: `#!/bin/bash
 if [ "\${1:-}" = "eww" ]; then
   case "\${3:-}" in
@@ -223,6 +236,36 @@ await test("cleanDead prunes only provably-dead tracking rows (crew.mjs prune)",
   assert.ok(state.includes("WS-2"), "live cmuxws row kept");
   assert.ok(!state.includes("DEAD-HANDLE"), "dead row pruned");
 });
+
+const tracked = "alpha-site\therdrws\t__ws__\tw9\nalpha-site\torch\t__orch__\tw9:p1G\n";
+const liveWorkspace = { result: { workspaces: [{ workspace_id: "w9", label: "renamed" }] } };
+const livePane = { result: { panes: [{ pane_id: "w9:p1G" }] } };
+for (const [name, workspace, pane, expected] of [
+  ["live with renamed workspace", liveWorkspace, livePane, tracked],
+  ["gone", [], [], ""],
+  ["unavailable", "fail", "fail", tracked],
+  ["malformed", "malformed", "malformed", tracked],
+  ["timeout", "timeout", "timeout", tracked],
+  ["invalid list entries", [null], [{}], tracked],
+  ["pane unavailable", liveWorkspace, "fail", tracked],
+  ["workspace unavailable", "fail", livePane, tracked],
+  ["pane gone", liveWorkspace, [], tracked.split("\n")[0] + "\n"],
+]) {
+  await test(`herdr inventory and cleanDead: ${name}`, async () => {
+    writeFileSync(HERDR_JSON, JSON.stringify({ workspace, pane }));
+    writeFileSync(join(BUS, "crew-windows.txt"), tracked);
+    writeFileSync(join(HOME_BUS, "crew-windows.txt"), tracked);
+    const inv = R.inventory(null);
+    assert.deepEqual(inv.rows.map(row => row.kind), ["herdrws", "orch"]);
+    const { buildPatrolReport } = await import("../../bin/patrol.mjs");
+    const report = buildPatrolReport(inv);
+    const dead = report.orphans.filter(row => row.type === "dead-tracking-row");
+    assert.equal(dead.length, expected === "" ? 2 : expected === tracked ? 0 : 1);
+    R.cleanDead(null);
+    const statePath = join(HOME_BUS, "crew-windows.txt");
+    assert.equal(existsSync(statePath) ? readFileSync(statePath, "utf8") : "", expected);
+  });
+}
 
 console.log(`\n${fail ? `FAIL (${fail} failed, ${pass} passed)` : `ALL PASS (${pass})`}`);
 rmSync(TMP, { recursive: true, force: true });

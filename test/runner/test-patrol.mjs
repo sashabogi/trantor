@@ -56,6 +56,23 @@ ok("a codex or kimi label on metered deepseek warns (#13474)", meter.warnings.fi
 ok("a CLI-default seat never warns even when a stale model string is present", !meter.warnings.some(w => w.pid === 604));
 ok("json shape is stable", report.projects.alpha.counts.rows === 2 && Array.isArray(report.orphans) && Array.isArray(report.ambiguous) && Array.isArray(report.reaped));
 
+const herdrRows = [
+  { project: "alpha-site", kind: "herdrws", agent: "__ws__", handle: "w9" },
+  { project: "alpha-site", kind: "orch", agent: "__orch__", handle: "w9:p1G" },
+];
+for (const [name, herdr, dead, unknown] of [
+  ["live", { workspaces: ["w9"], panes: ["w9:p1G"] }, 0, 0],
+  ["gone", { workspaces: [], panes: [] }, 2, 0],
+  ["unavailable", null, 0, 2],
+  ["workspace unavailable", { workspaces: null, panes: ["w9:p1G"] }, 0, 1],
+  ["pane unavailable", { workspaces: ["w9"], panes: null }, 0, 1],
+  ["pane gone", { workspaces: ["w9"], panes: [] }, 1, 0],
+]) {
+  const result = buildPatrolReport({ rows: herdrRows, herdr });
+  ok(`herdr tracking ${name}: only proven dead rows are orphaned`, result.orphans.length === dead);
+  ok(`herdr tracking ${name}: unavailable facts are ambiguous`, result.ambiguous.length === unknown);
+}
+
 const internalBus = join(tmpdir(), "trantor-patrol-bus", ".agent-bus");
 const internal = buildPatrolReport({
   runners: [{ pid: 505, agent: "claude", dir: join(internalBus, "fleet") }],

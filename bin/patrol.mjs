@@ -5,6 +5,7 @@ import { readdirSync, rmSync, statSync } from "node:fs";
 import { join, basename, dirname, resolve, sep } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { herdrTrackingAlive } from "../lib/herdr-tracking.mjs";
 import { providerMismatch } from "../lib/seat-provider.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -116,7 +117,10 @@ export function buildPatrolReport(rawInventory = {}, reaped = [], { bus = busDir
     const kind = String(row?.kind || "");
     let live = runners.some(runner => rowMatchesRunner(row, runner));
     if (kind === "cmuxws") live = workspaceIds.has(String(row?.handle || ""));
-    if (!live) {
+    if (["herdrws", "orch"].includes(kind)) live = herdrTrackingAlive(row, rawInventory.herdr);
+    if (live === null) {
+      ambiguous.push({ type: "unknown-tracking-row", project: p, kind: row.kind, agent: row.agent, handle: row.handle });
+    } else if (!live) {
       orphans.push({
         type: "dead-tracking-row",
         project: p,

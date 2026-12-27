@@ -3,6 +3,7 @@ import { herdrReleaseArgs, herdrReportArgs, herdrSessionArgs } from "../../lib/h
 import { dropState, readRows, recordState } from "./state.mjs";
 import { livingPanes } from "./living.mjs";
 import { dirname } from "node:path";
+import { herdrTracking } from "../../lib/herdr-tracking.mjs";
 import { typedCommand } from "../../lib/typed-command.mjs";
 
 export function herdrCall(ctx, args) {
@@ -310,6 +311,7 @@ export function createHerdrAdapter(ctx) {
     closeWorkspace: id => closeWorkspace(ctx, id),
     closePane: id => closePane(ctx, id),
     liveWorkspaces: () => workspaceList(ctx),
+    trackingInventory: () => herdrTracking(ctx.env),
     paneAlive: pane => paneAlive(ctx, pane),
     paneGone: pane => paneGone(ctx, pane),
   };

@@ -7,6 +7,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { join, basename, dirname } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { herdrTracking } from "../../lib/herdr-tracking.mjs";
 import { gitRoot } from "../../lib/project.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));            // <pkg>/hooks/lib
@@ -164,7 +165,8 @@ export function inventory(project = null) {
       }
       if (dir) devs = devServers(dir);
     }
-    return { rows, runners, workspaces, devServers: devs };
+    return { rows, runners, workspaces, devServers: devs,
+      herdr: rows.some(row => ["herdrws", "orch"].includes(row.kind)) ? herdrTracking() : null };
   } catch { return { rows: [], runners: [], workspaces: [], devServers: [] }; }
 }
 
