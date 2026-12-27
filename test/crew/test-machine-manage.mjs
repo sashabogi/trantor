@@ -14,6 +14,8 @@ import { addProjects, updateMachine } from "../../lib/machine-manage/changes.mjs
 import { frame, inventory, snapshot } from "./machine-check-fixture.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
+// The setup scripts refuse root, so what runs them for real needs an ordinary account.
+const ordinary = { skip: process.getuid?.() === 0 && "needs an ordinary account; run this file as one" };
 const MACHINE = "studio-mac";
 const SSH = "agents@100.64.0.2";
 
@@ -336,7 +338,7 @@ test("a project already on the machine still goes through enroll and services, s
   assert.equal(rows.at(-1).reason, "already on the machine");
 });
 
-test("a project folder the machine already configured is kept while it exists", async t => {
+test("a project folder the machine already configured is kept while it exists", ordinary, async t => {
   const w = fixture(t);
   const chosen = join(w.home, "chosen");
   mkdirSync(chosen, { recursive: true });
