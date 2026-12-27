@@ -46,11 +46,12 @@ const DEAF: &str = "trap '' HUP; stty raw -echo; echo READY; exec sleep 600";
 #[test]
 fn a_new_client_waits_until_the_old_one_has_left_the_pane() {
     let pane = std::env::temp_dir().join(format!("trantor-pane-{}", std::process::id()));
-    let _ = std::fs::remove_dir(&pane);
-    // herdr's rule: one client per pane, free again when that client has gone.
+    let _ = std::fs::remove_file(&pane);
+    // herdr's rule: one client per pane, free again when that client has gone, also when it was
+    // killed because it took too long to leave. So the pane remembers who holds it, not that somebody did.
     let client = format!(
-        "mkdir {0} 2>/dev/null || {{ echo already has an attached client; exit 1; }}; \
-         trap 'sleep 0.1; rmdir {0}; exit 0' HUP; echo READY; while :; do sleep 0.01; done",
+        "if read -r old 2>/dev/null < {0} && kill -0 \"$old\" 2>/dev/null; then echo already has an attached client; exit 1; fi; \
+         echo $$ > {0}; trap 'sleep 0.1; exit 0' HUP; echo READY; while :; do sleep 0.01; done",
         pane.display()
     );
     let manager = Arc::new(TerminalManager::default());
@@ -64,7 +65,7 @@ fn a_new_client_waits_until_the_old_one_has_left_the_pane() {
     let said = first_words(&output);
     assert!(detached.recv_timeout(SOON).unwrap().reaped);
     manager.kill_all();
-    let _ = std::fs::remove_dir(&pane);
+    let _ = std::fs::remove_file(&pane);
     assert!(said.contains("READY"), "{said}");
 }
 
