@@ -178,9 +178,11 @@ export function createNotifier({ state, markDirty, canRead, transport = apnsTran
   async function send(device, delivery) {
     const privatePreview = device.preview_mode === "private";
     const ref = notificationReference(state, device.pubkey, delivery, markDirty);
+    // Let the app refresh its widget with the existing alert, without a second
+    // push. Alert + content-available still uses push type alert / priority 10.
     const aps = delivery.silent
       ? { "content-available": 1 }
-      : { alert: { title: delivery.title, body: privatePreview ? "Open Trantor" : delivery.body || delivery.project }, sound: "default" };
+      : { alert: { title: delivery.title, body: privatePreview ? "Open Trantor" : delivery.body || delivery.project }, sound: "default", "content-available": 1 };
     if (delivery.category) aps.category = delivery.category;
     const body = { v: 2, ref, aps, kind: delivery.kind, id: delivery.id };
     if (!privatePreview) {
