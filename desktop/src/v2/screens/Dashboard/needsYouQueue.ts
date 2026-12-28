@@ -6,7 +6,7 @@ import { testingQueue, type QueueItem } from "./model";
 export function needsYouQueue(view: NeedsYouView, cards: Card[]): QueueItem[] {
   const blocking = view.needsYou.map(row => {
     const item: QueueItem = {
-      key: row.id, inboxKey: row.kind === "ask" ? `message-${row.detail.id}` : row.id,
+      key: row.id, inboxKey: row.kind === "ask" ? `message-${row.detail.id}` : row.kind === "intake" ? `intake-${row.detail.session.id}` : row.id,
       kind: row.kind === "hold" ? "hold" : row.kind === "proposal" ? "proposal" : "message",
       project: row.project, title: row.title, seat: row.from, ts: row.ts,
     };

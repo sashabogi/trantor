@@ -1,5 +1,6 @@
 import { isOperatorQuestion } from '../lib/inbox-question.mjs';
 import { needsYouPeople } from './needs-you-people.mjs';
+import { intakeNeedsYou } from './needs-you-intake.mjs';
 export { chatNeedsYou } from './needs-you-chat.mjs';
 
 const closed = new Set(['done', 'failed', 'stale', 'cancelled']);
@@ -73,16 +74,18 @@ function decisionRows(ctx, index, add) {
 export function prepareNeedsYou(ctx) {
   const groups = new Map(), signatures = new Map(), index = indexes(ctx.state);
   function add(row, extra = {}) {
-    if (!row.project) return;
+    if (!row.project && row.kind !== 'intake') return;
     if (!groups.has(row.project)) groups.set(row.project, []);
     groups.get(row.project).push({ row, ...extra });
     signatures.set(row.id, JSON.stringify([row.id, row.kind, stableNeedsYouTitle(row.title)]));
   }
   questionRows(ctx.state, index, add);
   decisionRows(ctx, index, add);
+  intakeNeedsYou(ctx.state, add);
   for (const row of ctx.listNeedsYouChat()) add(row);
   for (const group of groups.values()) group.sort((a, b) => a.row.ts - b.row.ts || a.row.id.localeCompare(b.row.id));
-  return { groups, signatures, people: needsYouPeople(ctx.state, ctx.scopeAllows), canRead: ctx.canRead };
+  return { groups, signatures, people: needsYouPeople(ctx.state, ctx.scopeAllows), canRead: ctx.canRead,
+    canReadIntake: identity => ctx.authorize({ identity }, 'GET', '/intake', '').ok };
 }
 
 function visibleRows(prepared, identity, project, rows, who, now) {
@@ -105,7 +108,9 @@ function visibleRows(prepared, identity, project, rows, who, now) {
 export function selectNeedsYou(prepared, identity, project = '', now = Date.now(), ordered = true) {
   const needsYou = [], toTry = [], projects = [], who = prepared.people.key(identity);
   for (const [name, entries] of prepared.groups) {
-    if ((project && project !== name) || !prepared.canRead({ identity }, name)) continue;
+    if (project && project !== name) continue;
+    // Unfiled recordings have no project; use the intake route's existing authorization decision.
+    if (name ? !prepared.canRead({ identity }, name) : !prepared.canReadIntake(identity)) continue;
     const count = { project: name, needsYou: 0, toTry: 0 };
     for (const row of visibleRows(prepared, identity, name, entries, who, now)) {
       if (row.kind === 'try') { toTry.push(row); if (!row.deferredUntil) count.toTry++; }

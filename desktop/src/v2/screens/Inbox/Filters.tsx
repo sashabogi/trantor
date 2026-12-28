@@ -56,9 +56,6 @@ export function InboxFilters({ items, settled, filter, project, onFilter, onProj
         <FilterButton key={row.id} {...row} active={filter === row.id && !project} onClick={onFilter}
           count={items.filter(item => itemMatches(item, row.id, settled)).length} />
       ))}
-      {toTry !== undefined && items.some(item => item.kind === "capture" && item.pending.length > 0) &&
-        <FilterButton id="tickets" label="Tickets to file" icon={<UIIcon icon={Shield} size={14} aria-hidden />} active={filter === "tickets"} onClick={onFilter}
-          count={items.filter(item => itemMatches(item, "tickets", settled)).length} />}
       <button type="button" onClick={onMessages} className="v2-hover flex items-center gap-2 rounded-md border-0 bg-transparent px-2.5 py-1.5 text-left text-v2-base text-[var(--v2-text-2)]">
         <UIIcon icon={MessagesSquare} size={14} aria-hidden /><span className="flex-1">All bus conversations</span>
       </button>

@@ -8,7 +8,7 @@ import { asksSomething, isAnswered, isDeliveryMessage, isStale, waitsOnYou, type
 // ranking can read them without importing a screen model; this module stays their public path.
 export * from "../../../features/inbox/needsYou";
 
-export type InboxFilter = "needs" | "tickets" | "try" | "questions" | "proposals" | "collisions" | "stale" | "answered";
+export type InboxFilter = "needs" | "try" | "questions" | "proposals" | "collisions" | "stale" | "answered";
 export type InboxSort = "ranked" | "newest" | "project";
 
 function peerOnline(peer: Peer | undefined, now: number): boolean {
@@ -96,7 +96,6 @@ export function itemMatches(item: InboxItem, filter: InboxFilter, settled: Reado
   const done = settled.has(item.key) || (!item.authoritative && isAnswered(item));
   if (filter === "answered") return done;
   if (done) return false;
-  if (filter === "tickets") return item.kind === "capture" && item.pending.length > 0;
   if (filter === "stale") return isStale(item);
   if (filter === "try") return false;
   if (filter === "questions" && item.kind === "chat") return true;

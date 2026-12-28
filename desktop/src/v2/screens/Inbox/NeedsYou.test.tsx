@@ -12,6 +12,7 @@ import { Rail } from "../../shell/Rail";
 import { BottomBar } from "../../shell/BottomBar";
 import { useDecisionsFor } from "../../shell/decisionsAdapter";
 import { jumpHits } from "../../../features/search/jump";
+import { needsYouQueue } from "../Dashboard/needsYouQueue";
 import { peekWorkspaceSeat } from "../../shell/seatIntent";
 
 // SAFETY: React’s test-only flag is installed on the test global.
@@ -37,6 +38,7 @@ beforeEach(() => {
   view = initial(); status = 200; writeStatus = 200; writes = []; emit = new Set();
   mockIPC((command, args) => {
     if (command === "identity_name") return "owner";
+    if (command === "known_projects") return [];
     if (command === "machine_id") return "test-mac";
     if (command === "hub_request" && args && "path" in args && "body" in args) {
       const path = String(args.path);
@@ -158,11 +160,10 @@ it("keeps the last list and selection on a failed refresh", async () => {
   expect(host.querySelector("output")?.textContent).toBe("3:1");
   expect(host.querySelector('[role="alert"]')?.textContent).toContain("Showing last known data");
 });
-it("keeps Capture approval on the Mac and unfiled tickets reachable without inflating the first count", async () => {
+it("keeps Capture approval on the Mac", async () => {
   view = { ...view, needsYou: [{ id: "approval:harbor:42", kind: "approval", project: "harbor", from: "recorder", ts: 1, title: "A recorded ticket",
     answer: { path: "/capture/approve", body: { id: 42, project: "harbor" } }, detail: { id: 42, title: "A recorded ticket", text: "", who: "recorder", priority: "" } }],
     counts: { needsYou: 1, toTry: 3 }, projects: [{ project: "harbor", needsYou: 1, toTry: 2 }] };
-  vi.mocked(client.intake).mockResolvedValue([{ intake_id: 10, session: { id: "capture", title: "Unfiled recording" }, title: "Unfiled ticket", ts: 1 }]);
   const approve = vi.spyOn(client, "approveCapture").mockImplementation(async () => {
     view = { ...view, needsYou: [], counts: { ...view.counts, needsYou: 0 }, projects: [] };
     return { project: "harbor", card: 42, already: true };
@@ -170,8 +171,6 @@ it("keeps Capture approval on the Mac and unfiled tickets reachable without infl
   await render(); expect(host.querySelector("output")?.textContent).toBe("1:1");
   await click("Approve"); expect(approve).toHaveBeenCalledWith(42);
   expect(host.querySelector("output")?.textContent).toBe("0:0");
-  const tickets = [...host.querySelectorAll("button")].find(b => b.textContent?.startsWith("Tickets to file"))!;
-  await act(async () => tickets.click()); expect(host.textContent).toContain("Unfiled ticket");
 });
 it("uses the configured HubClient transport, including a hub that is still being resolved", async () => {
   const transport = vi.fn().mockRejectedValue(new Error("Still finding this project's hub."));
@@ -218,4 +217,72 @@ it("names the terminal prompt's project and opens its existing Chat flow", async
   expect(row?.textContent).toContain("lantern"); expect(row?.textContent).toContain("Terminal prompt");
   await select("terminal:lantern:s:p"); await click("Open in Chat");
   expect(go).toHaveBeenCalledWith("workspace", "lantern"); expect(peekWorkspaceSeat("lantern")).toBe("__orchestrator__");
+});
+
+const pendingTickets = () => [10, 11].map(intake_id => ({ intake_id, session: { id: "capture", title: "Unfiled recording" },
+  title: `Unfiled ticket ${intake_id}`, ts: 1, recorded_by: { name: "Pat" }, machine: "studio-mac" }));
+const intakeRow = (): NeedsYouView["needsYou"][number] => ({ id: "intake::capture", kind: "intake", project: "", from: "Pat", ts: 1,
+  title: "Pat recorded 2 tickets via studio-mac · No project attached", where: "mac",
+  answer: { path: "/intake/file", body: { project: "", ids: [10, 11] } },
+  detail: { session: { id: "capture", title: "Unfiled recording" }, count: 2, tickets: pendingTickets() } });
+function withIntake() {
+  view = { ...view, needsYou: [intakeRow()], counts: { needsYou: 1, toTry: 3 }, projects: [{ project: "", needsYou: 1, toTry: 0 }] };
+}
+it("counts an intake recording once across Inbox, shell and Dashboard, without a Tickets filter", async () => {
+  withIntake(); vi.mocked(client.intake).mockResolvedValue(pendingTickets());
+  await render();
+  expect(host.querySelector("output")?.textContent).toBe("1:0");
+  expect(host.querySelector("[data-page-header] p")?.textContent).toBe("1 needs you");
+  expect(host.querySelectorAll('[data-inbox-key="intake-capture"]')).toHaveLength(1);
+  expect(host.textContent).toContain("Pat recorded 2 tickets via studio-mac");
+  expect(host.textContent).toContain("Unfiled ticket 10"); expect(host.textContent).toContain("Unfiled ticket 11");
+  expect(host.textContent).not.toContain("Tickets to file");
+  expect(client.intake).not.toHaveBeenCalled();
+  expect(needsYouQueue(view, [])[0]).toMatchObject({ inboxKey: "intake-capture", project: "" });
+});
+it.each(["start", "file"])("files the authoritative intake recording through the existing %s flow", async mode => {
+  withIntake();
+  vi.mocked(client.tasks).mockResolvedValue([{ id: 99, project: "harbor", title: "Existing task", status: "todo" }]);
+  const file = vi.spyOn(client, "fileIntake").mockImplementation(async (started, project, ids) => {
+    view = { ...view, needsYou: [], counts: { ...view.counts, needsYou: 0 }, projects: [] };
+    return { project, started, approval: "ask", errors: [], tickets: ids.map(intake_id => ({ intake_id, card: intake_id, needs_approval: true })) };
+  });
+  await render();
+  await click(mode === "start" ? "Start new project" : "File into…");
+  if (mode === "start") {
+    const input = host.querySelector<HTMLInputElement>('[aria-label="Trantor Tickets"] input')!;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "harbor"); input.dispatchEvent(new Event("input", { bubbles: true })); });
+  } else {
+    const select = host.querySelector<HTMLSelectElement>('[aria-label="Existing project"]')!;
+    await act(async () => { select.value = "harbor"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  }
+  await click(mode === "start" ? "Start" : "File");
+  expect(file).toHaveBeenCalledWith(mode === "start", "harbor", [10, 11]);
+  expect(host.querySelector("output")?.textContent).toBe("0:0");
+  expect(host.querySelector('[data-inbox-key="intake-capture"]')).toBeNull();
+});
+it("updates intake shell badges on an empty-project needs-you event", async () => {
+  withIntake();
+  function Badges() {
+    const d = useShellDecisions(client);
+    return <><TopBar project="" projects={[]} onProject={vi.fn()} mode="orchestrator" onMode={vi.fn()} onSearch={vi.fn()}
+      needsYou={d.needsYou} me="owner" onNavigate={vi.fn()} onStartProject={vi.fn()} />
+      <Rail screen="inbox" project="" live={[]} needsYou={d.needsYou} decisionsFor={d.decisionsFor} update={null} onNavigate={vi.fn()} />
+      <BottomBar client={client} onOpenUsage={vi.fn()} /></>;
+  }
+  await act(async () => root.render(<Badges />));
+  expect(host.querySelector('[aria-label="Notifications, 1 need you"]')).not.toBeNull();
+  expect(host.querySelector('[aria-label="Inbox, 1 need you"]')).not.toBeNull();
+  expect(host.querySelector('[data-bar-waiting]')?.textContent).toBe("1 waiting");
+  view = { ...view, needsYou: [], counts: { ...view.counts, needsYou: 0 }, projects: [] };
+  await act(async () => { for (const cb of emit) cb({ type: "needs-you.changed", project: "", ts: 4 }); });
+  expect(host.querySelector('[aria-label="Notifications, 1 need you"]')).toBeNull();
+  expect(host.querySelector('[data-bar-waiting]')).toBeNull();
+});
+it("keeps unfiled recordings counted on a 404 hub without To try or Tickets filters", async () => {
+  status = 404; vi.mocked(client.intake).mockResolvedValue(pendingTickets());
+  await render();
+  expect(host.querySelector("output")?.textContent).toBe("1:0");
+  expect(host.querySelector('[data-inbox-key="intake-capture"]')).not.toBeNull();
+  expect(host.textContent).not.toContain("To try"); expect(host.textContent).not.toContain("Tickets to file");
 });

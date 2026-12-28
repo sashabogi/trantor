@@ -1,6 +1,6 @@
 import { prepareNeedsYou, selectNeedsYou } from './needs-you.mjs';
 
-const EVENTS = /^(?:chat\.|ask\.|hold\.|proposal\.|capture\.|request\.|identity\.|device\.|hub\.reload$|message$|created$|updated$|moved$|deleted$)/;
+const EVENTS = /^(?:chat\.|ask\.|hold\.|proposal\.|capture\.|intake\.|request\.|identity\.|device\.|hub\.reload$|message$|created$|updated$|moved$|deleted$)/;
 const WRITES = /^(?:\/task(?:\/|$)|\/send$|\/person-requests\/|\/session\/(?:chat$|answer$|prompt)|\/proposal(?:\/|$)|\/hold\/|\/claim$|\/capture\/|\/intake|\/people$|\/policy$|\/enroll$|\/revoke$|\/device\/)/;
 
 function fingerprints(prepared, views) {

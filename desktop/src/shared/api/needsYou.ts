@@ -1,5 +1,5 @@
 // Signed wire contract from hub/routes/needs-you.mjs. The hub owns selection and counts.
-import { type Card, type FileHold, type HubClient, type Message, type Proposal } from "./client";
+import { type Card, type FileHold, type HubClient, type IntakeTicket, type Message, type Proposal } from "./client";
 
 type Row<K, D, B> = { id: string; kind: K; project: string; from: string; ts: number; title: string;
   answer: { path: string; body: B & { project: string } }; detail: D };
@@ -7,9 +7,11 @@ export type ChatRow = Row<"question" | "terminal", { id?: string; title?: string
   { session: string; toolId: string }>;
 export type TryRow = Row<"try", { card: number; id: string; what: string; lookFor: string; build?: string; at: number; by: string },
   { id: number; tryId: string }> & { deferredUntil?: number | null };
+export type IntakeRow = Row<"intake", { session: IntakeTicket["session"]; count: number; tickets: IntakeTicket[] },
+  { ids: number[] }> & { project: ""; where: "mac" };
 export type NeedRow = Row<"ask", Message, { to: string; re: number; from?: string }>
   | Row<"hold", FileHold, { id: number }> | Row<"proposal", Proposal, { id: number }>
-  | Row<"approval", { id: number; title: string; text: string; who: string; priority: string }, { id: number }> | ChatRow;
+  | Row<"approval", { id: number; title: string; text: string; who: string; priority: string }, { id: number }> | ChatRow | IntakeRow;
 export type NeedsYouView = { needsYou: NeedRow[]; toTry: TryRow[]; counts: { needsYou: number; toTry: number };
   projects: { project: string; needsYou: number; toTry: number }[] };
 

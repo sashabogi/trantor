@@ -39,7 +39,7 @@ export function useInboxData(client: HubClient, includeArchive = true) {
           modern ? Promise.resolve({ proposals: [] }) : client.proposals({ status: "pending" }),
           modern ? Promise.resolve({ holds: [] }) : client.holds(),
           // An older or project-only hub must still show ordinary mail.
-          client.intake().catch(() => []),
+          modern ? Promise.resolve([]) : client.intake().catch(() => []),
           client.events({ type: "intake.filed" }).then(r => r.events).catch(() => []),
         ]);
         if (!alive || revision <= applied) return;
