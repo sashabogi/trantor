@@ -1,5 +1,6 @@
 import { hueOf } from "../../shared/hue";
 // Monograms and colours for seats and projects, matched to the artboard swatches (#v2-F).
+import { retryText, type Retry } from "../../shared/retry";
 import { dictGet } from "../../shared/dict";
 
 export type Presence = "working" | "needs-you" | "ready" | "offline";
@@ -21,12 +22,12 @@ export const PRESENCE_LABEL = {
 /** #14351: one state language for tabs, tiles, rows and the hover card. Needs-you overrides every other state. */
 export type SeatState = "working" | "needs" | "ready" | "waiting" | "idle" | "offline";
 
-export type SeatStateInput = { presence: Presence; words: string; isOrchestrator?: boolean; target?: { status?: string } };
+export type SeatStateInput = { presence: Presence; words: string; isOrchestrator?: boolean; target?: { status?: string }; retry?: Retry | null };
 
-export function seatState(seat: Pick<SeatStateInput, "presence" | "words">): SeatState {
+export function seatState(seat: Pick<SeatStateInput, "presence" | "words" | "retry">): SeatState {
   if (seat.presence === "needs-you") return "needs";
   if (seat.presence === "offline") return "offline";
-  if (seat.presence === "working") return "working";
+  if (seat.presence === "working") return seat.retry ? "waiting" : "working";
   const w = seat.words.toLowerCase();
   if (w.startsWith("waiting")) return "waiting";
   if (w === "idle" || w === "finished") return "idle";
@@ -53,6 +54,7 @@ export function stateDot(state: SeatState) {
 export function activityLine(seat: SeatStateInput, opts: { needs?: string; waitingOn?: string } = {}): string {
   const state = seatState(seat);
   if (state === "needs") return opts.needs ? `needs you: ${opts.needs}` : "needs you";
+  if (state === "waiting" && seat.retry) return retryText(seat.retry);
   if (state === "waiting") return opts.waitingOn ? `waiting on ${opts.waitingOn}` : seat.words;
   if (state === "working") {
     const doing = (seat.target?.status ?? "").replace(/^working\s*·?\s*/i, "").trim();

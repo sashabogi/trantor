@@ -2,6 +2,7 @@
 // below are the contract; changing them is a conversation with the architect, not an edit here.
 // herdr_seats() parses ~/.agent-bus/herdr-windows.txt (TAB-separated PROJECT\tKIND\tAGENT\tHANDLE,
 // KIND=="herdr" only, last row per (project, agent) wins) into [{project, agent, surface}].
+import type { Retry } from "../../shared/retry";
 import { Channel, invoke, type InvokeArgs } from "@tauri-apps/api/core";
 
 export type HerdrSeat = {
@@ -13,6 +14,8 @@ export type HerdrSeat = {
   status?: string | null;
   /** #15459: herdr reports an agent in this pane; false = a bare shell, absent = herdr unreachable */
   live?: boolean | null;
+  /** The orchestrator works, but only tries again to reach its API (#18736). */
+  retry?: Retry | null;
 };
 export type TerminalBytes = number[] | Uint8Array | ArrayBuffer;
 

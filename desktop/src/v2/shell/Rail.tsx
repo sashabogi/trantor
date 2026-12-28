@@ -6,6 +6,7 @@ import { Icon as UIIcon } from "../ui/Icon";
 import { memo, useCallback, useEffect, useState, type ReactNode } from "react";
 import { ArrowDownToLine, BookOpen, Blocks, Bot, FolderOpen, Gauge, Inbox, LayoutDashboard, MessagesSquare, Play, Plus, X } from "lucide-react";
 import { openCode, type AppUpdate } from "../../shared/api/client";
+import type { Retry } from "../../shared/retry";
 import { shellProjectStyle } from "./ProjectFrame";
 import { NavRow } from "../ui/NavRow";
 import { Tooltip } from "../ui/Tooltip";
@@ -87,6 +88,8 @@ export type RailProps = {
   activeAt?: Record<string, number>;
   /** #14589: herdr's state for each live orchestrator; absent = only "running" is known. */
   states?: Record<string, "working" | "blocked" | "idle">;
+  /** #18736: what a working orchestrator waits for while it cannot reach its API. */
+  retries?: Record<string, Retry>;
   /** #14060: what waits on the operator, the bell's and the Inbox header's count. */
   needsYou: number;
   /** Human decisions per project (#14590). Absent: no badges. */
@@ -110,7 +113,7 @@ const FLEET_BOTTOM: FleetEntry[] = [
   { screen: "extensions", label: "Extensions", icon: <UIIcon icon={Blocks} size={16} aria-hidden /> },
 ];
 
-export function Rail({ pinnedProject, onOpenWindow, screen, project, projects = [], live, activeAt = {}, states, needsYou, decisionsFor = noDecisions, update, onNavigate, onWake }: RailProps) {
+export function Rail({ pinnedProject, onOpenWindow, screen, project, projects = [], live, activeAt = {}, states, retries, needsYou, decisionsFor = noDecisions, update, onNavigate, onWake }: RailProps) {
   useEffect(() => watchSettingsSection(() => onNavigate("settings")), [onNavigate]);
   // #14070: each mode keeps its own choice, so Developer starts on icons whatever Orchestrator shows.
   const { railKey: modeRailKey, landing } = MODE_CONFIG[useShellMode()];
@@ -195,7 +198,7 @@ export function Rail({ pinnedProject, onOpenWindow, screen, project, projects = 
             const isLive = live.includes(p);
             const st = states?.[p];
             // blocked = mid-turn waiting on a terminal picker: busy, shown as working
-            const mark = pickMark({ decisions: decisionsFor(p), live: isLive, working: st === undefined ? undefined : st !== "idle" });
+            const mark = pickMark({ decisions: decisionsFor(p), live: isLive, working: st === undefined ? undefined : st !== "idle", retry: st === "working" ? retries?.[p] : undefined });
             const state = markLabel(mark);
             const canStart = !!onWake && !isLive;
             return (

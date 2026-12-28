@@ -156,6 +156,12 @@ pub(crate) struct ChatTurn {
     /// states exist (sent, queued, seen) and the middle one must show; a dequeue marker clears it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) queued: Option<bool>,
+    /// The user row of a message that waited in the queue: its queued bubble gives way to it (#18736).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) from_queue: Option<bool>,
+    /// The reply is Claude Code's own notice that it stopped trying, with the cause (#18736).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) gave_up: Option<crate::api_retry::Cause>,
 }
 
 /// What the agent IS, taken from the transcript rather than asserted: the session itself wrote it,
@@ -166,6 +172,9 @@ pub(crate) struct ChatMeta {
     pub(crate) version: String,
     pub(crate) branch: String,
     pub(crate) context: ChatContext,
+    /// When the newest turn began, epoch ms, from its first transcript row (#18736).
+    #[serde(rename = "turnStarted", skip_serializing_if = "Option::is_none")]
+    pub(crate) turn_started: Option<u64>,
     #[serde(skip)]
     pub(crate) guard: ContextGuard,
 }
@@ -415,6 +424,7 @@ pub(crate) fn merge_chat_meta(current: &mut ChatMeta, next: ChatMeta) {
         current.branch = next.branch;
     }
     if next.context.window > 0 { current.context.window = next.context.window; }
+    if next.turn_started.is_some() { current.turn_started = next.turn_started; }
     // Usage rows fold through the persistent guard (#5572): a batch is often ONE row, so the
     // poison filter must live across batches, in the meta the watcher carries — never in the
     // stateless per-batch decode alone.
@@ -487,6 +497,8 @@ pub(crate) struct TranscriptTail {
     pub(crate) line_offset: usize,
     pub(crate) pending: String,
     repl_dispatches: std::collections::HashMap<(String, String), String>,
+    /// What the rows before the next batch left open. The reader of the tail decodes with it.
+    pub(crate) carried: Carried,
 }
 
 impl TranscriptTail {
@@ -495,6 +507,7 @@ impl TranscriptTail {
         self.line_offset = 0;
         self.pending.clear();
         self.repl_dispatches.clear();
+        self.carried = Carried::default();
     }
 
     pub(crate) fn seed_from_raw(&mut self, raw: &str) {
@@ -503,6 +516,7 @@ impl TranscriptTail {
         self.line_offset = complete;
         self.pending = pending;
         self.repl_dispatches = repl_dispatch_rows(complete_lines(raw));
+        self.carried = Carried::from_lines(complete_lines(raw));
     }
 
     pub(crate) fn push_chunk(&mut self, chunk: &str) -> (usize, Vec<String>, usize) {
@@ -591,6 +605,14 @@ pub(crate) fn orchestrator_transcript_path(project: &str, sid: &str) -> Result<P
     }
     let dir = project_dir(project).ok_or_else(|| format!("no local checkout for {project}"))?;
     Ok(chat_transcript_path(&dir, sid))
+}
+
+/// The transcript of the project's orchestrator, when that is Claude Code.
+pub(crate) fn claude_orchestrator_transcript(project: &str) -> Option<PathBuf> {
+    let sid = orch_session_id(project)?;
+    let other = recorded_orchestrator(&desktop_bus_dir(), project).is_some_and(|(_, agent, _)| agent != "claude");
+    if other { return None; }
+    orchestrator_transcript_path(project, &sid).ok()
 }
 
 fn recorded_orchestrator(bus: &Path, project: &str) -> Option<(String, String, Option<PathBuf>)> {
@@ -910,6 +932,96 @@ fn queued_repl_events(row: &serde_json::Value) -> Option<Vec<(String, bool, Stri
     (!events.is_empty()).then_some(events)
 }
 
+/// How a waiting message left the queue, as the marker's `tool`: a user row with it follows, or the
+/// operator took it back into the input box. An absorbed one (`remove`) has none: its bubble stays.
+const DELIVERED: &str = "delivered";
+const TAKEN_BACK: &str = "taken_back";
+
+/// What earlier rows of one transcript left open: the messages still waiting in the queue and the
+/// start of the running turn. A batch of rows can end between a `dequeue` and its message (#18736).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Carried {
+    waiting: Vec<String>,
+    /// First row time of the turns seen last, newest at the end, by their prompt id.
+    prompts: Vec<(String, u64)>,
+    pub(crate) turn_started: Option<u64>,
+}
+
+impl Carried {
+    pub(crate) fn from_lines<'a>(lines: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut carried = Self::default();
+        for line in lines {
+            if skippable_big_row(line) { continue; }
+            if let Ok(row) = serde_json::from_str::<serde_json::Value>(line) { carried.read(&row); }
+        }
+        carried
+    }
+
+    /// Take one raw row in. Answers the messages of people and agents that left the queue with it.
+    fn read(&mut self, row: &serde_json::Value) -> Vec<(String, Option<&'static str>)> {
+        match row["type"].as_str() {
+            Some("user") if row["isSidechain"] != true => { self.read_user(row); Vec::new() }
+            Some("queue-operation") => self.read_queue(row["operation"].as_str(), row["content"].as_str()),
+            _ => Vec::new(),
+        }
+    }
+
+    fn read_user(&mut self, row: &serde_json::Value) {
+        if let (Some(id), Some(ts)) = (row["promptId"].as_str(), sessions::chat_timestamp(row)) {
+            let started = match self.prompts.iter().find(|(known, _)| known == id) {
+                Some((_, started)) => *started,
+                None => {
+                    if self.prompts.len() == 8 { self.prompts.remove(0); }
+                    self.prompts.push((id.to_string(), ts));
+                    ts
+                }
+            };
+            self.turn_started = Some(started);
+        }
+        // A queue cut off by a restart leaves messages behind that never went out, and the next
+        // `dequeue` names none. The row itself says which one it was.
+        if row["promptSource"] == "queued" {
+            let text = text_content(&row["message"]["content"]);
+            if let Some(at) = self.waiting.iter().position(|w| w.trim() == text.trim()) { self.waiting.remove(at); }
+        }
+    }
+
+    fn read_queue(&mut self, op: Option<&str>, content: Option<&str>) -> Vec<(String, Option<&'static str>)> {
+        let shown = |text: &str| !text.trim().is_empty() && !is_harness_injection(text);
+        match op {
+            Some("enqueue") => {
+                self.waiting.push(content.unwrap_or_default().to_string());
+                Vec::new()
+            }
+            Some("remove") => {
+                let Some(text) = content else { return Vec::new() };
+                if let Some(at) = self.waiting.iter().position(|w| w == text) { self.waiting.remove(at); }
+                if shown(text) { vec![(text.to_string(), None)] } else { Vec::new() }
+            }
+            // It names no message. Claude Code sends what a person wrote before the notices of its
+            // tools and agents, the oldest first: 469 of 471 in the transcripts of one Mac.
+            Some("dequeue") => {
+                let Some(at) = (0..self.waiting.len()).min_by_key(|&i| queue_rank(&self.waiting[i])) else { return Vec::new() };
+                let text = self.waiting.remove(at);
+                if shown(&text) { vec![(text, Some(DELIVERED))] } else { Vec::new() }
+            }
+            // Arrow up: everything a person wrote goes back into the input box. Notices stay.
+            Some("popAll") => {
+                let (back, stay): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting).into_iter().partition(|w| queue_rank(w) == 0);
+                self.waiting = stay;
+                back.into_iter().filter(|w| shown(w)).map(|w| (w, Some(TAKEN_BACK))).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// 0 = a person's message, 1 = one from another agent, 2 = a notice of the harness.
+fn queue_rank(text: &str) -> u8 {
+    let t = text.trim_start();
+    if is_harness_injection(t) { 2 } else if t.starts_with("<cross-session-message") || t.starts_with("<agent-message") { 1 } else { 0 }
+}
+
 /// Rows longer than this get a type probe before the full parse.
 const BIG_ROW_BYTES: usize = 64 * 1024;
 
@@ -954,6 +1066,20 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
+    decode_carried_chat_lines(lines, total, context_window, &mut Carried::default())
+}
+
+/// Decode rows that follow others: `carried` holds what the earlier ones left open and is moved on.
+pub(crate) fn decode_carried_chat_lines<I, S>(
+    lines: I,
+    total: usize,
+    context_window: u64,
+    carried: &mut Carried,
+) -> ChatSnapshot
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
     let mut turns: Vec<ChatTurn> = Vec::new();
     let mut results: Vec<ChatToolResult> = Vec::new();
     // tool_use id -> (tool name, row time), so a later result can state its duration and exit code.
@@ -980,6 +1106,8 @@ where
             meta.context = chat_context(None, 0);
             provider_seen = true;
         }
+        let left = carried.read(&v);
+        if carried.turn_started.is_some() { meta.turn_started = carried.turn_started; }
         let v = sessions::chat_row(v);
         if v["type"] == "provider_meta" {
             if let Some(value) = v["model"].as_str() { meta.model = value.into(); }
@@ -1032,29 +1160,25 @@ where
                     }
                     continue;
                 }
-                // `remove` = the session consumed the queued message. Emitted as a marker the
-                // front-end reducer uses to clear the matching turn's queued flag, then drops —
-                // it never renders.
-                if op == Some("remove") {
-                    if let Some(text) = v.get("content").and_then(|c| c.as_str()) {
-                        if !text.trim().is_empty() && !is_harness_injection(text) {
-                            turns.push(ChatTurn {
-                                role: "system".into(),
-                                blocks: vec![ChatBlock {
-                                    kind: "dequeue".into(),
-                                    text: unwrap_pasted(text).to_string(),
-                                    tool: None,
-                                    tool_id: None,
-                                    ask: None,
-                                    path: None,
-                                    facts: Default::default(),
-                                }],
-                                ts: None,
-                                queued: None,
-                            });
-                        }
-                    }
-                    continue;
+                // The message left the queue. A marker says so: the front-end clears or replaces the
+                // waiting bubble with it and drops it, it never renders.
+                for (text, how) in left {
+                    turns.push(ChatTurn {
+                        role: "system".into(),
+                        blocks: vec![ChatBlock {
+                            kind: "dequeue".into(),
+                            text: unwrap_pasted(&text).to_string(),
+                            tool: how.map(String::from),
+                            tool_id: None,
+                            ask: None,
+                            path: None,
+                            facts: Default::default(),
+                        }],
+                        ts: None,
+                        queued: None,
+                        from_queue: None,
+                        gave_up: None,
+                    });
                 }
                 if op == Some("enqueue") {
                     if let Some(text) = v.get("content").and_then(|c| c.as_str()) {
@@ -1075,6 +1199,8 @@ where
                                 }],
                                 ts: sessions::chat_timestamp(&v),
                                 queued: Some(true),
+                                from_queue: None,
+                                gave_up: None,
                             });
                         }
                     }
@@ -1103,6 +1229,8 @@ where
                         }],
                         ts: None,
                         queued: None,
+                        from_queue: None,
+                        gave_up: None,
                     });
                     continue;
                 }
@@ -1124,6 +1252,8 @@ where
                 .get("message")
                 .and_then(|m| m.get("model"))
                 .and_then(|m| m.as_str())
+                // Claude Code signs its own error notices with this; no model answered.
+                .filter(|m| *m != "<synthetic>")
             {
                 meta.model = m.to_string();
             }
@@ -1158,6 +1288,8 @@ where
                     }],
                     ts: None,
                     queued: None,
+                    from_queue: None,
+                    gave_up: None,
                 });
                 continue;
             }
@@ -1294,11 +1426,16 @@ where
         if blocks.is_empty() {
             continue;
         }
+        let gave_up = (v["isApiErrorMessage"] == true)
+            .then(|| crate::api_retry::gave_up_cause(&blocks[0].text, v["apiErrorStatus"].as_u64()))
+            .flatten();
         turns.push(ChatTurn {
             role: role.to_string(),
             blocks,
             ts: sessions::chat_timestamp(&v),
             queued: None,
+            from_queue: (v["promptSource"] == "queued").then_some(true),
+            gave_up,
         });
     }
     ChatSnapshot {
@@ -1343,8 +1480,9 @@ fn read_chat_path(path: &Path, after: usize) -> Result<ChatSnapshot, String> {
     let full_meta =
         decode_chat_lines_with_context_window(lines.iter().copied(), total, context_window).meta;
     let context = repl_dispatch_rows(lines.iter().copied().take(after));
-    let mut snap = decode_chat_lines_with_context_window(
-        context.values().map(String::as_str).chain(lines.into_iter().skip(after)), total, context_window);
+    let mut carried = Carried::from_lines(lines.iter().copied().take(after));
+    let mut snap = decode_carried_chat_lines(
+        context.values().map(String::as_str).chain(lines.into_iter().skip(after)), total, context_window, &mut carried);
     snap.meta = full_meta;
     Ok(snap)
 }
@@ -1762,3 +1900,7 @@ mod orch_session_tests {
 #[cfg(test)]
 #[path = "succession/code_mode_tests.rs"]
 mod code_mode_tests;
+
+#[cfg(test)]
+#[path = "chat_queue_tests.rs"]
+mod queue_tests;

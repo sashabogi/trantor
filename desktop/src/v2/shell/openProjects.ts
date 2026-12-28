@@ -1,6 +1,7 @@
 // #14589: the rail's "Open projects" — the projects the operator opened, in the order they opened
 // them. State never reorders the list; closing only takes a project out of this window's set and
 // never stops its orchestrator. One mark per row, by a fixed precedence (artboard 29 §B).
+import { retryText, type Retry } from "../../shared/retry";
 import { watchProjectStarts } from "./capture";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -94,19 +95,20 @@ export function useOpenProjects(active: string, viewing: boolean, live: string[]
   return { open, close, closeOthers };
 }
 
-export type RailMarkKind = "decisions" | "failed" | "working" | "done" | "idle" | "live" | "stopped";
-export type RailMark = { kind: RailMarkKind; count?: number };
+export type RailMarkKind = "decisions" | "failed" | "waiting" | "working" | "done" | "idle" | "live" | "stopped";
+export type RailMark = { kind: RailMarkKind; count?: number; retry?: Retry };
 
 /**
  * What the rail knows about one project; `live` is a registered orchestrator. `working`, `failed`
  * and `doneUnseen` are optional, as no per-project source feeds them yet: no `working` reads "live".
  */
-export type RailSignals = { decisions: number; live: boolean; working?: boolean; failed?: boolean; doneUnseen?: boolean };
+export type RailSignals = { decisions: number; live: boolean; working?: boolean; failed?: boolean; doneUnseen?: boolean; retry?: Retry };
 
-/** Exactly one mark: needs you > failed > working > done-not-seen > idle > stopped. */
+/** Exactly one mark: needs you > failed > waiting for its API > working > done-not-seen > idle > stopped. */
 export function pickMark(s: RailSignals): RailMark {
   if (s.decisions > 0) return { kind: "decisions", count: s.decisions };
   if (s.failed) return { kind: "failed" };
+  if (s.live && s.working && s.retry) return { kind: "waiting", retry: s.retry };
   if (s.live && s.working) return { kind: "working" };
   if (s.doneUnseen) return { kind: "done" };
   if (s.live) return { kind: s.working === false ? "idle" : "live" };
@@ -117,6 +119,7 @@ export function markLabel(m: RailMark): string {
   switch (m.kind) {
     case "decisions": return m.count === 1 ? "1 decision" : `${m.count} decisions`;
     case "failed": return "Turn failed";
+    case "waiting": return m.retry ? retryText(m.retry) : "Waiting";
     case "working": return "Working";
     case "done": return "Done, not seen";
     case "idle": return "Idle";

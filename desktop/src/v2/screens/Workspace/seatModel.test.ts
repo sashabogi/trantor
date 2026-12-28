@@ -1,7 +1,7 @@
 // #14365: what the hub status of a seat that cannot work becomes in the seat view.
 import { describe, expect, it } from "vitest";
 import { agentStatusLine, benchedWords, duration, elapsed, isCollapsedAgent, isIdleOverflow, matchSeatKey, orderSeatTabs, seatViews, showsPlaces, type SubagentInfo } from "./seatModel";
-import { placeOf, THIS_MAC } from "../../ui/identity";
+import { activityLine, placeOf, seatState, THIS_MAC } from "../../ui/identity";
 import type { PaneTarget } from "../../../features/workspace/paneTargets";
 
 const target = (status: string): PaneTarget => ({ key: "codex-8:trantor", label: "codex-8", agent: "codex-8", brand: "codex", session: "codex-8:trantor", online: true, status, isOrchestrator: false });
@@ -15,6 +15,20 @@ describe("benched seats in the seat view", () => {
     expect(seat.presence).toBe("ready");
     expect(seat.words).toBe("parked (exhausted)");
     expect(seatViews([target("idle")], [])[0].words).toBe("ready");
+  });
+});
+
+describe("an orchestrator that cannot reach its API (#18736)", () => {
+  const retry = { cause: "overloaded", attempt: 3, of: 10 } as const;
+  const orch = (status: string): PaneTarget => ({ ...target(status), isOrchestrator: true, retry });
+  it("waits, and says for what, while it works", () => {
+    const [seat] = seatViews([orch("working")], []);
+    expect(seatState(seat)).toBe("waiting");
+    expect(activityLine(seat)).toBe("Claude is overloaded. Trying again, 3 of 10.");
+  });
+  it("keeps every other state", () => {
+    expect(seatState(seatViews([orch("idle")], [])[0])).toBe("ready");
+    expect(seatState(seatViews([{ ...orch("working"), retry: null }], [])[0])).toBe("working");
   });
 });
 

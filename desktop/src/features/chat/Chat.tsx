@@ -1,3 +1,4 @@
+import { gaveUpText, retryText, type Retry } from "../../shared/retry";
 import { StartupTrust, useStartupTrust } from "../genesis/StartupTrust";
 import { useConversationTranscript } from "./conversationTranscript";
 import { usePaneAgent } from "./usePaneAgent";
@@ -17,7 +18,7 @@ import { ArrowLeft, ChevronDown, ChevronRight, PanelBottom, PanelBottomClose, Pa
 import { orchestratorOf, surfaceFor, type HerdrSeat } from "../workspace/herdr";
 import { DEFAULT_TERMINAL_DEPS, revealTerminalPrompt, TerminalPane, type TerminalDeps } from "../workspace/TerminalPane";
 import { bannerCountdown, type HandoffCountdown } from "./banner";
-import { clearQueuedEchoes, useChatInput, useLocalEchoes, type ChatBinding } from "./composerDraft";
+import { clearQueuedEchoes, sendEcho, useChatInput, useLocalEchoes, type ChatBinding } from "./composerDraft";
 import { Composer, EchoConversation, type Provenance } from "./Composer";
 import { dialModel, projectModelApi, useLiveSessionModel, type ConfiguredModel } from "./projectModel";
 import { MarkdownText } from "./MarkdownText";
@@ -40,9 +41,9 @@ import {
 } from "./prefs";
 import {
   applyBackfill, applyRows, applySessionChanged, bannerVisible, changedFiles, isDividerTurn,
-  lastToolLabel, promptFacts, sessionLiveness, tickerText,
+  elapsedShort, gaveUp, lastToolLabel, promptFacts, sessionLiveness, tickerText, turnStart,
   type AskQuestion, type Backfill, type Block, type ChatState, type OpenQuestion, type RowsPayload,
-  type SessionPayload, type ToolResult,
+  type SessionPayload, type ToolResult, type Turn,
 } from "./streaming";
 import {
   apply as applyStatus, initialArbiterState, needsReseed, RESEED_DELAYS_MS,
@@ -505,10 +506,10 @@ export const DEFAULT_CHAT_DEPS: ChatDeps = {
 /** An orch-status payload arrives as the emitter's OrchStatusPayload object; a string is the test
  *  harness's shape (Chat's `deps.listen` fake, unlike Tauri's real one, hands events through as
  *  whatever `JSON.stringify` the test wrote — never a live object). */
-type OrchStatusFields = { generation?: number; pane?: string; project?: string; status?: string; suggestion?: string | null };
+type OrchStatusFields = { generation?: number; pane?: string; project?: string; status?: string; suggestion?: string | null; retry?: Retry | null };
 type OrchStatusRaw = string | OrchStatusFields;
 /** `suggestion` is Claude Code's own suggested next prompt (#11649), null when none is showing. */
-type OrchStatusDecoded = { generation?: number; pane?: string; project: string; status: string; suggestion: string | null };
+type OrchStatusDecoded = { generation?: number; pane?: string; project: string; status: string; suggestion: string | null; retry: Retry | null };
 function decodeOrchStatus(payload: OrchStatusRaw): OrchStatusDecoded {
   // SAFETY: a string payload is always this same {project,status} shape JSON-encoded (the test
   // harness's fake `listen`); both fields are re-checked below before use, and a wrong shape falls
@@ -519,6 +520,7 @@ function decodeOrchStatus(payload: OrchStatusRaw): OrchStatusDecoded {
     project: String(obj.project ?? ""),
     status: String(obj.status ?? ""),
     suggestion: obj.suggestion?.trim() ? obj.suggestion : null,
+    retry: obj.retry ?? null,
   };
 }
 
@@ -624,6 +626,8 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
   const [pending, setPending] = useState<string>("");
   const [activeSuggestion, setActiveSuggestion] = useState<string | null>(null);
   const [ccSuggestion, setCcSuggestion] = useState<string | null>(null);
+  // #18736: the session works, but only tries again to reach the API.
+  const [retry, setRetry] = useState<Retry | null>(null);
   // The model this project's next session starts on (#11657): local settings over the user file.
   // Re-read after a pick, since a pick rewrites the project's settings.
   const [configuredModel, setConfiguredModel] = useState<ConfiguredModel>(null);
@@ -760,6 +764,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
     setPending("");
     setModelSource("unknown");
     setCcSuggestion(null);
+    setRetry(null);
     setActiveSuggestion(null);
   }, [project, sessionId, machine, seat, revision]);
 
@@ -936,6 +941,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
                 // Claude Code's suggestion rides the same payload (#11649); every payload restates
                 // it, so a working/none status or a screen without ghost text clears it.
                 setCcSuggestion(p.suggestion);
+                setRetry(p.retry);
               } else {
                 void invokeFn("app_log", {
                   line: `chat orch-status received but did not match: expected project=${project}, got project=${p.project} status=${p.status}`,
@@ -959,6 +965,8 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
             // the cursor — the resync heals rows, not the gate. History views keep "ended".
             if (p.turn_ended && !history) seedStatus(watch);
             badFrames = 0;
+            // Something was said, so it got through. The next look at the screen comes seconds later.
+            if (p.turns.some(t => t.role === "assistant" || (t.role === "user" && !t.queued))) setRetry(null);
             if (p.after !== seenRef.current) { syncRef.current(); return; }
             seenRef.current = p.total ?? p.after + p.turns.length;
             setChat(s => applyRows(s, p).state);
@@ -976,6 +984,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
             invalidateTranscript();
             watchRef.current = null;
             setActive(null);
+            setRetry(null);
             seenRef.current = 0;
             setDismissedAt(null); saveDismissedAt(null);
             rebind(n => n + 1);
@@ -1259,18 +1268,34 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [chipsVisible]);
-  // #5608 — the turn's clock, started when this panel OBSERVES the flip into working. A panel
-  // mounted mid-turn undercounts (elapsed-since-seen) rather than guessing a start it never saw.
+  // #5608, #18736 — the turn's clock runs from the turn's first transcript row. Where that is not
+  // known, for other agents, from the moment this panel saw the flip into working.
   const [turnSeenAt, setTurnSeenAt] = useState<number | null>(null);
   useEffect(() => { setTurnSeenAt(working ? Date.now() : null); }, [working, project, target]);
+  const [idleAt, setIdleAt] = useState<number | null>(null);
+  useEffect(() => { setIdleAt(null); }, [project, target]);
+  useEffect(() => { if (status === "idle" || status === "done") setIdleAt(Date.now()); }, [status]);
+  const startedAt = turnStart(chat.meta.turnStarted, idleAt, turnSeenAt);
+  const workedMs = Math.max(0, Date.now() - (startedAt ?? Date.now()));
   const [, tickNow] = useState(0);
   useEffect(() => {
     if (!working) return;
     const iv = setInterval(() => tickNow(n => n + 1), 1000);
     return () => clearInterval(iv);
   }, [working]);
-  const ticker = tickerText(status, turnSeenAt != null ? Date.now() - turnSeenAt : null,
+  const waitsFor = working && retry
+    ? retryText(retry, chat.turns.some(t => t.queued) || echoes.some(e => e.queued && e.outcome !== "failed")) : null;
+  const ticker = waitsFor ?? tickerText(status, startedAt != null ? workedMs : null,
     lastToolLabel(chat.turns), chat.meta.context.tokens);
+  const notice = !history && !working && status !== "blocked" ? gaveUp(chat.turns) : null;
+  const stopped = notice?.gave_up;
+  // One click sends one "continue" for one notice; a new notice offers it again.
+  const [triedAfter, setTriedAfter] = useState<Turn | null>(null);
+  const tryAgain = () => {
+    if (!target || !notice || triedAfter === notice) return;
+    setTriedAfter(notice);
+    void sendEcho("continue", project, target, userTexts, () => invokeFn("pane_send", { target, text: "continue" })).then(sync);
+  };
   const liveness = !history && surface && !target
     ? { live: false, why: "Waiting to verify the session in this pane" }
     : sessionLiveness(status, target);
@@ -1446,7 +1471,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
   const headerState: ChatHeaderState = {
     title: sessionHeaderTitle({ project }),
     branch: chat.meta.branch,
-    tone: wakeNote ? (wakeNote.kind === "outcome" ? "ok" : "doing") : status === "blocked" ? "warn" : "doing",
+    tone: wakeNote ? (wakeNote.kind === "outcome" ? "ok" : "doing") : status === "blocked" ? "warn" : waitsFor ? "waiting" : "doing",
     text: history ? null : wakeNote?.text ?? ticker,
     model: dial.model,
     agent: history ? binding?.agent : paneAgent,
@@ -1580,10 +1605,11 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
         {v2 && <Transcript ref={content} turns={visible.turns} results={visible.results} working={working} scale={fontScale(fontStep)}>
           {!history && <EchoConversation project={project} target={target} userTexts={userTexts} v2 working={working} onSent={sync}
             send={(text, target) => invokeFn("pane_send", { target, text })} />}
-          {!history && (working || status === "blocked") && (
-            <div role="status" data-testid="chat-working" className="flex items-center gap-2 py-2 text-v2-small text-[var(--v2-muted)]">
-              <span className={working ? "h-1.5 w-1.5 rounded-full bg-[var(--v2-accent)] v2-pulse" : "h-1.5 w-1.5 rounded-full bg-[var(--v2-warn)]"} />
-              {status === "blocked" ? "Blocked" : `Working · ${Math.max(0, Math.floor((Date.now() - (turnSeenAt ?? Date.now())) / 1000))}s`}
+          {!history && (working || status === "blocked" || stopped) && (
+            <div role="status" data-testid="chat-working" data-waiting={waitsFor ? true : undefined} className="flex items-center gap-2 py-2 text-v2-small text-[var(--v2-muted)]">
+              <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${waitsFor || stopped ? "bg-[var(--v2-proposal)]" : working ? "bg-[var(--v2-accent)] v2-pulse" : "bg-[var(--v2-warn)]"}`} />
+              {stopped ? gaveUpText(stopped) : status === "blocked" ? "Blocked" : waitsFor ?? `Working · ${elapsedShort(workedMs)}`}
+              {stopped && target && triedAfter !== notice && <Button size="sm" title="Sends “continue” to the session" onClick={tryAgain}>Try again</Button>}
             </div>
           )}
         </Transcript>}

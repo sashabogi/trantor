@@ -4,6 +4,7 @@ import { MachineName } from "../../../features/machines/MachineName";
 // Pointer-transparent by the spec, so the card row is styled like a link but the click is the seat bar's.
 import type { ReactNode } from "react";
 import type { Card } from "../../../shared/api/client";
+import { retryText } from "../../../shared/retry";
 import { seatState, STATE_WORD } from "../../ui/identity";
 import { SeatAstronaut } from "../../ui/SeatAstronaut";
 import { useBranch, useChangeCount, type Branch, type ChangeCount } from "./seatFacts";
@@ -38,6 +39,7 @@ export function SeatHoverCard({ project, seat, card, mayDo }: { project: string;
           {(seat.place || seat.machine) && <span data-seat-machine className="text-v2-small text-[var(--v2-muted)]"><MachineName label={seat.place || seat.machine || ""} /></span>}
         </div>
       </div>
+      {seat.retry && <p data-seat-retry className="m-0 mt-2 text-v2-small text-[var(--v2-text-2)]">{retryText(seat.retry)}</p>}
       {rows.length > 0 && (
         <dl className="mt-3 grid grid-cols-[72px_1fr] gap-x-2 gap-y-1.5">
           {rows.map(r => (

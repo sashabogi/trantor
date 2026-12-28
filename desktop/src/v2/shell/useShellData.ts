@@ -1,5 +1,6 @@
 // The shell's data, built exactly the way classic AppShell builds it: known projects, the active
 // project's hub, the signed identity, and the same peek-only inbox count (#v2-F).
+import type { Retry } from "../../shared/retry";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { knownProjects, type HubClient } from "../../shared/api/client";
@@ -82,6 +83,29 @@ export async function liveOrchestratorProjects(): Promise<string[]> {
   return Object.keys(await orchestratorStates()).sort();
 }
 
+const RETRY_LOOK_MS = 10_000;
+/** While one waits, look as often as its screen may be read, so the mark goes soon after it is back. */
+const RETRY_LOOK_AGAIN_MS = 5_000;
+
+/** #18736: which of the working orchestrators only try again to reach their API. */
+function useRetries(states: Record<string, OrchestratorState>): Record<string, Retry> {
+  const [retries, setRetries] = useState<Record<string, Retry>>({});
+  const working = Object.keys(states).filter(p => states[p] === "working").sort().join("\n");
+  const waiting = Object.keys(retries).length > 0;
+  useEffect(() => {
+    if (!working) { setRetries(prev => keepSame(prev, {})); return; }
+    let alive = true;
+    const look = () => {
+      void invoke<Record<string, Retry> | null>("orchestrator_retries", { projects: working.split("\n") }).catch(() => null)
+        .then(found => { if (alive) setRetries(prev => keepSame(prev, found ?? {})); });
+    };
+    look();
+    const t = setInterval(look, waiting ? RETRY_LOOK_AGAIN_MS : RETRY_LOOK_MS);
+    return () => { alive = false; clearInterval(t); };
+  }, [working, waiting]);
+  return retries;
+}
+
 export function useLiveProjects() {
   const [states, setStates] = useState<Record<string, OrchestratorState>>({});
   useEffect(() => {
@@ -98,7 +122,8 @@ export function useLiveProjects() {
     return () => { alive = false; clearInterval(t); };
   }, []);
   const live = useMemo(() => Object.keys(states).sort(), [states]);
-  return { live, states };
+  const retries = useRetries(states);
+  return { live, states, retries };
 }
 
 // The known-projects poll drives this read; herdr keeps its separate ten-second cadence.
@@ -125,10 +150,10 @@ export function useShellData(pinnedProject: string | null = null) {
   const activeAt = useProjectActivity(client, poll);
   const me = useIdentity(hub);
   const { needsYou, decisionsFor } = useShellDecisions(client);
-  const { live, states: orchestratorStateMap } = useLiveProjects();
+  const { live, states: orchestratorStateMap, retries } = useLiveProjects();
   const update = useAppUpdate();
   // #14680: pacing is read for the active project; none chosen yet means nothing polls.
   const pacing = useMemo(() => (active ? hubPacingSource(client, active) : undefined), [client, active]);
   useNotifications(client, me, pacing);
-  return { projects, active, setActive, addProject, hub, me, client, needsYou, decisionsFor, live, activeAt, states: orchestratorStateMap, update };
+  return { projects, active, setActive, addProject, hub, me, client, needsYou, decisionsFor, live, activeAt, states: orchestratorStateMap, retries, update };
 }

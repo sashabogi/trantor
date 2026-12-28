@@ -40,6 +40,18 @@ const nav = () => host.querySelector<HTMLElement>('nav[aria-label="Primary"]');
 const toggle = () => act(() => host.querySelector<HTMLButtonElement>('button[aria-label$="the sidebar"]')?.click());
 
 describe("Rail", () => {
+  it("shows a project that cannot reach its API as waiting, with the words as its tooltip (#18736)", () => {
+    act(() => localStorage.setItem("trantor.v2.rail.open", JSON.stringify(["trantor", "other"])));
+    const retry = { cause: "connection", attempt: 6, of: 10 } as const;
+    mount({ projects: ["trantor", "other"], live: ["trantor", "other"], states: { trantor: "working", other: "working" }, retries: { trantor: retry } });
+    const row = (p: string) => host.querySelector(`[data-open-project="${p}"]`);
+    expect(row("trantor")?.querySelector("[data-mark]")?.getAttribute("data-mark")).toBe("waiting");
+    expect(row("trantor")?.querySelector("button")?.title).toBe("trantor, No connection to Claude. Trying again, 6 of 10.");
+    expect(row("other")?.querySelector("[data-mark]")?.getAttribute("data-mark")).toBe("working");
+    mount({ projects: ["trantor"], live: ["trantor"], states: { trantor: "idle" }, retries: { trantor: retry } });
+    expect(row("trantor")?.querySelector("[data-mark]")?.getAttribute("data-mark") ?? "idle").toBe("idle");
+  });
+
   it("renders the unchanged icon-only rail when collapsed", () => {
     mount();
     expect(nav()?.dataset.expanded).toBe("false");

@@ -8,7 +8,8 @@ import { Chat, type ChatDeps } from "./Chat";
 import { ComposerAdapter } from "../../v2/screens/Workspace/ComposerAdapter";
 import { draftSlots, nextChipId } from "./composerDraft";
 import { makeChip } from "./attachments";
-import type { PromptVerdict } from "./streaming";
+import type { PromptVerdict, Turn } from "./streaming";
+import type { Retry } from "../../shared/retry";
 
 // SAFETY: React's test scheduler reads this documented flag.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -240,7 +241,82 @@ it("measures elapsed from observed work and starts fresh on the next turn", asyn
   await mount(); await pushStatus("working");
   now = 61000;
   await submit("render clock");
-  expect(host.querySelector('[data-testid="chat-working"]')?.textContent).toContain("Working · 60s");
+  expect(host.querySelector('[data-testid="chat-working"]')?.textContent).toContain("Working · 1m 00s");
   await pushStatus("idle"); await pushStatus("working");
   expect(host.querySelector('[data-testid="chat-working"]')?.textContent).toContain("Working · 0s");
+});
+
+// #18736: a session without a connection to its API.
+const line = () => host.querySelector('[data-testid="chat-working"]');
+const header = () => host.querySelector('[data-testid="chat-status"]');
+const NO_CONNECTION = "No connection to Claude. Trying again, 10 of 10.";
+const KEPT = " Your messages are kept and go out when it's back.";
+let fed = 0;
+async function push(payload: { retry: Retry | null }) {
+  await act(async () => statusListener?.(JSON.stringify({ project, generation: 1, status: "working", ...payload })));
+}
+async function feed(turns: Turn[], more: { turnStarted?: number } = {}) {
+  const payload = { project, generation: 1, sessionId: "s1", after: fed, total: fed + turns.length, turns, results: [], meta: { ...meta, ...more } };
+  fed += turns.length;
+  await act(async () => rowListener?.(JSON.stringify(payload)));
+}
+const says = (role: Turn["role"], text: string, more: Partial<Turn> = {}): Turn => ({ role, blocks: [{ kind: "text", text }], ...more });
+
+it("says that it tries again, with the cause, and stops when a row or another status comes", async () => {
+  fed = 0;
+  await mount();
+  await push({ retry: { cause: "connection", attempt: 10, of: 10 } });
+  expect(line()?.textContent).toBe(NO_CONNECTION);
+  expect(header()?.textContent).toBe(NO_CONNECTION);
+  expect(header()?.getAttribute("data-tone")).toBe("waiting");
+  await feed([says("user", "a", { queued: true })]);
+  expect(line()?.textContent).toBe(NO_CONNECTION + KEPT);
+  expect(header()?.textContent).toBe(NO_CONNECTION + KEPT);
+  await feed([says("assistant", "back")]);
+  expect(line()?.textContent).toContain("Working · ");
+  await push({ retry: { cause: "overloaded", attempt: 3, of: 10 } });
+  expect(line()?.textContent).toBe("Claude is overloaded. Trying again, 3 of 10." + KEPT);
+  await push({ retry: null });
+  expect(line()?.textContent).toContain("Working · ");
+  await push({ retry: { cause: "server", attempt: 4, of: 10 } });
+  await pushStatus("idle");
+  expect(line()).toBeNull();
+});
+it("keeps what ended the tries, and one click sends one continue", async () => {
+  fed = 0;
+  await mount();
+  await pushStatus("working");
+  await feed([says("user", "hello"), says("assistant", "API Error: no way", { gave_up: "connection" })]);
+  expect(line()?.textContent).toContain("Working · ");
+  await pushStatus("idle");
+  expect(line()?.textContent).toContain("Claude gave up, there was no connection");
+  expect(sends).toEqual([]);
+  const again = () => [...host.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "Try again");
+  const button = again();
+  await act(async () => { button?.click(); button?.click(); });
+  expect(sends).toEqual([{ target: "chat:1", text: "continue" }]);
+  expect(again()).toBeUndefined();
+  expect(line()?.textContent).toBe("Claude gave up, there was no connection");
+  await feed([says("user", "continue")]);
+  expect(line()).toBeNull();
+});
+it("counts the working time from the turn's start, also after the Chat was opened again", async () => {
+  fed = 0;
+  let now = 1_000_000;
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  status = "working";
+  await mount();
+  await feed([says("user", "go", { ts: 700_000 })], { turnStarted: 700_000 });
+  expect(line()?.textContent).toBe("Working · 5m 00s");
+  now = 1_060_000;
+  await act(async () => root.render(<div />));
+  fed = 0;
+  await mount();
+  await feed([says("user", "go", { ts: 700_000 })], { turnStarted: 700_000 });
+  expect(line()?.textContent).toBe("Working · 6m 00s");
+  // The next turn is seen before its first row: the old start does not count for it.
+  await pushStatus("idle");
+  now = 1_100_000;
+  await pushStatus("working");
+  expect(line()?.textContent).toBe("Working · 0s");
 });

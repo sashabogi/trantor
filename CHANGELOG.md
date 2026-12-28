@@ -4,6 +4,13 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.171 (2026-12-28)
+
+- When Claude has no connection, Chat says so and counts the tries. It used to say "Working". The projects list and the agent tiles show it too. An overloaded or failing Claude server gets its own words.
+- Messages you send in the meantime are kept, and Chat tells you that. Each one shows once. Before, it could stay on "queued" for good and appear a second time.
+- If Claude gives up, Chat says why and offers "Try again".
+- The working time counts from the start of the turn, also after you open Chat again.
+
 ## Trantor 2.1.170 (2026-12-28)
 
 - "Start a project" is new. Pick what you have: a new idea, a folder on this Mac, or a Git address. Then four short steps take you to a running agent.

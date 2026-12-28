@@ -787,6 +787,9 @@ struct HerdrSeatState {
     /// #15459: whether herdr reports an agent in this row's pane; None when herdr is unreachable.
     /// A stale row from an old local crew keeps a bare shell, which is no seat surface.
     live: Option<bool>,
+    /// The working orchestrator only waits for an API that does not answer (#18736).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retry: Option<crate::api_retry::Retry>,
 }
 
 #[tauri::command]
@@ -811,7 +814,11 @@ fn read_herdr_seats() -> Result<String, String> {
     // #14775: one agent.list per refresh, never an agent.get per row. Rows whose pane is a bare
     // shell now (every other project's orchestrator after a reboot) used to fail one call each.
     let statuses = if seats.is_empty() { None } else { herdr::agent_statuses() };
-    serde_json::to_string(&herdr_seat_states(seats, statuses.as_ref())).map_err(|e| e.to_string())
+    let mut states = herdr_seat_states(seats, statuses.as_ref());
+    for row in states.iter_mut().filter(|r| r.seat.kind == "orch" && r.status.as_deref() == Some("working")) {
+        row.retry = crate::api_retry::orchestrator_retry(&row.seat.project, &row.seat.surface);
+    }
+    serde_json::to_string(&states).map_err(|e| e.to_string())
 }
 
 /// Pure half of herdr_seats. `statuses` is herdr's pane -> state map, None when herdr is unreachable.
@@ -832,7 +839,7 @@ fn herdr_seat_states(
                 _ => None,
             };
             let live = statuses.map(|m| m.contains_key(&seat.surface));
-            Some(HerdrSeatState { seat, status, live })
+            Some(HerdrSeatState { seat, status, live, retry: None })
         })
         .collect()
 }

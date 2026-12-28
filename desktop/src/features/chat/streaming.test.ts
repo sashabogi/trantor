@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
+import { gaveUp, turnStart,
   applyBackfill, applyRows, applySessionChanged, bannerVisible, changedFiles, composerSlot, emptyChat,
   gaugeLabel, gaugeTone, gaugeUnknownWindow, insertPaths, isDividerTurn, openQuestion, promptFacts,
   sessionLiveness, normalizeAttachments, receiptFor, LOST_AFTER_MS, HANDOFF_WARN_FRAC,
@@ -458,12 +458,85 @@ describe("queued turns and dequeue markers", () => {
     expect(state.turns).toEqual([t("plain")]);
   });
 
-  it("the NEWEST matching queued turn is the one cleared", () => {
+  it("the OLDEST matching queued turn is the one cleared, as the queue goes", () => {
     const s1 = applyRows({ ...emptyChat, seen: 0 }, rows(0, [qt("same words")])).state;
     const s2 = applyRows(s1, rows(1, [qt("same words")])).state;
     const { state } = applyRows(s2, rows(2, [dq("same words")]));
-    expect(state.turns[0].queued).toBe(true);
-    expect(state.turns[1].queued).toBeUndefined();
+    expect(state.turns[0].queued).toBeUndefined();
+    expect(state.turns[1].queued).toBe(true);
+  });
+
+  // #18736: the rows of a session that was sent messages while it had no connection.
+  const gone = (text: string, tool: "delivered" | "taken_back"): Turn => ({ role: "system", blocks: [{ kind: "dequeue", text, tool }] });
+  const row = (text: string): Turn => ({ role: "user", blocks: [{ kind: "text", text }], from_queue: true, ts: 7 });
+  const shown = (turns: Turn[]) => turns.map(x => `${x.blocks[0].text}${x.queued ? " (queued)" : ""}`);
+  /** The same rows in one batch, one by one, and cut anywhere, as live rows and a reopened Chat bring them. */
+  const everyWay = (all: Turn[]): string[][] => {
+    const oneByOne = all.reduce((s, x, i) => applyRows(s, { ...rows(i, [x]), total: i + 1 }).state, emptyChat);
+    const cuts = all.map((_, cut) => {
+      const head = applyBackfill(emptyChat, [all.slice(0, cut), [], cut, emptyChat.meta], 0);
+      return applyRows(head, { ...rows(cut, all.slice(cut)), total: all.length }).state;
+    });
+    return [oneByOne, ...cuts].map(s => shown(s.turns));
+  };
+
+  it("a delivered message is one bubble, its own row in place of the waiting one", () => {
+    const all = [qt("a"), gone("a", "delivered"), row("a"), qt("b"), t("reply")];
+    for (const seen of everyWay(all)) expect(seen).toEqual(["a", "b (queued)", "reply"]);
+  });
+
+  it("two messages with the same words stay two", () => {
+    const all = [qt("go on"), qt("go on"), gone("go on", "delivered"), row("go on")];
+    for (const seen of everyWay(all)) expect(seen).toEqual(["go on (queued)", "go on"]);
+    for (const seen of everyWay([...all, gone("go on", "delivered"), row("go on")])) expect(seen).toEqual(["go on", "go on"]);
+  });
+
+  it("a message taken into the running turn stays, also when the same words are sent again", () => {
+    const all = [qt("continue"), dq("continue"), t("reply"), qt("continue"), gone("continue", "delivered"), row("continue")];
+    for (const seen of everyWay(all)) expect(seen).toEqual(["continue", "reply", "continue"]);
+  });
+
+  it("a message taken back into the input box is not shown as sent", () => {
+    for (const seen of everyWay([qt("a"), qt("b"), gone("a", "taken_back"), gone("b", "taken_back")])) expect(seen).toEqual([]);
+  });
+
+  it("a delivered row replaces its bubble when its words changed on the way", () => {
+    const all = [qt("[Image #1] look"), gone("[Image #1] look", "delivered"), row("look")];
+    for (const seen of everyWay(all)) expect(seen).toEqual(["look"]);
+  });
+
+  it("a message left behind by a restart does not hide or double the later ones", () => {
+    const all = [qt("never sent"), qt("a"), gone("never sent", "delivered"), row("a")];
+    for (const seen of everyWay(all)) expect(seen).toEqual(["never sent", "a"]);
+  });
+
+  it("another agent's message comes back in a sentence of the harness and is one too", () => {
+    const sent = "<cross-session-message from=\"x\">hi</cross-session-message>";
+    const back: Turn = { role: "user", blocks: [{ kind: "text", text: `Another Claude session sent a message:\n${sent}` }] };
+    for (const seen of everyWay([qt(sent), gone(sent, "delivered"), back])) expect(seen).toHaveLength(1);
+  });
+
+  it("a read that begins after the message was queued shows its row alone", () => {
+    for (const seen of everyWay([gone("a", "delivered"), row("a")])) expect(seen).toEqual(["a"]);
+  });
+});
+
+describe("a session that stopped trying, and how long a turn runs (#18736)", () => {
+  const notice: Turn = { role: "assistant", blocks: [{ kind: "text", text: "API Error" }], gave_up: "connection" };
+  const ask = (queued?: boolean): Turn => ({ role: "user", blocks: [{ kind: "text", text: "hi" }], queued });
+
+  it("holds until something else is said", () => {
+    expect(gaveUp([ask(), notice])).toBe(notice);
+    expect(gaveUp([ask(), notice, ask(true)])).toBe(notice);
+    expect(gaveUp([ask(), notice, ask()])).toBeNull();
+    expect(gaveUp([])).toBeNull();
+  });
+
+  it("counts from the transcript, but never from the turn before", () => {
+    expect(turnStart(1_000, null, 500_000)).toBe(1_000);
+    expect(turnStart(undefined, null, 500_000)).toBe(500_000);
+    expect(turnStart(1_000, 400_000, 500_000)).toBe(500_000);
+    expect(turnStart(499_000, 400_000, 500_000)).toBe(499_000);
   });
 });
 

@@ -57,6 +57,8 @@ export type SeatView = {
   /** #13917: where the seat runs as a person reads it: "this Mac" or the other machine's label. */
   place?: string;
   isOrchestrator: boolean;
+  /** #18736: it works, but only tries again to reach its API. Its state reads "waiting". */
+  retry?: PaneTarget["retry"];
   isHelper?: boolean;
   /** #14265: a Claude sub-agent of the orchestrator: read-only conversation, no terminal, no message box. */
   agentInfo?: SubagentInfo;
@@ -112,6 +114,7 @@ export function seatViews(targets: PaneTarget[], holds: FileHold[], helpers: Her
       words: benched ?? WORDS[presence], lastSeen: t.lastSeen, machine: remoteMachine(t.machine, ownMachine),
       // The orchestrator is this Mac's own herdr pane, so it runs here whatever its peer row carries.
       place: t.isOrchestrator ? THIS_MAC : placeOf(t.machine, t.session, ownMachine), isOrchestrator: t.isOrchestrator, target: t,
+      retry: presence === "working" ? t.retry ?? undefined : undefined,
     };
   });
   // #14264: helpers stay after crew and use pane IDs so labels can repeat without attaching the wrong terminal.

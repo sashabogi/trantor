@@ -19,6 +19,8 @@ export type PaneTarget = {
   status?: string;
   machine?: string;
   isOrchestrator: boolean;
+  /** Set while the orchestrator only tries again to reach its API (#18736). */
+  retry?: HerdrSeat["retry"];
 };
 
 export const seatName = (session: string) => session.split(":")[0];
@@ -64,5 +66,6 @@ export function paneTargets(seats: Peer[], orch: HerdrSeat | null, host: Peer | 
     // while it worked. herdr watches its pane: when that answered, it wins over the hub's word.
     status: orch.status ? seatActivity({ agent_status: orch.status }, host?.status) : host?.status,
     isOrchestrator: true,
+    retry: orch.retry ?? undefined,
   }, ...rows];
 }

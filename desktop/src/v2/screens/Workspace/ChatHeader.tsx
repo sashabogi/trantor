@@ -63,7 +63,7 @@ export type ChatHeaderState = {
   title: string;
   branch: string;
   text: string | null;
-  tone: "doing" | "warn" | "ok";
+  tone: "doing" | "warn" | "ok" | "waiting";
 };
 
 type HeaderActions = {
@@ -88,7 +88,7 @@ export function ChatHeader({ state, brand, actions }: {
       ) : <Avatar name="orchestrator" size={22} />}
       <div className="min-w-0 flex-1 basis-24 px-1">
         <div title={title} className="truncate text-v2-base font-semibold text-[var(--v2-text)]">{title}</div>
-        {state.text && <div data-testid="chat-status" data-tone={state.tone} style={{ color: state.tone === "doing" ? "var(--v2-working)" : state.tone === "warn" ? "var(--v2-warn)" : "var(--v2-ok)" }} title={state.text} className="truncate text-v2-small text-[var(--v2-muted)]">{state.text}</div>}
+        {state.text && <div data-testid="chat-status" data-tone={state.tone} style={{ color: state.tone === "doing" ? "var(--v2-working)" : state.tone === "warn" ? "var(--v2-warn)" : state.tone === "waiting" ? "var(--v2-proposal)" : "var(--v2-ok)" }} title={state.text} className="truncate text-v2-small text-[var(--v2-muted)]">{state.text}</div>}
       </div>
       {state.branch && (actions?.onBranch
         ? <button type="button" onClick={actions.onBranch} title="Select this chat's branch under Branches and seats"

@@ -422,6 +422,9 @@ impl Mirror {
         );
         chat::merge_chat_meta(&mut self.meta, snapshot.meta);
         for turn in snapshot.turns {
+            // The phone knows a message leaves the queue from its `remove` row alone. How the others
+            // leave is for the Mac's Chat (#18736).
+            if turn.blocks[0].kind == "dequeue" && turn.blocks[0].tool.is_some() { continue; }
             let mut value = serde_json::to_value(turn).map_err(|e| e.to_string())?;
             redact_mirror_text(&mut value);
             value["idx"] = json!(self.total);

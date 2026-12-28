@@ -162,7 +162,7 @@ pub(crate) fn spawn_chat_watcher(
             }
             match batch {
                 Ok((after, lines, total)) if !lines.is_empty() => {
-                    let snap = decode_chat_lines(lines, total);
+                    let snap = decode_carried_chat_lines(lines, total, read_context_window(), &mut tail.carried);
                     merge_chat_meta(&mut meta, snap.meta.clone());
                     let payload = ChatRowsPayload {
                         generation,
@@ -312,6 +312,16 @@ pub(crate) struct OrchStatusPayload {
     /// #11649 — Claude Code's own suggested next prompt, read off the pane's screen when the
     /// agent is idle and showing one. None while working, or when the screen shows no ghost text.
     pub(crate) suggestion: Option<String>,
+    /// Working, but only trying again to reach the API (#18736). None as soon as it gets on.
+    pub(crate) retry: Option<crate::api_retry::Retry>,
+}
+
+/// What the window heard last; the same again is not sent.
+#[derive(Default, PartialEq)]
+struct Heard {
+    status: String,
+    suggestion: Option<String>,
+    retry: Option<crate::api_retry::Retry>,
 }
 
 /// Push the bound session's lifecycle state instead of polling for it: one per-pane
@@ -337,19 +347,21 @@ pub(crate) fn spawn_status_watcher(window: tauri::Window, binding: ChatBinding, 
     std::thread::spawn(move || {
         // What the frontend last heard: the status AND the suggestion, so a suggestion that
         // appears or goes away under an unchanged `idle` still reaches the chat (#11649).
-        let mut last: (String, Option<String>) = (String::new(), None);
-        let emit = |status: &str, pane: &str, suggestion: Option<String>, last: &mut (String, Option<String>)| -> bool {
-            if last.0 == status && last.1 == suggestion {
+        let mut last = Heard::default();
+        let emit = |status: &str, pane: &str, suggestion: Option<String>, retry: Option<crate::api_retry::Retry>, last: &mut Heard| -> bool {
+            let heard = Heard { status: status.to_string(), suggestion: suggestion.clone(), retry: retry.clone() };
+            if *last == heard {
                 trace(format!("status: emit skipped (unchanged) pane={pane} st={status}"));
                 return true;
             }
-            *last = (status.to_string(), suggestion.clone());
+            *last = heard;
             tx.send(OrchStatusPayload {
                 generation,
                 project: project.clone(),
                 pane: pane.to_string(),
                 status: status.to_string(),
                 suggestion,
+                retry,
             })
             .is_ok()
         };
@@ -362,6 +374,11 @@ pub(crate) fn spawn_status_watcher(window: tauri::Window, binding: ChatBinding, 
             let found = cc_suggestion::suggestion_for(pane);
             trace(format!("status: suggestion pane={pane} st={status} found={}", found.is_some()));
             found
+        };
+        // Read on the seed and the quiet ticks alone, never on a live frame: a turn that just began
+        // or moved on is not waiting.
+        let read_retry = |status: &str, pane: &str| {
+            (binding.agent == "claude" && status == "working").then(|| crate::api_retry::retry_of(pane, &path)).flatten()
         };
         let nap = |stop: &AtomicBool, ticks: u32| -> bool {
             for _ in 0..ticks {
@@ -387,7 +404,7 @@ pub(crate) fn spawn_status_watcher(window: tauri::Window, binding: ChatBinding, 
             };
             trace(format!("status: seed pane={pane} st={seeded}"));
             let seeded_suggestion = read_suggestion(&seeded, &pane);
-            if !emit(&seeded, &pane, seeded_suggestion, &mut last) {
+            if !emit(&seeded, &pane, seeded_suggestion, read_retry(&seeded, &pane), &mut last) {
                 return;
             }
             // Consecutive quiet ticks whose socket query came back None. One is a doubt; three
@@ -419,7 +436,7 @@ pub(crate) fn spawn_status_watcher(window: tauri::Window, binding: ChatBinding, 
                             trace(format!("status: frame parsed={parsed:?} raw={head}"));
                             if let Some(st) = parsed {
                                 let mut suggestion = read_suggestion(&st, &pane);
-                                if !emit(&st, &pane, suggestion.clone(), &mut last) {
+                                if !emit(&st, &pane, suggestion.clone(), None, &mut last) {
                                     return;
                                 }
                                 // Claude Code writes its suggestion a beat AFTER the turn ends: when
@@ -432,7 +449,7 @@ pub(crate) fn spawn_status_watcher(window: tauri::Window, binding: ChatBinding, 
                                         }
                                         suggestion = read_suggestion(&st, &pane);
                                         if suggestion.is_some() {
-                                            if !emit(&st, &pane, suggestion.clone(), &mut last) {
+                                            if !emit(&st, &pane, suggestion.clone(), None, &mut last) {
                                                 return;
                                             }
                                             break;
@@ -449,7 +466,7 @@ pub(crate) fn spawn_status_watcher(window: tauri::Window, binding: ChatBinding, 
                                     let st = reconciled(st);
                                     dead_ticks = 0;
                                     let suggestion = read_suggestion(&st, &pane);
-                                    if !emit(&st, &pane, suggestion, &mut last) {
+                                    if !emit(&st, &pane, suggestion, read_retry(&st, &pane), &mut last) {
                                         return;
                                     }
                                 }

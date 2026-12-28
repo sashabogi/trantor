@@ -422,6 +422,7 @@ pub fn run() {
             pane_agent,
             live_orchestrators,
             orchestrator_states,
+            api_retry::orchestrator_retries,
             crate::genesis_folder::genesis_inspect,
             crate::genesis_folder::genesis_choose_folder,
             crate::genesis_folder::genesis_choose_file,

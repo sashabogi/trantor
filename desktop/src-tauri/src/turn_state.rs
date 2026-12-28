@@ -61,12 +61,32 @@ pub(crate) fn turn_state_from_tail(tail: &str) -> Option<TurnState> {
 /// The turn state at the end of the transcript at `path`; None when the file is unreadable or
 /// shows no turn-relevant row.
 pub(crate) fn transcript_turn_state(path: &std::path::Path) -> Option<TurnState> {
+    turn_state_from_tail(&read_tail(path)?)
+}
+
+fn read_tail(path: &std::path::Path) -> Option<String> {
     let mut f = std::fs::File::open(path).ok()?;
     let len = f.metadata().ok()?.len();
     f.seek(SeekFrom::Start(len.saturating_sub(TAIL_BYTES))).ok()?;
     let mut buf = Vec::new();
     f.read_to_end(&mut buf).ok()?;
-    turn_state_from_tail(&String::from_utf8_lossy(&buf))
+    Some(String::from_utf8_lossy(&buf).into_owned())
+}
+
+/// The newest row that says something: a prompt, a reply, a tool result or the end of a turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Spoken {
+    pub(crate) ended: bool,
+    pub(crate) ts: Option<u64>,
+}
+
+pub(crate) fn last_spoken(path: &std::path::Path) -> Option<Spoken> {
+    let tail = read_tail(path)?;
+    tail.lines().rev().find_map(|line| {
+        let ended = turn_state_from_tail(line)? == TurnState::Ended;
+        let row = serde_json::from_str::<serde_json::Value>(line.trim()).ok()?;
+        Some(Spoken { ended, ts: crate::transcript_facts::row_ts(&row) })
+    })
 }
 
 /// The turn state of `project`'s orchestrator conversation, read from its transcript.

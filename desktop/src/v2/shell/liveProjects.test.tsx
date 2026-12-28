@@ -83,3 +83,22 @@ it("a late activity response cannot undo a newer poll or hold up local sessions"
   await act(async () => first({ status: 200, body: JSON.stringify({ projects: [{ project: "alpha", activeAt: 100 }] }) }));
   expect(activity).toEqual({ alpha: 200 });
 });
+
+it("asks only about working projects what they wait for, and drops it when they get on (#18736)", async () => {
+  const retry = { cause: "connection", attempt: 6, of: 10 };
+  let waiting = true;
+  const asked: unknown[] = [];
+  mockIPC((command, args) => {
+    if (command === "orchestrator_states") return { alpha: "working", beta: "idle" };
+    if (command !== "orchestrator_retries") return null;
+    asked.push(args);
+    return waiting ? { alpha: retry } : {};
+  });
+  function Waits() { return <span>{JSON.stringify(useLiveProjects().retries)}</span>; }
+  await act(async () => { root.render(<Waits />); await vi.advanceTimersByTimeAsync(0); });
+  expect(host.textContent).toBe(JSON.stringify({ alpha: retry }));
+  expect(asked[0]).toEqual({ projects: ["alpha"] });
+  waiting = false;
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+  expect(host.textContent).toBe("{}");
+});

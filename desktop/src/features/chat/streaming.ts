@@ -1,3 +1,4 @@
+import type { RetryCause } from "../../shared/retry";
 import { isGeneratedHookFeedback, isGeneratedStartup } from "./startupMessages";
 // STREAMING: the chat's state machine, pure on purpose.
 // The watcher (#5474) emits `chat-rows` batches keyed by `after`, the line offset already folded
@@ -22,7 +23,15 @@ export type Block = {
  *  the three delivery states (sent, queued, seen); cleared when the dequeue marker arrives.
  *  `ts`: epoch ms from the row that opened the turn, absent stays absent (#14084). `endTs`: epoch
  *  ms of the LAST row folded into a grouped turn, so worked time spans the reply's tail (#14250). */
-export type Turn = { role: "user" | "assistant" | "system"; blocks: Block[]; queued?: boolean; ts?: number; endTs?: number };
+export type Turn = {
+  role: "user" | "assistant" | "system"; blocks: Block[]; queued?: boolean; ts?: number; endTs?: number;
+  /** The row of a message that waited in the queue (#18736): it takes the place of its bubble. */
+  from_queue?: boolean;
+  /** Set by the reducer: out of the queue, and its own row is on the way. */
+  delivered?: boolean;
+  /** The reply is Claude Code's notice that it stopped trying, and why. */
+  gave_up?: RetryCause;
+};
 /** `exit_code`: Bash only, when the result states it. `duration_ms`: tool_result row time minus tool_use row time (#14327). */
 export type ToolResult = { tool_id: string; ok: boolean; preview: string; exit_code?: number; duration_ms?: number };
 /** The context window as the transcript's usage rows report it (#5508). `tokens`/`frac` are null
@@ -31,7 +40,11 @@ export type ToolResult = { tool_id: string; ok: boolean; preview: string; exit_c
 export type ContextGauge = { tokens: number | null; window: number; frac: number | null };
 /** What the agent IS, reported by the session itself. Empty means unknown, and unknown renders as
  *  absent rather than as a default that would look like knowledge. */
-export type Meta = { model: string; version: string; branch: string; context: ContextGauge };
+export type Meta = {
+  model: string; version: string; branch: string; context: ContextGauge;
+  /** When the newest turn began by its transcript, epoch ms (#18736); absent for other agents. */
+  turnStarted?: number;
+};
 
 export type ChatState = {
   turns: Turn[];
@@ -81,34 +94,43 @@ const RECEIPT_RING = 80;
 function absorb(s: ChatState, fresh: Turn[], rs: ToolResult[], m: Meta, receipts: string[] = []): ChatState {
   const results = { ...s.results };
   for (const r of rs) results[r.tool_id] = r;
-  // Dequeue markers are consumed here, never rendered: each one clears the queued flag on the
-  // NEWEST matching queued turn — same batch first, then the settled thread. A marker with no
-  // match (its enqueue predates the backfill window) is dropped harmlessly.
+  // One bubble per message (#18736). A marker's `tool` says how it left the queue: into the running
+  // turn (none, the bubble stays), delivered (its own row replaces the bubble) or taken back (it goes).
+  // Equal words mean the oldest. Markers never render; one without a match is dropped.
   let settled = s.turns;
   const additions: Turn[] = [];
+  const says = (t: Turn, text: string) => t.blocks.some(b => b.kind === "text" && b.text.trim() === text.trim());
+  /** Replace, or with null remove, the oldest turn that matches. */
+  const change = (match: (t: Turn) => boolean, to: (t: Turn) => Turn | null): boolean => {
+    const inSettled = settled.findIndex(match);
+    const arr = inSettled >= 0 ? [...settled] : additions;
+    const at = inSettled >= 0 ? inSettled : additions.findIndex(match);
+    if (at < 0) return false;
+    const next = to(arr[at]);
+    arr.splice(at, 1, ...(next ? [next] : []));
+    if (inSettled >= 0) settled = arr;
+    return true;
+  };
   for (const t of fresh) {
     if (t.role === "user" && t.blocks.length === 1 && t.blocks[0].kind === "text" && isGeneratedStartup(t.blocks[0].text)) continue;
     const marker = t.role === "system" && t.blocks.length === 1 && t.blocks[0].kind === "dequeue";
     if (!marker) {
+      if (t.role === "user" && !t.queued) {
+        const text = t.blocks.find(b => b.kind === "text")?.text ?? "";
+        // Another agent's message comes back inside a sentence of the harness.
+        const mine = (c: Turn) => says(c, text) || c.blocks.some(b => b.text.startsWith("<") && text.includes(b.text));
+        // The queued row follows its marker, so without equal words it is still the delivered one.
+        // One the marker missed, after a restart left older messages behind, is found by its words.
+        if (!change(c => !!c.delivered && mine(c), () => null) && t.from_queue &&
+            !change(c => !!c.queued && mine(c), () => null)) change(c => !!c.delivered, () => null);
+      }
       const blocks = t.blocks.filter(b => b.kind !== "text" || !isGeneratedHookFeedback(b.text));
       if (blocks.length) additions.push(blocks.length === t.blocks.length ? t : { ...t, blocks });
       continue;
     }
-    const text = t.blocks[0].text;
-    const clearIn = (arr: Turn[]): boolean => {
-      for (let i = arr.length - 1; i >= 0; i--) {
-        const c = arr[i];
-        if (c.queued && c.blocks.some(b => b.kind === "text" && b.text === text)) {
-          arr[i] = { ...c, queued: undefined };
-          return true;
-        }
-      }
-      return false;
-    };
-    if (!clearIn(additions)) {
-      const copy = [...settled];
-      if (clearIn(copy)) settled = copy;
-    }
+    const { text, tool } = t.blocks[0];
+    change(c => !!c.queued && says(c, text),
+      c => tool === "taken_back" ? null : { ...c, queued: undefined, delivered: tool === "delivered" || undefined });
   }
   return {
     ...s,
@@ -349,6 +371,24 @@ export function tickerText(
   if (status === "working" && lastTool) parts.push(lastTool);
   if (tokens != null && tokens > 0) parts.push(`${Math.round(tokens / 1000)}k ctx`);
   return parts.join(" · ");
+}
+
+/** The notice that the session stopped trying, while that is the last thing said in it (#18736). */
+export function gaveUp(turns: Turn[]): Turn | null {
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const t = turns[i];
+    if (t.queued || t.role === "system") continue;
+    return t.gave_up ? t : null;
+  }
+  return null;
+}
+
+/** When the turn on screen began. The transcript knows it, also after the Chat was opened again. Until
+ *  the row of a new turn is written it still names the one before, which ended when the session was
+ *  last seen idle; then what this panel saw counts. */
+export function turnStart(started: number | undefined, idleAt: number | null, seenAt: number | null): number | null {
+  if (started === undefined || (idleAt !== null && started < idleAt - 5_000)) return seenAt;
+  return started;
 }
 
 /** The gauge's colour contract (#5508): hidden while `frac` is unknown, quiet below 75%, amber

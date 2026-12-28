@@ -70,6 +70,7 @@ mod preview_probe;
 mod watchers;
 mod panes;
 mod direct_agents;
+mod api_retry;
 mod turn_state;
 mod pane_mode;
 mod agent_cli;
