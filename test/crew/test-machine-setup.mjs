@@ -28,8 +28,12 @@ let checks = 0;
 function check(name, fn) { fn(); checks++; console.log(`ok ${checks} - ${name}`); }
 let hub;
 try {
-  checks += await checkMachinePrefix(dir);
-  console.log(`ok ${checks} - isolated login shell and npm prefix regression`);
+  // The setup scripts refuse root, so this one needs an ordinary account.
+  if (process.getuid?.() === 0) console.log("skipped as root - isolated login shell and npm prefix regression");
+  else {
+    checks += await checkMachinePrefix(dir);
+    console.log(`ok ${checks} - isolated login shell and npm prefix regression`);
+  }
   writeFileSync(path, JSON.stringify({ url: "https://hub.example", hubs: { trantor: "https://hub.example" }, unrelated: { keep: true } }));
   const entry = addMachine({ name: "Julian's Mac Studio", ssh: "julian@office-mac", device: "node-1" }, { path, run });
   check("operator name is separate from stable routing identity", () => {
