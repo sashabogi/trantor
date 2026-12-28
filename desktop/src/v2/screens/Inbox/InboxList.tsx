@@ -23,7 +23,7 @@ function KindLabel({ item }: { item: InboxItem }) {
   const meta = KIND[item.kind];
   const label = item.kind === "chat" && item.chat.kind === "terminal" ? "Terminal prompt" : meta.label;
   const Icon = meta.icon;
-  return <span className="inline-flex items-center gap-1" style={{ color: meta.color }}><UIIcon icon={Icon} size={12} aria-hidden />{label}</span>;
+  return <span className="inline-flex shrink-0 items-center gap-1" style={{ color: meta.color }}><UIIcon icon={Icon} size={12} aria-hidden />{label}</span>;
 }
 
 function InboxRow({ item, selected, onSelect }: { item: InboxItem; selected: boolean; onSelect: (key: string) => void }) {
@@ -37,11 +37,11 @@ function InboxRow({ item, selected, onSelect }: { item: InboxItem; selected: boo
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
         <span className="flex min-w-0 items-center gap-1.5 text-v2-body text-[var(--v2-muted)]">
+          <span title={item.project || "No project"} className="min-w-0 max-w-[45%] truncate font-semibold text-[var(--v2-text)]">{item.project || "No project"}</span>
+          <span aria-hidden>·</span>
           <KindLabel item={item} /><span aria-hidden>·</span>
-          <span title={seatLabel(item.from)} className="min-w-0 max-w-[45%] truncate font-semibold text-[var(--v2-text)]">{seatLabel(item.from)}</span>
-          {item.project && <><span aria-hidden>·</span><span title={item.project} className="min-w-0 flex-1 truncate">{item.project}</span></>}
-          <span className="flex-1" />
-          <span className="shrink-0">{ago(item.ts).replace(" ago", "")}</span>
+          <span title={seatLabel(item.from)} className="min-w-0 max-w-[45%] flex-1 truncate">{seatLabel(item.from)}</span>
+          <span className="ml-auto shrink-0">{ago(item.ts).replace(" ago", "")}</span>
           {unread && <span aria-label="Unread" className="h-[7px] w-[7px] shrink-0 rounded-full bg-[var(--v2-accent)]" />}
         </span>
         <span className={`line-clamp-2 text-v2-base leading-[1.35] ${unread ? "font-semibold" : "font-normal"}`}>{item.title}</span>
