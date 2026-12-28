@@ -17,10 +17,14 @@ type Request = <T, P = never>(method: string, path: string, payload?: P) => Prom
 type TryAnswer = TryRow["answer"]["body"] & { ok: boolean; text: string };
 type Deferral = { id: string; timeZone: string; undo: boolean };
 
+// A hub that answers without the lists has none to give, and one bad answer must not take the window down.
+const listed = (view: Partial<NeedsYouView> | null): NeedsYouView | null =>
+  view && Array.isArray(view.needsYou) && Array.isArray(view.toTry) && view.counts ? view as NeedsYouView : null;
+
 /** HubClient supplies its signed transport, including the waiting-for-project-hub guard. */
 export function createNeedsYouApi(request: Request) {
   return {
-    read: () => request<NeedsYouView>("GET", "/needs-you").catch(error => {
+    read: () => request<Partial<NeedsYouView> | null>("GET", "/needs-you").then(listed).catch(error => {
       if (error instanceof Error && /^GET \/needs-you → 404(?:$|:)/.test(error.message)) return null;
       throw error;
     }),

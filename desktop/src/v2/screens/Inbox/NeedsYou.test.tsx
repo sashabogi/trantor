@@ -122,6 +122,15 @@ it("falls back only for an older hub, without To try", async () => {
   status = 404; await render(); expect(client.inbox).toHaveBeenCalledWith("owner");
   expect(host.textContent).not.toContain("To try"); expect(host.textContent).toContain("Nothing waiting on you.");
 });
+it("survives an answer without the lists, and a kind it doesn't know", async () => {
+  // SAFETY: both answers are what another hub version could send, which the types can't describe.
+  view = {} as NeedsYouView;
+  expect(await needsYouApi(client).read()).toBeNull();
+  const known = initial();
+  view = { ...known, needsYou: [{ ...known.needsYou[0]!, id: "later:1", kind: "later", title: "From a newer hub" } as unknown as NeedsYouView["needsYou"][number], ...known.needsYou] };
+  await render();
+  expect(host.textContent).toContain("Leave the weeks open?"); expect(host.textContent).not.toContain("From a newer hub");
+});
 it("does not disguise a failed needs-you read as legacy or empty", async () => {
   status = 503; await render(); expect(host.querySelector('[role="alert"]')).not.toBeNull();
   expect(client.inbox).not.toHaveBeenCalled(); expect(host.textContent).not.toContain("Nothing waiting on you.");
