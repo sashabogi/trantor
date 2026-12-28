@@ -60,8 +60,8 @@ function decisionRows(ctx, index, add) {
   for (const card of ctx.state.tasks) {
     if (card.needsApproval && !closed.has(card.status) && open('approval', card.id)) {
       const detail = { id: card.id, title: card.title, text: String(card.summary || '').slice(0, 220), who: card.by || '', priority: card.priority || '' };
-      add({ ...needsYouItem('approval', card.id, card.project, card.by, card.ts, card.title,
-        '/capture/approve', { id: card.id }, detail), where: 'mac' });
+      add(needsYouItem('approval', card.id, card.project, card.by, card.ts, card.title,
+        '/capture/approve', { id: card.id }, detail));
     }
     if (card.status !== 'testing' || !card.tryIt || !open('try', card.tryIt.id)) continue;
     add(needsYouItem('try', card.tryIt.id, card.project, card.tryIt.by, card.tryIt.at, card.tryIt.what,

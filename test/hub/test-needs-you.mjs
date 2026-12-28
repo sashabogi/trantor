@@ -191,11 +191,16 @@ try {
   const proposal = (await list(phone)).needsYou.find(r => r.kind === 'proposal');
   assert.equal((await request(phone, proposal.answer.path, { ...proposal.answer.body, status: 'denied', note: 'Not needed' }, true)).status, 200);
   const approval = (await list(phone)).needsYou.find(r => r.kind === 'approval');
-  assert.equal(approval.where, 'mac');
-  assert.equal((await request(phone, approval.answer.path, approval.answer.body, true)).status, 404);
-  assert.equal((await request(owner, approval.answer.path, approval.answer.body)).status, 200);
+  // The public door opens ticket approval to a person's approving device and to nobody else.
+  assert.equal((await request(null, approval.answer.path, approval.answer.body, true)).status, 401);
+  assert.equal((await request(generate(), approval.answer.path, approval.answer.body, true)).status, 401);
+  for (const refused of [reader, beta, agent]) {
+    assert.equal((await request(refused, approval.answer.path, approval.answer.body, true)).status, 403);
+  }
+  assert.ok((await list(owner)).needsYou.some(r => r.id === approval.id), 'a refused approval changes nothing');
+  assert.equal((await request(phone, approval.answer.path, approval.answer.body, true)).status, 200);
   assert.ok(!(await list(owner)).needsYou.some(r => ['proposal', 'approval'].includes(r.kind)));
-  check('phone proposal route works and approval remains protected behind Mac action', () => {});
+  check('an approving phone decides proposals and tickets through the public door', () => {});
   const terminal = (await list(phone)).needsYou.find(r => r.kind === 'terminal');
   assert.equal((await request(phone, terminal.answer.path, { ...terminal.answer.body, choice: 'yes' }, true)).status, 200);
   assert.ok(!(await list(owner)).needsYou.some(r => r.id === terminal.id));

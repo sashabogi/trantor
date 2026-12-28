@@ -1,6 +1,5 @@
 /* Wire contract (#18609): signed GET /needs-you[?project=alpha] -> {needsYou:[],toTry:[],counts:{needsYou:0,toTry:0},projects:[{project,needsYou,toTry}]}.
-Every row: {id,kind,project,from,ts,title,answer:{path,body},detail}; ids are stable, timestamps milliseconds. where:"mac" marks actions unavailable through the public phone door (approvals).
-Kinds: question (chat), terminal, hold, proposal, ask (bus), approval; toTry rows have kind try.
+Every row: {id,kind,project,from,ts,title,answer:{path,body},detail}; ids are stable, timestamps milliseconds.Kinds: question (chat), terminal, hold, proposal, ask (bus), approval; toTry rows have kind try.
 answer.body contains target fields for existing POST routes. Add answers/picks/other for question, choice for terminal, status:go|nogo for hold, status:approved|denied and note for proposal, text for ask, nothing for approval, ok and text for try.
 POST /needs-you/defer {id,timeZone,undo?:false} -> {ok:true,deferredUntil:<ms|null>}; id is the try row id.
 Deferral lasts until tomorrow 06:00 in the supplied IANA time zone; undo:true clears it. It is shared by identities linked to the same capturePeople person or a nameless human pairing invite's owner (otherwise the signed identity name), durable, and sends nothing to agents.

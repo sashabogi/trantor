@@ -6,7 +6,6 @@ import { readFileSync } from 'node:fs';
 import { createNeedsYouRuntime } from '../../hub/routes/needs-you.mjs';
 import { needsYouView, chatNeedsYou, personKey } from '../../hub/needs-you.mjs';
 import { createNotifier } from '../../hub/notifier.mjs';
-import { createPublicGate } from '../../hub/public.mjs';
 
 function clock() {
   let at = 100000, seq = 0;
@@ -71,18 +70,10 @@ test('fingerprints omit detail, timestamps and countdown ticks but retain real t
   } finally { runtime.close(); }
 });
 
-test('approval is Mac only, minimal and remains protected on the public door', () => {
+test('an approval row carries only what an app shows', () => {
   const f = fixture(), row = needsYouView(f.ctx, f.owner).needsYou[0];
-  assert.equal(row.where, 'mac');
   assert.deepEqual(Object.keys(row.detail).sort(), ['id', 'priority', 'text', 'title', 'who']);
   assert.ok(!JSON.stringify(row).includes('private internal log'));
-  const gate = createPublicGate({ log() {} });
-  let status = 0;
-  const res = { writeHead: n => { status = n; }, end() {} };
-  try {
-    assert.equal(gate.admit({ method: 'POST', headers: {}, socket: { remoteAddress: '127.0.0.1' } }, res, '/capture/approve'), false);
-    assert.equal(status, 404);
-  } finally { gate.close(); }
 });
 
 test('a Claude question mirrored as a screen prompt with another id counts once', () => {
