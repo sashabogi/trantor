@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { setupMachine } from '../../lib/machine-setup/setup.mjs';
@@ -48,7 +48,7 @@ export async function checkMachinePrefix(parent) {
   assert.equal(await sh(pathScript), 'unchanged');
   const id = '11111111-1111-4111-8111-111111111111';
   mkdirSync(join(bus, 'machine-ssh', id), { recursive: true });
-  writeFileSync(join(bus, 'machine-ssh', id, 'config'), 'Host fixture\n');
+  writeFileSync(join(bus, 'machine-ssh', id, 'config'), 'Host fixture\n', { mode: 0o600 });
   const config = { machines: { fixture: { ssh: 'agents@fixture', join: { id } } } };
   writeFileSync(join(bus, 'config.json'), JSON.stringify(config));
   const bytes = readFileSync(fresh);
@@ -60,6 +60,7 @@ export async function checkMachinePrefix(parent) {
     },
   };
   const setup = () => setupMachine('fixture', { steps: ['trantor'] }, deps);
+  writeFileSync(join(home, '.profile'), oldLine + '\n' + own);
   const result = await setup(); assert.equal(result.ok, true, JSON.stringify(result));
   assert(!existsSync(join(node, 'lib/node_modules/trantor')), 'cleanup also runs on an otherwise unchanged installation');
   assert(!existsSync(join(node, 'bin/trantor')));
@@ -68,10 +69,17 @@ export async function checkMachinePrefix(parent) {
   for (const binary of ['claude', 'codex', 'kimi']) assert.equal(await run('/bin/sh', ['-lc', `${binary} --version`]), 'new');
   await run('/bin/sh', ['-lc', 'npm install -g --ignore-scripts --no-audit --no-fund "$FIXTURE_PACKAGE"'], { env: { ...env, FIXTURE_PACKAGE: fresh } });
   assert(!existsSync(join(node, 'bin/trantor')), 'plain npm install must not recreate the second copy');
-  assert.equal(await run('/bin/sh', ['-lc', 'which -a trantor']), join(local, 'bin/trantor'));
+  const copies = (await run('/bin/sh', ['-lc', 'which -a trantor'])).split('\n');
+  assert.equal(copies[0], join(local, 'bin/trantor'));
+  assert.deepEqual(copies.filter(path => path.startsWith(home)), [join(local, 'bin/trantor')]);
   assert.equal((await setup()).steps[0].changed, false);
+  await install(local, old); await install(node, old);
+  const upgraded = await setup(); assert.equal(upgraded.ok, true, JSON.stringify(upgraded));
+  assert.equal(await run('/bin/sh', ['-lc', 'trantor --version']), version);
+  assert(!existsSync(join(node, 'bin/trantor')));
   // Generate the launcher with a fake systemctl; never start a host service.
   writeFileSync(join(node, 'bin/systemctl'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  writeFileSync(join(managed, 'supervisor.sh'), '#!/bin/sh\n' + oldLine + '\n', { mode: 0o700 });
   await sh(supervisorScript([]));
   writeFileSync(join(managed, 'supervisor.mjs'), 'console.log(process.env.npm_config_prefix);\n');
   assert.equal(await run('/bin/sh', [join(managed, 'supervisor.sh')]), local);
@@ -83,5 +91,11 @@ export async function checkMachinePrefix(parent) {
   assert.match(failed.steps[0].reason, /personal-bin\/trantor/);
   assert.match(failed.steps[0].reason, /0\.0\.2/);
   assert(existsSync(join(foreign, 'trantor')), 'never remove a personal installation');
+  rmSync(join(managed, 'trantor.sha256'));
+  await install(local, old);
+  const failedInstall = await setup();
+  assert.equal(failedInstall.ok, false, 'fresh installs also verify the login shell');
+  assert.match(failedInstall.steps[0].reason, /personal-bin\/trantor/);
+  assert(!existsSync(join(managed, 'trantor.sha256')), 'a failed verification cannot save the installed digest');
   return 1;
 }
