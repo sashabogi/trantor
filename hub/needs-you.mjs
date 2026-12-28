@@ -3,6 +3,8 @@ import { needsYouPeople } from './needs-you-people.mjs';
 import { intakeNeedsYou } from './needs-you-intake.mjs';
 export { chatNeedsYou } from './needs-you-chat.mjs';
 
+export const needsYouOrder = (a, b) => a.ts - b.ts || a.id.localeCompare(b.id);
+
 const closed = new Set(['done', 'failed', 'stale', 'cancelled']);
 export const personKey = (state, identity) => needsYouPeople(state).key(identity);
 export function needsYouItem(kind, id, project, from, ts, title, path, body, detail) {
@@ -83,7 +85,7 @@ export function prepareNeedsYou(ctx) {
   decisionRows(ctx, index, add);
   intakeNeedsYou(ctx.state, add);
   for (const row of ctx.listNeedsYouChat()) add(row);
-  for (const group of groups.values()) group.sort((a, b) => a.row.ts - b.row.ts || a.row.id.localeCompare(b.row.id));
+  for (const group of groups.values()) group.sort((a, b) => needsYouOrder(a.row, b.row));
   return { groups, signatures, people: needsYouPeople(ctx.state, ctx.scopeAllows), canRead: ctx.canRead,
     canReadIntake: identity => ctx.authorize({ identity }, 'GET', '/intake', '').ok };
 }
@@ -118,8 +120,7 @@ export function selectNeedsYou(prepared, identity, project = '', now = Date.now(
     }
     if (count.needsYou || entries.some(entry => entry.row.kind === 'try')) projects.push(count);
   }
-  const sort = (a, b) => a.ts - b.ts || a.id.localeCompare(b.id);
-  if (ordered) { needsYou.sort(sort); toTry.sort(sort); projects.sort((a, b) => a.project.localeCompare(b.project)); }
+  if (ordered) { needsYou.sort(needsYouOrder); toTry.sort(needsYouOrder); projects.sort((a, b) => a.project.localeCompare(b.project)); }
   return { needsYou, toTry, counts: { needsYou: needsYou.length, toTry: projects.reduce((n, p) => n + p.toTry, 0) }, projects };
 }
 

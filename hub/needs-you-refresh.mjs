@@ -1,4 +1,4 @@
-import { prepareNeedsYou, selectNeedsYou } from './needs-you.mjs';
+import { prepareNeedsYou, selectNeedsYou, needsYouOrder } from './needs-you.mjs';
 
 const EVENTS = /^(?:chat\.|ask\.|hold\.|proposal\.|capture\.|intake\.|request\.|identity\.|device\.|hub\.reload$|message$|created$|updated$|moved$|deleted$)/;
 const WRITES = /^(?:\/task(?:\/|$)|\/send$|\/person-requests\/|\/session\/(?:chat$|answer$|prompt)|\/proposal(?:\/|$)|\/hold\/|\/claim$|\/capture\/|\/intake|\/people$|\/policy$|\/enroll$|\/revoke$|\/device\/)/;
@@ -56,5 +56,12 @@ export function createNeedsYouRefresh(ctx, { setTimer = setTimeout, clearTimer =
     const projects = views.get(identity.name)?.projects || [];
     return projects.reduce((count, p) => count + (muted.includes(p.project) ? 0 : p.needsYou), 0);
   }
-  return { refresh, changed, afterWrite, badgeCount, close: () => { clearTimer(trailing); clearTimer(morning); } };
+  function activitySummary(identity, muted = []) {
+    let first = null;
+    for (const row of views.get(identity.name)?.needsYou || []) {
+      if (!muted.includes(row.project) && (!first || needsYouOrder(row, first) < 0)) first = row;
+    }
+    return { count: badgeCount(identity, muted), first };
+  }
+  return { refresh, changed, afterWrite, badgeCount, activitySummary, close: () => { clearTimer(trailing); clearTimer(morning); } };
 }

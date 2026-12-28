@@ -1,15 +1,30 @@
+import { stableNeedsYouTitle } from './needs-you.mjs';
 import { notificationReference } from './routes/notifications.mjs';
 
 const VENDORS = new Set(['claude', 'codex', 'gemini', 'kimi', 'glm', 'deepseek']);
 const EPISODES = /^(?:presence\.(?:online|offline)|peer\.|hold\.|verify\.gate\.|proposal\.|ask\.|chat\.updated|device\.|identity\.|hub\.reload)/;
+// Keep the installed phone's notification routes; intake falls back to its Now screen.
+function entryTarget(row) {
+  const body = row.answer.body;
+  switch (row.kind) {
+    case 'hold': case 'proposal': return { kind: row.kind, id: body.id, project: row.project };
+    case 'approval': return { kind: 'capture.new', id: body.id, project: row.project };
+    case 'ask': return { kind: 'message', id: body.re, project: row.project };
+    case 'question': case 'terminal': return { kind: 'ask', id: row.id, project: row.project, toolId: body.toolId };
+    default: return null;
+  }
+}
 const phaseKey = peer => JSON.stringify(peer ? [peer.project, peer.kind, peer.phase, peer.phaseSince, peer.status, peer._on, peer.llm] : null);
 
 export function createLiveActivities({ state, markDirty, canRead, notifier,
-  listHolds = () => [], listAsks = () => [], now = Date.now }) {
+  needsYou = () => ({ count: 0, first: null }), now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout }) {
   state.liveActivities ||= [];
   const freshPeers = new Map();
   const queues = new Map();
   const registrations = new Map();
+  const trailing = new Map();
+  const attempts = new Map();
+  let closed = false;
   let observedFleet = false;
 
   function deviceFor(row) {
@@ -17,7 +32,14 @@ export function createLiveActivities({ state, markDirty, canRead, notifier,
     if (!identity || identity.revoked) return null;
     return state.devices.find(device => device.pubkey === row.pubkey && device.apns_token === row.deviceToken) || null;
   }
+  function cancelTrailing(row) {
+    const pending = trailing.get(row);
+    clearTimer(pending?.timer);
+    trailing.delete(row);
+    pending?.resolve?.();
+  }
   function remove(row) {
+    cancelTrailing(row);
     const index = state.liveActivities.indexOf(row);
     if (index < 0) return;
     state.liveActivities.splice(index, 1);
@@ -29,42 +51,55 @@ export function createLiveActivities({ state, markDirty, canRead, notifier,
     const peers = Object.entries(state.peers).filter(([, peer]) => peer.kind === 'agent' && readable(peer.project));
     const known = observedFleet && peers.every(([session, peer]) => freshPeers.has(session) && peer._on && ['working', 'idle', 'parked'].includes(peer.phase));
     const working = peers.filter(([session, peer]) => freshPeers.has(session) && peer._on && peer.phase === 'working').sort(([a], [b]) => a.localeCompare(b));
-    const pending = [
-      ...listHolds().filter(item => item.status === 'pending').map(item => ({ ...item, kind: 'hold' })),
-      ...(state.verifyGates || []).filter(item => item.status === 'open').map(item => ({ ...item, kind: 'gate' })),
-      ...(state.proposals || []).filter(item => item.status === 'pending').map(item => ({ ...item, kind: 'proposal' })),
-      ...listAsks(),
-    ].filter(item => readable(item.project)).sort((a, b) => (a.ts || 0) - (b.ts || 0) || a.kind.localeCompare(b.kind) || String(a.id).localeCompare(String(b.id)));
-    const selected = pending[0];
+    const { count, first: selected } = needsYou(identity, device.muted_projects || []);
     const worker = working[0];
     const word = selected ? 'needs-you' : working.length ? 'working' : known ? 'ended' : 'unavailable';
-    let target = selected ? { kind: selected.kind, id: selected.id, project: selected.project }
+    let target = selected ? entryTarget(selected)
       : worker ? { kind: 'seat', id: worker[0], project: worker[1].project } : null;
-    if (selected?.toolId) target.toolId = selected.toolId;
     const privatePreview = device.preview_mode === 'private';
-    const seat = selected?.session || worker?.[0] || null;
+    const seat = selected ? selected.answer.body.session || selected.from || null : worker?.[0] || null;
     const peer = seat ? state.peers[seat] : null;
     const vendor = VENDORS.has(peer?.llm) ? peer.llm : null;
     const started = selected ? selected.ts : worker?.[1].phaseSince;
     if (word === 'unavailable') target = null;
-    return { schemaVersion: 1, state: word,
+    const value = { schemaVersion: 1, state: word,
       workingCount: known ? working.length : null,
-      needsYouCount: word === 'unavailable' ? null : pending.length,
+      needsYouCount: count,
       additionalWorkingCount: known ? Math.max(0, working.length - (worker && !selected ? 1 : 0)) : null,
       startedAt: started ? Math.floor(started / 1000) : null,
       targetRef: target ? notificationReference(state, row.pubkey, target, markDirty) : null,
-      project: privatePreview ? null : target?.project || null,
+      project: privatePreview ? null : (selected?.project ?? target?.project) || null,
       seat: privatePreview ? null : seat, vendor: privatePreview ? null : vendor };
+    // Countdown/detail churn and other workers cannot change the featured blocking entry.
+    const fingerprint = selected ? JSON.stringify([word, count, selected.id, selected.kind,
+      stableNeedsYouTitle(selected.title), value.project, value.seat, value.vendor, privatePreview]) : JSON.stringify(value);
+    return { value, fingerprint };
   }
   async function deliver(row, final = false) {
+    if (closed) return;
+    cancelTrailing(row);
     const device = deviceFor(row);
     if (!device || !state.liveActivities.includes(row)) { remove(row); return; }
     if (row.ended) return;
-    const value = content(row, device);
+    const { value, fingerprint } = content(row, device);
     if (final) Object.assign(value, { state: 'ended', targetRef: null,
       project: null, seat: null, vendor: null, startedAt: null });
-    const fingerprint = JSON.stringify(value);
     if (!final && row.fingerprint === fingerprint) return;
+    const key = `${row.pubkey}:${row.deviceToken}`;
+    const last = attempts.get(key) ?? (row.lastTimestamp ? row.lastTimestamp * 1000 : -Infinity);
+    const wait = last + 10000 - now();
+    if (wait > 0) {
+      let resolve;
+      const completion = final ? new Promise(done => { resolve = done; }) : undefined;
+      const timer = setTimer(() => {
+        trailing.delete(row);
+        const delivery = final ? deliver(row, true) : enqueue(row);
+        if (resolve) resolve(delivery);
+      }, wait);
+      timer.unref?.(); trailing.set(row, { timer, resolve });
+      return completion;
+    }
+    attempts.set(key, now());
     const timestamp = Math.floor(now() / 1000);
     const token = row.pushToken;
     const result = await notifier.sendActivity(device, token, { aps: { timestamp,
@@ -136,5 +171,10 @@ export function createLiveActivities({ state, markDirty, canRead, notifier,
     if (event.type === 'hub.reload') { freshPeers.clear(); observedFleet = false; }
     await refresh();
   }
-  return { register, unregister, peerChanged, notify, refresh, configured: notifier.configured };
+  function close() {
+    closed = true;
+    for (const row of trailing.keys()) cancelTrailing(row);
+    attempts.clear();
+  }
+  return { register, unregister, peerChanged, notify, refresh, close, configured: notifier.configured };
 }

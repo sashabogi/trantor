@@ -1,6 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { resolve, join } from 'node:path';
+import { needsYouItem } from '../../hub/needs-you.mjs';
 import { createLiveActivities } from '../../hub/live-activities.mjs';
 import { createNotifier } from '../../hub/notifier.mjs';
 import { createAuthRuntime } from '../../hub/auth.mjs';
@@ -17,7 +18,7 @@ import { eventually } from '../lib/waits.mjs';
 let pass=0, fail=0;
 function check(name,value) { if(value) {pass++;console.log(`  ✓ ${name}`);} else {fail++;console.log(`  ✗ ${name}`);} }
 const owner=generate(), other=generate();
-let time=1800000000000, dirty=0, requests=[], result={status:200}, asks=[];
+let time=1800000000000, dirty=0, requests=[], result={status:200}, waiting=[];
 const device={pubkey:owner.pubkey,apns_token:'a'.repeat(64),env:'sandbox',bundle_id:'ai.trantor.companion',preview_mode:'project',muted_projects:[]};
 const state={identities:{[owner.pubkey]:{pubkey:owner.pubkey,name:'operator',scopes:[{project:'proj',role:'owner'}]},[other.pubkey]:{pubkey:other.pubkey,name:'other',scopes:[{project:'proj',role:'owner'}]}},devices:[device],peers:{},verifyGates:[],proposals:[],events:[],aliases:{}};
 const markDirty=()=>{dirty++;};
@@ -27,14 +28,20 @@ const env={APNS_KEY_ID:'test',APNS_TEAM_ID:'test',APNS_PRIVATE_KEY:privateKey.ex
 const logs=[];
 let responder=async()=>result;
 const notifier=createNotifier({state,markDirty,canRead:authRuntime.canRead,now:()=>time,env,log:line=>logs.push(line),transport:async request=>{requests.push(request);return responder(request);}});
-const live=createLiveActivities({state,markDirty,canRead:authRuntime.canRead,notifier,listAsks:()=>asks,now:()=>time});
+const runtime=createLiveActivities({state,markDirty,canRead:authRuntime.canRead,notifier,
+  needsYou:()=>({count:waiting.length,first:waiting[0]||null}),now:()=>time});
+// Lifecycle checks run in separate delivery windows; burst timing is exercised in test-live-activities-needs-you.
+const live={...runtime,
+  refresh:()=>{time+=10000;return runtime.refresh();},
+  notify:event=>{time+=10000;return runtime.notify(event);},
+  peerChanged:session=>{time+=10000;return runtime.peerChanged(session);}};
 notifier.observeActivities(live.notify);
 const eventRuntime=createEventRuntime({state,markDirty,AUTH_MODE:'enforce',ONLINE_MS:1000,canon:x=>x,notifier});
 const ctx={...authRuntime,...eventRuntime,state,markDirty,AUTH_MODE:'enforce',liveActivities:live,body:async req=>req.data,json:(_res,status,body)=>({status,body}),now:()=>time,PEER_TTL_MS:999999999999,overseer:{}};
 const auth={pubkey:owner.pubkey,identity:state.identities[owner.pubkey]};
 const token1='b'.repeat(64), token2='c'.repeat(64), token3='d'.repeat(64);
 async function route(data,path='register',signer=auth) {return routeLiveActivities({req:{method:'POST',data},P:'/device/live-activity/'+path,auth:signer,ctx});}
-const register=(token=token1,id='activity-one')=>route({activityId:id,pushToken:token,schemaVersion:1});
+const register=(token=token1,id='activity-one')=>{time+=10000;return route({activityId:id,pushToken:token,schemaVersion:1});};
 const payload=()=>JSON.parse(requests.at(-1).body).aps;
 check('unsigned registration denied',(await route({},'register',{})).status===401);
 check('null body refused',(await route(null)).status===400);
@@ -70,18 +77,19 @@ await register();
 check('identical registration is idempotent',requests.length===before&&state.liveActivities.length===1);
 await beat({...heartbeat,session:'other:proj'});
 check('additional working count excludes featured seat',payload()['content-state'].workingCount===2&&payload()['content-state'].additionalWorkingCount===1);
-state.verifyGates.push({id:7,project:'proj',status:'open',ts:time,claim:'PRIVATE_CLAIM'});
-await notifier.notify({type:'verify.gate.opened',gateId:7,project:'proj',claim:'PRIVATE_CLAIM'});
+const hold=needsYouItem('hold',7,'proj','codex:proj',time,'PRIVATE_CLAIM','/hold/decide',{id:7},{id:7});
+waiting=[hold];
+await notifier.notify({type:'hold.opened',holdId:7,project:'proj',claim:'PRIVATE_CLAIM'});
 const activityRequest=requests.findLast(r=>r.headers['apns-push-type']==='liveactivity');
 check('needs-you takes priority without leaking claim',JSON.parse(activityRequest.body).aps['content-state'].state==='needs-you'&&!activityRequest.body.includes('PRIVATE_CLAIM'));
 const target=JSON.parse(activityRequest.body).aps['content-state'].targetRef;
-check('decision target resolves to exact gate',state.notificationRefs.some(row=>row.ref===target&&row.kind==='gate'&&row.id===7));
-state.verifyGates[0].status='verified';
-await live.notify({type:'verify.gate.resolved'});
-asks=[{kind:'ask',id:8,toolId:'tool-ask',project:'proj',session:'chat'}];
+check('decision target resolves to exact hold',state.notificationRefs.some(row=>row.ref===target&&row.kind==='hold'&&row.id===7));
+waiting=[];
+await live.notify({type:'hold.decided'});
+waiting=[needsYouItem('question','chat:tool-ask','proj','studio-mac',time,'Question?','/session/answer',{session:'chat',toolId:'tool-ask'},{})];
 await live.notify({type:'ask.opened'});
 check('ask episode raises needs-you',payload()['content-state'].state==='needs-you'&&state.notificationRefs.some(row=>row.kind==='ask'&&row.toolId==='tool-ask'));
-asks=[];await live.notify({type:'ask.answered'});
+waiting=[];await live.notify({type:'ask.answered'});
 check('answer returns to working',payload()['content-state'].state==='working');
 device.preview_mode='private';await live.refresh();
 check('private payload omits identifying metadata',payload()['content-state'].project===null&&payload()['content-state'].seat===null&&payload()['content-state'].vendor===null&&!requests.at(-1).body.includes('codex:proj'));
@@ -96,11 +104,11 @@ await live.notify({type:'hub.reload'});
 check('restart invalidates cached working freshness',payload()['content-state'].state==='unavailable');
 await beat();await beat({...heartbeat,session:'other:proj'});
 result={status:500};
-state.verifyGates[0].status='open';await live.notify({type:'verify.gate.opened'});
+waiting=[hold];await live.notify({type:'hold.opened'});
 const failedFingerprint=state.liveActivities[0].fingerprint;
 result={status:200};await live.notify({type:'ask.answered'});
 check('failed snapshot retries latest state on next episode',state.liveActivities[0].fingerprint!==failedFingerprint&&payload()['content-state'].state==='needs-you');
-state.verifyGates[0].status='verified';await live.notify({type:'verify.gate.resolved'});
+waiting=[];await live.notify({type:'hold.decided'});
 await beat({...heartbeat,phase:'idle'});await beat({...heartbeat,session:'other:proj',phase:'idle'});
 check('confirmed idle sends final end content',payload().event==='end'&&payload()['content-state'].state==='ended'&&payload()['content-state'].workingCount===0);
 const endCount=requests.length;await live.refresh();check('ended activity is not repeatedly ended',requests.length===endCount);
@@ -212,5 +220,6 @@ try {
   }
 } finally {rmSync(dir,{recursive:true,force:true});}
 
+live.close();raceLive.close();disabled.close();notifier.close();independent.close();
 console.log(`${fail?'FAIL':'PASS'} — ${pass} passed, ${fail} failed`);
 process.exitCode=fail?1:0;

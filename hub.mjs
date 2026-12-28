@@ -223,11 +223,11 @@ const captureTick = () => {
 };
 setInterval(captureTick, Number(process.env.RELAY_CAPTURE_TICK_MS || 30_000)).unref();
 const liveActivities = createLiveActivities({ state: store.state, markDirty: store.markDirty,
-  canRead: authRuntime.canRead, notifier, listHolds: () => overseer.listHolds(),
-  listAsks: () => sessionChat.listNotificationAsks() });
+  canRead: authRuntime.canRead, notifier,
+  needsYou: (identity, muted) => needsYou.activitySummary(identity, muted) });
 notifier.observeActivities(liveActivities.notify);
 context.liveActivities = liveActivities;
-context.notifyNeedsYou = () => notifier.refreshBadges();
+context.notifyNeedsYou = () => Promise.all([notifier.refreshBadges(), liveActivities.refresh()]);
 needsYou = createNeedsYouRuntime(context);
 events.observeChanges(needsYou.changed);
 needsYou.refresh();
@@ -333,7 +333,7 @@ const captureRelay = createCaptureRelay({
   }) : null,
 });
 server.once("listening", () => captureRelay.start());
-server.once("close", () => captureRelay.stop());
+server.once("close", () => { captureRelay.stop(); liveActivities.close(); });
 server.listen(PORT, HOST, () => console.error(`[trantor] hub on http://${HOST}:${PORT} (auth: ${AUTH_MODE}; data: ${DATA})`));
 
 if (process.env.RELAY_PUBLIC_PORT) {
