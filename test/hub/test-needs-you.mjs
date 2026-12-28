@@ -63,7 +63,7 @@ check('in-flight answer suppresses both devices; failed delivery restores questi
   assert.equal(needsYouView(ctx, identity).counts.needsYou, 6);
   state.sessionPrompts.pop();
   mirror.meta.blocked = false;
-  assert.equal(needsYouView(ctx, identity).counts.needsYou, 4);
+  assert.equal(needsYouView(ctx, identity).counts.needsYou, 5, 'only the terminal prompt depends on blocked metadata');
   mirror.meta.blocked = true;
 });
 check('Code Mode question blocks work even when terminal reports working', () => {

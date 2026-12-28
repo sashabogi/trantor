@@ -20,19 +20,28 @@ function onScreen(block, mirror) {
   });
 }
 
+const isQuestion = block => (block?.kind === 'ask' || block?.tool === 'AskUserQuestion')
+  && Array.isArray(block.ask) && block.ask.length > 0;
+
 export function chatNeedsYou(mirrors, state) {
   const rows = new Map(), answers = answeredPrompts(state);
   for (const [project, mirror] of mirrors) {
     const sent = toolId => answers.has(JSON.stringify([project, mirror.session, toolId]));
     let ordinaryQuestion = false;
-    for (const turn of [...mirror.turns.values()].sort((a, b) => a.idx - b.idx)) {
+    const turns = [...mirror.turns.values()].sort((a, b) => a.idx - b.idx);
+    // herdr's blocked bit can arrive late. Transcript questions remain actionable until
+    // answered or actual conversation progress follows them; queued/empty turns are not progress.
+    const progressed = turns.filter(turn => !turn.queued && ['user', 'assistant'].includes(turn.role)
+      && turn.blocks.length && !turn.blocks.some(isQuestion)).at(-1)?.idx ?? -1;
+    for (const turn of turns) {
+      if (turn.queued) continue;
       for (const block of turn.blocks) {
         const toolId = String(block?.toolId || block?.tool_id || '');
-        if (!toolId || !(block.kind === 'ask' || block.tool === 'AskUserQuestion') || !Array.isArray(block.ask) || !block.ask.length) continue;
+        // A question asked from a script stays open while the conversation goes on beside it.
+        if (!toolId || !isQuestion(block) || (turn.idx < progressed && !toolId.startsWith('repl_'))) continue;
         const key = `${project}:${mirror.session}:${toolId}`, mirrored = onScreen(block, mirror);
         ordinaryQuestion ||= mirrored;
         if (block.answer != null || block.done === true) { rows.delete(key); continue; }
-        if (!mirror.meta.blocked && !toolId.startsWith('repl_')) continue;
         if (sent(toolId) || (mirrored && sent(mirror.prompt.id))) continue;
         rows.set(key, needsYouItem('question', `${mirror.session}:${toolId}`, project, mirror.host, turn.ts || mirror.questionSince?.get(toolId),
           String(block.ask[0]?.question || block.text || ''), '/session/answer',

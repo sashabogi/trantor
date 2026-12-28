@@ -9,6 +9,7 @@ import { eventually } from "../lib/waits.mjs";
 import { generate, signRequest } from "../../lib/identity.mjs";
 import { createSessionRuntime } from "../../hub/routes/session.mjs";
 import { createNotifier } from "../../hub/notifier.mjs";
+import { createNeedsYouRuntime } from "../../hub/routes/needs-you.mjs";
 import { createLiveActivities } from "../../hub/live-activities.mjs";
 
 let pass = 0, fail = 0;
@@ -685,7 +686,8 @@ console.log("# ask push wiring on the chat mirror");
   const deliveries = [];
   const activityUpdates = [];
   const state = {
-    sessionPrompts: [], peers: {}, identities: { phone: { name: "phone" } },
+    sessionPrompts: [], peers: {}, identities: { phone: { name: "phone", kind: "human" } },
+    requests: [], messages: [], tasks: [], proposals: [], capturePeople: [],
     devices: [{ pubkey: "phone", apns_token: "a".repeat(64) }],
   };
   const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
@@ -700,16 +702,37 @@ console.log("# ask push wiring on the chat mirror");
       return { status: 200 };
     },
   });
+  let at = 100000;
+  const timers = new Map();
+  const clock = { now: () => at,
+    setTimer(fn, delay) { const handle = { unref() {} }; timers.set(handle, { fn, at: at + delay }); return handle; },
+    clearTimer(handle) { timers.delete(handle); } };
+  async function advance(ms) {
+    const end = at + ms;
+    for (;;) {
+      const next = [...timers].filter(([, t]) => t.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
+      if (!next) break;
+      at = next[1].at; timers.delete(next[0]); next[1].fn(); await new Promise(setImmediate);
+    }
+    at = end; await new Promise(setImmediate);
+  }
+  let needsYou;
   const rt = createSessionRuntime({
-    state, markDirty: () => {},
+    state, markDirty: () => {}, now: clock.now,
     appendEvent: (type) => logged.push(type),
-    pushEventToStreams: () => {},
+    pushEventToStreams: event => needsYou?.changed(event),
     notifier: { ...notifier, notify: async event => { pushed.push(event); await notifier.notify(event); } },
   });
-  const live = createLiveActivities({ state, markDirty() {}, canRead: () => true,
-    notifier, listAsks: rt.listNotificationAsks });
+  const context = { state, now: clock.now, canRead: () => true, scopeAllows: () => true,
+    overseer: { listHolds: () => [] }, listNeedsYouChat: rt.listNeedsYouChat, pushEventToStreams() {} };
+  needsYou = createNeedsYouRuntime(context, clock);
+  const live = createLiveActivities({ state, markDirty() {}, canRead: () => true, ...clock,
+    notifier, needsYou: (identity, muted) => needsYou.activitySummary(identity, muted) });
+  context.notifyNeedsYou = () => live.refresh();
   notifier.observeActivities(live.notify);
+  needsYou.refresh();
   await live.register(state.devices[0], "ask-activity", "b".repeat(64));
+  try {
   // mergeChat is route-internal; drive it through route() the way the hub does.
   async function merge(b) {
     let out = null;
@@ -727,7 +750,7 @@ console.log("# ask push wiring on the chat mirror");
   const publish = (turns, session = "s1") => merge({ project: "askproj", session, total: turns.length, turns, host: "mac" });
   const r0 = await publish([askTurn(null)]);
   ok("publish with an unanswered ask returns ok", r0?.code === 200, JSON.stringify(r0));
-  await new Promise(setImmediate);
+  await advance(10000);
   ok("one internal ask.opened event retains the first question text",
     pushed.length === 1 && pushed[0].type === "ask.opened" && pushed[0].toolId === "toolu_1"
     && pushed[0].project === "askproj" && pushed[0].question === "Ship it?" && pushed[0].by === "mac", JSON.stringify(pushed));
@@ -735,41 +758,48 @@ console.log("# ask push wiring on the chat mirror");
     && deliveries[0].kind === "ask" && !Object.hasOwn(deliveries[0], "question")
     && !JSON.stringify(deliveries).includes("Ship it?"));
   ok("ask mirror updates the activity", activityUpdates.at(-1).aps["content-state"].state === "needs-you");
+  ok("unblocked question agrees across list, badge and activity", needsYou.view(state.identities.phone).counts.needsYou === 1
+    && needsYou.badgeCount(state.identities.phone) === 1
+    && activityUpdates.at(-1).aps["content-state"].needsYouCount === 1);
   const openUpdates = activityUpdates.length;
   await publish([askTurn(null)]);
-  await new Promise(setImmediate);
+  await advance(10000);
   ok("republishing the same open ask does not re-alert", pushed.length === 1, `got ${pushed.length}`);
   ok("republishing sends neither APNs alert nor activity update",
     deliveries.length === 1 && activityUpdates.length === openUpdates);
   await publish([askTurn("Yes, ship it")]);
-  await new Promise(setImmediate);
+  await advance(10000);
   ok("the block gaining an answer emits ask.answered once",
     pushed.length === 2 && pushed[1].type === "ask.answered" && pushed[1].toolId === "toolu_1", JSON.stringify(pushed));
   ok("answer sends one silent APNs clear", deliveries.length === 2
     && deliveries[1].aps["content-available"] === 1 && !deliveries[1].aps.alert);
+  ok("answered question leaves the list, badge and activity", needsYou.view(state.identities.phone).counts.needsYou === 0
+    && needsYou.badgeCount(state.identities.phone) === 0
+    && activityUpdates.at(-1).aps["content-state"].needsYouCount === 0);
   const answeredUpdates = activityUpdates.length;
   await publish([askTurn("Yes, ship it")]);
-  await new Promise(setImmediate);
+  await advance(10000);
   ok("an answered block never re-alerts or re-clears", pushed.length === 2, `got ${pushed.length}`);
   ok("answered replay sends neither APNs clear nor activity update",
     deliveries.length === 2 && activityUpdates.length === answeredUpdates);
   // the kind:"ask" wire variant alerts too, keyed on toolId
   await publish([{ idx: 1, role: "assistant", blocks: [{ kind: "ask", toolId: "toolu_2", text: "Plain ask?" }] }]);
-  await new Promise(setImmediate);
+  await advance(10000);
   ok("a kind:ask block retains text in its internal event",
     pushed.length === 3 && pushed[2].type === "ask.opened" && pushed[2].question === "Plain ask?", JSON.stringify(pushed[2]));
   ok("kind:ask APNs alert omits question text", deliveries.length === 3
     && !Object.hasOwn(deliveries[2], "question") && !JSON.stringify(deliveries).includes("Plain ask?"));
   // a session switch forgets the old asks; the same toolId alerts again under the new session
   await publish([askTurn(null)], "s2");
-  await new Promise(setImmediate);
+  await advance(10000);
   ok("a session switch re-arms the dedupe", pushed.length === 4 && pushed[3].type === "ask.opened" && pushed[3].toolId === "toolu_1", `got ${pushed.length}`);
   ok("session switch sends exactly one new APNs alert", deliveries.length === 4);
   await publish([], "s3");
-  await new Promise(setImmediate);
+  await advance(10000);
   ok("empty session switch refreshes activity without an ask alert", pushed.length === 4
     && deliveries.length === 4 && activityUpdates.at(-1).aps["content-state"].state === "unavailable");
   ok("ask events never touch the audit log", !logged.some(t => String(t).startsWith("ask.")), logged.join(","));
+  } finally { live.close(); needsYou.close(); }
 }
 // A mirrored generic prompt rides the existing ask alerts, Now rows and notification lookup.
 {

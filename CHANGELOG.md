@@ -6,6 +6,7 @@ The desktop app shows its own section in "What's new" after an update, and every
 
 ## CLI 0.18.285 (2026-12-27)
 
+- A question an agent asks in its chat stays under "Needs you" when your Mac is overloaded. It could drop off the list while it was still waiting for you.
 - The Live Activity on the iPhone shows the same number as the app. The hub used to count for itself there, so a push could bring another number. Muted projects stay out of it.
 
 ## Trantor 2.1.169 (2026-12-27)
