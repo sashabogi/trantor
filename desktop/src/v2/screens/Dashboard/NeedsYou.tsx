@@ -2,7 +2,7 @@ import { Icon as UIIcon } from "../../ui/Icon";
 // "Needs you": the ranked queue across projects, each row with its own actions (#13986).
 import { useId, useState } from "react";
 import { ChevronDown, AlertTriangle, FileWarning, GitPullRequest, MessageCircleQuestion, ShieldQuestion, type LucideIcon } from "lucide-react";
-import { setInboxProject } from "../../shell/inboxIntent";
+import { openInboxItem, setInboxProject } from "../../shell/inboxIntent";
 import type { Navigate } from "../../routes";
 import { DecisionActions } from "../../ui/DecisionActions";
 import { EmptyState } from "../../ui/EmptyState";
@@ -40,6 +40,7 @@ export function QueueActions({ item, d, onNavigate }: { item: QueueItem; d: Deci
     return <DecisionActions kind="proposal" onOpen={open} busy={!!d.busy}
       onDecline={() => d.decideProposal(proposal, "denied")} onAffirm={() => d.decideProposal(proposal, "approved")} />;
   }
+  if (item.inboxKey) return <Button onClick={() => { openInboxItem(item.inboxKey!); onNavigate("inbox", item.project); }}>Open</Button>;
   const target = item.kind === "message" ? "inbox" : "board";
   return <Button onClick={() => onNavigate(target, item.project || undefined)}>{item.kind === "message" ? "Open" : "Review"}</Button>;
 }

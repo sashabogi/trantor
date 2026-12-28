@@ -10,6 +10,7 @@ export type QueueKind = "hold" | "proposal" | "message" | "testing";
 
 export type QueueItem = {
   key: string;
+  inboxKey?: string;
   kind: QueueKind;
   project: string;
   title: string;
@@ -58,6 +59,18 @@ function testingRollups(cards: Card[], now: number): QueueItem[] {
   });
 }
 
+/** Keep the existing drill section separate from the hub's blocking count. */
+export function testingQueue(cards: Card[], now = Date.now()): QueueItem[] {
+  const items: QueueItem[] = [];
+  for (const c of cards) {
+    if (c.status !== "testing" || isOldTesting(c, now)) continue;
+    items.push({ key: `testing:${c.id}`, kind: "testing", project: c.project, seat: c.workedBy ?? c.assignee ?? "", ts: c.updated ?? c.ts ?? 0,
+      card: c, title: `#${c.id} ${c.title} is in testing, waiting for your drill` });
+  }
+  items.push(...testingRollups(cards, now));
+  return items;
+}
+
 /** Everything that is waiting on the operator, across projects, ranked: kind first, then longest-waiting. */
 export function buildQueue({ cards, holds, proposals, messages, decided, allMessages, now = Date.now() }: QueueInput): QueueItem[] {
   const everyone = allMessages ?? messages;
@@ -78,12 +91,7 @@ export function buildQueue({ cards, holds, proposals, messages, decided, allMess
     items.push({ key: `message:${m.id}`, kind: "message", project: m.project ?? "", seat: m.from, ts: m.ts,
       card: cardOfSeat(cards, m.project ?? "", m.from), message: m, title: `${seatLabel(m.from)}: ${m.text.split("\n")[0].slice(0, 140)}` });
   }
-  for (const c of cards) {
-    if (c.status !== "testing" || isOldTesting(c, now)) continue;
-    items.push({ key: `testing:${c.id}`, kind: "testing", project: c.project, seat: c.workedBy ?? c.assignee ?? "", ts: c.updated ?? c.ts ?? 0,
-      card: c, title: `#${c.id} ${c.title} is in testing, waiting for your drill` });
-  }
-  items.push(...testingRollups(cards, now));
+  items.push(...testingQueue(cards, now));
   return items.filter(i => !decided.has(i.key)).sort((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind] || a.ts - b.ts);
 }
 

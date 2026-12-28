@@ -49,7 +49,7 @@ export function jumpHits(input: JumpInput): JumpHit[] {
   if (q || input.needsYou) {
     for (const s of input.seats) {
       if (!input.projects.includes(s.project)) continue;
-      if (input.needsYou && s.presence !== "needs-you") continue;
+      if (input.needsYou && (input.decisionsFor(s.project) <= 0 || s.presence !== "needs-you")) continue;
       const rank = rankOf(s.name, q) ?? rankOf(`${s.name} ${s.project}`, q);
       if (rank === null) continue;
       ranked.push({ hit: { kind: "jump-seat", project: s.project, seat: s.name, presence: s.presence, words: s.words }, rank: rank * 2 + 1, tie: `${s.project}:${s.name}` });

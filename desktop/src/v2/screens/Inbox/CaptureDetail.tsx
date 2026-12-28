@@ -9,10 +9,10 @@ import type { CaptureItem } from "./model";
 
 type Props = {
   item: CaptureItem; client: HubClient; cards: Card[];
-  onLeave: () => void; onOpen: () => void; onFiled: (errors: string[]) => Promise<void>;
+  onApproved?: () => void; onLeave: () => void; onOpen: () => void; onFiled: (errors: string[]) => Promise<void>;
 };
 
-export function CaptureDetail({ item, client, cards, onLeave, onOpen, onFiled }: Props) {
+export function CaptureDetail({ item, client, cards, onLeave, onOpen, onFiled, onApproved }: Props) {
   const [mode, setMode] = useState<"start" | "file" | null>(null);
   const [project, setProject] = useState("");
   const [projects, setProjects] = useState<string[]>([]);
@@ -61,7 +61,7 @@ export function CaptureDetail({ item, client, cards, onLeave, onOpen, onFiled }:
         <Button type="submit" variant="primary" busy={busy} disabled={!project.trim()}>{mode === "start" ? "Start" : "File"}</Button>
       </form>}
     </> : <div className="flex gap-2">
-      <CaptureApproval client={client} cards={item.waiting} />
+      <CaptureApproval client={client} cards={item.waiting} onApproved={onApproved} />
       <Button onClick={onOpen}>Open</Button>
     </div>}
     {error && <p role="alert">{error}</p>}

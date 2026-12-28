@@ -5,8 +5,9 @@ import { useEffect, useMemo, useState } from "react";
 import type { HubClient } from "../../shared/api/client";
 import { onSeenChange } from "../../shared/seen";
 import { useTasks } from "../../shared/tasks";
+import { inboxFromReading } from "../../features/inbox/needsYouAdapter";
 import { useInboxData } from "../screens/Inbox/useInboxData";
-import { makeInboxItems, waitsOnYou, type InboxItem } from "../screens/Inbox/model";
+import { waitsOnYou, type InboxItem } from "../screens/Inbox/model";
 
 /** Decisions per project name; items with no project are left out of every project's count. */
 export function decisionsByProject(items: InboxItem[]) {
@@ -18,15 +19,15 @@ export function decisionsByProject(items: InboxItem[]) {
   return counts;
 }
 
-function useDecisionItems(client: HubClient): InboxItem[] {
-  const data = useInboxData(client);
+export function useDecisionItems(client: HubClient): InboxItem[] {
+  const data = useInboxData(client, false);
   const cards = useTasks(client);
   // An answer recorded anywhere drops the question from every count at once.
   const [answers, bump] = useState(0);
   useEffect(() => onSeenChange(() => bump(n => n + 1)), []);
-  return useMemo(() => makeInboxItems({
+  return useMemo(() => data.loaded ? inboxFromReading(data.view, {
     intake: data.intake, filings: data.filings, messages: data.messages, proposals: data.proposals, holds: data.holds, peers: data.peers, cards,
-  }).filter(item => waitsOnYou(item)), [data.intake, data.filings, data.messages, data.proposals, data.holds, data.peers, cards, answers]);
+  }).filter(item => waitsOnYou(item)) : [], [data.loaded, data.view, data.intake, data.filings, data.messages, data.proposals, data.holds, data.peers, cards, answers]);
 }
 
 /** Decisions for many projects at once (the rail). Pass `projects` to get a zero for each name. */

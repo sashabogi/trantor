@@ -1,9 +1,10 @@
+import { mockLegacyInboxIPC as mockIPC } from "../../../features/inbox/legacyInbox.testkit";
 // @vitest-environment happy-dom
 // #13990/#14053: rank by what an answer unblocks, group stale questions, and answer without leaving the inbox.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { clearMocks } from "@tauri-apps/api/mocks";
 import { HubClient, type Card, type HubEvent, type Message, type Proposal } from "../../../shared/api/client";
 import { hasSeen } from "../../../shared/seen";
 import { openInboxItem, takeInboxItem } from "../../shell/inboxIntent";

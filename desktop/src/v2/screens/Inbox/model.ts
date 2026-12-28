@@ -8,7 +8,7 @@ import { asksSomething, isAnswered, isDeliveryMessage, isStale, waitsOnYou, type
 // ranking can read them without importing a screen model; this module stays their public path.
 export * from "../../../features/inbox/needsYou";
 
-export type InboxFilter = "needs" | "questions" | "proposals" | "collisions" | "stale" | "answered";
+export type InboxFilter = "needs" | "tickets" | "try" | "questions" | "proposals" | "collisions" | "stale" | "answered";
 export type InboxSort = "ranked" | "newest" | "project";
 
 function peerOnline(peer: Peer | undefined, now: number): boolean {
@@ -47,6 +47,7 @@ export function inboxItemAttention(
   if (item.kind === "collision") {
     return attentionOf({ pendingHold: true, ts: item.ts, now });
   }
+  if (item.kind === "chat") return attentionOf({ pendingAsk: true, ts: item.ts, now });
   if (item.kind === "proposal" || item.kind === "capture") {
     return attentionOf({ pendingProposal: true, ts: item.ts, now });
   }
@@ -92,10 +93,13 @@ export function rankInboxItems<T extends InboxItem>(
 }
 
 export function itemMatches(item: InboxItem, filter: InboxFilter, settled: ReadonlySet<string>): boolean {
-  const done = settled.has(item.key) || isAnswered(item);
+  const done = settled.has(item.key) || (!item.authoritative && isAnswered(item));
   if (filter === "answered") return done;
   if (done) return false;
+  if (filter === "tickets") return item.kind === "capture" && item.pending.length > 0;
   if (filter === "stale") return isStale(item);
+  if (filter === "try") return false;
+  if (filter === "questions" && item.kind === "chat") return true;
   if (!waitsOnYou(item, settled)) return false;
   if (filter === "needs") return true;
   return item.kind === filter.slice(0, -1);

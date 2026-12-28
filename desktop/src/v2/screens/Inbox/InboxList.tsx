@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { NavRow } from "../../ui/NavRow";
 import { Icon as UIIcon } from "../../ui/Icon";
 import { EmptyState } from "../../ui/EmptyState";
@@ -11,16 +12,18 @@ import { ago } from "../../../shared/time";
 import { rankInboxItems, splitStaleItems, type InboxFilter, type InboxItem, type InboxSort, type MessageItem } from "./model";
 
 const KIND = {
+  chat: { label: "Question", color: "var(--v2-accent)", icon: CircleHelp },
   capture: { label: "Ticket", color: "var(--v2-warn)", icon: Shield },
   question: { label: "Question", color: "var(--v2-accent)", icon: CircleHelp },
   collision: { label: "Collision", color: "var(--v2-bad)", icon: TriangleAlert },
   proposal: { label: "Proposal", color: "var(--v2-proposal)", icon: Shield },
 } as const;
 
-function KindLabel({ kind }: { kind: InboxItem["kind"] }) {
-  const meta = KIND[kind];
+function KindLabel({ item }: { item: InboxItem }) {
+  const meta = KIND[item.kind];
+  const label = item.kind === "chat" && item.chat.kind === "terminal" ? "Terminal prompt" : meta.label;
   const Icon = meta.icon;
-  return <span className="inline-flex items-center gap-1" style={{ color: meta.color }}><UIIcon icon={Icon} size={12} aria-hidden />{meta.label}</span>;
+  return <span className="inline-flex items-center gap-1" style={{ color: meta.color }}><UIIcon icon={Icon} size={12} aria-hidden />{label}</span>;
 }
 
 function InboxRow({ item, selected, onSelect }: { item: InboxItem; selected: boolean; onSelect: (key: string) => void }) {
@@ -34,7 +37,7 @@ function InboxRow({ item, selected, onSelect }: { item: InboxItem; selected: boo
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
         <span className="flex min-w-0 items-center gap-1.5 text-v2-body text-[var(--v2-muted)]">
-          <KindLabel kind={item.kind} /><span aria-hidden>·</span>
+          <KindLabel item={item} /><span aria-hidden>·</span>
           <span title={seatLabel(item.from)} className="min-w-0 max-w-[45%] truncate font-semibold text-[var(--v2-text)]">{seatLabel(item.from)}</span>
           {item.project && <><span aria-hidden>·</span><span title={item.project} className="min-w-0 flex-1 truncate">{item.project}</span></>}
           <span className="flex-1" />
@@ -62,7 +65,8 @@ function StaleRow({ item, selected, onSelect }: { item: MessageItem; selected: b
   );
 }
 
-export function InboxList({ items, filter, selected, search, sort, peers, cards = [], onSearch, onSort, onSelect, onClearStale, filtered = false, onClearFilters }: {
+export function InboxList({ items, filter, selected, search, sort, peers, cards = [], onSearch, onSort, onSelect, onClearStale, filtered = false, onClearFilters, children }: {
+  children?: ReactNode;
   filtered?: boolean;
   onClearFilters?: () => void;
   items: InboxItem[];
@@ -106,13 +110,14 @@ export function InboxList({ items, filter, selected, search, sort, peers, cards 
             {stale.map(item => <StaleRow key={item.key} item={item} selected={selected === item.key} onSelect={onSelect} />)}
           </>
         )}
-        {!items.length && (
+        {!items.length && filter !== "try" && (
           <EmptyState title={search || filtered ? "No matching items" : "Nothing waiting on you."}
             action={search || filtered ? { label: "Clear filters", onClick: onClearFilters ?? (() => onSearch("")) } : undefined} />
         )}
         {items.length > 0 && <p data-inbox-end className="m-0 px-3.5 py-3 text-center text-v2-small text-[var(--v2-muted)]">
           {filter === "needs" && !search && !filtered ? "Nothing else needs you" : "No more matching items"}
         </p>}
+        {children}
       </div>
     </section>
   );

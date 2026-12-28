@@ -133,7 +133,7 @@ function DashboardProbe({ client }: { client: HubClient }) {
 }
 
 const dashboardClient = () => {
-  const client = new HubClient("http://dashboard.test", async () => ({ status: 200, body: JSON.stringify({
+  const client = new HubClient("http://dashboard.test", async ({ path }) => ({ status: path === "/needs-you" ? 404 : 200, body: JSON.stringify({
     tasks: [], peers: [], proposals: [], holds: [], messages: [], cursor: 0, machines: [], entries: [], autonomy: {}, handoffs: [], lessons: { global: [], byAgent: {} },
   }) }));
   vi.spyOn(client, "streamEvents").mockReturnValue(() => {});

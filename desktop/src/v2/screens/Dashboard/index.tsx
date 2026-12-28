@@ -1,4 +1,6 @@
 // The 2.0 Dashboard: needs-you queue, working seats (list and grid), collisions, machines (#13986).
+import { useNeedsYou } from "../../../features/inbox/needsYouStore";
+import { needsYouQueue } from "./needsYouQueue";
 import { useMemo, useState } from "react";
 import { computeProjectActivity } from "../../../app/projectActivity";
 import { OpenRefused } from "../../../features/chat/OpenRefused";
@@ -39,11 +41,12 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 export function DashboardScreen({ client, onNavigate, onStartProject }: ScreenProps) {
   const data = useDashboardData(client);
   const d = useDecisions(client);
+  const shared = useNeedsYou(client);
   const [layout, setLayout] = useState<Layout>(savedLayout);
   const { opening, refused, resume, broughtIn } = useResume(data.interrupted.drop);
   const queue = useMemo(
-    () => buildQueue({ cards: data.cards, holds: data.holds, proposals: data.proposals, messages: data.messages, allMessages: data.allMessages, decided: d.decided }),
-    [data.cards, data.holds, data.proposals, data.messages, data.allMessages, d.decided]);
+    () => shared.view ? needsYouQueue(shared.view, data.cards) : shared.loaded ? buildQueue({ cards: data.cards, holds: data.holds, proposals: data.proposals, messages: data.messages, allMessages: data.allMessages, decided: d.decided }) : [],
+    [shared.view, shared.loaded, data.cards, data.holds, data.proposals, data.messages, data.allMessages, d.decided]);
   const activity = useMemo(() => computeProjectActivity(data.open, data.peers), [data.open, data.peers]);
   const seats = useMemo(() => liveSeats(data.peers, data.cards, undefined, activity), [data.peers, data.cards, activity]);
   const groups = useMemo(() => layout === "overview" ? [] : dashboardGroups(layout, queue, seats), [layout, queue, seats]);
@@ -67,9 +70,10 @@ export function DashboardScreen({ client, onNavigate, onStartProject }: ScreenPr
     try { localStorage.setItem(LAYOUT_KEY, next); } catch { /* storage blocked: keep the session choice */ }
   };
   const working = seats.filter(s => s.presence === "working").length;
-  const actionable = actionableCount(queue);
-  const failure = data.error && <ErrorState title="Home data unavailable" detail={data.error} stale={data.loaded} onRetry={() => void data.reload()} />;
-  if (!data.knownLoaded || !data.loaded) return <div className="p-6">{failure}{data.loading && <div role="status" aria-label="Loading projects"><Skeleton lines={4} /></div>}</div>;
+  const actionable = shared.view?.counts.needsYou ?? actionableCount(queue);
+  const error = [data.error, shared.error].filter(Boolean).join("; ");
+  const failure = error && <ErrorState title="Home data unavailable" detail={error} stale={data.loaded} onRetry={() => { void data.reload(); void shared.reload(); }} />;
+  if (!shared.loaded || !data.knownLoaded || !data.loaded) return <div className="p-6">{failure}{data.loading && <div role="status" aria-label="Loading projects"><Skeleton lines={4} /></div>}</div>;
   if (projects.length === 0) return <div className="flex h-full flex-col">{failure}<StartCard onStart={onStartProject} /></div>;
   return (
     <div className="flex h-full min-h-0">

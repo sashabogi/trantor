@@ -1,12 +1,13 @@
 import { MACHINE_LOAD_WARN_PCT, machineLoad } from "../../features/fleet/machineLoad";
 import { Icon as UIIcon } from "../ui/Icon";
 import { useEffect, useMemo, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { AlertTriangle, Bell, RefreshCw, Server } from "lucide-react";
-import type { Card, FileHold, HubClient, MachinesHealthReport, Message, Peer, Proposal } from "../../shared/api/client";
+import type { HubClient, MachinesHealthReport, Peer } from "../../shared/api/client";
 import { rankFleetSeats } from "../../shared/attention";
-import { addressedToMe, inboxItemSession, makeInboxItems, needsYouItems, rankInboxItems } from "../screens/Inbox/model";
-import { onSeenChange } from "../../shared/seen";
+import { inboxItemSession, rankInboxItems } from "../screens/Inbox/model";
+import { usePeers } from "../../shared/presence";
+import { useTasks } from "../../shared/tasks";
+import { useDecisionItems } from "./decisions";
 import { agoLabel, chipFrom, isStale, type BalanceChip } from "../../features/fleet/balanceChips";
 import { BrandMark } from "../../features/fleet/BrandMark";
 import { machineStale, useMachinesHealth } from "../../features/fleet/MachineHealth";
@@ -394,45 +395,19 @@ export function BottomBar({
   const { report, failure, refreshError, spinning, refetch } = useBalances(client);
   const machines = useMachinesHealth(client);
   const ownMachine = useOwnMachineId();
-  const [peers, setPeers] = useState<Peer[]>([]);
-  const [holds, setHolds] = useState<FileHold[]>([]);
-  const [proposals, setProposals] = useState<Proposal[]>([]);
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [cards, setCards] = useState<Card[]>([]);
+  const { peers: peerReading } = usePeers(client);
+  const peers = peerReading ?? [];
+  const cards = useTasks(client);
+  const items = useDecisionItems(client);
   const [machineList, setMachineList] = useState<Machine[]>([]);
-  const [seenTick, setSeenTick] = useState(0);
-
-  useEffect(() => onSeenChange(() => setSeenTick(n => n + 1)), []);
-
   useEffect(() => {
     let alive = true;
-    let me = "";
-    const pullAttention = () => {
-      client.peers().then(p => { if (alive) setPeers(p); }).catch(() => {});
-      client.holds().then(r => { if (alive) setHolds(r.holds ?? []); }).catch(() => {});
-      client.proposals({ status: "pending" }).then(r => { if (alive) setProposals(r.proposals ?? []); }).catch(() => {});
-      client.tasks().then(t => { if (alive) setCards(t); }).catch(() => {});
-      void (async () => {
-        try {
-          const identity = me || await invoke<string>("identity_name", { base: client.baseUrl });
-          if (!alive || !identity?.trim()) return;
-          me = identity;
-          const mail = await client.inbox(me);
-          if (alive) setMessages((mail.messages ?? []).filter(m => addressedToMe(m, me)));
-        } catch {
-          // Keep existing messages if identity or inbox is unavailable.
-        }
-      })();
-    };
-    pullAttention();
     machineApi.list().then(r => { if (alive && r?.machines) setMachineList(r.machines); }).catch(() => {});
-    const t = setInterval(pullAttention, 15_000);
-    return () => { alive = false; clearInterval(t); };
-  }, [client]);
+    return () => { alive = false; };
+  }, []);
 
   const waiting = useMemo(
     () => {
-      const items = needsYouItems(makeInboxItems({ peers, holds, proposals, messages, cards }));
       const seats = rankFleetSeats({ peers, orchestratorStates, ownMachine });
       return rankInboxItems(items, "ranked", peers, cards).map(item => {
         const session = inboxItemSession(item);
@@ -442,8 +417,7 @@ export function BottomBar({
           seatKey: seat?.seatKey, inboxKey: item.key };
       });
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- seenTick re-evaluates answered questions
-    [peers, holds, proposals, messages, cards, orchestratorStates, ownMachine, seenTick],
+    [items, peers, cards, orchestratorStates, ownMachine],
   );
 
   return (

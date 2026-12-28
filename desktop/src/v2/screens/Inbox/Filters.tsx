@@ -1,7 +1,7 @@
 import { NavRow } from "../../ui/NavRow";
 import { Icon as UIIcon } from "../../ui/Icon";
 import type { ReactNode } from "react";
-import { Check, CircleHelp, MessagesSquare, Shield, Smartphone, Trash2, TriangleAlert } from "lucide-react";
+import { Check, CirclePlay, CircleHelp, MessagesSquare, Shield, Smartphone, Trash2, TriangleAlert } from "lucide-react";
 import { ProjectTile } from "../../index";
 import { PageHeader } from "../../ui/PageHeader";
 import { itemMatches, needsYouItems, type InboxFilter, type InboxItem } from "./model";
@@ -27,7 +27,8 @@ function FilterButton({ id, label, icon, count, active, onClick }: {
   );
 }
 
-export function InboxFilters({ items, settled, filter, project, onFilter, onProject, onMessages }: {
+export function InboxFilters({ items, settled, filter, project, onFilter, onProject, onMessages, toTry }: {
+  toTry?: number;
   items: InboxItem[];
   settled: ReadonlySet<string>;
   filter: InboxFilter;
@@ -47,10 +48,17 @@ export function InboxFilters({ items, settled, filter, project, onFilter, onProj
           count={items.filter(item => itemMatches(item, row.id, settled)).length} />
       ))}
       <div aria-hidden className="mx-1.5 my-2 h-px bg-[var(--v2-edge)]" />
+      {toTry !== undefined && <>
+        <FilterButton id="try" label="To try" icon={<UIIcon icon={CirclePlay} size={14} aria-hidden />} count={toTry} active={filter === "try"} onClick={onFilter} />
+        <div aria-hidden className="mx-1.5 my-2 h-px bg-[var(--v2-edge)]" />
+      </>}
       {FILTERS.slice(4).map(row => (
         <FilterButton key={row.id} {...row} active={filter === row.id && !project} onClick={onFilter}
           count={items.filter(item => itemMatches(item, row.id, settled)).length} />
       ))}
+      {toTry !== undefined && items.some(item => item.kind === "capture" && item.pending.length > 0) &&
+        <FilterButton id="tickets" label="Tickets to file" icon={<UIIcon icon={Shield} size={14} aria-hidden />} active={filter === "tickets"} onClick={onFilter}
+          count={items.filter(item => itemMatches(item, "tickets", settled)).length} />}
       <button type="button" onClick={onMessages} className="v2-hover flex items-center gap-2 rounded-md border-0 bg-transparent px-2.5 py-1.5 text-left text-v2-base text-[var(--v2-text-2)]">
         <UIIcon icon={MessagesSquare} size={14} aria-hidden /><span className="flex-1">All bus conversations</span>
       </button>

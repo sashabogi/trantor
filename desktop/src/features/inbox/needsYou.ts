@@ -7,7 +7,11 @@ import { recordingLabel } from "../../shared/captureOrigin";
 import { hasAnswered } from "../../shared/seen";
 import { stalenessOf, type Staleness } from "./staleness";
 
+import type { ChatRow } from "../../shared/api/needsYou";
+
 export type ItemBase = {
+  authoritative?: boolean;
+  archive?: boolean;
   key: string;
   ts: number;
   project: string;
@@ -25,7 +29,8 @@ export type MessageItem = ItemBase & {
 export type HoldItem = ItemBase & { kind: "collision"; hold: FileHold };
 export type ProposalItem = ItemBase & { kind: "proposal"; proposal: Proposal };
 export type CaptureItem = ItemBase & { kind: "capture"; pending: IntakeTicket[]; waiting: Card[] };
-export type InboxItem = MessageItem | HoldItem | ProposalItem | CaptureItem;
+export type ChatItem = ItemBase & { kind: "chat"; chat: ChatRow };
+export type InboxItem = MessageItem | HoldItem | ProposalItem | CaptureItem | ChatItem;
 
 function captureTitle(rows: (IntakeTicket | Card)[], title: string) {
   const label = recordingLabel(rows);
@@ -158,7 +163,7 @@ export const isAnswered = (item: InboxItem): boolean => item.kind === "question"
  *  the bell all count with it: a stale question (its cards closed, or asked again) or one the
  *  operator already answered never counts. */
 export function waitsOnYou(item: InboxItem, settled: ReadonlySet<string> = new Set()): boolean {
-  return !settled.has(item.key) && !isStale(item) && !isAnswered(item);
+  return !item.archive && !settled.has(item.key) && (item.authoritative || (!isStale(item) && !isAnswered(item)));
 }
 
 /** Shared fleet-wide Needs you selection for the Inbox, the bottom bar and every seat ranking. */

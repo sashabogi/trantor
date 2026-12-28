@@ -1,4 +1,5 @@
 // The Dashboard's write actions: approve/deny a proposal, go/no-go a hold; the row leaves at once (#13986).
+import { refreshNeedsYou } from "../../../features/inbox/needsYouStore";
 import { useState } from "react";
 import type { FileHold, HubClient, Proposal } from "../../../shared/api/client";
 
@@ -12,6 +13,7 @@ export function useDecisions(client: HubClient) {
     try {
       await act();
       setDecided(d => new Set(d).add(key));
+      await refreshNeedsYou(client);
     } catch (e) {
       setError(`Decision could not be saved: ${e instanceof Error && e.message ? e.message : "try again"}`);
     } finally { setBusy(""); }

@@ -1,9 +1,10 @@
+import { mockLegacyInboxIPC as mockIPC } from "../../features/inbox/legacyInbox.testkit";
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emit, TauriEvent } from "@tauri-apps/api/event";
-import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { clearMocks, mockWindows } from "@tauri-apps/api/mocks";
 import { HubClient, type BalancesReport, type MachinesHealthReport } from "../../shared/api/client";
 import { BottomBar } from "./BottomBar";
 import { RETRY_AFTER_FAILURE_MS, readBalances } from "./useBalances";

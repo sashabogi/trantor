@@ -1,9 +1,10 @@
+import { mockLegacyInboxIPC as mockIPC } from "../../../features/inbox/legacyInbox.testkit";
 // @vitest-environment happy-dom
 // #13986: queue ranking with project identity, per-project seat tabs, the grid toggle, and hold actions hitting the hub.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { clearMocks } from "@tauri-apps/api/mocks";
 import { HubClient } from "../../../shared/api/client";
 import { DashboardScreen } from "./index";
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
@@ -30,6 +31,7 @@ const BODIES = new Map<string, unknown>([
 const calls: { method: string; path: string; body: string | null }[] = [];
 const client = new HubClient("http://hub.test", async ({ method, path, body }) => {
   calls.push({ method, path, body });
+  if (path === "/needs-you") return { status: 404, body: "{}" };
   const hit = [...BODIES].find(([p]) => path.startsWith(p));
   return { status: 200, body: JSON.stringify(method === "POST" ? { ok: true } : hit?.[1] ?? {}) };
 });
@@ -229,4 +231,18 @@ describe("Fleet tile", () => {
       BODIES.set("/tasks", base);
     }
   });
+});
+
+it("uses the shared blocking list on a modern hub, without counting tries or legacy mail", async () => {
+  vi.spyOn(client.needsYou, "read").mockResolvedValue({ needsYou: [
+    { id: "terminal:trantor:one", kind: "terminal", project: "trantor", from: "mac", ts: now, title: "A terminal needs an answer",
+      answer: { path: "/session/answer", body: { project: "trantor", session: "session-1", toolId: "one" } }, detail: { id: "one", title: "A terminal needs an answer" } },
+  ], toTry: [{ id: "try:trantor:two", kind: "try", project: "trantor", from: "orch", ts: now, title: "Try the tab",
+    answer: { path: "/task/try-answer", body: { id: 2, tryId: "two", project: "trantor" } }, detail: { card: 2, id: "two", what: "Try the tab", lookFor: "It stays open", by: "orch", at: now } }],
+    counts: { needsYou: 1, toTry: 1 }, projects: [{ project: "trantor", needsYou: 1, toTry: 1 }] });
+  await mount();
+  expect(byText("h2", "Needs you")?.textContent).toBe("Needs you 1");
+  expect(host.querySelector("[data-page-header] p")?.textContent).toContain("1 thing needs you");
+  expect(host.textContent).toContain("A terminal needs an answer");
+  expect(host.querySelectorAll('[data-kind="message"]')).toHaveLength(1);
 });

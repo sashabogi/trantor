@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { useNeedsYou } from "../../../features/inbox/needsYouStore";
 import { addressedToMe } from "../../../features/inbox/needsYou";
 import type { FileHold, HubEvent, IntakeTicket, HubClient, Message, Peer, Proposal } from "../../../shared/api/client";
 
@@ -10,12 +11,16 @@ type InboxData = {
 };
 const INITIAL: InboxData = { intake: [], filings: [], me: "", messages: [], peers: [], proposals: [], holds: [], loaded: false, loading: true, error: "" };
 
-export function useInboxData(client: HubClient) {
+export function useInboxData(client: HubClient, includeArchive = true) {
+  const shared = useNeedsYou(client);
+  const modern = !!shared.view;
+  const enabled = shared.loaded && (!modern || includeArchive);
   const [data, setData] = useState(INITIAL);
   const pull = useRef<() => Promise<void>>(async () => {});
-  const reload = useCallback(() => pull.current(), []);
+  const reload = useCallback(async () => { await Promise.all([shared.reload(), pull.current()]); }, [client]);
 
   useEffect(() => {
+    if (!enabled) return;
     let alive = true;
     let request = 0;
     let applied = 0;
@@ -30,7 +35,9 @@ export function useInboxData(client: HubClient) {
         if (!identity?.trim()) throw new Error("Signed identity is unavailable");
         me = identity;
         const [mail, peers, proposals, holds, intake, filings] = await Promise.all([
-          client.inbox(me), client.peers(), client.proposals({ status: "pending" }), client.holds(),
+          client.inbox(me), client.peers(),
+          modern ? Promise.resolve({ proposals: [] }) : client.proposals({ status: "pending" }),
+          modern ? Promise.resolve({ holds: [] }) : client.holds(),
           // An older or project-only hub must still show ordinary mail.
           client.intake().catch(() => []),
           client.events({ type: "intake.filed" }).then(r => r.events).catch(() => []),
@@ -54,7 +61,8 @@ export function useInboxData(client: HubClient) {
       if (["created", "moved", "updated"].includes(event.type) || event.type.startsWith("intake.") || event.type === "message" || event.type.startsWith("proposal.") || event.type.startsWith("hold.")) void load();
     });
     return () => { alive = false; clearInterval(timer); off(); };
-  }, [client]);
+  }, [client, enabled, modern]);
 
-  return { ...data, reload };
+  return { ...data, view: shared.view, loaded: modern || data.loaded,
+    loading: shared.loading || (enabled && data.loading), error: shared.error || data.error, reload };
 }

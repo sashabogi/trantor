@@ -1,10 +1,11 @@
+import { mockLegacyInboxIPC as mockIPC } from "../../../features/inbox/legacyInbox.testkit";
 // @vitest-environment happy-dom
 // #17577: the hub routes an owner or person ask to the operator's session but keeps its stored
 // addressee, so the Inbox reads it as the reader's own — or every needs-you count misses the ask.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { clearMocks } from "@tauri-apps/api/mocks";
 import { HubClient, type Message } from "../../../shared/api/client";
 import { hasAnswered } from "../../../shared/seen";
 import { InboxScreen } from "./index";
@@ -12,7 +13,7 @@ import { InboxScreen } from "./index";
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const ORCH = "MacBook-Pro-M1:trantor";
+const ORCH = "studio-mac:trantor";
 const mail = (id: number, to: string, text: string, over: Partial<Message> = {}): Message => ({ id, ts: Date.now() - id, from: ORCH, to,
   project: "trantor", kind: "ask", text, refs: [42], inboxQuestion: { state: "open" }, ...over });
 

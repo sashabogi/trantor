@@ -1,9 +1,10 @@
+import { mockLegacyInboxIPC as mockIPC } from "../../../features/inbox/legacyInbox.testkit";
 // @vitest-environment happy-dom
 // #18233: Resume and Wake say why nothing started, and bring in a session that runs outside Trantor.
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { clearMocks } from "@tauri-apps/api/mocks";
 import { HubClient } from "../../../shared/api/client";
 import { TerminalPane } from "../../../features/workspace/TerminalPane";
 import { makeTerminalDouble } from "../../../features/workspace/terminalDouble";
@@ -16,7 +17,7 @@ let host: HTMLDivElement;
 let root: Root;
 let refusal: string;
 let commands: string[];
-const client = new HubClient("http://hub.test", async () => ({ status: 200, body: JSON.stringify({ tasks: [], peers: [], holds: [], proposals: [], messages: [], machines: [] }) }));
+const client = new HubClient("http://hub.test", async ({ path }) => ({ status: path === "/needs-you" ? 404 : 200, body: JSON.stringify({ tasks: [], peers: [], holds: [], proposals: [], messages: [], machines: [] }) }));
 beforeEach(() => {
   const memory = new Map<string, string>();
   vi.stubGlobal("localStorage", { getItem: (k: string) => memory.get(k) ?? null, setItem: (k: string, v: string) => { memory.set(k, v); }, removeItem: (k: string) => { memory.delete(k); }, clear: () => memory.clear(), key: () => null, length: 0 });

@@ -1,3 +1,4 @@
+import { mockLegacyInboxIPC as mockIPC } from "../features/inbox/legacyInbox.testkit";
 // @vitest-environment happy-dom
 // #v2-F: the shell mounts on the real client calls, routes every rail entry, frames project
 // screens with the lens tabs.
@@ -5,7 +6,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { emit, TauriEvent } from "@tauri-apps/api/event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mockIPC, mockWindows, clearMocks } from "@tauri-apps/api/mocks";
+import { mockWindows, clearMocks } from "@tauri-apps/api/mocks";
 import { ShellV2, LensScreenView } from "./ShellV2";
 import { ONBOARDING_REOPENED } from "../features/onboarding/onboardingApi";
 import { POLICY_DEFAULTS } from "./gitPolicy";
