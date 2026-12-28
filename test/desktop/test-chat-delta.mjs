@@ -31,6 +31,7 @@ version = "0.0.0"
 edition = "2021"
 [dependencies]
 regex = "1"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
 tokio = { version = "1", features = ["rt", "macros"] }
@@ -46,7 +47,9 @@ mod chat {
         pub fn read_new_lines(&mut self, _: &std::path::Path) -> std::io::Result<((), Vec<String>, usize)> { Ok(((), vec![], 0)) }
     }
     pub struct ChatToolResult { pub tool_id: String, pub ok: bool, pub preview: String, pub exit_code: Option<i32>, pub duration_ms: Option<u64> }
-    pub struct Snapshot { pub meta: ChatMeta, pub turns: Vec<serde_json::Value>, pub results: Vec<ChatToolResult> }
+    #[derive(serde::Serialize)] pub struct Block { pub kind: String, pub tool: Option<String> }
+    #[derive(serde::Serialize)] pub struct Turn { pub blocks: Vec<Block> }
+    pub struct Snapshot { pub meta: ChatMeta, pub turns: Vec<Turn>, pub results: Vec<ChatToolResult> }
     pub fn read_context_window() -> Option<u64> { None }
     pub fn decode_chat_lines_with_context_window(_: Vec<String>, _: usize, _: Option<u64>) -> Snapshot {
         Snapshot { meta: ChatMeta::default(), turns: vec![], results: vec![] }
