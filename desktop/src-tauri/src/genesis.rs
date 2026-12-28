@@ -95,9 +95,17 @@ impl Drop for WakeChainGuard {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ProjectNewArgs {
     name: String,
+    #[serde(default)]
     target: String,
+    folder: Option<String>,
+    start: Option<String>,
+    #[serde(default)]
+    leave_out: Vec<String>,
+    review_brief: Option<String>,
     source: Option<String>,
+    #[serde(default)]
     adopt: bool,
+    #[serde(default)]
     brief: String,
     permissions: ProjectPermissions,
 }
@@ -126,6 +134,22 @@ fn project_new_cli_args(
 ) -> Result<Vec<String>, String> {
     if !valid_project_name(&args.name) {
         return Err("project name must start with a letter or number and contain only letters, numbers, ., _, or -".into());
+    }
+    if let Some(folder) = &args.folder {
+        if !Path::new(folder).is_absolute() { return Err("Choose an absolute project folder.".into()); }
+        let start = args.start.as_deref().unwrap_or("folder");
+        if !matches!(start, "new" | "folder" | "clone") { return Err("Choose a new folder, existing folder or Git address.".into()); }
+        let mut cli = vec!["new".into(), args.name.clone(), "--folder".into(), folder.clone(),
+            "--json".into(), "--permissions".into(), match args.permissions {
+                ProjectPermissions::Ask => "ask", ProjectPermissions::Bypass => "bypass",
+            }.into()];
+        if start == "clone" {
+            let source = args.source.as_deref().filter(|s| !s.trim().is_empty()).ok_or("Enter a Git address.")?;
+            cli.extend(["--from".into(), source.into()]);
+        }
+        for pattern in &args.leave_out { cli.extend(["--leave-out".into(), pattern.clone()]); }
+        if let Some(path) = brief_path { cli.extend(["--brief".into(), path.to_string_lossy().into_owned()]); }
+        return Ok(cli);
     }
     let target = Path::new(args.target.trim());
     if target.file_name().and_then(|part| part.to_str()) != Some(args.name.as_str()) {
@@ -294,8 +318,9 @@ pub(crate) fn genesis_read_brief(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub(crate) async fn project_new(args: ProjectNewArgs) -> Result<String, String> {
-    let brief_path = if args.brief.is_empty() {
+pub(crate) async fn project_new(app: tauri::AppHandle, args: ProjectNewArgs) -> Result<String, String> {
+    let brief = args.review_brief.as_deref().unwrap_or(&args.brief);
+    let brief_path = if brief.is_empty() {
         None
     } else {
         let staging = desktop_bus_dir().join("tmp");
@@ -309,19 +334,13 @@ pub(crate) async fn project_new(args: ProjectNewArgs) -> Result<String, String> 
                 .unwrap_or_default()
                 .as_nanos()
         ));
-        std::fs::write(&path, args.brief.as_bytes())
+        std::fs::write(&path, brief.as_bytes())
             .map_err(|e| format!("could not stage the project brief: {e}"))?;
         Some(path)
     };
     let cli = project_new_cli_args(&args, brief_path.as_deref());
     let result = match cli {
-        Ok(cli) => {
-            let mut command = crate::trantor_cli::async_command();
-            command.args(cli);
-            run_command_output(command, "trantor new")
-                .await
-                .map(|(stdout, _)| stdout)
-        }
+        Ok(cli) => crate::genesis_folder::create(&app, cli).await,
         Err(error) => Err(error),
     };
     if let Some(path) = brief_path {
@@ -356,10 +375,17 @@ pub(crate) async fn project_wake(
     project: String,
     kickoff: String,
     capture_card: Option<u64>,
+    mode: Option<String>,
+    files: Option<Vec<String>>,
 ) -> Result<String, String> {
     let shown = project.trim().to_string();
     wake_trace(&shown, "start");
-    let result = project_wake_run(app, project, kickoff, capture_card).await;
+    let mode = mode.as_deref();
+    if !matches!(mode, None | Some("message" | "review" | "wait")) { return Err("Choose message, review or wait.".into()); }
+    let kickoff = if mode == Some("message") { crate::genesis_folder::message(kickoff, &files.unwrap_or_default())? } else { kickoff };
+    crate::genesis_folder::progress(&app, &shown, "agent", "running", None);
+    let result = project_wake_run(app.clone(), project, kickoff, capture_card, mode.map(str::to_string)).await;
+    if let Err(error) = &result { crate::genesis_folder::progress(&app, &shown, "agent", "failed", Some(error.clone())); }
     match &result {
         Ok(line) => wake_trace(&shown, &format!("ok: {line}")),
         Err(error) => wake_trace(&shown, &format!("error: {error}")),
@@ -372,12 +398,13 @@ async fn project_wake_run(
     project: String,
     kickoff: String,
     capture_card: Option<u64>,
+    mode: Option<String>,
 ) -> Result<String, String> {
     let project = project.trim().to_string();
     if !valid_project_name(&project) {
         return Err("project is required and must be a project name, not a path".into());
     }
-    if kickoff.trim().is_empty() {
+    if kickoff.trim().is_empty() && mode.is_none() {
         return Err("kickoff prompt is required".into());
     }
     let dir = project_dir(&project).ok_or_else(|| format!("no local checkout for {project}"))?;
@@ -442,8 +469,14 @@ async fn project_wake_run(
             // past (#6138). The idle wait inside kickoff_after_reopen is already satisfied.
             PaneAgentState::Idle | PaneAgentState::TrustRequired => {
                 emit_wake_progress(&app, &project, wake_phase::OPENED, None);
+                if mode.as_deref() == Some("wait") {
+                    crate::startup_trust::wait(&app, &project, &pane).await?;
+                    crate::genesis_folder::progress(&app, &project, "agent", "done", None);
+                    return Ok(format!("{project} is ready and waiting."));
+                }
                 let kickoff = match capture_card {
                     Some(id) => capture_kickoff(id),
+                    None if mode.as_deref() == Some("message") => kickoff,
                     None => cli_decided_kickoff(&project, &dir, kickoff).await,
                 };
                 let KickoffReport { outcome, attempts, elapsed_secs } =
@@ -489,12 +522,18 @@ async fn project_wake_run(
     tauri::async_runtime::spawn(async move {
         let _wake = _wake;
         let (project, pane) = background;
+        if mode.as_deref() == Some("wait") {
+            let result = crate::startup_trust::wait(&app, &project, &pane).await;
+            crate::genesis_folder::progress(&app, &project, "agent", if result.is_ok() { "done" } else { "failed" }, result.err());
+            return;
+        }
         // The CLI decides the kickoff (#6112): it alone holds the checkout's docs/PRD.md AND the
         // signed board, so a brief wakes into the crew's PRD review and a blank project wakes
         // plainly. The app's own `kickoff` is the fallback for a CLI that cannot answer. The
         // selector blocks on a signed hub read, so it runs off the async runtime's threads.
         let kickoff = match capture_card {
             Some(id) => capture_kickoff(id),
+            None if mode.as_deref() == Some("message") => kickoff,
             None => cli_decided_kickoff(&project, &dir, kickoff).await,
         };
         // The reopened session is BOOTING (#6139): a prompt fired straight after `trantor open`
@@ -516,9 +555,12 @@ async fn kickoff_with_trust(
     progress(KickoffPhase::WaitingIdle, None);
     if let Err(error) = crate::startup_trust::wait(app, project, pane).await {
         progress(KickoffPhase::Landed, Some(error.clone()));
+        crate::genesis_folder::progress(app, project, "agent", "failed", Some(error.clone()));
         return KickoffReport { outcome: Err(error), attempts: 0, elapsed_secs: 0 };
     }
-    kickoff_after_reopen(pane, kickoff, progress).await
+    let report = kickoff_after_reopen(pane, kickoff, progress).await;
+    crate::genesis_folder::progress(app, project, "agent", if report.outcome.is_ok() { "done" } else { "failed" }, report.outcome.as_ref().err().cloned());
+    report
 }
 
 // Ordinary genesis can recap and wait. A released ticket is a request to start work.
@@ -555,6 +597,7 @@ mod tests {
         ProjectNewArgs {
             name: "new-client-portal".into(),
             target: "/Users/test/development/new-client-portal".into(),
+            folder: None, start: None, leave_out: vec![], review_brief: None,
             source: Some("https://example.test/repo.git".into()),
             adopt: false,
             brief: "Build the portal.".into(),
@@ -579,6 +622,19 @@ mod tests {
         // garbage in, no agent out — the wake must fall toward the reopen path, never panic
         assert!(matches!(pane_agent_state("not json", "wJ:p1"), PaneAgentState::NoAgent));
         assert!(matches!(pane_agent_state("{\"result\":{}}", "wJ:p1"), PaneAgentState::NoAgent));
+    }
+
+    #[test]
+    fn own_folder_contract_keeps_the_name_independent_and_forwards_exclusions() {
+        let input: ProjectNewArgs = serde_json::from_value(serde_json::json!({
+            "name": "project-name", "folder": "/tmp/Design über all", "start": "folder",
+            "source": null, "leaveOut": ["/assets/", "/blender/large.blend"],
+            "reviewBrief": "", "permissions": "ask"
+        })).unwrap();
+        let cli = project_new_cli_args(&input, None).unwrap();
+        assert!(cli.windows(2).any(|p| p == ["--folder", "/tmp/Design über all"]));
+        assert!(!cli.iter().any(|p| p == "--dir"));
+        assert_eq!(cli.iter().filter(|p| p.as_str() == "--leave-out").count(), 2);
     }
 
     #[test]

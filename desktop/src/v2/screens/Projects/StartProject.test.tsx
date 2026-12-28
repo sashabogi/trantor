@@ -8,7 +8,6 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { InvokeArgs } from "@tauri-apps/api/core";
 import { ShellV2 } from "../../ShellV2";
 import type { WakeProgress } from "../../../features/genesis/wakeProgress";
-import { PLAIN_WAKE_KICKOFF } from "../../../features/genesis/genesis";
 import { WAKE_DEADLINE_MS } from "./wakeModel";
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -93,13 +92,22 @@ const status = () => q('[role="status"][aria-label$="start status"]')?.textConte
 
 async function createProject(name: string) {
   await click(byText('[role="menuitem"]', "Start a project") ?? q('button[aria-label="Start a project"]'));
-  const input = dialog()?.querySelector<HTMLInputElement>('input[placeholder="New Client Portal"]');
+  await click(byText('[role="dialog"] button', "A new idea"));
+  const input = dialog()?.querySelector<HTMLInputElement>("#genesis-name");
   await act(async () => {
     // SAFETY: the native setter is how a test types into a React-controlled input.
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, name);
     input?.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await act(async () => { dialog()?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+  for (let step = 0; step < 3; step++) {
+    await act(async () => { dialog()?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+  }
+  // A pending wake stays in the progress window until the user closes it.
+  if (dialog()) {
+    await click(byText('[role="dialog"] button', `Open ${name}`) ?? byText('[role="dialog"] button', "Close"));
+    await click(need('nav button[aria-label="All projects"]'));
+    await click(byText("main li button", name));
+  }
 }
 
 describe("Start a project in the 2.0 shell", () => {
@@ -111,7 +119,7 @@ describe("Start a project in the 2.0 shell", () => {
     const first = q('[role="menu"][aria-label="Projects"] [role="menuitem"]');
     expect(first?.textContent).toContain("Start a project");
     await click(first);
-    expect(dialog()?.textContent).toContain("Create & wake");
+    expect(dialog()?.textContent).toContain("What do you have?");
     expect(calls.some(c => c.cmd === "project_dev_root")).toBe(true);
   });
 
@@ -264,7 +272,8 @@ describe("Start a project in the 2.0 shell", () => {
     await click(byText('[role="status"] button', "Try again"));
     const wakes = calls.filter(c => c.cmd === "project_wake");
     expect(wakes).toHaveLength(2);
-    expect(wakes[1]?.args).toEqual({ project: "fresh-one", kickoff: PLAIN_WAKE_KICKOFF });
+    expect(wakes[1]?.args).toEqual(wakes[0]?.args);
+    expect(wakes[1]?.args).toMatchObject({ project: "fresh-one", kickoff: "", files: [], mode: "wait" });
     expect(status()).toContain("Waiting for it to take its first prompt");
     expect(byText('[role="status"] button', "Try again")).toBeNull();
   });

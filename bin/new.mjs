@@ -2,9 +2,9 @@
 // trantor new (#5862): stands a project up at <parent>/<name>: git, PRD, CLAUDE.md, hooks, hub brief and card.
 //   trantor new <name> [--from <git-url>] [--brief <file>] [--dir <parent>] [--adopt] [--start <kickoff file>]
 //                      [--permissions ask|bypass] [--json]     (--start, #18151: also starts its orchestrator)
+import { folderCommand } from "../lib/genesis/cli.mjs";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, appendFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
@@ -41,6 +41,11 @@ const die = (msg) => { console.error(`trantor new: ${msg}`); process.exit(1); };
 
 // ── args ────────────────────────────────────────────────────────────────────────────────────────
 const args = process.argv.slice(2);
+if (args.includes("--inspect") || args.includes("--folder")) {
+  try { console.log(JSON.stringify(await folderCommand(args, CONVENTIONS))); }
+  catch (error) { console.error(error.message); process.exit(1); }
+  process.exit(0);
+}
 const flag = (n) => { const i = args.indexOf("--" + n); return i >= 0 ? args[i + 1] : null; };
 const has = (n) => args.includes("--" + n);
 const json = has("json");
@@ -177,10 +182,7 @@ try {
   // crew seats: the owner key mints a project-scoped write invite, the genesis spends it; plain
   // TOFU only when no owner key is configured (a loopback hub with no owner identity).
   await enrollGenesis(hub, session, name);
-  // #6068: say WHAT this session is. The genesis identity exists to post the brief — without a
-  // kind on its peer row the app's seat strip renders it as a seat ("no terminal pane — start it
-  // with trantor up genesis"). /register is presence, not speech: no message rides it, nobody
-  // wakes. The hub stamps kind on the session row and /peers returns it to the app.
+  // Mark the temporary poster while it writes, then remove its presence below.
   await signedPost("/register", { session, kind: "tool" }, { session, project: name, timeoutMs: 8000 }).catch(() => {});
   const briefForHub = (brief || `Genesis of ${name} — created by trantor new.`).slice(0, 600);
   const r1 = await signedPost("/project", { project: name, brief: briefForHub, by: session }, { session, project: name, timeoutMs: 8000 });
@@ -197,6 +199,10 @@ try {
 } catch (e) {
   hubError = e instanceof Error ? e.message : String(e);
   console.error(`trantor new: hub unreachable or refusing (${hubError}) — the project exists locally; the brief and first card were NOT posted.`);
+} finally {
+  if (session === `genesis:${name}`) {
+    await signedPost("/unregister", { session, project: name }, { session, project: name, timeoutMs: 8000 }).catch(() => {});
+  }
 }
 
 const started = starting ? startOrchestrator({ name, dir, kickoffFile, permissions }) : null;

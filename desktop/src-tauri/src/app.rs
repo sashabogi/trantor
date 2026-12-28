@@ -239,6 +239,7 @@ pub fn run() {
         .manage(HandoffChains::default())
         .manage(genesis::WakeChains::default())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_window_state::Builder::new().with_filter(window_state_save::tracks_window_state).build())
         .setup(|app| {
@@ -421,6 +422,9 @@ pub fn run() {
             pane_agent,
             live_orchestrators,
             orchestrator_states,
+            crate::genesis_folder::genesis_inspect,
+            crate::genesis_folder::genesis_choose_folder,
+            crate::genesis_folder::genesis_choose_file,
             genesis::project_dev_root,
             genesis::genesis_read_brief,
             genesis::project_new,

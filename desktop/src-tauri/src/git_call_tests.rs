@@ -85,7 +85,7 @@ fn every_git_call_says_whether_it_reads_or_changes() {
 #[test]
 fn only_reads_are_stopped() {
     let readers = [
-        "ci_status.rs", "extensions.rs", "git_pr.rs", "local_servers.rs", "machine_flow.rs",
+        "ci_status.rs", "extensions.rs", "genesis_folder.rs", "git_pr.rs", "local_servers.rs", "machine_flow.rs",
         "preview_probe.rs", "problems.rs", "remote_crew.rs", "remote_history.rs", "setup.rs",
         "trantor_cli.rs",
     ];
@@ -94,4 +94,12 @@ fn only_reads_are_stopped() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("src/extensions.rs"),
     ).unwrap();
     assert_eq!(twice.matches("kill_on_drop(true)").count(), 1, "only the inventory is a read");
+    let genesis = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/genesis_folder.rs"),
+    ).unwrap();
+    assert_eq!(genesis.matches("kill_on_drop(true)").count(), 1, "only folder inspection is a read");
+    let create = genesis.split("pub(crate) async fn create(").nth(1).unwrap()
+        .split("pub(crate) fn message(").next().unwrap();
+    assert!(!create.contains("timeout("), "project creation must run to completion");
+    assert!(!create.contains(".kill("), "project creation must not be killed");
 }

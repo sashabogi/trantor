@@ -34,6 +34,9 @@ mod trantor_cli {
         tokio::process::Command::new(std::path::Path::new(&crate::terminal_path()).join("trantor"))
     }
 }
+mod genesis_folder {
+    pub fn progress(_: &crate::tauri::AppHandle, _: &str, _: &str, _: &str, _: Option<String>) {}
+}
 mod changes { pub fn trace(line: String) { crate::TRACE.lock().unwrap().push(line); } }
 mod chat {
     #[derive(Clone)]
@@ -97,7 +100,7 @@ mod genesis {
         Ok((String::from_utf8(output.stdout).unwrap(), String::from_utf8(output.stderr).unwrap()))
     }
     pub async fn wake(capture: Option<u64>) -> Result<String, String> {
-        project_wake_run(tauri::AppHandle, "new-project".into(), "kickoff".into(), capture).await
+        project_wake_run(tauri::AppHandle, "new-project".into(), "kickoff".into(), capture, None).await
     }
     pub enum KickoffPhase { WaitingIdle, Landed }
     pub struct KickoffReport { pub outcome: Result<(), String>, pub attempts: usize, pub elapsed_secs: u64 }

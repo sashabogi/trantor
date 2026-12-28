@@ -79,7 +79,7 @@ When Trantor opens for the first time, the onboarding walkthrough guides you thr
 5. **Machines, hub, and phone** — signing identity, local vs. shared hub, remote seat machines, and optional phone pairing.
 6. **Autonomy and git modes** — commit/push dials, handoff mode, overseer ladder, and Orchestrator, Mixed, and Developer modes.
 7. **App tour** — Workspace, Board, Agents, Usage, Inbox, Extensions, Settings, handoffs, and updates.
-8. **Start a project** — create a repository, clone one, or adopt an existing checkout.
+8. **Start a project** — from a new idea, a folder on this Mac (in Git or not) or a Git address, with your own first message to the agent.
 
 Run the walkthrough again anytime from **Settings > General > Show onboarding again**. See the full [install guide](docs/guide/install.md).
 

@@ -1,151 +1,189 @@
 // @vitest-environment happy-dom
-// The genesis sheet's two paths (#6120), proven against the real component: Blank is the default;
-// pasting outside a text input selects From a brief and fills it, and the create call carries a
-// brief only on that path. Tauri arrives via the sheet's own deps seam (#6253), never a module mock.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PhysicalPosition } from "@tauri-apps/api/dpi";
 import type { InvokeArgs } from "@tauri-apps/api/core";
-import { GenesisSheet } from "./GenesisSheet";
-import { BLANK_KICKOFF } from "./genesisFlow";
-
-// SAFETY: React's act() reads this flag off globalThis; the cast adds the one key TS does not know
+import { GenesisSheet, type GenesisSheetDeps } from "./GenesisSheet";
+import type { Inspection, Progress } from "./projectWizard";
+// SAFETY: React's test environment flag is intentionally added to the global object.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-const calls: { cmd: string; args: InvokeArgs }[] = [];
-const invokeMock = <T,>(cmd: string, args?: InvokeArgs): Promise<T> => {
-  calls.push({ cmd, args: args ?? {} });
-  if (cmd === "project_new") {
-    // SAFETY: the sheet dispatches project_new with the args object it builds at create; the fake
-    // answers with the name that was asked for, the one field the sheet reads back from Rust.
-    const asked = (args as { args: { name: string } }).args.name;
-    // SAFETY: the sheet types this call Promise<string> of JSON — the envelope below is exactly
-    // the project_new answer the sheet parses (dir/branch/hub/card), so it is a faithful T.
-    return Promise.resolve(JSON.stringify({ name: asked, dir: "/tmp/x", branch: "main", hub: "http://h", card: null }) as T);
-  }
-  // SAFETY: the sheet's other calls read their answer as a JSON string it parses — "{}" is the
-  // faithful empty envelope (the same answer Chat.test's invoke stub gives).
-  return Promise.resolve("{}" as T);
+const report: Inspection = { folder: "/work/harbor", name: "harbor", exists: true, isFolder: true, empty: false, git: "none", project: null, nameTaken: null, big: [{ path: "models", bytes: 1e9, patterns: ["models/"], partial: false }], restBytes: 71e6, files: [{ path: "README.md", bytes: 7000 }], sensitive: [".env"], incomplete: false };
+let host: HTMLDivElement, root: Root;
+let calls: { cmd: string; args?: InvokeArgs }[];
+let inspection: Inspection;
+let wakeFails: boolean;
+let createFails: boolean;
+let releaseNew: (() => void) | undefined;
+let holdNew: boolean;
+let drops: Parameters<GenesisSheetDeps["listenDrops"]>[0];
+let progress: (event: Progress) => void;
+const onClose = vi.fn(), onMade = vi.fn(), onCreated = vi.fn();
+const deps: GenesisSheetDeps = {
+  invoke: async <T,>(cmd: string, args?: InvokeArgs): Promise<T> => {
+    calls.push({ cmd, args });
+    let result: string | Inspection | null = null;
+    if (cmd === "genesis_inspect") result = inspection;
+    if (cmd === "genesis_choose_folder") result = "/work/harbor";
+    if (cmd === "genesis_choose_file") result = "/outside/brief.md";
+    if (cmd === "genesis_read_brief") result = "File contents";
+    if (cmd === "project_new") {
+      if (createFails) throw new Error("This project name is already taken.");
+      if (holdNew) await new Promise<void>(resolve => { releaseNew = resolve; });
+      result = JSON.stringify({ project: "harbor", name: "harbor", dir: "/work/harbor" });
+    }
+    if (cmd === "project_wake" && wakeFails) throw new Error("Claude is not signed in on this Mac");
+    // SAFETY: each command above returns its declared fixture at the injected Tauri boundary.
+    return result as T;
+  },
+  listenDrops: async handler => { drops = handler; return () => {}; },
+  listenProgress: async handler => { progress = handler; return () => {}; },
 };
-
-// SAFETY: the drills pin the exact payloads the sheet dispatches — project_new carries the args
-// object built at create, project_wake the flat kickoff string. These readers narrow the recorded
-// InvokeArgs to the shape the sheet is being held to, once, instead of at every assertion.
-const newPayload = (c: { cmd: string; args: InvokeArgs }) => c.args as { args: { name: string; brief: string } };
-// SAFETY: project_wake's payload is the flat {project, kickoff} the sheet sends after create —
-// this reader narrows the recorded InvokeArgs to that shape for the kickoff drills.
-const wakeKickoff = (c: { cmd: string; args: InvokeArgs }) => (c.args as { kickoff: string }).kickoff;
-
-let host: HTMLDivElement;
-let root: Root;
-
-const mount = async () => {
-  host = document.createElement("div");
-  document.body.appendChild(host);
-  root = createRoot(host);
-  await act(async () => {
-    root.render(
-      <GenesisSheet
-        devRoot="/Users/example/development"
-        onClose={() => {}}
-        onMade={() => {}}
-        onCreated={() => {}}
-        deps={{ invoke: invokeMock, listenDrops: async () => () => {} }}
-      />,
-    );
-  });
-};
-
-beforeEach(() => { calls.length = 0; });
-afterEach(() => {
-  act(() => root.unmount());
-  host.remove();
+beforeEach(async () => {
+  calls = []; inspection = report; wakeFails = false; createFails = false; holdNew = false; releaseNew = undefined;
+  onClose.mockClear(); onMade.mockClear(); onCreated.mockClear();
+  host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
+  await act(async () => root.render(<GenesisSheet devRoot="/work" deps={deps} onClose={onClose} onMade={onMade} onCreated={onCreated} />));
 });
-
-const button = (label: string) =>
-  [...host.querySelectorAll("button")].find(b => b.textContent?.includes(label));
-
-// SAFETY: React tracks value writes through the prototype setter; setting .value directly is
-// deduped away. The native setter + a bubbling input event is the one write React always sees.
-const typeInto = async (el: HTMLInputElement | HTMLTextAreaElement, text: string) => {
+afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); });
+const button = (label: string) => {
+  const found = [...host.querySelectorAll("button")].find(b => b.textContent?.startsWith(label));
+  if (!found) throw new Error(`Missing ${label}`); return found;
+};
+const click = async (label: string) => { await act(async () => button(label).click()); };
+const type = async (selector: string, value: string) => {
+  const el = host.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
   await act(async () => {
     const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-    Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, text);
+    Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, value);
     el.dispatchEvent(new Event("input", { bubbles: true }));
   });
 };
-
-const submitForm = async () => {
-  const form = host.querySelector("form");
-  if (!form) throw new Error("no form");
-  await act(async () => {
-    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+const folder = async () => { await click("A folder on this Mac"); await click("Choose…"); };
+const newIdea = async () => { await click("A new idea"); await type("#genesis-name", "harbor"); };
+const start = async () => { await click("Continue"); await click("Continue"); await click("Start harbor"); };
+describe("four drawn steps", () => {
+  it("starts with only the question, moves focus and keeps entries on Back", async () => {
+    expect(host.querySelector("input")).toBeNull();
+    expect(document.activeElement?.textContent).toBe("Start a project");
+    await newIdea(); await click("Continue"); await type("textarea", "  Read this.\n");
+    await click("Continue"); await click("Back");
+    expect(host.querySelector("textarea")?.value).toBe("  Read this.\n");
+    expect(calls).toEqual([]);
+    await click("Cancel"); expect(onClose).toHaveBeenCalledOnce();
   });
-};
-
-describe("GenesisSheet two paths (#6120)", () => {
-  it("defaults to Blank: no brief field, and the create carries NO brief", async () => {
-    await mount();
-    expect(button("From a brief")?.getAttribute("aria-pressed")).toBe("false");
-    expect(host.querySelector("textarea")).toBeNull();
-    const name = host.querySelector<HTMLInputElement>("input")!;
-    await typeInto(name, "example-project-i");
-    await submitForm();
-    const fresh = calls.find(c => c.cmd === "project_new");
-    expect(fresh).toBeTruthy();
-    expect(newPayload(fresh!).args.brief).toBe("");
-    const wake = calls.find(c => c.cmd === "project_wake");
-    expect(wakeKickoff(wake!)).toBe(BLANK_KICKOFF);
+  it("inspects the actual folder, leaves out chosen patterns and sends the exact message with files", async () => {
+    await folder(); expect(host.textContent).toContain("Left out, they look like keys or passwords: .env");
+    await click("Continue"); await type("textarea", "  Read this.\n"); await click("README.md");
+    await click("Continue"); await click("Start harbor");
+    expect(calls.find(c => c.cmd === "project_new")?.args).toEqual({ args: { name: "harbor", folder: "/work/harbor", source: null, start: "folder", leaveOut: ["models/"], reviewBrief: "", permissions: "ask" } });
+    expect(calls.find(c => c.cmd === "project_wake")?.args).toEqual({ project: "harbor", kickoff: "  Read this.\n", files: ["/work/harbor/README.md"], mode: "message" });
+    expect(onMade).toHaveBeenCalledWith("harbor"); expect(onCreated).toHaveBeenCalledWith("harbor");
   });
-
-  it("a paste outside the inputs selects From a brief and fills it; the wake then convenes the review", async () => {
-    await mount();
-    const form = host.querySelector("form")!;
-    const paste = new Event("paste", { bubbles: true, cancelable: true });
-    Object.defineProperty(paste, "clipboardData", { value: { getData: () => "Build a parser for X" } });
-    await act(async () => { form.dispatchEvent(paste); });
-    // the brief textarea exists now — the path switched
-    const textarea = host.querySelector<HTMLTextAreaElement>("textarea")!;
-    expect(textarea).toBeTruthy();
-    expect(textarea.value).toBe("Build a parser for X");
-    expect(button("From a brief")?.getAttribute("aria-pressed")).toBe("true");
-
-    const name = host.querySelector<HTMLInputElement>("input")!;
-    await typeInto(name, "example-project-i");
-    await submitForm();
-    const fresh = calls.find(c => c.cmd === "project_new");
-    expect(newPayload(fresh!).args.brief).toBe("Build a parser for X");
-    const wake = calls.find(c => c.cmd === "project_wake");
-    const kickoff = wakeKickoff(wake!);
-    expect(kickoff).toMatch(/docs\/PRD\.md/);
-    expect(kickoff).toMatch(/prd-review/);
+  it("uses wait for an empty message and review only when checked", async () => {
+    await newIdea(); await start();
+    expect(calls.find(c => c.cmd === "project_wake")?.args).toMatchObject({ kickoff: "", mode: "wait" });
   });
-
-  it("a paste INTO the name input still types a name — it never selects the brief path", async () => {
-    await mount();
-    const name = host.querySelector<HTMLInputElement>("input")!;
-    const paste = new Event("paste", { bubbles: true, cancelable: true });
-    Object.defineProperty(paste, "clipboardData", { value: { getData: () => "example-project-i" } });
-    await act(async () => { name.dispatchEvent(paste); });
-    expect(host.querySelector("textarea")).toBeNull();
+  it("reads selected files only for an explicit crew review", async () => {
+    await newIdea(); await click("Continue"); await click("Choose a file…");
+    await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    await click("Continue"); expect(host.textContent).toContain("crew reviews"); await click("Start harbor");
+    expect(calls.find(c => c.cmd === "project_new")?.args).toMatchObject({ args: { reviewBrief: "/outside/brief.md\nFile contents" } });
+    expect(calls.find(c => c.cmd === "project_wake")?.args).toMatchObject({ mode: "review" });
+  });
+  it("clone derives its own folder and keeps permission choice", async () => {
+    await click("A Git address"); await type("#genesis-address", "https://example.test/team/harbor.git");
+    expect(host.querySelector<HTMLInputElement>("#genesis-folder")?.value).toBe("/work/harbor");
+    await click("Continue"); await click("Continue");
+    await act(async () => host.querySelector<HTMLInputElement>('input[value="bypass"]')!.click());
+    await click("Start harbor");
+    expect(calls.find(c => c.cmd === "project_new")?.args).toMatchObject({ args: { source: "https://example.test/team/harbor.git", start: "clone", permissions: "bypass" } });
+  });
+  it("refuses an existing project and opens it without mutation", async () => {
+    inspection = { ...report, project: "harbor" }; await folder();
+    expect(button("Continue").disabled).toBe(true); await click("Open harbor");
+    expect(onCreated).toHaveBeenCalledWith("harbor"); expect(calls.some(c => c.cmd.startsWith("project_"))).toBe(false);
+  });
+  it("keeps completed steps and retries only the failed wake", async () => {
+    wakeFails = true; await newIdea(); await start();
+    expect(host.textContent).toContain("harbor is made, but its agent did not start");
+    wakeFails = false; await click("Try again");
+    expect(calls.filter(c => c.cmd === "project_new")).toHaveLength(1);
+    expect(calls.filter(c => c.cmd === "project_wake")).toHaveLength(2);
+    expect(onCreated).toHaveBeenCalledOnce();
+  });
+  it("closes during creation without cancelling background creation or stealing focus later", async () => {
+    holdNew = true; await newIdea(); await start();
+    await act(async () => progress({ project: "harbor", step: "git", state: "done" }));
+    expect(host.textContent).toContain("Git repository made"); await click("Close");
+    expect(onClose).toHaveBeenCalledOnce();
+    await act(async () => releaseNew?.());
+    expect(onMade).toHaveBeenCalledOnce(); expect(calls.some(c => c.cmd === "project_wake")).toBe(true);
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+  it("Escape closes without changing anything", async () => {
+    await newIdea(); await act(async () => host.querySelector("form")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(onClose).toHaveBeenCalledOnce(); expect(calls).toEqual([]);
+  });
+  it("drops a folder on the question, a file on the message, and paste keeps the path", async () => {
+    vi.spyOn(document, "elementFromPoint").mockImplementation(() => host.querySelector("form"));
+    await act(async () => drops({ id: 1, event: "drop", payload: { type: "drop", paths: ["/work/harbor"], position: new PhysicalPosition(10, 10) } }));
+    await click("Choose…"); await click("Continue");
+    await act(async () => drops({ id: 2, event: "drop", payload: { type: "drop", paths: ["/outside/notes.md"], position: new PhysicalPosition(10, 10) } }));
+    await type("textarea", "Keep my path");
+    await act(async () => host.querySelector("textarea")!.dispatchEvent(new Event("paste", { bubbles: true })));
+    expect(host.textContent).toContain("notes.md"); expect(host.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(false);
+    await click("Continue"); await click("Start harbor");
+    expect(calls.find(c => c.cmd === "project_new")?.args).toMatchObject({ args: { start: "folder", reviewBrief: "" } });
   });
 });
 
-describe("project permission choice (#14563)", () => {
-  it("defaults to asking and sends the explicit choice on create", async () => {
-    await mount();
-    expect(host.querySelector<HTMLInputElement>('input[value="ask"]')?.checked).toBe(true);
-    await typeInto(host.querySelector<HTMLInputElement>("input")!, "asks-first");
-    await submitForm();
-    expect(calls.find(c => c.cmd === "project_new")?.args).toMatchObject({ args: { permissions: "ask" } });
+describe("review regressions", () => {
+  const beside = () => act(async () => { host.querySelector(".genesis-backdrop")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); });
+  it("closes from the backdrop only before anything has been entered", async () => {
+    await beside(); expect(onClose).toHaveBeenCalledOnce(); onClose.mockClear();
+    await newIdea(); await click("Continue"); await type("textarea", "Keep my written message");
+    await beside(); expect(onClose).not.toHaveBeenCalled();
+    expect(host.querySelector("textarea")?.value).toBe("Keep my written message");
+    await click("Back"); await click("Back"); await click("A Git address");
+    await beside(); expect(onClose).not.toHaveBeenCalled();
+    await click("Cancel"); expect(onClose).toHaveBeenCalledOnce();
   });
-
-  it.each(["Git URL", "Existing folder", "From a brief"])("keeps an explicit bypass choice for %s", async label => {
-    await mount();
-    await act(async () => { host.querySelector<HTMLInputElement>('input[value="bypass"]')!.click(); button(label)!.click(); });
-    await typeInto(host.querySelector<HTMLInputElement>("input")!, "trusted");
-    if (label === "Git URL") await typeInto(host.querySelector<HTMLInputElement>('input[aria-label="Git URL"]')!, "https://example.test/repo.git");
-    await submitForm();
-    expect(calls.find(c => c.cmd === "project_new")?.args).toMatchObject({ args: { permissions: "bypass" } });
+  it("switches away from a chosen folder without filling a new idea or clone", async () => {
+    await folder(); await click("Back"); await click("A new idea");
+    expect(host.querySelector<HTMLInputElement>("#genesis-folder")?.value).toBe("");
+    expect(button("Continue").disabled).toBe(true);
+    await type("#genesis-name", "bedtime");
+    expect(host.querySelector<HTMLInputElement>("#genesis-folder")?.value).toBe("/work/bedtime");
+    await click("Back"); await click("A Git address"); await type("#genesis-address", "https://example.test/my-site.git");
+    expect(host.querySelector<HTMLInputElement>("#genesis-name")?.value).toBe("my-site");
+    expect(host.querySelector<HTMLInputElement>("#genesis-folder")?.value).toBe("/work/my-site");
+    await click("Back"); await click("A folder on this Mac");
+    expect(host.querySelector<HTMLInputElement>("#genesis-folder")?.value).toBe("/work/harbor");
+  });
+  it("returns to step 2 after an edited name is refused and preserves the message and files", async () => {
+    await folder(); await type("#genesis-name", "taken"); await click("Continue");
+    await type("textarea", "Keep my message exactly"); await click("README.md"); await click("Continue");
+    createFails = true; await click("Start taken");
+    expect(host.textContent).toContain("This project name is already taken.");
+    await click("Back");
+    expect(host.querySelector("h2")?.textContent).toBe("Your folder");
+    expect(host.querySelector<HTMLInputElement>("#genesis-name")?.value).toBe("taken");
+    expect(host.querySelector<HTMLInputElement>("#genesis-folder")?.value).toBe("/work/harbor");
+    await type("#genesis-name", "available"); await click("Continue");
+    expect(host.querySelector("textarea")?.value).toBe("Keep my message exactly");
+    expect(host.querySelector('[aria-label="Remove README.md"]')).not.toBeNull();
+    await click("Continue"); createFails = false; wakeFails = true; await click("Start available");
+    expect(calls.filter(c => c.cmd === "project_new").slice(-1)[0]?.args).toMatchObject({ args: { name: "available", folder: "/work/harbor" } });
+    expect([...host.querySelectorAll("button")].some(b => b.textContent === "Back")).toBe(false);
+  });
+  it("uses the same relative attachment name in message, last look and progress", async () => {
+    inspection = { ...report, files: [{ path: "app/HANDOFF.md", bytes: 7000 }] };
+    await folder(); await click("Continue"); await type("textarea", "Read this"); await click("app/HANDOFF.md");
+    expect(host.querySelector('[aria-label="Remove app/HANDOFF.md"]')).not.toBeNull();
+    await click("Continue"); expect(host.textContent).toContain("your message and app/HANDOFF.md");
+    holdNew = true; await click("Start harbor");
+    expect(host.textContent).toContain("With your message and app/HANDOFF.md");
+    await act(async () => releaseNew?.());
   });
 });

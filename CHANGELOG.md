@@ -4,6 +4,21 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.170 (2026-12-28)
+
+- "Start a project" is new. Pick what you have: a new idea, a folder on this Mac, or a Git address. Then four short steps take you to a running agent.
+- A folder doesn't have to be in Git yet. Trantor sets that up on this Mac, shows the big folders it would leave out with their sizes, and saves a first version. Files that look like keys or passwords stay out.
+- Your first message reaches the agent word for word. Send files along with it, or click one Trantor found in the folder, such as a handoff. A crew review of your brief is still there, as a choice.
+- Just above the start button it says what will happen. Nothing changes on your Mac until you press it.
+- Picking a folder that's already a project tells you so and offers to open it.
+- This needs CLI 0.18.286. The app tells you when yours is older.
+
+## CLI 0.18.286 (2026-12-28)
+
+- `trantor new <name> --folder <path>` starts a project from any folder, also one that isn't in Git yet. `--leave-out` keeps big folders out of the first version, and `trantor new --inspect <folder>` shows what it would do without changing anything.
+- Updating another machine now really updates it. A second copy of `trantor` could hide the new one, and the update still said it was fine.
+- A new project no longer shows a seat called "genesis".
+
 ## CLI 0.18.285 (2026-12-27)
 
 - A question an agent asks in its chat stays under "Needs you" when your Mac is overloaded. It could drop off the list while it was still waiting for you.
