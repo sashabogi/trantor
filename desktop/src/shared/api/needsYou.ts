@@ -20,8 +20,10 @@ type TryAnswer = TryRow["answer"]["body"] & { ok: boolean; text: string };
 type Deferral = { id: string; timeZone: string; undo: boolean };
 
 // A hub that answers without the lists has none to give, and one bad answer must not take the window down.
-const listed = (view: Partial<NeedsYouView> | null): NeedsYouView | null =>
-  view && Array.isArray(view.needsYou) && Array.isArray(view.toTry) && view.counts ? view as NeedsYouView : null;
+function listed(view: Partial<NeedsYouView> | null): NeedsYouView | null {
+  const { needsYou, toTry, counts, projects = [] } = view ?? {};
+  return Array.isArray(needsYou) && Array.isArray(toTry) && counts ? { needsYou, toTry, counts, projects } : null;
+}
 
 /** HubClient supplies its signed transport, including the waiting-for-project-hub guard. */
 export function createNeedsYouApi(request: Request) {
