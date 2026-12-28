@@ -4,6 +4,21 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.169 (2026-12-27)
+
+- "Needs you" counts only what holds up work: questions, held edits, proposals and tickets that wait for you. Your Inbox, the badges and the search all use the same list from the hub, and the iPhone will too.
+- What's ready to try has its own part in the Inbox, by project. Answer with "It works" or "Not right" and the next one opens. "Not now" puts it off until tomorrow morning.
+- Questions an agent asks in its chat, and prompts it stopped at, show up in the Inbox. They used to be on the iPhone only.
+- Every row in the Inbox starts with its project.
+- This needs CLI 0.18.284 on the hub. With an older hub the Inbox stays as it was.
+
+## CLI 0.18.284 (2026-12-27)
+
+- The hub keeps one list of what needs you and what's ready to try, for the Mac and the iPhone. When a project asks you to try a newer build of the same app, its older requests end by themselves and the agent is told.
+- You can approve tickets from a phone that may approve in that project. The button comes with the next iPhone build.
+- Past chats can be listed and searched without the crew's (`trantor history list --exclude-seats`), and they're named after the first thing you wrote.
+- The iPhone's app badge counts what needs you, without the projects you muted.
+
 ## Trantor 2.1.168 (2026-12-27)
 
 - An answer or message from the iPhone is no longer dropped when your Mac is overloaded. Trantor keeps it for up to two minutes and sends it once the agent's session responds. It used to give up after a few seconds, so you had to answer again.
