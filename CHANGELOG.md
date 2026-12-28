@@ -4,6 +4,10 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.285 (2026-12-27)
+
+- The Live Activity on the iPhone shows the same number as the app. The hub used to count for itself there, so a push could bring another number. Muted projects stay out of it.
+
 ## Trantor 2.1.169 (2026-12-27)
 
 - "Needs you" counts only what holds up work: questions, held edits, proposals and tickets that wait for you. Your Inbox, the badges and the search all use the same list from the hub, and the iPhone will too.
