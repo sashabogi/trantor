@@ -1,3 +1,4 @@
+import { checkMachinePrefix } from './machine-prefix-fixture.mjs';
 import { inventory } from "./machine-check-fixture.mjs";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
@@ -27,6 +28,8 @@ let checks = 0;
 function check(name, fn) { fn(); checks++; console.log(`ok ${checks} - ${name}`); }
 let hub;
 try {
+  checks += await checkMachinePrefix(dir);
+  console.log(`ok ${checks} - isolated login shell and npm prefix regression`);
   writeFileSync(path, JSON.stringify({ url: "https://hub.example", hubs: { trantor: "https://hub.example" }, unrelated: { keep: true } }));
   const entry = addMachine({ name: "Julian's Mac Studio", ssh: "julian@office-mac", device: "node-1" }, { path, run });
   check("operator name is separate from stable routing identity", () => {
