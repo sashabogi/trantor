@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync, rmSync
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { setupMachine } from '../../lib/machine-setup/setup.mjs';
-import { pathScript, supervisorScript } from '../../lib/machine-setup/scripts.mjs';
+import { PREFIX, pathScript, supervisorScript, verifyLoginScript } from '../../lib/machine-setup/scripts.mjs';
 import { runCommand } from '../../lib/machine-setup/transport.mjs';
 
 export async function checkMachinePrefix(parent) {
@@ -73,6 +73,20 @@ export async function checkMachinePrefix(parent) {
   assert.equal(copies[0], join(local, 'bin/trantor'));
   assert.deepEqual(copies.filter(path => path.startsWith(home)), [join(local, 'bin/trantor')]);
   assert.equal((await setup()).steps[0].changed, false);
+  const profile = join(home, '.profile'), repairedProfile = readFileSync(profile, 'utf8');
+  const verify = () => sh(PREFIX + verifyLoginScript(version));
+  writeFileSync(profile, oldLine + '\n' + own);
+  await assert.rejects(verify, error => {
+    assert.match(error.diagnostic, /npm.*prefix/i);
+    return true;
+  }, 'an old profile must not borrow npm_config_prefix from setup');
+  writeFileSync(profile, repairedProfile + 'export npm_config_prefix="$HOME/wrong-prefix"\n');
+  await assert.rejects(verify, error => {
+    assert.match(error.diagnostic, /wrong-prefix/);
+    return true;
+  }, 'the login npm prefix must be checked even when trantor is correct');
+  writeFileSync(profile, repairedProfile);
+  await verify();
   await install(local, old); await install(node, old);
   const upgraded = await setup(); assert.equal(upgraded.ok, true, JSON.stringify(upgraded));
   assert.equal(await run('/bin/sh', ['-lc', 'trantor --version']), version);
