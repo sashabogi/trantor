@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { drillEnv } from "../drill-env.mjs";
 import { eventually } from "../lib/waits.mjs";
+import { agentCliFromCommandLine, chainVerdict, cliNameOf, parseDarwinTable, tableCache } from "../../lib/heavy-gate.mjs";
 
 const ROOT = new URL("../../", import.meta.url).pathname.replace(/\/$/, "");
 const OUT = join(ROOT, ".agent-bus-out");
@@ -26,6 +27,7 @@ const [id, duration] = process.argv.slice(2);
 writeFileSync(new URL(id + ".start", import.meta.url), JSON.stringify({ pid: process.pid, at: Date.now() }));
 const finish = () => { writeFileSync(new URL(id + ".end", import.meta.url), JSON.stringify({ at: Date.now() })); process.exit(0); };
 if (duration === "hold") setInterval(() => { if (existsSync(new URL(id + ".release", import.meta.url))) finish(); }, 20);
+else if (duration === "forever") setTimeout(() => {}, 1e9);
 else setTimeout(finish, Number(duration));
 `);
   t.after(() => {
@@ -252,3 +254,143 @@ writeFileSync(${JSON.stringify(join(w.dir, "package.start"))}, JSON.stringify({ 
     assert.ok(timing(w.dir, "package", "start").at >= timing(w.dir, "package-holder", "end").at);
   });
 }
+
+// #18930: an agent CLI spawns its long-lived MCP servers itself (stdio pipe pair, CLI as the direct
+// parent); such a server runs through the real npx shim here and must NOT take a build slot.
+test("an npx server spawned by an agent CLI never takes a slot", async t => {
+  const w = workspace(t, 1);
+  const fakeBin = join(w.dir, "fake-npx-mcp");
+  mkdirSync(fakeBin);
+  writeFileSync(join(fakeBin, "npx"), `#!/usr/bin/env node
+import { writeFileSync } from "node:fs";
+writeFileSync(new URL("../mcp-server.start", import.meta.url), JSON.stringify({ pid: process.pid, at: Date.now() }));
+setInterval(() => {}, 1000);
+`, { mode: 0o755 });
+  // A fake Antigravity CLI: a node binary named agy that spawns npx directly, like an MCP spawn.
+  const cliBin = join(w.dir, "fake-cli");
+  mkdirSync(cliBin);
+  symlinkSync(process.execPath, join(cliBin, "agy"));
+  const cliScript = join(w.dir, "fake-agy.mjs");
+  writeFileSync(cliScript, `import { spawn } from "node:child_process";
+const child = spawn("npx", ["fake-mcp-server"], { stdio: ["pipe", "pipe", "pipe"] });
+child.stdout.resume();
+child.stderr.resume();
+setInterval(() => {}, 1000);
+`);
+  const holder = gated(w, "mcp-holder", "hold");
+  await waitFor(join(w.dir, "mcp-holder.start"));
+  const env = { ...w.env, PATH: `${join(ROOT, "bin", "heavy-gate-shim")}:${fakeBin}:${w.env.PATH}` };
+  const cli = spawn(join(cliBin, "agy"), [cliScript], { env, stdio: ["ignore", "pipe", "pipe"] });
+  t.after(() => { try { process.kill(cli.pid, "SIGKILL"); } catch {} });
+  // The single slot stays with the holder; the server still starts at once.
+  await waitFor(join(w.dir, "mcp-server.start"));
+  const serverPid = timing(w.dir, "mcp-server", "start").pid;
+  t.after(() => { try { process.kill(serverPid, "SIGKILL"); } catch {} });
+  process.kill(serverPid, "SIGKILL");
+  process.kill(cli.pid, "SIGKILL");
+  release(w.dir, "mcp-holder");
+  assert.equal((await holder.done).code, 0);
+});
+
+// #18930: a slot whose holder's whole process tree has been idle past the timeout comes free,
+// even though the holder process itself is still alive.
+test("an idle holder's slot is reclaimed after the idle timeout", async t => {
+  const w = workspace(t, 1);
+  const env = { TRANTOR_HEAVY_GATE_IDLE_MS: "300" };
+  gated(w, "idle-holder", "forever", { env });
+  await waitFor(join(w.dir, "idle-holder.start"));
+  const next = gated(w, "idle-next", 50, { env });
+  await waitFor(join(w.dir, "idle-next.start"));
+  assert.ok(!existsSync(join(w.dir, "idle-holder.release")), "the idle holder is never released");
+  assert.ok(next.output().includes("waiting for a heavy-gate slot"), "the second command queued before the reclaim");
+  assert.ok(timing(w.dir, "idle-next", "start").at > timing(w.dir, "idle-holder", "start").at);
+  assert.equal((await next.done).code, 0);
+});
+
+// #18930: when a waiter reclaims an idled-out slot, the freed holder says so in its own output
+// once its command ends — the overlap is visible where the holder's output is read.
+test("a holder whose slot was reclaimed says so in its own output", async t => {
+  const w = workspace(t, 1);
+  const env = { TRANTOR_HEAVY_GATE_IDLE_MS: "300" };
+  const holder = gated(w, "stolen", 1500, { env });
+  await waitFor(join(w.dir, "stolen.start"));
+  const next = gated(w, "thief", 50, { env });
+  await waitFor(join(w.dir, "thief.start"));
+  assert.equal((await next.done).code, 0);
+  const result = await holder.done;
+  assert.equal(result.code, 0);
+  assert.ok(result.output.includes("slot was given away"), "the freed holder's own output says its slot was given away");
+});
+
+// #18930, the macOS table: feed ps text — claude.exe, agy, a version-named binary, node parents —
+// and run the same checks the live gate runs. Columns: lstart pid ppid time stat comm.
+const DARWIN_PS = `
+Mon Dec 29 12:00:00 2026      1      0   0:10.00 Ss   launchd
+Mon Dec 29 12:01:00 2026    101      1   0:05.00 S    zsh
+Mon Dec 29 12:02:00 2026    201    101   1:23.45 S    claude.exe
+Mon Dec 29 12:03:00 2026    301    101   0:00.10 S    node
+Mon Dec 29 12:03:30 2026    302    101   0:00.10 S    node
+Mon Dec 29 12:04:00 2026    401    101   0:00.00 S    agy
+Mon Dec 29 12:05:00 2026    501    101   0:00.00 S    kimi-1.28.0
+Mon Dec 29 12:06:00 2026    601    201   0:02.00 S    bash
+Mon Dec 29 12:07:00 2026    701    401   0:00.01 S    npx
+Mon Dec 29 12:07:10 2026    702    201   0:00.01 S    npx
+Mon Dec 29 12:07:20 2026    703    501   0:00.01 S    npx
+Mon Dec 29 12:07:30 2026    704    601   0:00.01 S    npx
+Mon Dec 29 12:07:40 2026    705    301   0:00.01 S    npx
+Mon Dec 29 12:07:50 2026    706    302   0:00.01 S    npx
+`;
+
+test("the macOS ps table parses and names each agent CLI", t => {
+  const table = parseDarwinTable(DARWIN_PS);
+  assert.equal(table.size, 14);
+  assert.equal(table.get(201).comm, "claude.exe");
+  assert.equal(table.get(401).comm, "agy");
+  assert.equal(table.get(501).comm, "kimi-1.28.0");
+  assert.equal(table.get(301).comm, "node");
+  assert.equal(table.get(201).startTick, "Mon Dec 29 12:02:00 2026");
+  assert.ok(table.get(201).cpuTicks > 0);
+  assert.equal(cliNameOf("claude.exe"), "claude");
+  assert.equal(cliNameOf("agy"), "agy");
+  assert.equal(cliNameOf("opencode.exe"), "opencode");
+  assert.equal(cliNameOf("kimi-1.28.0"), "kimi");
+  assert.equal(cliNameOf("codex-0.44.0"), "codex");
+  assert.equal(cliNameOf("node"), "runtime");
+  assert.equal(cliNameOf("node22"), "runtime");
+  assert.equal(cliNameOf("bash"), "");
+  // A node parent is named by the package of the script it runs; the line is matched, not printed.
+  assert.equal(agentCliFromCommandLine("node /opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe"), "claude");
+  assert.equal(agentCliFromCommandLine("node /home/alice/.local/lib/node_modules/@openai/codex/bin/codex"), "codex");
+  assert.equal(agentCliFromCommandLine("node /usr/lib/node_modules/kimi-code/bin/kimi"), "kimi");
+  assert.equal(agentCliFromCommandLine("node scripts/plain.js"), "");
+});
+
+test("the macOS table walks the parent chain like the live gate", t => {
+  const table = parseDarwinTable(DARWIN_PS);
+  const argsOf = pid => pid === 301
+    ? "node /opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe"
+    : pid === 302 ? "node scripts/plain.js" : "";
+  const rowOf = pid => table.get(pid) ?? null;
+  const verdict = startAt => chainVerdict({ rowOf, argsOf, startAt });
+  assert.equal(verdict(701), "agent", "npx whose parent is agy itself");
+  assert.equal(verdict(702), "agent", "npx whose parent is claude.exe");
+  assert.equal(verdict(703), "agent", "npx under a version-named kimi binary");
+  assert.equal(verdict(704), "shell", "a shell between the server and the CLI means a build");
+  assert.equal(verdict(705), "agent", "node running the Claude Code package is Claude");
+  assert.equal(verdict(706), "shell", "node with an unrelated script, zsh above it");
+  assert.equal(verdict(999), "unknown", "a pid missing from the table is inconclusive");
+});
+
+test("a waiter's process-table cache snapshots at most once per 10 s", t => {
+  let calls = 0, clock = 1000;
+  const cached = tableCache(() => { calls += 1; return new Map([[calls, {}]]); }, 10_000, () => clock);
+  const first = cached();
+  assert.equal(cached(), first, "a second look inside the window reuses the snapshot");
+  assert.equal(calls, 1);
+  clock += 9_999;
+  assert.equal(cached(), first, "the window is 10 s");
+  assert.equal(calls, 1);
+  clock += 2;
+  assert.notEqual(cached(), first, "a look past the window takes a fresh snapshot");
+  assert.equal(calls, 2);
+});
