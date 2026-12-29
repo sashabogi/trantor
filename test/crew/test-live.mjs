@@ -16,7 +16,7 @@ test('Live command flags, repeated options and quiet old-hub failure', async () 
 test('Client uses newest own running item, five second requests and bounded upload pieces', async () => {
   const calls = [];
   const request = async (method, path, body, options) => {
-    calls.push({ method, path, body }); assert.equal(options.timeoutMs, 5000);
+    calls.push({ method, path, body }); assert.equal(options.timeoutMs, path === '/live/file' ? 30000 : 5000);
     if (path === '/live/settings') return { enabled: true };
     if (method === 'GET') return { items: [{ id: 'foreign', by: 'other', state: 'running' }, { id: 'own', by: 'maker', state: 'running' }] };
     if (path === '/live/file') return { complete: true, entry: { id: 'entry' } };
@@ -85,6 +85,21 @@ test('Real CLI and plugin MCP without node_modules share an item through a signe
     await cli(['done', '--saved', 'output/']);
     assert.equal(JSON.parse(await cli(['show', '--id', id])).item.state, 'done');
   } finally { await mcp?.close(); await hub?.stop(); rmSync(dir, { recursive: true, force: true }); }
+});
+test('A film goes up in half megabyte pieces that a slow line can carry', async () => {
+  const film = Buffer.alloc(1300 * 1024, 7), pieces = [];
+  const request = async (method, path, body, { timeoutMs }) => {
+    if (path === '/live/settings') return { enabled: true };
+    const size = Buffer.from(body.data, 'base64').length;
+    // 200 KB a second, what a Mac on a busy line had left when 2 MB pieces timed out.
+    assert.ok(body.data.length / (200 * 1024) * 1000 < timeoutMs / 2, `${size} bytes within ${timeoutMs} ms`);
+    pieces.push([body.offset, size]);
+    return { offset: body.offset + size, complete: body.offset + size === film.length, entry: { id: 'film' } };
+  };
+  const client = createLiveClient({ request, project: 'alpha', session: 'maker' });
+  const answer = await client.run({ action: 'add', id: 'own', name: 'film.mp4', data: film.toString('base64') });
+  assert.equal(answer.complete, true);
+  assert.deepEqual(pieces, [[0, 524288], [524288, 524288], [1048576, 282624]]);
 });
 test('Unresponsive Live request returns after five seconds', { timeout: 7000 }, async () => {
   const client = createLiveClient({ project: 'alpha', session: 'maker', request: () => new Promise(() => {}) });
