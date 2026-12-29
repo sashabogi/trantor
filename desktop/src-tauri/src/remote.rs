@@ -1,4 +1,5 @@
 //! Phone chat relay (#12130): the transcript decoder and herdr remain the owners of chat and delivery.
+use crate::api_retry::{orchestrator_retry, Retry};
 use crate::{asks, chat, herdr, hub, identity, local_sessions, panes, screen_prompt, session_check};
 use serde_json::{json, Value};
 use std::{
@@ -317,6 +318,8 @@ struct Mirror {
     turns: Vec<Value>,
     meta: chat::ChatMeta,
     working: Option<bool>,
+    /// The working session only tries to reach its API again (#18754).
+    retry: Option<Retry>,
     controls: Value,
     controls_sampled: u64,
     last_mode: Option<(std::time::Instant, &'static str)>,
@@ -415,16 +418,14 @@ impl Mirror {
             return Ok(false);
         }
         let (_, lines, raw_total) = self.tail.read_new_lines(path).map_err(|e| e.to_string())?;
-        let snapshot = chat::decode_chat_lines_with_context_window(
+        let snapshot = chat::decode_carried_chat_lines(
             lines,
             raw_total,
             chat::read_context_window(),
+            &mut self.tail.carried,
         );
         chat::merge_chat_meta(&mut self.meta, snapshot.meta);
         for turn in snapshot.turns {
-            // The phone knows a message leaves the queue from its `remove` row alone. How the others
-            // leave is for the Mac's Chat (#18736).
-            if turn.blocks[0].kind == "dequeue" && turn.blocks[0].tool.is_some() { continue; }
             let mut value = serde_json::to_value(turn).map_err(|e| e.to_string())?;
             redact_mirror_text(&mut value);
             value["idx"] = json!(self.total);
@@ -546,6 +547,17 @@ impl Mirror {
         }
     }
 
+    /// What the working Claude session waits for. `read` is asked every tick and keeps its own limits;
+    /// a change alone is sent. Without a known state nothing is claimed.
+    fn observe_retry(&mut self, read: impl FnOnce() -> Option<Retry>) {
+        let working = self.agent == "claude" && self.working == Some(true);
+        let retry = if working { read() } else { None };
+        if retry != self.retry {
+            self.retry = retry;
+            self.dirty = true;
+        }
+    }
+
     fn payload(&self, project: &str, whole: bool) -> Value {
         let outgoing = self.outgoing();
         let mut turns = Vec::new();
@@ -560,10 +572,11 @@ impl Mirror {
             bytes += size;
             turns.push(turn);
         }
+        let mut meta = json!({"working": self.working, "blocked": self.blocked, "agent": self.agent,
+            "model": self.meta.model, "context": self.meta.context, "controls": self.controls, "retry": self.retry});
+        if let Some(started) = self.meta.turn_started { meta["turnStarted"] = json!(started); }
         json!({"project": project, "session": self.session, "total": self.total, "turns": turns,
-            "prompt": self.prompt,
-            "meta": {"working": self.working, "blocked": self.blocked, "agent": self.agent,
-                "model": self.meta.model, "context": self.meta.context, "controls": self.controls}})
+            "prompt": self.prompt, "meta": meta})
     }
 
     async fn publish(
@@ -1269,6 +1282,7 @@ pub(crate) fn start(app: tauri::AppHandle) {
                             } else { asks::OpenPrompt::Unknown },
                             || panes::visible_screen(&seat.surface),
                         );
+                        mirror.observe_retry(|| orchestrator_retry(&seat.project, &seat.surface));
                         if binding.agent == "claude" && epoch_millis().saturating_sub(mirror.note_checked) >= 10_000 {
                             if let Some(question) = mirror.open_question() {
                                 let _ = asks::restore_note(

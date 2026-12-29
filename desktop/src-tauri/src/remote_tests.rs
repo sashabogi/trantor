@@ -1454,3 +1454,47 @@ async fn phone_diff_comment_delivers_hub_context_unchanged() {
     assert_eq!(body["outcome"], "delivered");
     assert!(fetcher.requests.lock().unwrap().is_empty());
 }
+
+// #18754: the order Claude Code wrote its rows in while it had no connection, one tick per row.
+#[test]
+fn a_message_that_waited_reaches_the_phone_with_how_it_left_the_queue() {
+    let op = |op: &str, text: Option<&str>| {
+        let mut row = json!({"type":"queue-operation", "operation":op, "timestamp":"2026-12-28T18:33:39.849Z"});
+        if let Some(text) = text { row["content"] = json!(text); }
+        row
+    };
+    let user = |text: &str, source: &str, prompt: &str, at: &str| json!({"type":"user", "promptSource":source, "promptId":prompt,
+        "timestamp":at, "message":{"role":"user", "content":text}});
+    let rows = [
+        user("go", "typed", "p1", "2026-12-28T18:32:29.353Z"),
+        op("enqueue", Some("first")), op("dequeue", None), user("first", "queued", "p2", "2026-12-28T18:33:39.881Z"),
+        op("enqueue", Some("second")), op("remove", Some("second")),
+        op("enqueue", Some("third")), op("popAll", Some("third")),
+        json!({"type":"assistant", "isApiErrorMessage":true, "timestamp":"2026-12-28T18:59:09.000Z", "message":{"model":"<synthetic>",
+            "content":[{"type":"text", "text":"API Error: Can't reach the API server (ENOTFOUND)"}]}}),
+    ];
+    let dir = scratch("waited");
+    let path = dir.join("transcript.jsonl");
+    let mut raw = String::new();
+    let mut live = Mirror::default();
+    for row in &rows {
+        raw += &format!("{row}\n");
+        std::fs::write(&path, &raw).unwrap();
+        live.read("sid", &path).unwrap();
+    }
+    let mut whole = Mirror::default();
+    whole.read("sid", &path).unwrap();
+    assert_eq!(live.turns, whole.turns, "the batches it came in make no difference");
+    let body = live.payload("demo", true);
+    let turns = body["turns"].as_array().unwrap();
+    let gone: Vec<(&str, Option<&str>)> = turns.iter().filter(|t| t["blocks"][0]["kind"] == "dequeue")
+        .map(|t| (t["blocks"][0]["text"].as_str().unwrap(), t["blocks"][0]["tool"].as_str())).collect();
+    assert_eq!(gone, [("first", Some("delivered")), ("second", None), ("third", Some("taken_back"))]);
+    let row = turns.iter().find(|t| t["from_queue"] == true).unwrap();
+    assert_eq!(row["blocks"][0]["text"], "first");
+    assert_eq!(turns.last().unwrap()["gave_up"], "connection");
+    assert_eq!(turns.iter().map(|t| t["idx"].as_u64().unwrap()).collect::<Vec<_>>(), (0..turns.len() as u64).collect::<Vec<_>>());
+    assert_eq!(body["meta"]["turnStarted"].as_u64(), crate::transcript_facts::row_ts(&rows[3]));
+    assert_eq!(Mirror::default().payload("demo", true)["meta"].get("turnStarted"), None);
+    std::fs::remove_dir_all(dir).unwrap();
+}

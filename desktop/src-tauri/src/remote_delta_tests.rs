@@ -217,3 +217,40 @@ fn mirrored_descriptions_and_nested_inputs_use_the_existing_secret_check() {
     assert!(!turn.to_string().contains(&secret));
     assert!(turn["blocks"][0]["say"].as_str().unwrap().contains("[REDACTED:"));
 }
+
+// #18754: what a working Claude session waits for is a state of its own.
+#[tokio::test]
+async fn a_retry_is_sent_when_it_changes_and_goes_when_the_session_moves_on() {
+    use crate::api_retry::{Cause, Retry};
+    let at = |attempt| Some(Retry { cause: Cause::Connection, attempt, of: 10 });
+    let hub = TestHub::new(vec![json!({"have":3}); 6]);
+    let on = AtomicBool::new(true);
+    let mut m = mirror();
+    m.agent = "claude".into();
+    m.working = Some(true);
+    for found in [None, at(1), at(1), at(2), at(2), None, None, at(3)] {
+        m.observe_retry(|| found);
+        m.publish("p", &hub, &on).await.unwrap();
+    }
+    // It stopped working: nothing is read, and what was said is taken back.
+    m.working = Some(false);
+    m.observe_retry(|| panic!("a session that does not work is not read"));
+    m.publish("p", &hub, &on).await.unwrap();
+    let calls = hub.calls.lock().unwrap();
+    let sent: Vec<&Value> = calls.iter().map(|(_, body)| body.as_ref().unwrap()).collect();
+    let line = |attempt: u32| json!({"cause":"connection", "attempt":attempt, "of":10});
+    assert_eq!(sent.iter().map(|body| body["meta"]["retry"].clone()).collect::<Vec<_>>(),
+        [Value::Null, line(1), line(2), Value::Null, line(3), Value::Null]);
+    assert!(sent[1..].iter().all(|body| body["turns"] == json!([])), "no turn is sent again for it");
+    assert_eq!(sent[4]["meta"]["working"], true);
+    assert_eq!(sent[5]["meta"]["working"], false);
+}
+
+#[test]
+fn only_a_working_claude_session_is_read_for_a_retry() {
+    for (agent, working) in [("codex", Some(true)), ("", Some(true)), ("claude", None), ("claude", Some(false))] {
+        let mut m = Mirror { agent: agent.into(), working, ..Mirror::default() };
+        m.observe_retry(|| panic!("{agent} {working:?} was read"));
+        assert!(!m.dirty && m.retry.is_none());
+    }
+}

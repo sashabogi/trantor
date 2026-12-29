@@ -4,6 +4,17 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.172 (2026-12-28)
+
+- The Mac now tells your iPhone when Claude has no connection, how many times it has tried and whether it gave up. The iPhone shows it with TestFlight build 48.
+- It also passes on what happened to a message that had to wait, so the iPhone can show it once.
+- This needs CLI 0.18.287 on the hub. With an older hub the iPhone stays as it was.
+
+## CLI 0.18.287 (2026-12-28)
+
+- The hub passes a lost Claude connection on to the iPhone.
+- `trantor up` starts an agent for the project whose folder you're in, also through a link and with `--machine`. An agent working in one project could start it under its own project instead. It says so when the two differ. If you set `RELAY_PROJECT` yourself, that still counts.
+
 ## Trantor 2.1.171 (2026-12-28)
 
 - When Claude has no connection, Chat says so and counts the tries. It used to say "Working". The projects list and the agent tiles show it too. An overloaded or failing Claude server gets its own words.

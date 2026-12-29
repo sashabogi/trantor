@@ -41,8 +41,9 @@ use serde_json::{json, Value};
 use std::{collections::VecDeque, path::{Path, PathBuf}, sync::{Mutex, atomic::{AtomicBool, Ordering}}};
 mod reqwest { pub use url::Url; }
 mod chat {
-    #[derive(Default)] pub struct ChatMeta { pub model: Option<String>, pub context: Option<serde_json::Value> }
-    #[derive(Default)] pub struct TranscriptTail { pub byte_offset: u64 }
+    #[derive(Default)] pub struct ChatMeta { pub model: Option<String>, pub context: Option<serde_json::Value>, pub turn_started: Option<u64> }
+    #[derive(Default)] pub struct TranscriptTail { pub byte_offset: u64, pub carried: Carried }
+    #[derive(Default)] pub struct Carried;
     impl TranscriptTail {
         pub fn read_new_lines(&mut self, _: &std::path::Path) -> std::io::Result<((), Vec<String>, usize)> { Ok(((), vec![], 0)) }
     }
@@ -51,7 +52,7 @@ mod chat {
     #[derive(serde::Serialize)] pub struct Turn { pub blocks: Vec<Block> }
     pub struct Snapshot { pub meta: ChatMeta, pub turns: Vec<Turn>, pub results: Vec<ChatToolResult> }
     pub fn read_context_window() -> Option<u64> { None }
-    pub fn decode_chat_lines_with_context_window(_: Vec<String>, _: usize, _: Option<u64>) -> Snapshot {
+    pub fn decode_carried_chat_lines(_: Vec<String>, _: usize, _: Option<u64>, _: &mut Carried) -> Snapshot {
         Snapshot { meta: ChatMeta::default(), turns: vec![], results: vec![] }
     }
     pub fn merge_chat_meta(_: &mut ChatMeta, _: ChatMeta) {}
@@ -59,6 +60,11 @@ mod chat {
 mod panes {
 ${section("fn secret_patterns()", "/// Prompt text as the hub takes it", beside("panes.rs"))}
 }
+mod api_retry {
+    use serde::Serialize;
+${section("#[derive(Debug, Clone, Copy", "/// The characters", beside("api_retry.rs"))}
+}
+use api_retry::Retry;
 mod transcript_facts {
 ${section("pub(crate) fn bash_exit_code(", "#[cfg(test)]", beside("transcript_facts.rs"))}
 }

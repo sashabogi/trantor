@@ -1,5 +1,6 @@
 import { chatNeedsYou } from '../needs-you.mjs';
 import { createChatActivityRecorder } from "../project-activity.mjs";
+import { queueMarker, retryMeta, retryTurn } from "../chat-retry.mjs";
 import { createPhoneHistoryRuntime } from "./phone-history.mjs";
 import { parseDiffComment } from "./phone-preview.mjs";
 import { hashId } from "../notifier.mjs";
@@ -110,7 +111,8 @@ export function createSessionRuntime({ state, markDirty, appendEvent, pushEventT
       const clean = {
         idx,
         role: String(t.role || "").slice(0, 40),
-        blocks: Array.isArray(t.blocks) ? t.blocks : [],
+        blocks: (Array.isArray(t.blocks) ? t.blocks : []).map(queueMarker),
+        ...retryTurn(t),
       };
       if (t.queued) clean.queued = true;
       const said = Number(t.ts);
@@ -137,6 +139,7 @@ export function createSessionRuntime({ state, markDirty, appendEvent, pushEventT
       model: String(meta.model || "").slice(0, 120),
       context: meta.context ?? null,
       controls: normalizeControls(meta.controls),
+      ...retryMeta(meta),
     };
     if (meta.agent === "claude" || meta.agent === "codex") m.meta.agent = meta.agent;
     m.prompt = normalized.prompt;
