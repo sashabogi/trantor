@@ -5,14 +5,14 @@ import { Eye, Globe, X, Check, CircleAlert, LoaderCircle, ChevronLeft } from "lu
 import type { LiveApi } from "./api";
 import { LiveFiles } from "./files";
 import { LiveAsset, LiveFilesContext, LivePicture } from "./LiveAsset";
-import { displayEntries, duration, timeOf, type LiveEntry, type LiveItem } from "./model";
+import { displayEntries, duration, makerOf, timeOf, type LiveEntry, type LiveItem } from "./model";
 import { LiveMedia } from "./LiveMedia";
 import type { SideArea } from "./useLiveWorkspace";
 import "./live.css";
 export type LiveActions = { send: (text: string) => Promise<void>; draft: (item: LiveItem, entry?: LiveEntry) => Promise<void> };
 export function SideSwitch({ view, placement, onView, onPlacement, onClose }: Pick<SideArea, "view" | "placement"> & { onView: (view: SideArea["view"]) => void; onPlacement: (placement: SideArea["placement"]) => void; onClose: () => void }) {
   return <header className="live-toolbar"><div role="group" aria-label="Side area" className="live-segment"><button aria-pressed={view === "live"} onClick={() => onView("live")}><Icon icon={Eye} size={14} />Live</button><button aria-pressed={view === "browser"} onClick={() => onView("browser")}><Icon icon={Globe} size={14} />Browser</button></div><span className="live-grow" />
-    <button aria-pressed={placement === "side"} onClick={() => onPlacement("side")}>Side</button><button aria-pressed={placement === "wide"} onClick={() => onPlacement("wide")}>Wide</button><button aria-label={view === "live" ? "Close Live" : "Close browser"} className="live-quiet" onClick={onClose}><Icon icon={X} size={14} /></button></header>;
+    <button aria-label={`Side ${view === "live" ? "Live" : "browser"}`} aria-pressed={placement === "side"} onClick={() => onPlacement("side")}>Side</button><button aria-label={`Wide ${view === "live" ? "Live" : "browser"}`} aria-pressed={placement === "wide"} onClick={() => onPlacement("wide")}>Wide</button><button aria-label={view === "live" ? "Close Live" : "Close browser"} className="live-quiet" onClick={onClose}><Icon icon={X} size={14} /></button></header>;
 }
 export function LivePanel({ items, api, area, change, close, browser, actions }: { items: LiveItem[]; api: LiveApi; area: SideArea; change: (patch: Partial<SideArea>) => void; close: () => void; browser?: ReactNode; actions: LiveActions }) {
   const [scope, setScope] = useState<{ api: LiveApi; files: LiveFiles } | null>(null);
@@ -30,7 +30,7 @@ function LiveOverview({ items, choose }: { items: LiveItem[]; choose: (id: strin
   const ended = items.filter(i => i.state !== "running");
   return <div className="live-overview"><header className="live-heading"><h2>{running.length ? `${running.length} things being made` : "Live"}</h2><p>See what agents are making while they make it.</p></header>
     {!items.length && <p className="live-empty">Nothing being made here yet. What agents share will appear here.</p>}
-    <div className="live-grid">{running.map(item => <button className="live-card" key={item.id} onClick={() => choose(item.id)}><LivePicture item={item} entry={displayEntries(item).slice(-1)[0]} /><div><strong>{item.title}</strong><p><Icon icon={LoaderCircle} size={12} /> {item.step}</p><Progress item={item} /><small>{item.by} · {item.place}<span>{item.costText || item.leftText}</span></small></div></button>)}</div>
+    <div className="live-grid">{running.map(item => <button className="live-card" key={item.id} onClick={() => choose(item.id)}><LivePicture item={item} entry={displayEntries(item).slice(-1)[0]} /><div><strong>{item.title}</strong><p><Icon icon={LoaderCircle} size={12} /> {item.step}</p><Progress item={item} /><small>{makerOf(item.by)} · {item.place}<span>{item.costText || item.leftText}</span></small></div></button>)}</div>
     {!!ended.length && <><h3>Finished</h3><div className="live-finished">{ended.map(item => <button key={item.id} onClick={() => choose(item.id)}><LivePicture item={item} entry={displayEntries(item).slice(-1)[0]} /><span>{item.title}<small><Icon icon={item.state === "done" ? Check : CircleAlert} size={12} /> {timeOf(item.endedAt || item.updatedAt)}</small></span></button>)}</div></>}
   </div>;
 }
@@ -38,8 +38,8 @@ export function Progress({ item }: { item: LiveItem }) {
   return item.progress !== null && item.state === "running" ? <div className="live-progress"><progress value={item.progress} max="1" aria-label="Progress" /><span>{Math.round(item.progress * 100)}%</span></div> : null;
 }
 export function LiveHeading({ item, back }: { item: LiveItem; back?: () => void }) {
-  return <header className="live-heading">{back && <button className="live-quiet" onClick={back}><Icon icon={ChevronLeft} size={12} /> Everything being made</button>}<div className="live-title"><h2>{item.title}</h2><small>{item.by} <span>{item.place}</span></small></div>
-    <div className="live-step"><span data-state={item.state}><Icon icon={item.state === "done" ? Check : item.state === "stopped" ? CircleAlert : LoaderCircle} size={14} /></span>{item.state === "done" ? `Finished at ${timeOf(item.endedAt || item.updatedAt)}` : item.state === "stopped" ? `Stopped at ${timeOf(item.endedAt || item.updatedAt)}` : item.step}{!!item.stepTotal && item.state !== "done" && <small>Step {item.stepNumber} of {item.stepTotal}</small>}</div></header>;
+  return <header className="live-heading">{back && <button className="live-quiet" onClick={back}><Icon icon={ChevronLeft} size={12} /> Everything being made</button>}<div className="live-title"><h2>{item.title}</h2><small>{makerOf(item.by)} <span>{item.place}</span></small></div>
+    <div className="live-step"><span data-state={item.state}><Icon icon={item.state === "done" ? Check : item.state === "stopped" ? CircleAlert : LoaderCircle} size={14} /></span>{item.state === "done" ? `Finished at ${timeOf(item.endedAt || item.updatedAt)}` : item.state === "stopped" ? `Stopped at ${timeOf(item.endedAt || item.updatedAt)}` : item.step}{!!item.stepTotal && item.stepNumber > 0 && item.state !== "done" && <small>Step {item.stepNumber} of {item.stepTotal}</small>}</div></header>;
 }
 export function LiveHistory({ item, selected, choose }: { item: LiveItem; selected?: LiveEntry; choose: (id: string | null) => void }) {
   const entries = displayEntries(item);

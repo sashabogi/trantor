@@ -110,6 +110,7 @@ if (cmd === "checks") {
   console.log(`${B}autonomy${R}${project ? ` · ${project}` : " · defaults"}`);
   console.log(`\n  ${B}harness${R}    ${a.harness}${mark("harness")}    ${D}whether YOUR claude asks before acting${R}`);
   console.log(`  ${D}what a crew AGENT may do unattended is the overseer's level, per project, on the hub${R}`);
+  console.log(`  ${B}baton${R}      ${a.baton}${mark("baton")}    ${D}ask before a fresh session, or take over automatically after the turn${R}`);
   console.log(`  ${B}directAgents${R} ${a.directAgents}${mark("directAgents")}    ${D}a coding agent your session starts outside Trantor, as with codex exec${R}`);
   console.log(`\n  ${D}what Trantor does on your behalf:${R}`);
   for (const k of BOOLS) console.log(`  ${B}${k}${R}${" ".repeat(Math.max(1, 11 - k.length))}${a[k] ? "on" : "off"}${mark(k)}`);

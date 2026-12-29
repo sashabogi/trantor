@@ -1,3 +1,4 @@
+import { fitLiveWidth } from "./useLiveWidth";
 import { useLiveSigns } from "./LiveSigns";
 // @vitest-environment happy-dom
 import { act } from "react";
@@ -75,7 +76,8 @@ it("opens the real workspace once with chat focus intact, switches Browser and r
   expect(host.querySelectorAll('[aria-label="Side area"]')).toHaveLength(1);
   expect(host.querySelector('[aria-label="Browser placement"]')).toBeNull();
   expect(readSideArea("alpha")).toMatchObject({ view: "browser", placement: "wide", open: true });
-  expect(localStorage.getItem("trantor.v2.layout.v1.orchestrator.alpha.preview")).toBe("720");
+  // The browser's width is its own, Live's drag must not touch it.
+  expect(localStorage.getItem("trantor.v2.layout.v1.orchestrator.alpha.preview")).toBeNull();
   await show("beta"); await settle(); expect(host.querySelector('section[aria-label="Live"]')).toBeNull();
   await show(); await settle(); expect(host.querySelector('[data-workspace]')?.getAttribute("data-browser-mode")).toBe("wide");
   await act(async () => root.unmount()); root = createRoot(host); await show(); await settle();
@@ -110,4 +112,11 @@ it("restores a stopped sign from project facts even when /live/all omits stopped
   expect(host.querySelector("[data-live-sign-alpha]")?.textContent).toBe("stopped");
   await update({ ...make("saved"), state: "done", rev: 2 });
   expect(host.querySelector("[data-live-sign-alpha]")?.textContent).toBe("done");
+});
+it("leaves the chat its minimum width beside Live, whatever width was wished for", () => {
+  const files = { placement: "open" as const, width: 240 };
+  expect(fitLiveWidth(700, 960, files)).toBe(336);
+  expect(fitLiveWidth(700, 1800, files)).toBe(700);
+  expect(fitLiveWidth(700, 960, { placement: "rail", width: 240 })).toBe(536);
+  expect(fitLiveWidth(700, 500, files)).toBe(320);
 });

@@ -2,7 +2,7 @@ import { Eye } from "lucide-react";
 import { Icon } from "../../ui/Icon";
 import { flushSync } from "react-dom";
 import { LiveChatContext } from "../../../features/live/LiveChatSign";
-import { useLiveWidth } from "../../../features/live/useLiveWidth";
+import { fitLiveWidth } from "../../../features/live/useLiveWidth";
 import { writeSideArea } from "../../../features/live/sideArea";
 import { useLiveWorkspace } from "../../../features/live/useLiveWorkspace";
 import { LivePanel, SideSwitch } from "../../../features/live/LivePanel";
@@ -38,7 +38,7 @@ import { ChangesOverview, PreviewColumn, SessionColumn } from "./ChatColumn";
 import { ReviewTabs } from "./ReviewTabs";
 import { useChatColumn, useFilesColumn, useReviewTabs, useReviewTabsEnabled, useSessionFace, type ReviewTarget } from "./chatColumnState";
 import { FilesColumn } from "./FilesColumn";
-import { useWorkspaceColumns } from "./layoutState";
+import { useContainerWidth, useWorkspaceColumns } from "./layoutState";
 import { usePanelSlot } from "../../shell/panelSlots";
 import { layoutOf, useShellMode } from "../../shell/shellMode";
 import { BottomPanel } from "../../ui/BottomPanel";
@@ -446,7 +446,6 @@ function useWorkspaceModel(props: ScreenProps) {
   const s = useWorkspaceDocuments(useWorkspaceSeats(props));
   useWorkspaceEvents(s);
   const live = useLiveWorkspace(s.client, s.project, s.docsShown || s.reviewShown || s.dev || s.mixed);
-  useLiveWidth(s.project, live.area, live.change);
   const liveShown = live.supported && live.area.open && live.area.view === "live" && !s.docsShown && !s.reviewShown && !s.dev && !s.mixed;
 
   const { project, messageRef, focusOrchestratorChat, seats, setSelKey, data, selected } = s;
@@ -684,6 +683,7 @@ function ProjectWorkspace(props: ScreenProps) {
     seatInfos, directAgents, pickScope, openFile, openChange, openCommit, openRemoteFile, setShownScope, openedPath, openConflict, scmView, setScmView,
     explorerKey, client, selected, messageRef, messageDraft, bench, chatCol, reviewDraft, pickBranch, wake } = s;
   const liveWide = s.liveShown && s.live.area.placement === "wide";
+  const workspaceWidth = useContainerWidth(workspaceRef);
   const sessionVisible = !liveWide && (browserFull || (s.sessionCenter ? !s.browserFull && !s.changesShown : chatCol.shown && !browserFull));
   const orchestratorShown = s.tiles ? s.tiles.some(seat => seat.isOrchestrator) : selected?.isOrchestrator;
   return (
@@ -720,7 +720,7 @@ function ProjectWorkspace(props: ScreenProps) {
           output={<Output />} problems={<Problems project={project} seat={scope} onOpen={(path, line, column) => bench.openFile(path, scope, line, column)} />} />}
       </div>
       {!browserFull && !liveWide && <WorkspaceRight {...s} />}
-      {s.liveShown && s.live.visible && <div className={liveWide ? "flex min-h-0 min-w-0 flex-1" : "live-side"} style={liveWide ? undefined : { width: s.live.area.width }}>
+      {s.liveShown && s.live.visible && <div className={liveWide ? "flex min-h-0 min-w-0 flex-1" : "live-side"} style={liveWide ? undefined : { width: fitLiveWidth(s.live.area.width, workspaceWidth, filesCol.frame) }}>
         {!liveWide && <div className="live-resize" role="separator" aria-label="Live width" aria-orientation="vertical" tabIndex={0}
           onKeyDown={e => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") s.live.change({ width: Math.max(320, Math.min(1200, s.live.area.width + (e.key === "ArrowLeft" ? 20 : -20))) }); }}
           onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) s.live.change({ width: Math.max(320, Math.min(1200, (workspaceRef.current?.getBoundingClientRect().right || window.innerWidth) - e.clientX)) }); }} onPointerUp={e => e.currentTarget.releasePointerCapture(e.pointerId)} />}

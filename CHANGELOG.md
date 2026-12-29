@@ -4,6 +4,23 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.174 (2026-12-29)
+
+- "Live" is new, next to Browser. When an agent makes a 3D model, trains something, renders a film or builds a page, you see it while it happens. Turn the model, go back to an earlier step, play films and sounds, compare two.
+- It opens by itself beside the chat in the project you're in, and leaves your typing alone. Other projects only show a small sign. You can change that in Settings, Live.
+- It shows the step, the time and what it costs so far. When it's finished it stays, with "Looks good" and "Say what to change".
+- This needs CLI 0.18.289 on the hub.
+
+## CLI 0.18.289 (2026-12-29)
+
+- `trantor live` lets an agent on any machine show what it's making: steps, progress, pictures, 3D models, films, sounds and cost. Agents are told to use it before a long render, a training run or 3D work. The hub keeps it for 30 days, you can change that or turn it off.
+- Handoffs work in a plain terminal too. When the chat is nearly full you get one line that says what to do, and with the automatic setting a fresh session takes over.
+- `trantor setup` works on a Mac nobody has set up before. It says each thing it installs, and resting agents wake up when a message comes, without the duty agent.
+- `trantor doctor` sorts what it finds: needs fixing, optional, not set up.
+- `trantor uninstall` lists what Trantor added and removes it when you say yes. Your boards and keys stay.
+- Codex follows Trantor's rules only inside Trantor projects.
+- `trantor open` tells you when Claude's Trantor plugin is missing.
+
 ## CLI 0.18.288 (2026-12-29)
 
 - `trantor up claude` works again on a Mac where Claude is signed in. Since 0.18.287 it could say Claude was signed out there and point to another machine.

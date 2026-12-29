@@ -43,9 +43,15 @@ export function displayEntries(item: LiveItem) {
   return item.entries.filter(e => !posters.has(e.id));
 }
 export const timeOf = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+/** A seat goes by its name. Any other session of the project is its orchestrator. */
+export function makerOf(by: string) {
+  const name = by.split(":")[0];
+  return !by.includes(":") || /^(claude|codex|kimi|glm|deepseek|opencode|openrouter|qwen|dsh|gemini)(-[\w.]+)?$/.test(name) ? name : "orchestrator";
+}
 export function duration(item: LiveItem) {
   const minutes = Math.max(0, Math.round(((item.endedAt || item.updatedAt) - item.startedAt) / 60000));
-  return minutes < 60 ? `${minutes} minutes` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+  if (minutes < 1) return "under a minute";
+  return minutes < 60 ? `${minutes} ${minutes === 1 ? "minute" : "minutes"}` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
 export type LiveSigns = Record<string, "running" | "done" | "stopped">;

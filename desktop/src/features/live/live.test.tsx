@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { LiveFiles } from "./files";
-import { parseItems, type LiveItem } from "./model";
+import { duration, makerOf, parseItems, type LiveItem } from "./model";
 import { useLiveWorkspace } from "./useLiveWorkspace";
 import { createLiveApi } from "./api";
 import { HubClient, type HubEvent } from "../../shared/api/client";
@@ -88,4 +88,9 @@ it("stops an in-flight download after disposal", async () => {
   const pending = files.get("alpha", "one", { id: "x", type: "image", name: "x.png", title: "x", at: 0, mime: "image/png", size: 3, sha256: "abc", poster: null });
   const check = expect(pending).rejects.toThrow(); files.dispose(); finish({ data: "YWJj", offset: 0, size: 3, sha256: "abc" }); await check;
   expect(read).toHaveBeenCalledTimes(1);
+});
+it("names the maker as people do, and doesn't call a new item zero minutes old", () => {
+  expect(["codex-2:alpha", "studio:alpha", "claude:alpha", "seat-1"].map(makerOf)).toEqual(["codex-2", "orchestrator", "claude", "seat-1"]);
+  expect(duration({ ...item(), startedAt: 0, updatedAt: 20_000, endedAt: null })).toBe("under a minute");
+  expect(duration({ ...item(), startedAt: 0, updatedAt: 60_000, endedAt: null })).toBe("1 minute");
 });

@@ -16,6 +16,8 @@ import { machineLabel } from "../lib/machine-label.mjs";
 import { gitCheckoutRoot } from "./lib/git-checkout.mjs";
 import { hostHere } from "../lib/helper-host.mjs";
 
+import { terminalWarning } from "./lib/terminal-handoff.mjs";
+
 const HEARTBEAT_MS = Number(process.env.RELAY_HEARTBEAT_MS || 60 * 1000);
 const FETCH_TIMEOUT_MS = Number(process.env.RELAY_HEARTBEAT_TIMEOUT_MS || 1500);
 const ARM_MAX_MS = armMaxMs();   // #6528: one source for the hard cap (shared with bin/baton.mjs's printed promise)
@@ -25,6 +27,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 // #5645 agent-aware succession: when the baton ARMS, the running agent is told via additionalContext
 // (the one sanctioned mid-flow channel) so it authors the handoff from the freshest state. Once per arming.
 let ARM_CTX = "";
+let USER_NOTICE = "";
 
 // NOT <system-reminder>: CC 2.1.292 escapes that tag in hook output, so the notice would
 // arrive as literal text (#11110). Our own <trantor-…> tags pass through like the other hooks'.
@@ -82,6 +85,10 @@ async function maybeEarlyWarn(stdinRaw, session) {
     const due = noticeDue(waiting, usage?.frac ?? 0);
     if (due) tellAgent(sessionId, waiting, due, usage?.frac);
     if (!usage || !usage.window || usage.frac == null) return; // window unknown → only PreCompact guards
+    const projectDir = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
+    const { resolveAutonomy } = await import("../lib/autonomy.mjs");
+    const auto = resolveAutonomy(resolveProject(projectDir)).baton === "auto";
+    USER_NOTICE = await terminalWarning({ sessionId, frac: usage.frac, threshold: warnFrac(conf), auto });
     if (usage.frac < warnFrac(conf)) return;
     if (alreadyHandedOff(sessionId, usage.tokens)) return;
 
@@ -103,13 +110,11 @@ async function maybeEarlyWarn(stdinRaw, session) {
       return true;
     };
 
-    const projectDir = process.env.CLAUDE_PROJECT_DIR || process.cwd();
     // The baton dial (#5509 W2, SYSTEM-CONTRACT §5): "ask" (default) means the OPERATOR fires
     // handoffs — the app's banner asks at this same threshold, and this hook neither arms nor
     // auto-fires. "auto" restores the arm-here → fire-at-Stop chain below. PreCompact remains
     // the at-the-wall backstop in both modes.
-    const { resolveAutonomy } = await import("../lib/autonomy.mjs");
-    if (resolveAutonomy(resolveProject(projectDir)).baton !== "auto") {
+    if (!auto) {
       process.stderr.write(`[trantor] context ${Math.round(usage.frac * 100)}% — baton dial is 'ask': the banner offers, nothing auto-fires\n`);
       return;
     }
@@ -131,7 +136,7 @@ async function maybeEarlyWarn(stdinRaw, session) {
       process.stderr.write(`[trantor] baton armed ${Math.round(age / 60000)}m ago with no turn boundary — firing anyway\n`);
       clearArm(sessionId);
       if (spawnDebounced()) {
-        const child = spawn(process.execPath, [join(HERE, "handoff-now.mjs"), projectDir, sessionId, transcript, "context-warn", windowId, tty],
+        const child = spawn(process.execPath, [join(HERE, "handoff-now.mjs"), projectDir, sessionId, transcript, "context-warn", windowId, tty, armed.writeOnly ? "--write-only" : ""],
           { detached: true, stdio: "ignore" });
         child.unref();
         markHandedOff(sessionId, usage.tokens);
@@ -230,9 +235,10 @@ async function main(stdinRaw) {
 // the baton; every other tick emits "{}", exactly as inbox-deliver.mjs does on a quiet poll.
 function emitAndExit() {
   try {
-    process.stdout.write(ARM_CTX
-      ? JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: ARM_CTX } })
-      : "{}");
+    const output = {};
+    if (ARM_CTX) output.hookSpecificOutput = { hookEventName: "PostToolUse", additionalContext: ARM_CTX };
+    if (USER_NOTICE) output.systemMessage = USER_NOTICE;
+    process.stdout.write(JSON.stringify(output));
   } catch {}
   process.exit(0);
 }

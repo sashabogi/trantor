@@ -101,6 +101,7 @@ function autoBaton() {
       projectDir: cwd,
       transcript, reason: trigger, windowId: "", tty: controllingTty(),
       tokens: contextUsage(transcript)?.tokens || 0, helpersKept,
+      writeOnly: process.argv.includes("--write-only"),
     });
     console.log(`⏸ handoff armed — it fires when this turn finishes (hard cap ${Math.round(armMaxMs() / 60000)}m: the next tool boundary fires it). No record written yet.`);
     process.exit(0);

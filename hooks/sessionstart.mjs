@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { desktopPresent, thinSummaryLine } from "./lib/terminal-handoff.mjs";
 // trantor SessionStart hook — every session registers with the hub and gets a roster of OTHER live
 // sessions injected, so independent sessions discover each other. Config: env RELAY_URL →
 // ~/.agent-bus/config.json → http://127.0.0.1:4477. Identity: RELAY_SESSION → "<hostname>:<basename(cwd)>".
@@ -539,6 +540,10 @@ try {
     if (claimed && stdinObj.session_id) {
       await jpost(`${url}/instance/supersede`, { name: session, exceptInstanceId: String(stdinObj.session_id),
         exceptInstanceIds: sameSessionInstances(session) }, session).catch(() => {});
+    }
+    if (claimed && !await desktopPresent()) {
+      const thin = thinSummaryLine(handoff);
+      if (thin) userBanner = [userBanner, thin].filter(Boolean).join("\n");
     }
     const rendered = renderHandoffContext(handoff, { claimed });
     handoffChars = { raw: rendered.raw, injected: rendered.injected };

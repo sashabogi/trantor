@@ -322,6 +322,7 @@ async function reattach(ctx, workspace, pane, id) {
   }
   if (!active) {
     refuseBeside(ctx);
+    id = freshForHandoff(ctx, id);
     const started = typeLaunch(ctx, pane, id);
     if (!started.ok) throw new Error(`trantor open: could not start the orchestrator in pane ${pane}`);
     recordSession(ctx, id);
@@ -335,6 +336,9 @@ async function reattach(ctx, workspace, pane, id) {
     const recorded = readOrchestratorSession(ctx);
     id = recorded?.agent === active ? recorded.id : "";
     reportOrchestrator(ctx, pane, id);
+    if (ctx.agent === "claude" && hasPendingHandoff(ctx, id)) {
+      console.error("— a handoff is waiting; the current session is still running. Run /trantor:handoff in it to take over after its turn —");
+    }
     console.error(`— orchestrator already hosted: reattached to herdr:${workspace || "?"}/${pane} —`);
   }
   console.log(`herdr:${workspace || "?"}/${pane}`);
@@ -480,17 +484,19 @@ export async function openOrchestrator(ctx, args) {
   }
 }
 
+function freshForHandoff(ctx, id) {
+  if (ctx.agent !== "claude" || !hasPendingHandoff(ctx, id)) return id;
+  const fresh = takeoverSessionId(ctx, id);
+  console.error(`— recorded session ${id} handed off: starting fresh as ${fresh} to claim it —`);
+  return fresh;
+}
+
 async function openPane(ctx) {
   let id = sessionId(ctx);
   const stale = ctx.agent === "claude" ? supersededHandoff(ctx, id) : null;
   if (stale) {
     const at = secs => new Date(secs * 1000).toISOString();
     console.error(`— handoff ${stale.file} was superseded by later work in session ${id} (handoff ${at(stale.handoffAt)}, transcript ${at(stale.workedAt)}): resuming it, leaving the handoff unclaimed —`);
-  }
-  if (ctx.agent === "claude" && hasPendingHandoff(ctx, id)) {
-    const fresh = takeoverSessionId(ctx, id);
-    console.error(`— recorded session ${id} handed off: starting fresh as ${fresh} to claim it —`);
-    id = fresh;
   }
   const live = ctx.dry ? { proven: false, ids: new Set(), names: new Set(), items: [] } : workspaceList(ctx);
   const prior = tracked(ctx, live);
@@ -501,6 +507,7 @@ async function openPane(ctx) {
   // #7285: ONE herdrws row per project — re-record exactly like the orch row below, never append.
   // The appended duplicate made the next `up` close the "stale" copy of the live workspace.
   replaceState(ctx, ctx.project, "herdrws", "__ws__", chosen.workspace);
+  id = freshForHandoff(ctx, id);
   const pane = hostPane(ctx, chosen, id);
   console.log(`herdr:${chosen.workspace}/${pane}`);
   console.error(`— orchestrator pane hosted: herdr:${chosen.workspace}/${pane} (${ctx.agent} in ${ctx.dir}). 'trantor down' spares it. —`);

@@ -5,6 +5,7 @@
 // Args: <projectDir> <sessionId> <transcriptPath> [trigger] [originalWindowId] [originalTty]
 import { readConfig, writeHandoff, pingBus, maybeSpawn, armBatonClose } from "./lib/handoff.mjs";
 import { resolveProject } from "../lib/project.mjs";
+import { terminalBaton } from "./lib/terminal-handoff.mjs";
 import { basename } from "node:path";
 
 const [, , projectDir = process.cwd(), sessionId = "", transcript = "", trigger = "context-warn", windowId = "", tty = ""] = process.argv;
@@ -17,7 +18,7 @@ try {
   process.stderr.write(`[trantor] baton handoff written: ${file}\n`);
   await pingBus(projectName, record.id, conf);
   // The handoff file goes in: a pane baton cannot be driven without it (#8089).
-  if (maybeSpawn(projectDir, conf, file)) {           // open the fresh session that takes over
+  if (await terminalBaton(projectDir, file, { conf, writeOnly: process.argv.includes("--write-only") }) || maybeSpawn(projectDir, conf, file)) {           // open the fresh session that takes over
     // AUTO baton: close the original ONLY when config.autoCloseOriginal is true; an auto-close must
     // never kill an in-flight session, so the default leaves the original alive. A pane baton
     // replaces its own pane and resolves no window, so there is nothing here to arm.

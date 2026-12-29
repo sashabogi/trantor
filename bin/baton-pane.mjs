@@ -59,7 +59,7 @@ function herdrJson(args) {
 
 /** One request over herdr's socket — byte-identical to the app's transport (herdr.rs). */
 function socketRequest(req, timeoutMs = 30_000) {
-  const sockPath = join(homedir(), ".config", "herdr", "herdr.sock");
+  const sockPath = process.env.HERDR_SOCKET_PATH || join(homedir(), ".config", "herdr", "herdr.sock");
   return new Promise((resolve, reject) => {
     const s = createConnection(sockPath);
     const t = setTimeout(() => { s.destroy(); reject(new Error("socket timeout")); }, timeoutMs);

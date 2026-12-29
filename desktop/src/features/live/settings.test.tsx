@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
 import { createLiveApi } from "./api";
-import { useLivePreferences } from "./preferences";
+import { RETRY_MS, useLivePreferences } from "./preferences";
 import { LiveSettings } from "./LiveSettings";
 // SAFETY: React's test flag enables act checks in this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -47,4 +47,24 @@ it("keeps hub settings read only for a reader but permits their local opening ch
     expect([...host.querySelectorAll("button")].find(b => b.textContent === "Open by itself")?.disabled).toBe(false);
     expect(await createLiveApi("http://old.test", async () => ({ status: 404, body: "" })).settings()).toBe(null);
   } finally { await act(async () => root.unmount()); }
+});
+it("shows Live although the CLI doesn't know the opening choice, and comes back after a lost answer", async () => {
+  vi.useFakeTimers();
+  let up = false;
+  const api = createLiveApi("http://hub.test", async args => {
+    if (args.path === "/keys/usage") throw new Error("no answer");
+    if (!up) throw new Error("Hub unreachable");
+    return { status: 200, body: JSON.stringify({ enabled: true, keepDays: 30, phone: true }) };
+  });
+  mockIPC(() => { throw new Error("unknown config key live.open"); });
+  let prefs!: ReturnType<typeof useLivePreferences>;
+  function Harness() { prefs = useLivePreferences(undefined, api); return null; }
+  const root = createRoot(document.createElement("div"));
+  try {
+    await act(async () => root.render(<Harness />));
+    expect(prefs.supported).toBe(false);
+    up = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(RETRY_MS); });
+    expect(prefs.supported).toBe(true); expect(prefs.value.autoOpen).toBe(true); expect(prefs.canManage).toBe(false);
+  } finally { await act(async () => root.unmount()); vi.useRealTimers(); }
 });

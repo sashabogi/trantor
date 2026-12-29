@@ -171,7 +171,7 @@ async function main() {
       clearArm(input.session_id || "");
       const kid = spawn(process.execPath, [join(HERE, "handoff-now.mjs"),
         armed.projectDir || projectDir, String(input.session_id || ""), armed.transcript || "",
-        armed.reason || "context-warn", armed.windowId || "", armed.tty || ""],
+        armed.reason || "context-warn", armed.windowId || "", armed.tty || "", armed.writeOnly ? "--write-only" : ""],
         { detached: true, stdio: "ignore" });
       kid.unref();
       // Mark it here, on the path that actually fired, so a session parked above the warn line
