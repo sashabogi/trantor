@@ -1,3 +1,5 @@
+import { LiveChatSign } from "../../../features/live/LiveChatSign";
+import { registerLiveSender } from "../../../features/live/actions";
 import { createPortal } from "react-dom";
 import { useAgentSwitch } from "../../../features/chat/switch/useAgentSwitch";
 import { useControlError } from "../../../features/chat/useControlError";
@@ -276,6 +278,22 @@ function SessionComposer(p: ClassicProps & {
     p.onSuggestionHandled?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.suggestion]);
+  useEffect(() => {
+    if (input?.seat !== "orchestrator") return;
+    return registerLiveSender(p.project, async raw => {
+      if (!p.target || disabledReason || !ready() || !input.active()) throw new Error("Open the project's chat to send this message.");
+      const text = prepareChatText(raw);
+      if (switching.switching) { await switching.enqueue(text); return; }
+      let accepted = false;
+      await sendEcho(text, p.project, p.target, p.userTexts, async () => {
+        const result = await line(text);
+        accepted = result.outcome === "sent" || result.outcome === "delivered";
+        return result;
+      }, undefined, p.working);
+      p.onSent();
+      if (!accepted) throw new Error("The message was not accepted. Check the chat to try again.");
+    });
+  });
   // The pills hide while there are words in the box: report the draft, as the classic composer does.
   useEffect(() => { p.onDraftChange?.(value); }, [value]);  // eslint-disable-line react-hooks/exhaustive-deps
   // #14487: interrupting is a KEY, not a message — the classic stop, over the same pane_keys
@@ -317,6 +335,7 @@ function SessionComposer(p: ClassicProps & {
   } : {};
   return (
     <div ref={composerRoot} className="v2-composer-gutter">
+      {input?.seat === "orchestrator" && <LiveChatSign project={p.project} />}
       {p.switchHost ? createPortal(switching.panel, p.switchHost) : switching.panel}
       <div className="v2-composer-float flex flex-col gap-1.5">
         {shown && <div role="status" className="text-v2-body text-[var(--v2-warn)]">{shown}</div>}

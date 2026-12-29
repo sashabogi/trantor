@@ -37,7 +37,8 @@ const LINE_BUTTON_QUIET = "v2-hover inline-flex h-[22px] shrink-0 items-center r
 const unownedPreview = (url: string): SeatPreview =>
   ({ url, seat: CHECKOUT_SEAT, label: "main checkout", tool: "dev server", started: 0, note: "", running: false, offered: false });
 
-export function BrowserTab({ client, project, maximized = false, onMaximize, previews = [], onScreenshot, onPickElement, onLoadingChange, dock, owner, sidePreview = false, focusAddress, onDesignMode, onDesignDraft, onCardCreated, onSites, onClose }: {
+export function BrowserTab({ client, project, maximized = false, onMaximize, previews = [], onScreenshot, onPickElement, onLoadingChange, dock, owner, sidePreview = false, focusAddress, onDesignMode, onDesignDraft, onCardCreated, onSites, onClose, sharedPlacement = false }: {
+  sharedPlacement?: boolean;
   onClose?: () => void;
   focusAddress?: number;
   onDesignMode?: () => void;
@@ -144,7 +145,7 @@ export function BrowserTab({ client, project, maximized = false, onMaximize, pre
     commands.setVisible(show);
   }, [commands, show, state.url, state.popped_out, overlayOpen, covered]);
 
-  const toolbar = (designToggle?: ReactNode) => <BrowserToolbar onClose={onClose} designToggle={designToggle} onHome={() => setSitesOpen(open => !open)} focusAddress={focusAddress} browser={controls} narrow={sidePreview && !maximized} sidePreview={sidePreview} maximized={maximized} onMaximize={onMaximize}
+  const toolbar = (designToggle?: ReactNode) => <BrowserToolbar sharedPlacement={sharedPlacement} onClose={onClose} designToggle={designToggle} onHome={() => setSitesOpen(open => !open)} focusAddress={focusAddress} browser={controls} narrow={sidePreview && !maximized} sidePreview={sidePreview} maximized={maximized} onMaximize={onMaximize}
     onScreenshot={onScreenshot} onPickElement={onPickElement} onOverlayChange={setOverlayOpen} />;
 
   return (

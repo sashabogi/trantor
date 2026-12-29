@@ -1,3 +1,12 @@
+import { Eye } from "lucide-react";
+import { Icon } from "../../ui/Icon";
+import { flushSync } from "react-dom";
+import { LiveChatContext } from "../../../features/live/LiveChatSign";
+import { useLiveWidth } from "../../../features/live/useLiveWidth";
+import { writeSideArea } from "../../../features/live/sideArea";
+import { useLiveWorkspace } from "../../../features/live/useLiveWorkspace";
+import { LivePanel, SideSwitch } from "../../../features/live/LivePanel";
+import { liveDraft, sendLiveMessage } from "../../../features/live/actions";
 import { settleOnCancel } from "./settleOnCancel";
 import { DutyWorkspace } from "./DutyWorkspace";
 import { WorkspaceProvider } from "./liveProvider";
@@ -395,6 +404,7 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
     setBrowserFocus(n => n + 1);
   });
   const closeBrowser = useLatest(() => {
+    writeSideArea(project, { open: false });
     suspendedBrowser.current = null;
     preview.setOpen(false);
     s.browserPresentation.change("closed");
@@ -435,6 +445,10 @@ function useWorkspaceEvents(s: ReturnType<typeof useWorkspaceDocuments>) {
 function useWorkspaceModel(props: ScreenProps) {
   const s = useWorkspaceDocuments(useWorkspaceSeats(props));
   useWorkspaceEvents(s);
+  const live = useLiveWorkspace(s.client, s.project, s.docsShown || s.reviewShown || s.dev || s.mixed);
+  useLiveWidth(s.project, live.area, live.change);
+  const liveShown = live.supported && live.area.open && live.area.view === "live" && !s.docsShown && !s.reviewShown && !s.dev && !s.mixed;
+
   const { project, messageRef, focusOrchestratorChat, seats, setSelKey, data, selected } = s;
   const message = () => {
     s.showSession();
@@ -498,7 +512,7 @@ function useWorkspaceModel(props: ScreenProps) {
 
   const messageDraft = seatDraft && selected?.agent === seatDraft.seat ? seatDraft : undefined;
   const selectedHolds = selected ? data.holds.filter(h => h.session === selected.session) : [];
-  return { ...s, reviewDraft, designDraft, designCardCreated, designResult, addToChat, messageSeat, reviewMessage, message, needs, messageDraft, selectedHolds };
+  return { ...s, live, liveShown, setReviewDraft, reviewDraft, designDraft, designCardCreated, designResult, addToChat, messageSeat, reviewMessage, message, needs, messageDraft, selectedHolds };
 }
 
 type WorkspaceModel = ReturnType<typeof useWorkspaceModel>;
@@ -529,7 +543,8 @@ function SessionNavigation(s: WorkspaceModel) {
   return (
     <>
       <SeatStrip compact={dev} previews={previews} project={project} seats={seats} selectedKey={selected?.key} onSelect={focusSeat} layout={layout} onLayout={pickLayout}
-        onBrowser={s.toggleBrowser} browserOpen={s.browserShown} crew={crew} cards={data.cards} mayDo={mayDo} needs={needs} proposals={data.proposals} pendingAsks={data.pendingAsks} seenAt={s.seenAt} />
+        onBrowser={s.toggleBrowser} browserOpen={s.browserShown}
+        liveButton={s.live.supported ? <button className="live-button" aria-label="Live" aria-pressed={s.liveShown} onClick={s.liveShown ? s.live.close : s.live.open}><Icon icon={Eye} size={14} /> Live{s.live.items.some(i => i.state === "running") && <span className="live-dot" />}</button> : undefined} crew={crew} cards={data.cards} mayDo={mayDo} needs={needs} proposals={data.proposals} pendingAsks={data.pendingAsks} seenAt={s.seenAt} />
       {data.error && data.seats !== null && <div role="alert" className="m-5 text-v2-base text-[var(--v2-muted)]">Can't reach the hub. {data.error}</div>}
       {orchestratorLive === false && wake && (
         <div className="m-5 flex items-center gap-2">
@@ -564,13 +579,13 @@ function WorkspaceRight(s: WorkspaceModel) {
     </FoldedPreview>}
     </>
   );
-  if (!s.browserShown) return null;
+  if (s.liveShown || !s.browserShown) return null;
   return <PreviewColumn frame={frame}><LiveBrowser {...s} /></PreviewColumn>;
 }
 
 function LiveBrowser(s: WorkspaceModel) {
-  return <BrowserTab key={s.project} sidePreview client={s.client} project={s.project} previews={s.preview.running}
-    focusAddress={s.browserFocus} onDesignMode={() => s.setBrowserMax(true)} onDesignDraft={s.designDraft} onCardCreated={s.designCardCreated} onSites={() => { openSettingsAt("sites"); s.onNavigate("settings"); }} dock={s.preview} owner={s.seats.find(seat => seat.agent === (s.preview.active?.seat ?? CHECKOUT_SEAT))} maximized={s.browserFull} onMaximize={s.setBrowserMax} onClose={s.closeBrowser} />;
+  return <>{s.live.supported && <div className="live-panel" style={{ flex: "none" }}><SideSwitch view="browser" placement={s.browserFull ? "wide" : "side"} onView={() => { s.preview.setOpen(false); s.live.open(); }} onPlacement={p => s.setBrowserMax(p === "wide")} onClose={s.closeBrowser} /></div>}<BrowserTab key={s.project} sharedPlacement={s.live.supported} sidePreview client={s.client} project={s.project} previews={s.preview.running}
+    focusAddress={s.browserFocus} onDesignMode={() => s.setBrowserMax(true)} onDesignDraft={s.designDraft} onCardCreated={s.designCardCreated} onSites={() => { openSettingsAt("sites"); s.onNavigate("settings"); }} dock={s.preview} owner={s.seats.find(seat => seat.agent === (s.preview.active?.seat ?? CHECKOUT_SEAT))} maximized={s.browserFull} onMaximize={s.setBrowserMax} onClose={s.closeBrowser} /></>;
 }
 
 function WorkspaceCenter(s: WorkspaceModel) {
@@ -668,11 +683,13 @@ function ProjectWorkspace(props: ScreenProps) {
   const { project, onNavigate, workspaceRef, dev, orchestrator, browserFull, filesCol, scope, reviewMessage, seats,
     seatInfos, directAgents, pickScope, openFile, openChange, openCommit, openRemoteFile, setShownScope, openedPath, openConflict, scmView, setScmView,
     explorerKey, client, selected, messageRef, messageDraft, bench, chatCol, reviewDraft, pickBranch, wake } = s;
-  const sessionVisible = browserFull || (s.sessionCenter ? !s.browserFull && !s.changesShown : chatCol.shown && !browserFull);
+  const liveWide = s.liveShown && s.live.area.placement === "wide";
+  const sessionVisible = !liveWide && (browserFull || (s.sessionCenter ? !s.browserFull && !s.changesShown : chatCol.shown && !browserFull));
   const orchestratorShown = s.tiles ? s.tiles.some(seat => seat.isOrchestrator) : selected?.isOrchestrator;
   return (
     // #14250: the area under the project header is a chrome ground; every pane is its own panel with a 6px gap.
     <WorkspaceProvider agent={orchestrator?.brand || null}>
+    <LiveChatContext.Provider value={s.live.supported ? { project, item: s.live.items[0], api: s.live.api, shown: s.liveShown, visible: s.live.visible && sessionVisible, open: s.live.open } : null}>
     <ChatLinks project={project} navigate={onNavigate}>
     <SeatPaneHosts key={project} project={project} seats={seats} client={client}
       selectedKey={selected?.key} messageRef={messageRef} draft={messageDraft} session={{
@@ -683,7 +700,7 @@ function ProjectWorkspace(props: ScreenProps) {
     }}>
     <div ref={workspaceRef} data-browser-mode={s.browserPresentation.state} data-workspace data-layout={dev ? "developer" : "orchestrator"}
       className="relative flex min-h-0 min-w-0 flex-1 gap-[6px] bg-transparent p-[6px]">
-      {!browserFull && <FilesColumn frame={filesCol.frame} project={project} scope={scope}
+      {!browserFull && !liveWide && <FilesColumn frame={filesCol.frame} project={project} scope={scope}
         onReviewMessage={reviewMessage} canAskOrchestrator={seats.some(s => s.isOrchestrator)}
         scopeName={scope ?? "project checkout"} seats={seatInfos} directAgents={directAgents}
         onPickScope={pickScope}
@@ -695,17 +712,30 @@ function ProjectWorkspace(props: ScreenProps) {
         <SessionNavigation {...s} />
         <div data-slot="seat" className="flex min-h-0 min-w-0 flex-1 flex-col"><WorkspaceBody {...s} /></div>
       </aside>}
-      <div data-region="center" className="flex min-h-0 min-w-0 flex-1 flex-col gap-[6px]">
+      <div data-region="center" style={liveWide ? { display: "none" } : undefined} inert={liveWide || undefined} className="flex min-h-0 min-w-0 flex-1 flex-col gap-[6px]">
         <WorkspaceCenter {...s} />
         {/* #14080: keyed by project so one project never shows another project's shell; shells outlive the panel. */}
         {dev && !browserFull && <BottomPanel project={project} terminal={<Terminals key={project} project={project} />}
           onShowAgent={s.showSession}
           output={<Output />} problems={<Problems project={project} seat={scope} onOpen={(path, line, column) => bench.openFile(path, scope, line, column)} />} />}
       </div>
-      {!browserFull && <WorkspaceRight {...s} />}
+      {!browserFull && !liveWide && <WorkspaceRight {...s} />}
+      {s.liveShown && s.live.visible && <div className={liveWide ? "flex min-h-0 min-w-0 flex-1" : "live-side"} style={liveWide ? undefined : { width: s.live.area.width }}>
+        {!liveWide && <div className="live-resize" role="separator" aria-label="Live width" aria-orientation="vertical" tabIndex={0}
+          onKeyDown={e => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") s.live.change({ width: Math.max(320, Math.min(1200, s.live.area.width + (e.key === "ArrowLeft" ? 20 : -20))) }); }}
+          onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) s.live.change({ width: Math.max(320, Math.min(1200, (workspaceRef.current?.getBoundingClientRect().right || window.innerWidth) - e.clientX)) }); }} onPointerUp={e => e.currentTarget.releasePointerCapture(e.pointerId)} />}
+        <LivePanel key={project} api={s.live.api} items={s.live.items} area={s.live.area} close={s.live.close}
+          change={patch => { if (patch.view === "browser") s.preview.setOpen(true); s.live.change(patch); }}
+          browser={<BrowserTab sidePreview client={client} project={project} previews={s.preview.running} dock={s.preview} sharedPlacement onMaximize={wide => s.live.change({ placement: wide ? "wide" : "side" })} />}
+          actions={{ send: async text => {
+            flushSync(() => { s.live.change({ placement: "side" }); s.focusOrchestratorChat(); });
+            await sendLiveMessage(project, text);
+          }, draft: async (item, entry) => { const draft = await liveDraft(s.live.api, item, entry); s.live.change({ placement: "side" }); s.setReviewDraft(draft); s.focusOrchestratorChat(); } }} />
+      </div>}
     </div>
     </SeatPaneHosts>
     </ChatLinks>
+    </LiveChatContext.Provider>
     </WorkspaceProvider>
   );
 }

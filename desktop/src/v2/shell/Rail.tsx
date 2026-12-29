@@ -1,10 +1,12 @@
+import { revealLive, useLiveSigns } from "../../features/live/LiveSigns";
+import type { HubClient } from "../../shared/api/client";
 import { Icon as UIIcon } from "../ui/Icon";
 // The left rail from the Workspace artboard: fleet screens and open projects (#v2-F); Settings is in
 // the title row (#14588). #14581: collapsing is the #14512 panel-toggle at the rail's top right (#14589).
 // Dashboard and Inbox stay above one "Open projects" list in activity order; the less
 // frequent fleet screens move below it.
 import { memo, useCallback, useEffect, useState, type ReactNode } from "react";
-import { ArrowDownToLine, BookOpen, Blocks, Bot, FolderOpen, Gauge, Inbox, LayoutDashboard, MessagesSquare, Play, Plus, X } from "lucide-react";
+import { Eye, CircleAlert, ArrowDownToLine, BookOpen, Blocks, Bot, FolderOpen, Gauge, Inbox, LayoutDashboard, MessagesSquare, Play, Plus, X } from "lucide-react";
 import { openCode, type AppUpdate } from "../../shared/api/client";
 import type { Retry } from "../../shared/retry";
 import { shellProjectStyle } from "./ProjectFrame";
@@ -77,6 +79,7 @@ async function revealProject(project: string) {
 }
 
 export type RailProps = {
+  client?: HubClient;
   screen: Screen;
   project: string;
   pinnedProject?: string | null;
@@ -113,7 +116,8 @@ const FLEET_BOTTOM: FleetEntry[] = [
   { screen: "extensions", label: "Extensions", icon: <UIIcon icon={Blocks} size={16} aria-hidden /> },
 ];
 
-export function Rail({ pinnedProject, onOpenWindow, screen, project, projects = [], live, activeAt = {}, states, retries, needsYou, decisionsFor = noDecisions, update, onNavigate, onWake }: RailProps) {
+export function Rail({ client, pinnedProject, onOpenWindow, screen, project, projects = [], live, activeAt = {}, states, retries, needsYou, decisionsFor = noDecisions, update, onNavigate, onWake }: RailProps) {
+  const liveSigns = useLiveSigns(client);
   useEffect(() => watchSettingsSection(() => onNavigate("settings")), [onNavigate]);
   // #14070: each mode keeps its own choice, so Developer starts on icons whatever Orchestrator shows.
   const { railKey: modeRailKey, landing } = MODE_CONFIG[useShellMode()];
@@ -215,15 +219,18 @@ export function Rail({ pinnedProject, onOpenWindow, screen, project, projects = 
                     if (onOpenWindow && (event.metaKey || event.ctrlKey)) onOpenWindow(p);
                     else onNavigate(landing, p);
                   }}
-                  className={`relative flex h-9 shrink-0 items-center rounded-lg border-0 ${expanded ? "w-full gap-2.5 pr-14 pl-2" : "w-10 justify-center"} ${
+                  className={`relative flex h-9 shrink-0 items-center rounded-lg border-0 ${expanded ? `w-full gap-2.5 pl-2 ${liveSigns[p] ? "pr-6" : "pr-14"}` : "w-10 justify-center"} ${
                     current ? "v2-project-selected" : ""}`}>
                   <span className={`relative flex shrink-0 ${!current && !expanded && (mark.kind === "idle" || mark.kind === "stopped") ? "opacity-60" : ""}`}>
                     <ProjectTile name={p} size={expanded ? 22 : 26} />
                     {!expanded && <Mark {...mark} corner />}
                   </span>
                   {expanded && <span title={p} className="min-w-0 flex-1 truncate text-left text-v2-base">{p}</span>}
-                  {expanded && <span className="flex w-[18px] shrink-0 items-center justify-center "><Mark {...mark} corner={false} /></span>}
+                  {expanded && <span className={`flex shrink-0 items-center justify-center ${liveSigns[p] ? "w-11" : "w-[18px]"}`}>{!liveSigns[p] && <Mark {...mark} corner={false} />}</span>}
                 </NavRow></Tooltip>
+                {liveSigns[p] && <button className="live-rail-sign" data-stopped={liveSigns[p] === "stopped"} title={`Watch Live in ${p}`} aria-label={`Watch Live in ${p}`}
+                  style={{ position: "absolute", right: expanded ? 26 : -2, top: expanded ? 9 : -2 }}
+                  onClick={() => { revealLive(p); onNavigate("workspace", p); }}><UIIcon icon={liveSigns[p] === "stopped" ? CircleAlert : Eye} size={12} />{expanded && "Live"}</button>}
                 {expanded && (
                   <span data-row-actions className="absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5">
                     {canStart && (

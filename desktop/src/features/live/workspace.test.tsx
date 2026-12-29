@@ -1,0 +1,113 @@
+import { useLiveSigns } from "./LiveSigns";
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
+import { emit } from "@tauri-apps/api/event";
+import { HubClient } from "../../shared/api/client";
+import { WorkspaceScreen } from "../../v2/screens/Workspace";
+import { DEFAULT_PANES, WorkspacePanesContext } from "../../v2/screens/Workspace/panes";
+import { EMPTY_BROWSER_STATE } from "../../v2/screens/Workspace/browserModel";
+import { setOpenIntent } from "../../v2/shell/openIntent";
+import { resetOpenTabs } from "../../v2/screens/Code/useTabs";
+import { LiveChatSign } from "./LiveChatSign";
+import { readSideArea } from "./sideArea";
+import type { LiveItem } from "./model";
+// SAFETY: React's test flag enables act checks in this DOM fixture.
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const make = (id: string, project = "alpha"): LiveItem => ({ id, project, title: `Clay ${id}`, by: "seat-1", machine: "worker", place: "on a rented machine", kind: "model", state: "running", step: "Shaping", stepNumber: 1, stepTotal: 3, progress: .2, startedAt: Date.now(), updatedAt: Date.now(), endedAt: null, costText: "In your plan", leftText: "", note: "", problem: null, offers: [], savedIn: "", url: "", log: [], entries: [], rev: 1 });
+let rows: LiveItem[], paths: string[], old: boolean, root: Root, host: HTMLDivElement;
+const reply = (path: string) => {
+  paths.push(path);
+  const url = new URL(path, "http://hub.test");
+  if (path.startsWith("/live") && old) return { status: 404, body: "" };
+  let body;
+  if (url.pathname === "/live/settings") body = { enabled: true, keepDays: 30, phone: true };
+  else if (url.pathname === "/live") body = { items: rows.filter(i => i.project === url.searchParams.get("project")) };
+  else if (url.pathname === "/peers") body = { peers: ["alpha", "beta"].map(project => ({ project, session: `studio-mac:${project}`, online: true, lastSeen: Date.now(), kind: "human" })) };
+  else body = { peers: [], tasks: [], holds: [], entries: [], messages: [], items: [], prompts: [] };
+  return { status: 200, body: JSON.stringify(body) };
+};
+let client: HubClient;
+const panels = { ...DEFAULT_PANES, TerminalPane: () => <div>Terminal fixture</div>, RightPanel: ({ project }: { project: string }) => <div data-v2-chat><p>Project chat</p><LiveChatSign project={project} /><textarea aria-label="Message" defaultValue="My unsent words" /></div>, FileEditor: () => <div>Open document fixture</div> };
+function SignProbe() { const signs = useLiveSigns(client); return <span data-live-sign-alpha>{signs.alpha}</span>; }
+const show = (project = "alpha") => act(async () => { root.render(<WorkspacePanesContext.Provider value={panels}><SignProbe /><WorkspaceScreen client={client} project={project} onNavigate={() => {}} /></WorkspacePanesContext.Provider>); });
+const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+const click = (label: string) => act(async () => { const b = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`); expect(b, label).not.toBeNull(); b?.click(); });
+const button = (text: string) => [...host.querySelectorAll<HTMLButtonElement>(".live-toolbar button")].find(b => b.textContent === text)!;
+async function update(item: LiveItem) {
+  rows = [item];
+  await act(async () => { await emit("hub-event", JSON.stringify({ type: "live.updated", project: item.project, id: item.id, state: item.state, rev: item.rev })); });
+  await settle();
+}
+beforeEach(() => {
+  rows = []; paths = []; old = false; localStorage.clear();
+  localStorage.setItem("trantor.v2.workspace.filesOpen", "false");
+  localStorage.setItem("trantor.v2.workspace.findServers", "false");
+  mockIPC((cmd, payload) => {
+    // SAFETY: native boundary fixture dispatches the documented IPC object arguments.
+    const args = payload as { path?: string; project?: string; args?: string[] };
+    if (cmd === "hub_request") return reply(args.path!);
+    if (cmd === "config_command") return JSON.stringify({ value: args.args?.some(arg => arg.endsWith(".sites")) ? { sites: [] } : "self" });
+    if (cmd === "browser_state") return { ...EMPTY_BROWSER_STATE, project: args.project };
+    if (cmd === "herdr_seats") return JSON.stringify(["alpha", "beta"].map(project => ({ project, agent: "orch", surface: `surface-${project}`, kind: "orch", status: "idle" })));
+    if (cmd === "identity_name") return "operator";
+    if (cmd === "autonomy_get") return JSON.stringify({ resolved: { harness: "prompt", commit: true, push: false } });
+    if (cmd === "git_panel") return JSON.stringify({ branch: "main", status: [], counts: [], log: [] });
+    if (cmd === "workspace_cli") return JSON.stringify({ agents: [], balances: [] });
+    if (cmd === "read_file") return JSON.stringify({ path: "README.md", text: "A saved file", binary: false });
+    return null;
+  }, { shouldMockEvents: true });
+  client = new HubClient("http://hub.test", async args => reply(args.path));
+  host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+});
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); clearMocks(); resetOpenTabs(); vi.restoreAllMocks(); });
+it("opens the real workspace once with chat focus intact, switches Browser and restores each project", async () => {
+  await show(); await settle(); const input = host.querySelector<HTMLTextAreaElement>("textarea")!; input.focus();
+  await update(make("one")); expect(host.querySelector('section[aria-label="Live"]')).not.toBeNull();
+  expect(document.activeElement).toBe(input); expect(input.value).toBe("My unsent words");
+  await act(async () => host.querySelector('[aria-label="Live width"]')?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })));
+  expect(readSideArea("alpha").width).toBe(720);
+  expect(host.querySelector('[data-v2-chat] .live-sign')?.textContent).toContain("Clay one");
+  await act(async () => button("Wide").click()); expect(readSideArea("alpha").placement).toBe("wide");
+  await act(async () => button("Browser").click()); await settle();
+  expect(host.querySelectorAll('[aria-label="Side area"]')).toHaveLength(1);
+  expect(host.querySelector('[aria-label="Browser placement"]')).toBeNull();
+  expect(readSideArea("alpha")).toMatchObject({ view: "browser", placement: "wide", open: true });
+  expect(localStorage.getItem("trantor.v2.layout.v1.orchestrator.alpha.preview")).toBe("720");
+  await show("beta"); await settle(); expect(host.querySelector('section[aria-label="Live"]')).toBeNull();
+  await show(); await settle(); expect(host.querySelector('[data-workspace]')?.getAttribute("data-browser-mode")).toBe("wide");
+  await act(async () => root.unmount()); root = createRoot(host); await show(); await settle();
+  expect(readSideArea("alpha")).toMatchObject({ view: "browser", placement: "wide", width: 720, open: true });
+  await act(async () => button("Live").click()); await settle(); await click("Close Live");
+  await update({ ...make("one"), rev: 2 }); expect(host.querySelector('section[aria-label="Live"]')).toBeNull();
+  await update(make("two")); expect(host.querySelector('section[aria-label="Live"]')).not.toBeNull();
+  await update({ ...make("two"), state: "done", rev: 2 }); expect(host.textContent).toContain("Looks good");
+});
+it("does not open for another project or over an open document, and stops reads while hidden", async () => {
+  await show(); await settle(); await update(make("remote", "beta")); expect(host.querySelector('section[aria-label="Live"]')).toBeNull();
+  await act(async () => setOpenIntent("alpha", { kind: "file", path: "README.md" })); await settle();
+  await update(make("local")); expect(host.querySelector('section[aria-label="Live"]')).toBeNull();
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  await act(async () => document.dispatchEvent(new Event("visibilitychange"))); const before = paths.filter(p => p.startsWith("/live")).length;
+  await update(make("hidden")); expect(paths.filter(p => p.startsWith("/live"))).toHaveLength(before);
+});
+it("an older hub has no Live button or switch", async () => {
+  old = true; await show(); await settle(); expect(host.querySelector('button[aria-label="Live"]')).toBeNull();
+});
+
+it("does not cover an open review", async () => {
+  await show(); await settle();
+  await act(async () => setOpenIntent("alpha", { kind: "change", path: "README.md" })); await settle();
+  await update(make("review")); expect(host.querySelector('section[aria-label="Live"]')).toBeNull();
+  expect(readSideArea("alpha").seen).toContain("review");
+});
+
+it("restores a stopped sign from project facts even when /live/all omits stopped items", async () => {
+  rows = [{ ...make("saved"), state: "stopped" }];
+  await show(); await settle();
+  expect(host.querySelector("[data-live-sign-alpha]")?.textContent).toBe("stopped");
+  await update({ ...make("saved"), state: "done", rev: 2 });
+  expect(host.querySelector("[data-live-sign-alpha]")?.textContent).toBe("done");
+});

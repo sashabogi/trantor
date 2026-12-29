@@ -1,0 +1,41 @@
+import type { JsonValue } from "../../shared/api/client";
+import { invoke } from "@tauri-apps/api/core";
+import { parseItems, record, parsePiece } from "./model";
+export type LiveTransport = (args: { base: string; method: string; path: string; body: string | null }) => Promise<{ status: number; body: string }>;
+export type HubLiveSettings = { enabled: boolean; keepDays: 7 | 30 | 0; phone: boolean };
+export type FilePiece = { data: string; offset: number; size: number; sha256: string };
+export function createLiveApi(base: string, transport: LiveTransport = args => invoke("hub_request", args)) {
+  async function request(path: string, body: Partial<HubLiveSettings> | null = null): Promise<JsonValue> {
+    const result = await transport({ base, method: body ? "POST" : "GET", path, body: body ? JSON.stringify(body) : null });
+    if (result.status === 404) return null;
+    if (result.status >= 400) throw new Error("Live could not reach the hub. Try again.");
+    return JSON.parse(result.body);
+  }
+  const settings = async (patch: Partial<HubLiveSettings> | null = null): Promise<HubLiveSettings | null> => {
+    const value = await request("/live/settings", patch);
+    if (value === null) return null;
+    const row = record(value);
+    if ((row.enabled !== true && row.enabled !== false) || (row.phone !== true && row.phone !== false) || (row.keepDays !== 7 && row.keepDays !== 30 && row.keepDays !== 0)) throw new Error("Live settings could not be read.");
+    return { enabled: row.enabled === true, phone: row.phone === true, keepDays: row.keepDays === 7 ? 7 : row.keepDays === 0 ? 0 : 30 };
+  };
+  return {
+    settings,
+    async canManage() {
+      const result = await transport({ base, method: "GET", path: "/keys/usage", body: null });
+      return result.status >= 200 && result.status < 300;
+    },
+    async list(project: string) {
+      const value = await request(`/live?${new URLSearchParams({ project })}`);
+      return value === null ? null : parseItems(record(value).items).filter(item => item.project === project);
+    },
+    async item(project: string, id: string) {
+      const value = await request(`/live/item?${new URLSearchParams({ project, id })}`);
+      return parseItems([record(value).item ?? null]).find(item => item.project === project && item.id === id) ?? null;
+    },
+    async all() { return request("/live/all"); },
+    async file(project: string, item: string, entry: string, offset: number, length: number): Promise<FilePiece> {
+      return parsePiece(await request(`/live/file?${new URLSearchParams({ project, item, entry, offset: String(offset), length: String(length) })}`));
+    },
+  };
+}
+export type LiveApi = ReturnType<typeof createLiveApi>;

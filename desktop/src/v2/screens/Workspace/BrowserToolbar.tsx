@@ -18,7 +18,8 @@ import { BrowserPanel, type BrowserPanelTab } from "./BrowserPanel";
 import { BrowserSettings } from "./BrowserSettings";
 import type { BrowserView } from "./useBrowser";
 
-export function BrowserToolbar({ browser, maximized = false, onMaximize = () => {}, onScreenshot, onPickElement, onPutBack, onOverlayChange, narrow = false, sidePreview = false, focusAddress = 0, onHome, designToggle, onClose }: {
+export function BrowserToolbar({ browser, maximized = false, onMaximize = () => {}, onScreenshot, onPickElement, onPutBack, onOverlayChange, narrow = false, sidePreview = false, focusAddress = 0, onHome, designToggle, onClose, sharedPlacement = false }: {
+  sharedPlacement?: boolean;
   onClose?: () => void;
   designToggle?: ReactNode;
   onHome?: () => void;
@@ -107,7 +108,7 @@ export function BrowserToolbar({ browser, maximized = false, onMaximize = () => 
     align={compact ? "left" : "right"} onChange={commands.emulate} />;
 
   return <>
-      {!onPutBack && <div aria-label="Browser placement" className="flex shrink-0 items-center gap-1 border-b border-[var(--v2-edge)] px-2 py-1">
+      {!onPutBack && !sharedPlacement && <div aria-label="Browser placement" className="flex shrink-0 items-center gap-1 border-b border-[var(--v2-edge)] px-2 py-1">
         {compact ? devices : <span className="text-v2-small text-[var(--v2-muted)]">Browser</span>}
         <span className="flex-1" />
         <Button size="sm" aria-label="Side browser" aria-pressed={!maximized} onClick={() => onMaximize(false)}>Side</Button>
@@ -134,7 +135,7 @@ export function BrowserToolbar({ browser, maximized = false, onMaximize = () => 
             onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); submitAddress(); } }} />
         </label>
         {!compact && <IconButton label="Inspect the page" title="Inspect the page (Web Inspector)" size={28} onClick={inspect}><UIIcon icon={Code2} size={14} aria-hidden /></IconButton>}
-        {!compact && devices}
+        {(!compact || sharedPlacement) && devices}
         {onPutBack && !compact && state.emulation && <span title={`${state.emulation.name} ${state.emulation.w}×${state.emulation.h}`} className="v2-mono text-v2-small">{state.emulation.w}</span>}
         {!compact && designToggle}
         {!compact && <span aria-hidden className="h-4 w-px shrink-0 bg-[var(--v2-edge-2)]" />}

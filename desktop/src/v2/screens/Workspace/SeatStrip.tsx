@@ -230,7 +230,8 @@ export function BrowserButton({ open, onClick }: { open: boolean; onClick: () =>
   </button>;
 }
 
-export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLayout, crew, cards, mayDo, needs, proposals = [], pendingAsks = [], seenAt, previews = [], compact = false, onBrowser, browserOpen = false }: {
+export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLayout, crew, cards, mayDo, needs, proposals = [], pendingAsks = [], seenAt, previews = [], compact = false, onBrowser, browserOpen = false, liveButton }: {
+  liveButton?: ReactNode;
   onBrowser?: () => void;
   browserOpen?: boolean;
   previews?: SeatPreview[];
@@ -378,6 +379,7 @@ export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLay
               <UIIcon icon={Ellipsis} size={14} aria-hidden />
             </IconButton>
           )} />
+        {liveButton}
         {onBrowser && <BrowserButton open={browserOpen} onClick={onBrowser} />}
       </>} />
     </div>

@@ -1,4 +1,5 @@
-import { useCallback, useRef, useState } from "react";
+import { readSideArea, writeSideArea, watchSideArea } from "../../../features/live/sideArea";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { defaultBrowserMode } from "./browserMode";
 
 export type BrowserPlacement = "side" | "wide";
@@ -18,11 +19,15 @@ export function useBrowserPresentation(project: string) {
   const state = held.project === project ? held.state : "closed";
   const change = useCallback((next: BrowserPresentation) => {
     if (next !== "closed") {
+      writeSideArea(project, { view: "browser", open: true, placement: next });
       last.current.set(project, next);
       try { localStorage.setItem(key(project), next); } catch { /* Keep the current placement in memory. */ }
     }
     setHeld({ project, state: next });
   }, [project]);
-  const open = useCallback(() => change(last.current.get(project) ?? lastPlacement(project)), [change, project]);
+  useEffect(() => watchSideArea(project, area => {
+    setHeld({ project, state: area.open && area.view === "browser" ? area.placement : "closed" });
+  }), [project]);
+  const open = useCallback(() => change(readSideArea(project).view === "browser" ? readSideArea(project).placement : last.current.get(project) ?? lastPlacement(project)), [change, project]);
   return { state, change, open };
 }

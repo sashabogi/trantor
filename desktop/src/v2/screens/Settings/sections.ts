@@ -6,7 +6,7 @@ import type { ConfigMetadata } from "../../../shared/api/config";
 import { settingLabel, settingText, settingsIn } from "./settingPlaces";
 
 export type SectionId =
-  | "chat" | "general" | "notifications" | "keyboard" | "accounts" | "phone" | "prompts"
+  | "live" | "chat" | "general" | "notifications" | "keyboard" | "accounts" | "phone" | "prompts"
   | "sites" | "agents" | "autonomy" | "tickets" | "seats" | "sessions"
   | "machines" | "source" | "extensions" | "hub" | "identity" | "privacy" | "guardian" | "about";
 
@@ -27,6 +27,7 @@ export const LAYOUT_SETTINGS_WORDS = "workspace layout default column widths lef
 
 const PAGES: readonly SectionDef[] = [
   { id: "general", group: "You", label: "General", desc: "app to open code in, updates", rows: [HANG_WORDS, FLEET_SETTINGS_WORDS, CREW_SETTINGS_WORDS, LAYOUT_SETTINGS_WORDS, "add to chat selection file terminal diff screenshot numbered pins", "terminal select text with a plain drag mouse Option selection", "learning lessons browser rail show hide", "projects folder root directory checkout development TRANTOR_DEV_ROOT", "open code in", "editor", "notifications", "check now", "trantor 2.0", "onboarding"] },
+  { id: "live", group: "You", label: "Live", desc: "see what agents are making while they make it", rows: ["models films sounds pictures jobs open by itself only sign keep finished week month phone"] },
   { id: "chat", group: "You", label: "Chat", desc: "agent switching and starting models", rows: ["switch agents from the composer", "ask before switching", "Claude starts with", "Codex starts with", "starting model per project"] },
   { id: "notifications", group: "You", label: "Notifications", desc: "when Trantor interrupts you", rows: ["notify", "alerts", "background"] },
   { id: "keyboard", group: "You", label: "Keyboard", desc: "every shortcut, grouped", rows: ["shortcuts", "keys", "chord", "command palette", "go to file", "quick open"] },

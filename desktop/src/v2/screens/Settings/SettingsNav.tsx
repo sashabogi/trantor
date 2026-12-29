@@ -1,13 +1,13 @@
 // The left nav: search, then the four groups with one line and one icon per page (#13994, #18502).
 import type { KeyboardEvent } from "react";
-import { ArrowLeftRight, Bell, Blocks, Bookmark, Bot, EyeOff, Fingerprint, Gauge, GitBranch, Globe, Info, Keyboard, KeyRound, MessageSquare, Search, Server, Settings2, ShieldCheck, Smartphone, Ticket, Users, Waypoints, type LucideIcon } from "lucide-react";
+import { ArrowLeftRight, Bell, Blocks, Bookmark, Bot, Eye, EyeOff, Fingerprint, Gauge, GitBranch, Globe, Info, Keyboard, KeyRound, MessageSquare, Search, Server, Settings2, ShieldCheck, Smartphone, Ticket, Users, Waypoints, type LucideIcon } from "lucide-react";
 import { Icon } from "../../ui/Icon";
 import { NavRow } from "../../ui/NavRow";
 import { arrowTarget } from "../../ui/arrowKeys";
 import { GROUPS, settingHits, type SectionDef, type SectionId } from "./sections";
 
 const ICONS = {
-  general: Settings2, chat: MessageSquare, notifications: Bell, keyboard: Keyboard, accounts: KeyRound, phone: Smartphone, prompts: Bookmark,
+  live: Eye, general: Settings2, chat: MessageSquare, notifications: Bell, keyboard: Keyboard, accounts: KeyRound, phone: Smartphone, prompts: Bookmark,
   agents: Bot, autonomy: ShieldCheck, tickets: Ticket, seats: Users, sessions: ArrowLeftRight,
   sites: Globe, source: GitBranch, extensions: Blocks,
   hub: Waypoints, machines: Server, identity: Fingerprint, privacy: EyeOff, guardian: Gauge, about: Info,

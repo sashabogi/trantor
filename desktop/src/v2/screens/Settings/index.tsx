@@ -1,3 +1,4 @@
+import { LiveSettingsPage } from "../../../features/live/LiveSettingsPage";
 import { ChatPage } from "./ChatPage";
 import { SitesPage } from "./SitesPage";
 // SETTINGS (#13994): artboard nav, the Autonomy page in full and classic panes re-skinned elsewhere.
@@ -113,6 +114,7 @@ type PageProps = {
 
 function Page({ id, props, data, query, onNavigate, onNotReady }: PageProps) {
   switch (id) {
+    case "live": return <LiveSettingsPage client={props.client} project={props.project} browse={() => onNavigate("workspace", props.project)} />;
     case "chat": return <ChatPage project={props.project} projects={data.projects} />;
     case "sites": return <SitesPage project={props.project} projects={data.projects} />;
     case "general": return <GeneralPage query={query} />;
