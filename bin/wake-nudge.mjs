@@ -1,6 +1,7 @@
 #!/usr/bin/env node
+import { serviceSpec } from "../lib/service-catalog.mjs";
 // #7429: hub detection → local socket wake; the duty model handles unreachable recipients.
-// up/down/status manage com.trantor.wake-nudge; run/once poll with the existing duty identity.
+// setup/up/down/status manage com.trantor.wake-nudge; run/once use a dedicated read key or the existing duty key.
 // --hub overrides fleet config; AGENT_BUS_DIR controls ledger, cursor and log paths.
 // Latency: contract outcomes escalate on the hub's next tick; other mail waits two minutes.
 
@@ -12,7 +13,7 @@
 // #7429: duty-nudged.json claims are the ONLY arbitration with duty: first claim wins.
 // The audit releases unverified claims; verified records deduplicate daemon restarts.
 // Busy, remote and unresolved sessions fall through; no priority or takeover is implied.
-// KeepAlive + RunAtLoad use a 30s crash throttle; installation never enrolls a new identity.
+// KeepAlive + RunAtLoad use a 30s crash throttle; setup enrolls through an owner invite.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, renameSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -20,7 +21,7 @@ import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { createConnection } from "node:net";
 import { isMain } from "../lib/is-main.mjs";
-import { load } from "../lib/identity.mjs";
+import { wakeIdentity, setupWakeIdentity } from "../lib/setup-wake.mjs";
 import { sfetchJson } from "../lib/signed-fetch.mjs";
 import { busDir, hostId, readConfig } from "../lib/project.mjs";
 import { stableNodeExec } from "../lib/launch-node.mjs";
@@ -50,7 +51,7 @@ export function retirementTicker({ launch = spawn, now = Date.now, log = console
 }
 
 const SELF = fileURLToPath(import.meta.url);
-const LABEL = "com.trantor.wake-nudge";
+const LABEL = serviceSpec("wake").label;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const read = path => { try { return readFileSync(path, "utf8"); } catch { return ""; } };
 const run = (cmd, args) => execFileSync(cmd, args, { encoding: "utf8", timeout: 3000, maxBuffer: 8 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] });
@@ -176,7 +177,7 @@ export async function postNudge(target, ids, timeoutMs) {
   return (await postNudgeDetailed(target, ids, timeoutMs)).ok;
 }
 
-export async function wakeOnce({ api, bus = busDir(), resolver = null, verifyMs = 10000, now = Date.now(), attempted = new Set(), cursor = { id: 0, ts: 0 }, log = m => console.error(m) }) {
+export async function wakeOnce({ api, bus = busDir(), resolver = null, verifyMs = 10000, now = Date.now(), attempted = new Set(), cursor = { id: 0, ts: 0 }, allowRetiredWake = true, log = m => console.error(m) }) {
   const feed = await api(`/events?type=message&by=hub%3Aduty&since=${cursor.id}${cursor.id ? "" : "&limit=2000"}`);
   if (Number.isFinite(feed.latest) && feed.latest < cursor.id) {
     cursor.id = 0; cursor.ts = 0;
@@ -189,7 +190,7 @@ export async function wakeOnce({ api, bus = busDir(), resolver = null, verifyMs 
     .map(event => ({ from: event.by, text: event.text, ts: event.ts }));
   if (!resolver) resolver = async recipient => {
     const verdict = resolveRecipientDetailed(recipient, { bus });
-    if (verdict.absent) {
+    if (verdict.absent && allowRetiredWake) {
       const { spawnFresh } = await import("../hooks/lib/handoff.mjs");
       const peer = await api(`/peer?session=${encodeURIComponent(recipient)}`);
       const pending = dutyEscalations(messages).some(item => item.recipient === recipient && item.id > Number(peer.deliveredUpTo || 0));
@@ -309,26 +310,28 @@ export function wakePoller({ tick, now = Date.now, log = console.error }) {
   };
 }
 
-export async function runDuty(args) {
+export async function runDuty(args, options = {}) {
+  const platform = options.platform || process.platform;
   const cmd = args[0] || "status";
-  const execute = (script, argv) => new Promise(resolve => {
+  const execute = options.execute || ((script, argv) => new Promise(resolve => {
     const child = spawn(process.execPath, [join(dirname(SELF), script), ...argv], { stdio: "inherit" });
     child.on("error", error => { console.error(error.message); resolve(1); });
     child.on("exit", code => resolve(code ?? 1));
-  });
+  }));
   const wakeArgs = [cmd, "--hub", fleetHub(args)];
-  const supported = ["up", "down", "status"].includes(cmd) && process.platform === "darwin";
-  const hostServicesSupported = ["up", "down", "status"].includes(cmd) && ["darwin", "linux"].includes(process.platform);
+  const supported = ["up", "down", "status"].includes(cmd) && platform === "darwin";
+  const hostServicesSupported = ["up", "down", "status"].includes(cmd) && ["darwin", "linux"].includes(platform);
   const agentAt = args.indexOf("--agent");
   const dutySession = `${agentAt >= 0 && args[agentAt + 1] ? args[agentAt + 1] : "claude"}:trantor-duty`;
   const guardianOptions = { hub: fleetHub(args), duty: dutySession };
   let guardianCode = 0;
   const manageGuardian = () => {
-    try { return guardianService(cmd, guardianOptions); }
+    try { return (options.guardianService || guardianService)(cmd, guardianOptions); }
     catch (error) { console.error(error.message); return 1; }
   };
   if (hostServicesSupported && cmd === "down") guardianCode = manageGuardian();
-  const wakeCode = supported && cmd === "down" ? await execute("wake-nudge.mjs", wakeArgs) : 0;
+  const setupInstalled = existsSync(join(busDir(), "wake-setup.json"));
+  const wakeCode = supported && cmd === "down" && !setupInstalled ? await execute("wake-nudge.mjs", wakeArgs) : 0;
   const balancesStopCode = hostServicesSupported && cmd === "down" ? await execute("balances-agent.mjs", [cmd]) : 0;
   const dutyCode = await execute("duty.mjs", args);
   let wakeServiceCode = 0;
@@ -389,9 +392,13 @@ async function main() {
   const bus = busDir();
   const plist = join(homedir(), "Library", "LaunchAgents", `${LABEL}.plist`);
   const service = `gui/${process.getuid()}/${LABEL}`;
-  if (cmd === "up") {
+  if (cmd === "up" || cmd === "setup") {
     if (process.platform !== "darwin") throw new Error("wake-nudge keepalive requires launchd");
-    if (!load("claude:trantor-duty")) throw new Error("existing duty identity required; run trantor duty up first");
+    if (cmd === "setup") await setupWakeIdentity({ hub });
+    if (!wakeIdentity()) throw new Error("wake identity required; run trantor setup");
+    if (cmd === "up" && existsSync(join(bus, "wake-setup.json"))) {
+      try { run("launchctl", ["print", service]); console.log(`${LABEL} already running (installed by setup)`); return; } catch {}
+    }
     mkdirSync(bus, { recursive: true });
     mkdirSync(dirname(plist), { recursive: true });
     // #15497: the named launcher carries the body the plist used to embed, so Login Items shows
@@ -402,6 +409,7 @@ async function main() {
     // teardown race; a bootstrap that still fails is an error, never a quiet unloaded agent.
     const reloaded = reloadLaunchAgent({ label: LABEL, plist, domain: `gui/${process.getuid()}` });
     if (!reloaded.ok) throw new Error(reloaded.error);
+    if (cmd === "setup") writeFileSync(join(bus, "wake-setup.json"), JSON.stringify({ hub }) + "\n", { mode: 0o600 });
     const reaped = reapStrayWakeNudges(reloaded.pid);
     for (const pid of reaped) console.error(`${LABEL}: reaped stray pid ${pid} that was polling outside launchd`);
     console.log(`${LABEL} installed${reloaded.pid ? ` (pid ${reloaded.pid})` : ""}; polling ${hub}`);
@@ -412,8 +420,8 @@ async function main() {
   } else if (cmd === "status") {
     console.log(existsSync(plist) ? run("launchctl", ["print", service]) : `${LABEL} not installed`);
   } else if (cmd === "run" || cmd === "once") {
-    const identity = load("claude:trantor-duty");
-    if (!identity) throw new Error("existing duty identity required");
+    const identity = wakeIdentity();
+    if (!identity) throw new Error("wake identity required; run trantor setup");
     mkdirSync(bus, { recursive: true });
     const api = wakeHubApi({ hub, identity });
     const attempted = new Set();
@@ -425,7 +433,7 @@ async function main() {
     } catch { /* #7429: first start reads the retained alert window once. */ }
     const retireIdle = retirementTicker();
     const tick = async () => {
-      const result = await wakeOnce({ api, bus, attempted, cursor });
+      const result = await wakeOnce({ api, bus, attempted, cursor, allowRetiredWake: identity.name === "claude:trantor-duty" });
       const temporary = `${cursorPath}.${process.pid}.tmp`;
       writeFileSync(temporary, JSON.stringify(cursor) + "\n", { mode: 0o600 });
       renameSync(temporary, cursorPath);
@@ -435,7 +443,7 @@ async function main() {
     // #15783: between polls, a newer installed version replaces this process; the cursor is on disk.
     const watchRelease = cmd === "run" ? createReleaseWatch({ label: LABEL, log: message => console.error(message) }) : () => {};
     do {
-      if (cmd === "run") retireIdle();
+      if (cmd === "run" && identity.name === "claude:trantor-duty") retireIdle();
       if (cmd === "once") await tick();
       else { void poll(); await sleep(5000); watchRelease(); }
     } while (cmd === "run");

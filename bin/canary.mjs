@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { serviceSpec } from "../lib/service-catalog.mjs";
 // trantor canary — run every lib/canary/registry-data.json probe (#14655).
 //   trantor canary [--json] [--daily]   probes and records the run; --daily also posts new failures
 //   trantor canary install | uninstall | plist | check | attach <path…> | brief   (#14670: lib/canary/registry-data.json)
@@ -26,7 +27,7 @@ const args = process.argv.slice(2);
 const cmd = args.find((a) => !a.startsWith("--")) || "run";
 const JSON_MODE = args.includes("--json");
 const DAILY = args.includes("--daily");
-const PLIST_PATH = join(homedir(), "Library", "LaunchAgents", `${CANARY_LABEL}.plist`);
+const PLIST_PATH = join(homedir(), "Library", "LaunchAgents", `${serviceSpec("canary").label}.plist`);
 
 const launchctl = (argv) => execFileSync("launchctl", argv, { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
 

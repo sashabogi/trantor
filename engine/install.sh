@@ -25,16 +25,13 @@ fi
 
 # --- install -------------------------------------------------------------
 mkdir -p "$BIN_DIR" "$SCROOGE_HOME"
+say "✓ Economics engine data: $SCROOGE_HOME"
 for b in scrooge scrooge-diverge scrooge-verify scrooge-drift scrooge-capabilities; do
   chmod +x "$SRC/bin/$b"
   ln -sf "$SRC/bin/$b" "$BIN_DIR/$b"   # symlink → `git pull` keeps tools current
+  say "✓ Command installed: $BIN_DIR/$b"
 done
-# --- registry: refresh untouched copies, never clobber local edits ----------
-# We keep the last-shipped template at $SCROOGE_HOME/registry.template.json as a
-# baseline. If your live registry.json is byte-identical to that baseline you
-# never edited it, so it's safe to roll forward to the new template. If it
-# differs, you (or a manual sync) changed it — we preserve it and just flag that
-# a newer template exists.
+# Refresh an untouched registry against its last shipped template; preserve local edits.
 NEW_TPL="$SRC/registry.template.json"
 OLD_TPL="$SCROOGE_HOME/registry.template.json"
 REG="$SCROOGE_HOME/registry.json"
@@ -75,7 +72,7 @@ setup_weekly_refresh() {
   [ -x "$tool" ] || return 0
   case "$(uname -s)" in
     Darwin)
-      local label="com.tokenscrooge.capabilities"
+      local label; label="$(python3 "$SRC/service-value.py" capabilities label)"
       local plist="$HOME/Library/LaunchAgents/$label.plist"
       local py; py="$(command -v python3 || echo /usr/bin/python3)"
       mkdir -p "$HOME/Library/LaunchAgents"
@@ -97,13 +94,14 @@ setup_weekly_refresh() {
 PLIST
       launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
       if launchctl bootstrap "gui/$(id -u)" "$plist" 2>/dev/null; then
-        say "✓ Weekly capability refresh scheduled (LaunchAgent · Mondays 09:05)."
+        say "✓ Weekly job com.tokenscrooge.capabilities installed (Mondays 09:05)."
       else
         say "ℹ LaunchAgent written to $plist — load it with: launchctl bootstrap gui/$(id -u) \"$plist\""
       fi
       ;;
     *)
-      local line="5 9 * * 1 $tool > $log 2>&1"
+      local schedule; schedule="$(python3 "$SRC/service-value.py" capabilities cron)"
+      local line="$schedule $tool > $log 2>&1"
       if command -v crontab >/dev/null 2>&1; then
         if crontab -l 2>/dev/null | grep -q "scrooge-capabilities"; then
           say "✓ Weekly capability refresh already in crontab."

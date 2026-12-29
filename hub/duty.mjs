@@ -12,6 +12,7 @@ const DUTY_WORKING_HEARTBEAT_MS = 2 * 60 * 1000;
 const ANSWER_WAKE_MS = 2000;
 const DUTY_TURN_CEILING_MS = 60 * 60 * 1000;
 const dutyEscalated = new Set();
+const wakeEmitted = new Set((state.events || []).filter(e => e.by === "hub:duty" && e.wakeMessageId).map(e => e.wakeMessageId));
 // #5686: emit one event per dark episode and route escalations to the sender while duty is dark.
 const DUTY_DARK_MS = Math.min(ONLINE_MS, Number(process.env.RELAY_DUTY_DARK_MS || ONLINE_MS));
 let dutyDarkSince = 0;
@@ -158,10 +159,9 @@ function wakeForAnswer(m) {
 }
 function dutyTick() {
   settleDutyFailures();
-  if (!DUTY_SESSION) return;
   // #5686: track the dark episode BEFORE escalating, so this tick already routes around a corpse.
   const live = dutyLiveness();
-  if (!live.online && !dutyDarkSince) {
+  if (DUTY_SESSION && !live.online && !dutyDarkSince) {
     dutyDarkSince = darkSince();
     // Distinguish a dead process from a live one that stopped consuming messages.
     appendEvent("duty-dark", "", "hub:duty", {
@@ -169,7 +169,7 @@ function dutyTick() {
         ? `duty seat ${DUTY_SESSION} is heartbeating but NOT CONSUMING — ${live.stuck} escalation(s) unread and stale; it is up and stuck, not crashed (trantor duty up restarts it)`
         : `duty seat ${DUTY_SESSION} has no heartbeat — seat trouble is not being triaged (trantor duty up)`,
     });
-  } else if (live.online && dutyDarkSince) {
+  } else if (DUTY_SESSION && live.online && dutyDarkSince) {
     appendEvent("duty-back", "", "hub:duty", { text: `duty seat ${DUTY_SESSION} is back after ${Math.round((now() - dutyDarkSince) / 60000)}m dark` });
     dutyDarkSince = 0;
   }
@@ -188,7 +188,7 @@ function dutyTick() {
     // case escalation exists for — a dead or never-started seat. Session ids carry a colon.
     const toIsSession = m.to.includes(":") || Object.hasOwn(state.peers, m.to);
     if (m.wake === false || m.kind === "status" || (m.kind === "receipt" && !outcome) || !toIsSession) continue;
-    if (dutyEscalated.has(m.id)) continue;
+    if (dutyEscalated.has(m.id) || (!DUTY_SESSION && wakeEmitted.has(m.id))) continue;
     if ((state.peers[m.to]?.deliveredUpTo || 0) >= m.id) continue;
     const recipient = state.peers[m.to];
     const working = recipient?.phase === "working";
@@ -199,6 +199,14 @@ function dutyTick() {
     const deliveryState = working
       ? `QUEUED: queued ${duration}m behind a running turn (${freshHeartbeat ? "60m turn ceiling reached" : "heartbeat stale"})`
       : `UNDELIVERED for ${duration}m`;
+    if (!DUTY_SESSION) {
+      wakeEmitted.add(m.id);
+      appendEvent("message", m.project || "", "hub:duty", {
+        wakeMessageId: m.id, toSession: m.to, refs: [],
+        text: `UNDELIVERED for ${duration}m: #${m.id} ${m.from} -> ${m.to}`,
+      });
+      continue;
+    }
     dutyEscalated.add(m.id);
     // #5686: a dark janitor must not eat escalations. Route to the SENDER — the party who
     // believes they were heard and are owed the reply — with the duty outage named, so the

@@ -47,6 +47,8 @@ HELP
   esac
 done
 
+hub_unit="$(node "$script_dir/../lib/service-catalog.mjs" hub units)"
+
 # Restrict template values to tokens systemd can read without escaping.
 [[ "$hub_user" =~ ^[a-z_][a-z0-9_-]*$ ]] || { echo 'Invalid service user' >&2; exit 2; }
 [[ "$hub_host" =~ ^[a-zA-Z0-9._:-]+$ && "$bind_address" =~ ^[a-zA-Z0-9._:-]+$ ]] || { echo 'Invalid host or bind address' >&2; exit 2; }
@@ -87,14 +89,14 @@ if [[ ! -f "$output_dir/hub.env" ]]; then
 fi
 sed -e "s|@USER@|$hub_user|g" -e "s|@INSTALL_DIR@|$install_dir|g" \
     -e "s|@DATA_DIR@|$data_dir|g" -e "s|@CONFIG_DIR@|$config_dir|g" \
-    -e "s|@NODE@|$node_bin|g" "$script_dir/trantor-hub.service" > "$output_dir/trantor-hub.service"
+    -e "s|@NODE@|$node_bin|g" "$script_dir/trantor-hub.service" > "$output_dir/$hub_unit"
 if [[ -n "$render_dir" ]]; then
   echo "Rendered hub.env and trantor-hub.service in $render_dir"
   exit 0
 fi
 npm install --prefix "$install_dir" --omit=dev --no-audit --no-fund
-install -m 644 "$output_dir/trantor-hub.service" /etc/systemd/system/trantor-hub.service
+install -m 644 "$output_dir/$hub_unit" /etc/systemd/system/"$hub_unit"
 systemctl daemon-reload
-systemctl enable trantor-hub
-systemctl restart trantor-hub
+systemctl enable "$hub_unit"
+systemctl restart "$hub_unit"
 printf 'Hub configured for %s on port %s; settings: %s/hub.env\n' "$hub_host" "$port" "$config_dir"

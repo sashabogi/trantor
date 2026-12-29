@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { serviceSpec } from "../lib/service-catalog.mjs";
 // --daily and --weekly are retained for existing launchers. The timer controls cadence.
 import { spawnSync } from "node:child_process";
 import { join, dirname } from "node:path";
@@ -26,7 +27,7 @@ async function install() {
     process.exit(1);
   }
   const agentDir = join(homedir(), "Library", "LaunchAgents");
-  const plistPath = join(agentDir, "com.trantor.disk.plist");
+  const plistPath = join(agentDir, serviceSpec("disk").label + ".plist");
   const logPath = join(homedir(), ".agent-bus", "disk-launchd.log");
   const bus = busDir();
   mkdirSync(agentDir, { recursive: true });

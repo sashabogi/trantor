@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { serviceSpec } from "../lib/service-catalog.mjs";
 // trantor duty — the always-on fleet DUTY AGENT: one seat that watches the whole hub and triages
 // so the human never has to be a switchboard.
 
@@ -33,7 +34,7 @@ const LOGF = join(BUS, "duty.log");
 // #15497: a NAMED executable launcher (launchers/trantor-duty) so macOS Login Items shows the
 // duty seat by name — ProgramArguments is just this script, never /bin/bash.
 const LAUNCHER = serviceLauncherPath(BUS, "trantor-duty");
-const DUTY_LABEL = "com.trantor.duty";
+const DUTY_LABEL = serviceSpec("duty").label;
 const DUTY_PLIST = join(homedir(), "Library", "LaunchAgents", `${DUTY_LABEL}.plist`);
 
 const argv = process.argv.slice(2);

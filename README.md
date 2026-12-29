@@ -39,7 +39,7 @@ It has three parts:
 | **Node.js 18+** | CLI, runner, and hub | macOS or Linux |
 | **Git** | Crew worktrees | Seats commit on isolated `seat/<name>` branches |
 | **macOS (Apple silicon)** | Desktop app | Optional on Linux machines that only host remote seats or a shared hub |
-| **herdr** (recommended) | Hosted panes and reboot recovery | Keeps orchestrator and seat terminals alive across window closes and reboots (`trantor herdr install`) |
+| **herdr** (recommended) | Hosted panes and reboot recovery | Keeps orchestrator and seat terminals alive across window closes and reboots (install the executable from [herdr.dev](https://herdr.dev), then run `trantor herdr install` to install its login agent) |
 | **At least one agent CLI** | Orchestrator and seats | Sign in with the accounts or API keys you already use — Claude Code, Codex, Kimi Code, OpenCode, DeepSeek Harness (`dsh`), or Qwen |
 
 ### 1. Install the CLI and plugin
@@ -67,6 +67,10 @@ trantor app install
 ```
 
 This downloads the latest signed release DMG (`app-v*`) and installs `Trantor.app` into `/Applications`. You can also grab the DMG directly from GitHub Releases and drag it into `/Applications`.
+
+Setup also installs the model-free macOS wake service, the economics engine and its five commands and weekly refresh, and global `@nanonets/graft`; each is named during setup. See the [installation inventory and removal instructions](docs/guide/install.md). `trantor uninstall` previews removal and asks before deleting; boards and keys stay unless you explicitly request `--purge-data`. Codex's global instructions apply only to projects with `.trantor/project.json`.
+
+Claude's trust question starts on **No, exit**; explicitly select trust to continue after reviewing it.
 
 ### 3. First launch
 

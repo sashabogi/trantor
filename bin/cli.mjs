@@ -12,6 +12,7 @@ const [, , cmd, ...args] = process.argv;
 
 const WRITERS = {
   setup: "trantor setup",
+  uninstall: "trantor uninstall [--yes] [--purge-data]",
   doctor: "trantor doctor [--json] [--fix]",
   canary: "trantor canary [--json] [--daily] [--features <name…>] | check | attach <path…> | brief | install | uninstall | plist",
   sim: "trantor sim <boot|install|launch|screen|tap|swipe|type|shutdown> [options]",
@@ -120,6 +121,7 @@ try {
 } catch {}
 
 switch (cmd) {
+  case "uninstall": run("bin/uninstall.mjs"); break;
   case "setup":   run("deploy/setup.sh", "/bin/bash"); break;
   case "doctor":  run("bin/doctor.mjs"); break;
   case "canary":  run("bin/canary.mjs"); break;
@@ -390,8 +392,9 @@ switch (cmd) {
     let hub = "http://127.0.0.1:4477";
     try { hub = JSON.parse(readFileSync(join(process.env.HOME || "", ".agent-bus", "config.json"), "utf8")).url || hub; } catch {}
     const { loadOrCreate, signRequest } = await import(join(ROOT, "lib/identity.mjs"));
-    const id = loadOrCreate(name, "human");
-    const payload = { token, name, pubkey: id.pubkey, kind: "human" };
+    const kind = name.startsWith("wake:") ? "agent" : "human";
+    const id = loadOrCreate(name, kind);
+    const payload = { token, name, pubkey: id.pubkey, kind };
     const body = JSON.stringify(payload);
     const sig = signRequest(id, { method: "POST", path: "/enroll", body });
     const r = await fetch(`${hub}/enroll`, { method: "POST", headers: { "content-type": "application/json", ...sig }, body });

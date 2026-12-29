@@ -21,7 +21,16 @@ npm install -g trantor
 trantor setup
 ```
 
-`trantor setup` installs the local hub as an always-on service, initializes `~/.agent-bus/`, wires your installed agent CLIs to Trantor's relay MCP tools, and finishes with `trantor doctor`. Run `trantor doctor` again any time something looks off; `trantor doctor --fix` repairs what it can.
+On macOS, `trantor setup` creates `~/Library/LaunchAgents` when needed and installs the hub and the model-free idle-session wake service. Linux prints the hub command; the wake service is currently macOS only. Setup names these additions as it installs them:
+
+- `com.trantor.hub` and `com.trantor.wake-nudge` launch agents on macOS.
+- `~/.agent-bus/` configuration and a dedicated `wake:<host>` identity with hub-wide read access. The local hub owner enrolls it through an invite; existing duty identities remain in use. A remote hub needs its owner's invite, and setup prints the command.
+- The economics engine in `~/.token-scrooge`, its weekly `com.tokenscrooge.capabilities` job (cron on Linux), and `scrooge`, `scrooge-diverge`, `scrooge-verify`, `scrooge-drift`, and `scrooge-capabilities` in `~/.local/bin`.
+- The global npm package `@nanonets/graft` and relay entries for installed agent CLIs.
+
+Codex also gets a marked block in `~/.codex/AGENTS.md`. Those instructions apply only in a project containing `.trantor/project.json`; other Codex work ignores the block. Personal instructions outside it are kept.
+
+Setup finishes with `trantor doctor`, whose **Needs fixing**, **Optional**, and **Not set up** groups distinguish required repairs from features you have not chosen. Only **Needs fixing** produces exit status 1. Run `trantor doctor` again any time something looks off; `trantor doctor --fix` repairs what it can.
 
 Then install the Trantor plugin for Claude Code so a Claude session can act as an orchestrator:
 
@@ -29,6 +38,10 @@ Then install the Trantor plugin for Claude Code so a Claude session can act as a
 claude plugin marketplace add sashabogi/trantor
 claude plugin install trantor
 ```
+
+Claude's trust question initially selects **No, exit**. Read it and explicitly select the trust option if you want to continue.
+
+If Claude reports that the plugin's packages were not installed, inspect the reason in `claude plugin list`. This repository uses a pnpm lockfile, which Claude's automatic dependency installer does not support. Trantor's plugin can borrow dependencies from the global `trantor` installation above. Eliminating the warning requires changing the plugin's packaging to a supported npm or Bun lockfile; rerunning install alone does not fix that lockfile mismatch. See [Claude's dependency-install rules](https://code.claude.com/docs/en/plugins/loading#nodejs-package-dependencies).
 
 The plugin adds the `relay_*` tools, the `/trantor:*` skills (crew, handoff, prd-review, research, and sim), and the hooks that register a session, maintain presence, mirror work onto the board, and write handoffs before compaction.
 
@@ -68,7 +81,7 @@ You can also download the DMG yourself from GitHub Releases (each desktop releas
 
 ## 3. Set up herdr
 
-`herdr` hosts orchestrator and seat panes so closing a window or restarting the desktop app does not kill your running crew. Install its login agent (and keep macOS Screen Recording permissions intact across `herdr` updates by re-signing ad-hoc builds under a fixed identifier):
+`herdr` hosts orchestrator and seat panes so closing a window or restarting the desktop app does not kill your running crew. First install the herdr executable from [herdr.dev](https://herdr.dev). `trantor herdr install` does not download that executable: it installs its login agent (and keep macOS Screen Recording permissions intact across `herdr` updates by re-signing ad-hoc builds under a fixed identifier):
 
 ```bash
 trantor herdr install
@@ -115,13 +128,14 @@ Pair the iPhone and iPad companion app from a QR code in **Settings > Phone** or
 
 ## Footprint and removal
 
-All local Trantor state lives in `~/.agent-bus/` (`config.json`, `autonomy.json`, worktrees, logs, keys, and optional `.env`). To remove Trantor from a Mac:
+Local Trantor state includes boards, configuration, worktrees, logs and keys in `~/.agent-bus/`. Use the removal command below to preserve personal data by default.
 
-```bash
-claude plugin uninstall trantor
-trantor herdr remove
-trantor duty down
-launchctl bootout gui/$(id -u)/com.trantor.hub
-rm -f ~/Library/LaunchAgents/com.trantor.hub.plist
-rm -rf ~/.agent-bus
-```
+## Remove Trantor setup
+
+Run `trantor uninstall`. It lists the services, five engine commands, generated templates, CLI relay entries (including Codex's managed instructions), Claude plugin, and global npm packages it will remove, then asks before deleting anything. Answering **No** changes nothing. `--yes` accepts the displayed plan for automation.
+
+Stop local seats with `trantor down`, stop duty with `trantor duty down`, and exit each local Trantor orchestrator before uninstalling. The command refuses while they are running.
+
+The plan includes only installed services recognized as Trantor additions: hub, wake, duty, seat recovery, guardian, balances, disk, canary, machine heartbeat, phone relay, enrollment broker, machine supervisor, weekly capabilities refresh, and the herdr login agent installed by `trantor herdr install`. It stops and removes their launchd or systemd definitions and the generated cron entry before removing packages. Other programs’ services stay, including similarly named files. A failed stop prevents package removal; system services may require administrator access.
+
+Boards, signing keys, configuration backups and other personal data in `~/.agent-bus` stay. Edited engine registries, credentials and lessons stay in `~/.token-scrooge`. To delete those personal directories too, explicitly use `trantor uninstall --purge-data` and confirm the stronger prompt. The separately installed desktop app and herdr executable have their own removal steps.

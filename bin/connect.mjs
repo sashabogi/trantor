@@ -9,7 +9,7 @@ import { execSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { parseJsonc } from "../lib/jsonc.mjs";
 import { resolveProjectInfo, resolveHubInfo, gitRoot, writeProjectId, PROJECT_MARKER } from "../lib/project.mjs";
-import { BRIEF_MARKER, upsertBriefBlock } from "../lib/dispatcher/preflight.mjs";
+import { BRIEF_MARKER, orchestratorBrief, upsertBriefBlock } from "../lib/dispatcher/preflight.mjs";
 
 const DRY = process.argv.includes("--dry-run");
 const MCP = join(dirname(dirname(fileURLToPath(import.meta.url))), "mcp.mjs");
@@ -109,7 +109,7 @@ if (has("codex")) {
   // #14678: Codex has no session hook, so the shared orchestrator brief goes in its global instructions file.
   const agentsMd = join(homedir(), ".codex", "AGENTS.md");
   const curMd = existsSync(agentsMd) ? readFileSync(agentsMd, "utf8") : "";
-  const nextMd = upsertBriefBlock(curMd);
+  const nextMd = upsertBriefBlock(curMd, "Apply this entire block only when the current project root contains .trantor/project.json; otherwise ignore this entire block and work normally. Check the marker before following any instruction below.\n" + orchestratorBrief());
   if (nextMd !== curMd) {
     if (!DRY) { if (existsSync(agentsMd)) backup(agentsMd); else mkdirSync(dirname(agentsMd), { recursive: true }); writeFileSync(agentsMd, nextMd); }
     report("codex", curMd.includes(BRIEF_MARKER) ? "orchestrator brief refreshed" : "orchestrator brief written", agentsMd);

@@ -39,6 +39,9 @@ import { heartbeatService } from "../lib/machine-heartbeat.mjs";
 import { machineLabel } from "../lib/machine-label.mjs";
 import { fetchKimiSignedInMachines, KIMI_LOGIN_CMD, kimiSignedOutMessage, readKimiAuth } from "../lib/kimi-auth.mjs";
 
+import { createDoctorReport, renderDoctorReport } from "../lib/doctor-report.mjs";
+import { unreadAfterWake } from "../lib/doctor-wake.mjs";
+import { wakeIdentity } from "../lib/setup-wake.mjs";
 import { requireOwnerAccount } from "../lib/identity.mjs";
 try { requireOwnerAccount(); }
 catch (error) { console.error(error.message); process.exit(1); }
@@ -61,16 +64,7 @@ const JSON_MODE = process.argv.includes("--json");
 // --fix lets the doctor ACT on the one issue it can fix itself: re-signing herdr (#14579). Every
 // other row stays read-only with its copy-paste fix, so the flag changes exactly one behaviour.
 const FIX_MODE = process.argv.includes("--fix");
-const REPORT = { ok: [], issues: [], notes: [], sections: [] };
-let SECTION = "";
-const say = (line) => { if (!JSON_MODE) console.log(line); };
-const section = (name) => { SECTION = name; REPORT.sections.push(name); say((REPORT.sections.length > 1 ? "\n" : "") + name); };
-const ok = (m) => { REPORT.ok.push({ section: SECTION, message: m }); say(`  ✓ ${m}`); };
-const warn = (m, fix) => { REPORT.issues.push({ section: SECTION, message: m, fix: fix || null }); say(`  ✗ ${m}`); if (fix) say(`      → ${fix}`); issues++; };
-const note = (m) => { REPORT.notes.push({ section: SECTION, message: m }); say(`  – ${m}`); };
-let issues = 0;
-
-say("TRANTOR DOCTOR\n");
+const { report: REPORT, section, ok, warn, note, optional, notSetUp } = createDoctorReport();
 
 // runtime + hub + client version
 section("core");
@@ -91,18 +85,18 @@ else if (["darwin", "linux"].includes(process.platform)) {
   try {
     const { state } = heartbeatService("status");
     if (state === "healthy") ok("machine heartbeat running with a recent successful beat");
-    else warn(`machine heartbeat ${state}`, state === "no recent successful beat"
+    else (state === "no recent successful beat" ? warn : notSetUp)(`machine heartbeat ${state}`, state === "no recent successful beat"
       ? "Check the project hub pin and machine key enrollment, then run trantor machine heartbeat status"
       : "trantor machine heartbeat install");
   } catch (error) { warn(`machine heartbeat status unavailable — ${error.message}`, "trantor machine heartbeat status"); }
 }
 const guardian = guardianStatus({ bus: resolveBusDir(), sampleMs: cfg.resourceGuardian?.sampleMs });
 if (guardian.ok) ok(guardian.message);
-else warn(guardian.message, guardian.fix);
+else optional(guardian.message, guardian.fix);
 if (process.platform === "linux") {
   const system = process.getuid() === 0;
   if (diskTimerStatus(undefined, { system })) ok(`disk janitor: hourly systemd ${system ? "system" : "user"} timer active`);
-  else warn(`disk janitor: hourly systemd ${system ? "system" : "user"} timer inactive`, system ? "trantor disk install" : "trantor disk install; loginctl enable-linger $(id -un)");
+  else optional(`disk janitor: hourly systemd ${system ? "system" : "user"} timer inactive`, system ? "trantor disk install" : "trantor disk install; loginctl enable-linger $(id -un)");
 }
 {
   const row = await enrollDoctorRow({ seatsCanRun: ["claude", "codex", "kimi", "opencode"].some(has) });
@@ -162,7 +156,7 @@ section("project identity");
 section("hub routing");
 {
   const pin = (cfg.hubs || {})[PROJECT] || "";
-  say(`  ${PROJECT} → ${HUB}${pin ? "  (pinned)" : process.env.RELAY_URL ? "  (RELAY_URL override)" : "  (unpinned — falls back to the default)"}`);
+  note(`${PROJECT} → ${HUB}${pin ? "  (pinned)" : process.env.RELAY_URL ? "  (RELAY_URL override)" : "  (unpinned — falls back to the default)"}`);
   const owner = String(cfg.ownerIdentity || "");
   // Unsigned, an enforce hub answers "signature required" and a full hub reads as deserted. Sign
   // as the owner when we have one, and say plainly when we cannot rather than guessing.
@@ -227,10 +221,10 @@ section("duty seat (the fleet watcher)");
     } else if (!lastTurn && lastBoot && Date.now() - lastBoot < 10 * 60e3) {
       note(`duty seat: restarted ${ago(Date.now() - lastBoot)} ago — no turn yet (the kickoff lands within minutes)`);
     } else if (lastTurn) {
-      warn(`duty seat: ALIVE but turnless — the process is up (pid ${pid}) yet its last turn was ${ago(Date.now() - lastTurn)} ago (${when(lastTurn)}); nothing has triaged the fleet since`,
+      optional(`duty seat: ALIVE but turnless — the process is up (pid ${pid}) yet its last turn was ${ago(Date.now() - lastTurn)} ago (${when(lastTurn)}); nothing has triaged the fleet since`,
         "trantor duty up   (a seat that is up but not turning is parked or hub-lost; a restart revives it)");
     } else {
-      warn(`duty seat: process up (pid ${pid}) but NO turn on record — it has never woken`,
+      optional(`duty seat: process up (pid ${pid}) but NO turn on record — it has never woken`,
         "trantor duty up   (restart it; the kickoff turn should land within minutes)");
     }
   }
@@ -240,7 +234,7 @@ section("duty seat (the fleet watcher)");
   const counts = new Map();
   for (const u of Object.values(cfg.hubs || {})) counts.set(u, (counts.get(u) || 0) + 1);
   const fleet = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || cfg.url || "";
-  const signed = cfg.ownerIdentity ? (() => { try { return loadOrCreate(cfg.ownerIdentity, "human"); } catch { return null; } })() : null;
+  const signed = cfg.ownerIdentity ? (() => { try { return loadOrCreate(cfg.ownerIdentity, "human"); } catch { return null; } })() : wakeIdentity();
   const hubGet = (path) => sfetchJson(`${fleet}${path}`, { method: "GET", identity: signed, signal: AbortSignal.timeout(4000) })
     .then((r) => (r?.ok ? r.json() : null)).catch(() => null);
   if (!fleet) {
@@ -254,6 +248,9 @@ section("duty seat (the fleet watcher)");
       }
     }
     const dutySession = st?.dutySession || "";
+    if (!dutySession) for (const row of await unreadAfterWake(hubGet)) {
+      warn(`${row.recipient}: message #${row.id} is still unread after the wake service had its chance`, "Check trantor wake-nudge status and the receiver's Claude socket");
+    }
     const beat = dutySession ? (peers?.sessions || []).find((p) => p.session === dutySession)?.lastSeen || 0 : 0;
     const ageMin = beat ? Math.floor((Date.now() - beat) / 60000) : null;
     const age = ageMin == null ? "no beat yet" : ageMin < 1 ? "beat just now" : ageMin < 60 ? `last beat ${ageMin}m ago` : `last beat ${Math.floor(ageMin / 60)}h ago`;
@@ -271,18 +268,18 @@ section("duty seat (the fleet watcher)");
     if (!st || !peers) {
       // The core section already flags a dead hub; here we only refuse to guess.
       note(`duty seat: hub feed UNKNOWN — ${fleet} did not answer the duty read${cfg.ownerIdentity ? "" : " (no owner identity to sign with)"}`);
-      pid ? ok(`duty seat: process running (pid ${pid})`) : warn("duty seat: not running and its hub feed cannot be checked", FIX_UP);
+      pid ? ok(`duty seat: process running (pid ${pid})`) : optional("duty seat: not running and its hub feed cannot be checked", FIX_UP);
     } else if (pid && dutySession && ageMin != null && ageMin > 5) {
-      warn(`duty seat: process up (pid ${pid}) but the hub heard nothing for ${Math.floor(ageMin / 60) >= 1 ? Math.floor(ageMin / 60) + "h " : ""}${ageMin % 60}m — it is running deaf`, "trantor duty down && trantor duty up");
+      optional(`duty seat: process up (pid ${pid}) but the hub heard nothing for ${Math.floor(ageMin / 60) >= 1 ? Math.floor(ageMin / 60) + "h " : ""}${ageMin % 60}m — it is running deaf`, "trantor duty down && trantor duty up");
     } else if (pid) {
       ok(`duty seat: running (pid ${pid}${dutySession ? `, ${dutySession} on the fleet hub` : ""}, ${age})`);
-      if (process.platform === "darwin" && !keepalive) warn("duty seat: running WITHOUT a keepalive — a crash or reboot leaves it down", FIX_UP);
+      if (process.platform === "darwin" && !keepalive) optional("duty seat: running WITHOUT a keepalive — a crash or reboot leaves it down", FIX_UP);
     } else if (dutySession) {
-      warn(`duty seat: the hub still points at ${dutySession} but no seat process is running — escalations go into a hole`, FIX_UP);
+      optional(`duty seat: the hub still points at ${dutySession} but no seat process is running — escalations go into a hole`, FIX_UP);
     } else if (keepalive) {
-      warn("duty seat: keepalive installed but the seat is down — launchd should have relaunched it", `launchctl list | grep com.trantor.duty   then: trantor duty down && trantor duty up`);
+      optional("duty seat: keepalive installed but the seat is down — launchd should have relaunched it", `launchctl list | grep com.trantor.duty   then: trantor duty down && trantor duty up`);
     } else {
-      warn("duty seat: none — nobody is watching the fleet (undelivered mail and dead seats go unnudged)", FIX_UP);
+      notSetUp("duty seat: optional model-backed triage is not enabled; idle-session wake runs separately", FIX_UP);
     }
   }
 }
@@ -291,6 +288,17 @@ section("duty seat (the fleet watcher)");
 // #14646: a Homebrew node upgrade deletes the versioned Cellar path older launchers pinned, and
 // launchd restarts the job into exit 126 — the seat dies silently while everything else looks
 // installed. Pinned paths must exist now, and a /Cellar/ path is wrong even while it survives.
+section("idle-session wake");
+if (process.platform !== "darwin") notSetUp("idle-session wake is currently macOS only");
+else {
+  const plist = join(H, "Library", "LaunchAgents", "com.trantor.wake-nudge.plist");
+  if (!existsSync(plist) || !wakeIdentity()) warn("wake service or its identity is missing", "trantor setup");
+  else {
+    try { execFileSync("launchctl", ["print", `gui/${process.getuid()}/com.trantor.wake-nudge`], { timeout: 3000, stdio: "ignore" }); ok("idle-session wake service is loaded"); }
+    catch { warn("idle-session wake service is not loaded", "trantor setup"); }
+  }
+}
+
 section("launch agents (com.trantor.*)");
 {
   const AGENTS_DIR = join(H, "Library", "LaunchAgents");
@@ -363,7 +371,7 @@ section("feature canary");
 {
   const canaryBus = resolveBusDir();
   for (const row of canaryDoctorRows({ lastRun: readLastRun(canaryBus), episodes: readEpisodes(canaryBus), recovered: readRecovered(canaryBus), installed: existsSync(join(H, "Library", "LaunchAgents", `${CANARY_LABEL}.plist`)) })) {
-    row.level === "ok" ? ok(row.message) : row.level === "note" ? note(row.message) : warn(row.message, row.fix);
+    row.level === "ok" ? ok(row.message) : row.level === "note" ? note(row.message) : optional(row.message, row.fix);
   }
 }
 
@@ -382,7 +390,7 @@ section("claude (the orchestrator)");
 for (const message of claudeContextWarnings(cfg)) {
   warn(message, "Align contextWindow with Claude Code's autoCompactWindow, or use /autocompact 1M to keep the full window.");
 }
-if (!has("claude")) warn("claude CLI not found", "install Claude Code: https://claude.com/claude-code");
+if (!has("claude")) notSetUp("claude CLI not found", "install Claude Code: https://claude.com/claude-code");
 else {
   const st = read(join(H, ".claude", "settings.json")) || {};
   Object.keys(st.enabledPlugins || {}).some(k => k.startsWith("agent-bus@") || k.startsWith("trantor@"))
@@ -472,7 +480,7 @@ for (const c of CLIS) {
     ? ok(c.authedMsg || `${c.name}: authenticated`)
     : warn(c.unauthedMsg ? c.unauthedMsg() : `${c.name}: NOT authenticated — it will join the bus but fail on its first turn`, c.login);
 }
-if (!installed) warn("no crew CLIs found", "install at least one of: codex, gemini, kimi, opencode — Trantor orchestrates whatever you have");
+if (!installed) notSetUp("no crew CLIs found", "install at least one of: codex, gemini, kimi, opencode — Trantor orchestrates whatever you have");
 
 // ── providers: READY, not merely installed (#6390) ──────────────────────────────────────────
 // The crew-CLI rows above say installed/wired. lib/providers.mjs says READY: one live usage call
@@ -490,6 +498,7 @@ section("providers");
   for (const r of rows) {
     const line = `${r.provider}: ${r.state} — ${r.reason}`;
     if (r.state === "connected") ok(line);
+    else if (!r.auth?.present && ["not_installed", "not_logged_in"].includes(r.state)) notSetUp(line);
     else if (r.state === "unknown") note(line);
     else warn(line, r.actions.includes("paste-key") ? `probe the key first: trantor provider verify ${r.provider} --key sk-…` : null);
   }
@@ -593,11 +602,11 @@ section("trantor state flags");
 section("the brain");
 has("scrooge") || existsSync(join(H, ".local", "bin", "scrooge"))
   ? ok("economics engine installed (routing + cost ledger active)")
-  : warn("economics engine missing — Advisor runs without live pricing; relay_scrooge dormant", "trantor setup   (installs it automatically)");
+  : optional("economics engine missing — Advisor runs without live pricing; relay_scrooge dormant", "trantor setup   (installs it automatically)");
 const prof = read(join(H, ".agent-bus", "profile.json"));
 prof?.providers && Object.keys(prof.providers).length
   ? ok(`quota profile set (${Object.entries(prof.providers).map(([k, v]) => `${k}=${v.plan}`).join(", ")})`)
-  : warn("quota profile not set — the Advisor will assume API billing everywhere", `node ${join(ROOT, "bin", "profile.mjs")} set claude=max codex=plus deepseek=api …  (use YOUR real plans)`);
+  : notSetUp("quota profile not set — the Advisor will assume API billing everywhere", `node ${join(ROOT, "bin", "profile.mjs")} set claude=max codex=plus deepseek=api …  (use YOUR real plans)`);
 
 // fleet — is the crew actually OPERATING, not just installed? Doctor once reported nine key and
 // billing issues while the duty seat had held 48 undelivered messages for 22 hours and finished
@@ -613,7 +622,7 @@ section("iOS simulator driver");
   }
   const status = axeDoctorStatus(process.platform, present, version);
   if (status.kind === "ok") ok(status.message);
-  else if (status.kind === "warn") warn(status.message, `bash ${join(ROOT, "bin", "install-axe.sh")}`);
+  else if (status.kind === "warn") optional(status.message, `bash ${join(ROOT, "bin", "install-axe.sh")}`);
   else note(status.message);
 }
 
@@ -718,7 +727,7 @@ note(seatRetirementDescription(seatRetirementPolicy(readConfig(), resolveProject
   } catch { ok("no seat has parked in the last 24h"); }
 }
 
-say(issues ? `\n${issues} issue(s) — fix the → lines above, then re-run the doctor.` : "\nAll clear — open a claude session in any project and say: \"fire up the crew\".");
-// Must come BEFORE the exit — process.exit() here truncated the report entirely.
+const issues = REPORT.issues.length;
 if (JSON_MODE) console.log(JSON.stringify({ ...REPORT, issueCount: issues }));
+else console.log(renderDoctorReport(REPORT));
 process.exit(issues ? 1 : 0);

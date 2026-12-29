@@ -392,9 +392,10 @@ export function excludeGraftLocally(dir) {
     if (!out) return "";
     const file = isAbsolute(out) ? out : join(dir, out);
     const cur = existsSync(file) ? readFileSync(file, "utf8") : "";
-    if (/^\/?graft\/?$/m.test(cur)) return file;
+    const missing = ["graft/", ".ignore"].filter(entry => !cur.split(/\r?\n/).some(line => line.replace(/^\//, "") === entry));
+    if (!missing.length) return file;
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, cur + (cur && !cur.endsWith("\n") ? "\n" : "") + "graft/\n");
+    writeFileSync(file, cur + (cur && !cur.endsWith("\n") ? "\n" : "") + missing.join("\n") + "\n");
     return file;
   } catch { return ""; }
 }
@@ -436,6 +437,21 @@ export function ensureHerdrSignedForOpen({ dry = false, platform = process.platf
   return result;
 }
 
+export function missingClaudePlugin(home, dir = "") {
+  try {
+    const enabled = {};
+    for (const base of [home, dir].filter(Boolean)) {
+      try { Object.assign(enabled, JSON.parse(readFileSync(join(base, ".claude", "settings.json"), "utf8")).enabledPlugins || {}); } catch {}
+    }
+    const installed = JSON.parse(readFileSync(join(home, ".claude", "plugins", "installed_plugins.json"), "utf8")).plugins || {};
+    for (const [name, active] of Object.entries(enabled)) {
+      if (active !== true || !/^(trantor|agent-bus)@/.test(name)) continue;
+      if ((installed[name] || []).some(entry => entry.installPath && existsSync(join(entry.installPath, ".claude-plugin", "plugin.json")))) return "";
+    }
+  } catch {}
+  return "Claude's Trantor plugin is missing or disabled. Before using this session, run:\n  claude plugin marketplace add sashabogi/trantor\n  claude plugin install trantor";
+}
+
 export async function openOrchestrator(ctx, args) {
   let parsed;
   try { parsed = parseArgs(args); }
@@ -445,6 +461,7 @@ export async function openOrchestrator(ctx, args) {
     Object.assign(ctx, resolveOrchestratorDir(ctx, parsed.project), { permissions: parsed.permissions });
     if (ctx.env.TRANTOR_SWITCH_FRESH === "1") parsed.model ||= "";
     Object.assign(ctx, resolveOrchestratorChoice(ctx, parsed), { explicitAgent: !!parsed.agent });
+    if (ctx.agent === "claude") { const message = missingClaudePlugin(ctx.home, ctx.dir); if (message) console.error(message); }
     if (parsed.kickoffFile) ctx.kickoff = kickoffPrompt(ctx.agent, parsed.kickoffFile);
     const config = ctx.config ?? readConfig(ctx.env, ctx.home);
     ctx.hub = config.hubs?.[ctx.project] || ctx.env.CREW_HUB || ctx.hub || resolveHubInfo(ctx.project, ctx.env).url;

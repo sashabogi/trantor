@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { serviceSpec } from "../lib/service-catalog.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
@@ -19,8 +20,8 @@ import { publishBudgetSnapshot } from "../lib/balance-publish.mjs";
 import { createBudgetPublisher, machineHasWorkingSeat, probeBudgetSnapshot } from "../lib/budget-publisher.mjs";
 import { createReleaseWatch } from "../lib/release-restart.mjs";
 
-export const BALANCES_LABEL = "com.trantor.balances";
-export const BALANCES_UNIT = "trantor-balances.service";
+export const BALANCES_LABEL = serviceSpec("balances").label;
+export const BALANCES_UNIT = serviceSpec("balances").units[0];
 const SELF = fileURLToPath(import.meta.url);
 const BALANCES_SCRIPT = join(dirname(SELF), "balances.mjs");
 const xml = value => String(value).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]);

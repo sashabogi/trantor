@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { serviceSpec } from "../lib/service-catalog.mjs";
 // trantor seats — declare which project lives in which directory, see which ones are missing, and
 // put them back after a reboot that reopened every window in $HOME. Run with no arguments for the
 // full command list.
@@ -21,7 +22,7 @@ const rest = args.slice(1).filter(a => !a.startsWith("--"));
 const IS_MAIN = isMain(import.meta.url);
 
 const G = "\x1b[32m", O = "\x1b[1;38;5;208m", D = "\x1b[2m", R = "\x1b[0m";
-const LABEL = "com.trantor.seats";
+const LABEL = serviceSpec("seats").label;
 const PLIST = join(homedir(), "Library", "LaunchAgents", `${LABEL}.plist`);
 
 function printStatus() {

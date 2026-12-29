@@ -2,7 +2,7 @@
   case "$account_home" in /*) ;; *) fail 'The account needs an absolute home folder.' ;; esac
   case "$system" in
     Darwin)
-      label="com.trantor.machine.$account"
+      label=@@MACHINE_LABEL@@
       plist="/Library/LaunchDaemons/$label.plist"
       if [ -e "$plist" ] || [ -L "$plist" ]; then
         [ ! -L "$plist" ] && [ -f "$plist" ] && [ "$(owner_mode "$plist")" = 0:644 ] && [ -f "$state/boot-$account" ] || fail 'An unmanaged boot service already uses this name. Ask an administrator to review it.'

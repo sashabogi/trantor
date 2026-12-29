@@ -1,0 +1,234 @@
+[
+  {
+    "id": "hub",
+    "writers": [
+      "deploy/setup.sh",
+      "deploy/install-linux-hub.sh"
+    ],
+    "matches": [
+      "/hub.mjs"
+    ],
+    "launchers": [],
+    "label": "com.trantor.hub",
+    "units": [
+      "trantor-hub.service"
+    ],
+    "scope": "system"
+  },
+  {
+    "id": "wake",
+    "writers": [
+      "bin/wake-nudge.mjs"
+    ],
+    "matches": [
+      "/bin/wake-nudge.mjs",
+      "/launchers/trantor-wake-nudge"
+    ],
+    "launchers": [
+      "trantor-wake-nudge"
+    ],
+    "label": "com.trantor.wake-nudge"
+  },
+  {
+    "id": "duty",
+    "writers": [
+      "bin/duty.mjs"
+    ],
+    "matches": [
+      "/bin/crew-runner.mjs",
+      "/duty-launcher.sh",
+      "/launchers/trantor-duty"
+    ],
+    "launchers": [
+      "trantor-duty"
+    ],
+    "label": "com.trantor.duty"
+  },
+  {
+    "id": "herdr",
+    "writers": [
+      "bin/herdr-agent.mjs"
+    ],
+    "matches": [
+      "/launchers/trantor-herdr",
+      "trantor-herdr-restore.sh"
+    ],
+    "launchers": [
+      "trantor-herdr"
+    ],
+    "label": "com.trantor.herdr"
+  },
+  {
+    "id": "seats",
+    "writers": [
+      "bin/seats.mjs"
+    ],
+    "matches": [
+      "/bin/seats.mjs",
+      "/launchers/trantor-seats"
+    ],
+    "launchers": [
+      "trantor-seats"
+    ],
+    "label": "com.trantor.seats"
+  },
+  {
+    "id": "disk",
+    "writers": [
+      "bin/disk.mjs",
+      "lib/disk-schedule.mjs"
+    ],
+    "matches": [
+      "/bin/disk.mjs",
+      "/launchers/trantor-disk",
+      "Unit=trantor-disk.service",
+      "Description=Trantor safe disk janitor",
+      "Description=Hourly Trantor disk cleanup"
+    ],
+    "launchers": [
+      "trantor-disk"
+    ],
+    "label": "com.trantor.disk",
+    "units": [
+      "trantor-disk.timer",
+      "trantor-disk.service"
+    ],
+    "scope": "both"
+  },
+  {
+    "id": "canary",
+    "writers": [
+      "bin/canary.mjs",
+      "lib/canary/canary.mjs"
+    ],
+    "matches": [
+      "/bin/canary.mjs",
+      "/launchers/trantor-canary"
+    ],
+    "launchers": [
+      "trantor-canary"
+    ],
+    "label": "com.trantor.canary"
+  },
+  {
+    "id": "balances",
+    "writers": [
+      "bin/balances-agent.mjs"
+    ],
+    "matches": [
+      "/bin/balances-agent.mjs",
+      "/launchers/trantor-balances"
+    ],
+    "launchers": [
+      "trantor-balances"
+    ],
+    "label": "com.trantor.balances",
+    "units": [
+      "trantor-balances.service"
+    ],
+    "scope": "both"
+  },
+  {
+    "id": "guardian",
+    "writers": [
+      "lib/guardian/service.mjs"
+    ],
+    "matches": [
+      "/bin/resource-guardian.mjs",
+      "/launchers/trantor-resource-guardian",
+      "/resource-guardian-launch.sh"
+    ],
+    "launchers": [
+      "trantor-resource-guardian"
+    ],
+    "label": "com.trantor.resource-guardian",
+    "units": [
+      "trantor-resource-guardian.service"
+    ],
+    "scope": "both"
+  },
+  {
+    "id": "heartbeat",
+    "writers": [
+      "lib/machine-heartbeat.mjs"
+    ],
+    "matches": [
+      "/bin/machine-heartbeat.mjs",
+      "/launchers/trantor-machine-heartbeat"
+    ],
+    "launchers": [
+      "trantor-machine-heartbeat"
+    ],
+    "label": "com.trantor.machine-heartbeat",
+    "units": [
+      "trantor-machine-heartbeat.service"
+    ],
+    "scope": "both"
+  },
+  {
+    "id": "relay",
+    "writers": [
+      "lib/relay-service.mjs"
+    ],
+    "matches": [
+      "/bin/relay.mjs",
+      "/launchers/trantor-relay",
+      "/relay-launcher.sh",
+      "/relay-launch.sh"
+    ],
+    "launchers": [
+      "trantor-relay"
+    ],
+    "label": "com.trantor.relay",
+    "units": [
+      "trantor-relay.service"
+    ],
+    "scope": "both"
+  },
+  {
+    "id": "enroll",
+    "writers": [
+      "lib/enroll-broker/service.mjs"
+    ],
+    "matches": [
+      "/bin/enroll-broker.mjs"
+    ],
+    "launchers": [],
+    "units": [
+      "trantor-enroll.service"
+    ],
+    "scope": "system"
+  },
+  {
+    "id": "capabilities",
+    "writers": [
+      "engine/install.sh"
+    ],
+    "matches": [
+      "/scrooge-capabilities"
+    ],
+    "launchers": [],
+    "label": "com.tokenscrooge.capabilities",
+    "cron": "5 9 * * 1",
+    "cronCommand": ".local/bin/scrooge-capabilities",
+    "cronLog": ".token-scrooge/capabilities-refresh.log"
+  },
+  {
+    "id": "machine",
+    "writers": [
+      "lib/machine-join/boot.sh",
+      "lib/machine-join/script.mjs",
+      "lib/machine-setup/scripts.mjs"
+    ],
+    "matches": [
+      "/.local/share/trantor-machine/supervisor.sh"
+    ],
+    "launchers": [],
+    "label": "com.trantor.machine.{account}",
+    "units": [
+      "trantor-machine.service"
+    ],
+    "scope": "user",
+    "daemon": true
+  }
+]

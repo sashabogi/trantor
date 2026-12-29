@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { serviceSpec } from "../lib/service-catalog.mjs";
 // Keep herdr alive across reboot; Trantor restores opted-in orchestrators after its server returns.
 // Server lifetime and conversation restore are separate: `trantor open` resumes the project session.
 import { isMain } from "../lib/is-main.mjs";
@@ -12,7 +13,7 @@ import { nodeResolverSnippet } from "../lib/launch-node.mjs";
 import { programArgumentsXml, serviceLauncherPath, writeServiceLauncher } from "../lib/launchd.mjs";
 import { busDir } from "../lib/project.mjs";
 
-const LABEL = "com.trantor.herdr";
+const LABEL = serviceSpec("herdr").label;
 const PLIST = join(homedir(), "Library", "LaunchAgents", `${LABEL}.plist`);
 const LOG = "/tmp/trantor-herdr-server.log";
 const RESTORE_LOG = "/tmp/trantor-herdr-restore.log";

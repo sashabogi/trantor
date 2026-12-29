@@ -5,31 +5,39 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/deploy/node-path.sh"
 NODE="$(pick_node)"
 [ -z "$NODE" ] && { echo "node >= 18 required"; exit 1; }
+SETUP_FAILED=0
 mkdir -p "$HOME/.agent-bus"
 [ -f "$HOME/.agent-bus/config.json" ] || echo '{"url":"http://127.0.0.1:4477"}' > "$HOME/.agent-bus/config.json"
 touch "$HOME/.agent-bus/.env"   # one place for provider API keys (e.g. DEEPSEEK_API_KEY=…)
 if [ "$(uname)" = "Darwin" ]; then
-  PL="$HOME/Library/LaunchAgents/com.trantor.hub.plist"
+  mkdir -p "$HOME/Library/LaunchAgents"
+  HUB_LABEL="$("$NODE" "$REPO/lib/service-catalog.mjs" hub label)"
+  PL="$HOME/Library/LaunchAgents/$HUB_LABEL.plist"
   # #14646: no node path is baked in — the plist's bash -c resolves node at exec time, so a
   # `brew upgrade node` cannot delete the binary out from under launchd.
   sed -e "s|__REPO__|$REPO|" "$REPO/deploy/com.trantor.hub.plist" > "$PL"
-  launchctl bootout "gui/$(id -u)/com.trantor.hub" 2>/dev/null || true
-  # bootstrap can fail when the label is still loading or already loaded; retry once, then carry on
-  # (the rest of setup must not abort under set -e).
+  launchctl bootout "gui/$(id -u)/$HUB_LABEL" 2>/dev/null || true
+  # Retry a teardown race once; finish wiring but preserve the failure in the exit status.
+  HUB_LOADED=1
   if ! launchctl bootstrap "gui/$(id -u)" "$PL" 2>/dev/null; then
     sleep 1
-    launchctl bootout "gui/$(id -u)/com.trantor.hub" 2>/dev/null || true
+    launchctl bootout "gui/$(id -u)/$HUB_LABEL" 2>/dev/null || true
     launchctl bootstrap "gui/$(id -u)" "$PL" 2>/dev/null \
-      || echo "  (launchd did not load the hub service; start it with: trantor hub — setup continues)"
+      || HUB_LOADED=0
   fi
-  echo "✓ hub service installed (starts at login, restarts on crash)"
+  if [ "$HUB_LOADED" -eq 1 ]; then
+    echo "✓ hub service installed (starts at login, restarts on crash)"
+  else
+    echo "  launchd did not load the hub service; retry: trantor setup" >&2
+    SETUP_FAILED=1
+  fi
 else
   echo "Linux: run the hub under systemd/tmux:  RELAY_PORT=4477 node $REPO/hub.mjs"
 fi
 # the economics engine — vendored in engine/, installed automatically (it IS the brain)
 if [ -f "$REPO/engine/install.sh" ]; then
   echo "▸ installing the economics engine (routing + cost ledger)…"
-  bash "$REPO/engine/install.sh" >/dev/null 2>&1 \
+  bash "$REPO/engine/install.sh" --no-setup \
     && echo "✓ economics engine installed" \
     || echo "  (engine install failed — Trantor still works; the Advisor runs without live pricing. Retry: trantor setup)"
   case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "  note: add ~/.local/bin to your PATH";; esac
@@ -50,7 +58,7 @@ graft_works() {
   return "$rc"
 }
 if ! graft_works; then
-  echo "▸ installing Graft (code-graph MCP tools for the seats)…"
+  echo "▸ installing global npm package @nanonets/graft (code-graph tools)…"
   npm install -g @nanonets/graft >/dev/null 2>&1 || true
 fi
 if graft_works; then
@@ -63,9 +71,16 @@ else
   echo "  (Graft install failed — seats keep working without graft_* tools; retry: npm install -g @nanonets/graft)"
 fi
 
-node "$REPO/bin/connect.mjs"
+"$NODE" "$REPO/bin/connect.mjs"
+if [ "$(uname)" = "Darwin" ]; then
+  echo "▸ installing com.trantor.wake-nudge (no model; wakes local idle Claude sessions)"
+  "$NODE" "$REPO/bin/wake-nudge.mjs" setup || SETUP_FAILED=1
+else
+  echo "Idle-session wake service: macOS only; not installed on Linux."
+fi
 echo
-node "$REPO/bin/doctor.mjs" || true
+"$NODE" "$REPO/bin/doctor.mjs" || true
 echo
 echo "Next: claude plugin marketplace add sashabogi/trantor && claude plugin install trantor"
 echo "Then: open Claude Code in any project and say \"fire up the crew\""
+exit "$SETUP_FAILED"
