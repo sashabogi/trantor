@@ -1,10 +1,7 @@
 #!/usr/bin/env node
-// dsh profile regen drill (#6888 item 3). `trantor connect` used to short-circuit the dsh branch
-// on patch-file EXISTENCE, so a profile written by an older connect never gained the rows a newer
-// connect writes. The gate is now content-based: every row id this connect would write must
-// already be in the patch; a missing one regenerates (backed up). #14536: graft is no longer an
-// agent MCP server, so connect writes no graft row and strips the graft entries older versions wrote.
-// Everything runs in a temp HOME with stub binaries; no live config is touched.
+// dsh profile regen drill (#6888 item 3): the gate is content-based — a profile missing any row this
+// connect writes is regenerated (backed up), not skipped. #14536: graft is no longer wired; connect
+// strips the graft entries older versions wrote. Temp HOME, stub binaries; no live config is touched.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync, rmSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -60,7 +57,9 @@ const setup = ({ withGraft, profile, codexToml, geminiJson, opencodeJson }) => {
   spawnSync("git", ["init", "-q"], { cwd: repo });
   const run = (args = []) => spawnSync(process.execPath, [join(ROOT, "bin", "connect.mjs"), ...args], {
     cwd: repo,
-    env: { ...drillEnv(), HOME: home, PATH: `${fakebin}:/usr/bin:/bin` },
+    // #18804: the legacy gemini CLI is wired only for a paid GEMINI_API_KEY; agy (own login) is
+    // the Google-login path. These drills stub gemini, so they play the paid-key user.
+    env: { ...drillEnv({ GEMINI_API_KEY: "sk-drift" }), HOME: home, PATH: `${fakebin}:/usr/bin:/bin` },
     encoding: "utf8",
   });
   return { work, home, prof, run, patchPath: join(prof, "cordis.patch.yml") };

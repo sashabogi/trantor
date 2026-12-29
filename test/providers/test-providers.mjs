@@ -199,10 +199,16 @@ const one = async (provider, table, opts = {}) => (await statusOf(table, opts)).
   const r = await balancesProbeForDrills("dsh", {}, async () => [{ provider: "deepseek", ok: true, kind: "prepaid", remaining: 5, currency: "USD" }]);
   ok("dsh's probe rides the deepseek adapter and is rebranded to dsh", r.provider === "dsh" && r.remaining === 5, JSON.stringify(r));
 }
-// agy: installed but no probe wired — honest unknown, never "binary exists = connected".
+// agy: the balances probe is wired now — an EMPTY probe stays honest "unknown" (never
+// "binary exists = connected"); a live signed-in row connects; a logged-out row says so.
 {
-  const r = await one("agy", {}, { bin: ["agy"] });
-  ok("agy installed with no probe → unknown with a how-to-check reason", r.state === "unknown" && /agy/.test(r.reason), r.reason);
+  const none = await one("agy", {}, { bin: ["agy"] });
+  ok("agy installed but the probe returns nothing → unknown, never connected from the binary alone", none.state === "unknown", none.reason);
+  const live = await one("agy", { agy: { provider: "agy", ok: true, kind: "windows", signedIn: true, quotaGroup: "Gemini Models",
+    windows: [{ name: "5h", usedPct: 12 }, { name: "7d", usedPct: 30 }] } }, { bin: ["agy"] });
+  ok("agy with a live signed-in probe → connected", live.state === "connected", live.reason);
+  const out = await one("agy", { agy: { provider: "agy", ok: false, reason: "not_logged_in", error: "authentication required — run agy login" } }, { bin: ["agy"] });
+  ok("agy logged out → not_logged_in naming agy login", out.state === "not_logged_in" && /agy login/.test(out.reason), out.reason);
 }
 
 // --- 3. the verify seam: a CANDIDATE key is probed, NOTHING is written ---

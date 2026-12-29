@@ -40,7 +40,7 @@ It has three parts:
 | **Git** | Crew worktrees | Seats commit on isolated `seat/<name>` branches |
 | **macOS (Apple silicon)** | Desktop app | Optional on Linux machines that only host remote seats or a shared hub |
 | **herdr** (recommended) | Hosted panes and reboot recovery | Keeps orchestrator and seat terminals alive across window closes and reboots (install the executable from [herdr.dev](https://herdr.dev), then run `trantor herdr install` to install its login agent) |
-| **At least one agent CLI** | Orchestrator and seats | Sign in with the accounts or API keys you already use — Claude Code, Codex, Kimi Code, OpenCode, DeepSeek Harness (`dsh`), or Qwen |
+| **At least one agent CLI** | Orchestrator and seats | Sign in with the accounts or API keys you already use — Claude Code, Codex, Kimi Code, OpenCode, DeepSeek Harness (`dsh`), Qwen, or Gemini through Google Antigravity (`agy`) |
 
 ### 1. Install the CLI and plugin
 
@@ -49,7 +49,7 @@ npm install -g trantor
 trantor setup
 ```
 
-`trantor setup` installs the local hub service, initializes `~/.agent-bus/`, wires installed agent CLIs to Trantor's relay MCP tools, and finishes with `trantor doctor`.
+`trantor setup` installs the local hub service, initializes `~/.agent-bus/`, wires installed agent CLIs to Trantor's relay MCP tools, and finishes with `trantor doctor`. `trantor doctor --setup` shows what Trantor needs from Claude Code and Codex and adds each thing on request; the desktop app has the same list under Settings, Your setup.
 
 Give Claude Code the Trantor plugin so your Claude sessions can orchestrate crews:
 

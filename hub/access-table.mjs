@@ -1,21 +1,11 @@
 // The one answer to "who may call this route". A route without a row does not exist: the hub answers 404.
-
 // needs     public, signed (any enrolled key), or the least role: read, write, approver, owner
-// project   where the project comes from that the role is asked about (hub/access-projects.mjs); "none" for the whole hub,
-//           whatever project the request names
+// project   where the project comes from (hub/access-projects.mjs); "none" for the whole hub, whatever project it names
+// unnamed   who passes when no project comes out: route (the route checks), shared (fleet facts), home (own project); left out: only the role on "*"
 
-// unnamed   which signers pass when no project comes out of that. Left out: only those with the role on "*".
-//             route   the role on any project; the route itself checks every row it shows or changes
-//             shared  the role on any project; the whole fleet gets the same answer
-//             home    those with the role on their own project
-
-// person    what only a person's key may do, whatever the role
-// duty      the duty seat may do this in every project; it may read everywhere anyway
-// crosses   the project acted on, which may be another than the signer's when the owner linked the two (#6228)
-
-// by        "speaker": the body names the person whose words the signer passes on. "route": the route refuses any
-//           name but the signer's. "stored": the route keeps it, so the hub adds the signer's name where it is missing.
-//           Everywhere but "speaker" and "route" the hub writes the signer's name over any other
+// person    what only a person's key may do; duty: the duty seat in every project; crosses: an explicitly linked project (#6228)
+// by        "speaker" passes another's named words; "route" refuses any name but the signer's; "stored" keeps the name;
+//           everywhere but "speaker" and "route" the hub writes the signer's name over any other
 const row = (method, path, needs, project, more) => Object.freeze({ method, path, needs, project, ...more });
 const get = (path, needs, project, more) => row("GET", path, needs, project, more);
 const put = (path, needs, project, more) => row("PUT", path, needs, project, more);

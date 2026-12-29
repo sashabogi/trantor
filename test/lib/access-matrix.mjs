@@ -8,7 +8,7 @@ import { createAuthRuntime } from "../../hub/auth.mjs";
 const FILE = fileURLToPath(new URL("../fixtures/access-answers.json", import.meta.url));
 export const frozen = () => JSON.parse(readFileSync(FILE, "utf8"));
 
-const GET = ["/live/settings", "/live", "/live/all", "/live/item", "/live/file", "/", "/ui", "/health", "/_op", "/balances", "/capacity", "/capture/status", "/card", "/catchup", "/claims", "/contracts", "/contracts/transfer",
+const GET = ["/live/settings", "/live", "/live/all", "/live/finished", "/live/item", "/live/file", "/", "/ui", "/health", "/_op", "/balances", "/capacity", "/capture/status", "/card", "/catchup", "/claims", "/contracts", "/contracts/transfer",
   "/crew/roster", "/devices", "/dispatch/a1", "/dispatch/a1/top-up", "/dispatcher/account-binding-repairs/r1", "/dispatcher/pacing",
   "/dispatcher/policy", "/dispatcher/rollout", "/economics", "/events", "/focus", "/grants", "/handoffs", "/history", "/holds",
   "/inbox", "/intake", "/keys/usage", "/learning", "/lessons", "/machines/health", "/needs-you", "/notification/resolve", "/orchestrator/lease",
@@ -18,7 +18,7 @@ const GET = ["/live/settings", "/live", "/live/all", "/live/item", "/live/file",
   "/session/prompt", "/session/prompts", "/session/prompts/status", "/stream", "/tasks", "/telemetry/attempts", "/telemetry/turns",
   "/verify-gates", "/worktree-status"];
 const PUT = ["/projects/:project/checks", "/projects/:project/git-policy"];
-const POST = ["/live/settings", "/live/item", "/live/file", "/live/remove", "/enroll", "/invite", "/advise", "/balances", "/capture/approve", "/capture/ask", "/capture/reply", "/claim",
+const POST = ["/live/settings", "/live/item", "/live/file", "/live/remove", "/live/seen", "/enroll", "/invite", "/advise", "/balances", "/capture/approve", "/capture/ask", "/capture/reply", "/claim",
   "/contracts/transfer", "/crew/command", "/crew/roster", "/delivered", "/device/live-activity/register",
   "/device/live-activity/unregister", "/device/register", "/device/unregister", "/dispatch", "/dispatch/a1/acceptance",
   "/dispatch/a1/events", "/dispatch/a1/heartbeat", "/dispatch/a1/stop", "/dispatch/a1/top-ups/t1/decision", "/dispatch/a1/verify",

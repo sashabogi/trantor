@@ -46,7 +46,9 @@ const setup = (clis, configs = {}, raw = {}) => {
   for (const [rel, body] of Object.entries(raw)) writeOne(join(home, rel), body);
   const run = (args = []) => spawnSync(process.execPath, [join(ROOT, "bin", "connect.mjs"), ...args], {
     cwd: repo,
-    env: drillEnv({ HOME: home, AGENT_BUS_DIR: bus, PATH: `${fakebin}:/usr/bin:/bin` }),
+    // #18804: the legacy gemini CLI is wired only for a paid GEMINI_API_KEY (agy, with its own
+    // login, is the Google-login path) — the gemini case below plays the paid-key user.
+    env: drillEnv({ HOME: home, AGENT_BUS_DIR: bus, PATH: `${fakebin}:/usr/bin:/bin`, GEMINI_API_KEY: "sk-drift" }),
     encoding: "utf8",
   });
   return { work, home, bus, fakebin, repo, run };

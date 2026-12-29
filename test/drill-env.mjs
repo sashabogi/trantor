@@ -19,6 +19,9 @@ export const DRILL_IDENTITY_VARS = [
   "TRANTOR_STATE_ASSEMBLE", "TRANTOR_ORCHESTRATION_FILE",
   // #14897: interactive hook fixtures must not inherit a runner's focus-card opt-out.
   "TRANTOR_NO_FOCUS",
+  // The handoff/baton spawn opt-outs ride a live seat's env with the SAME value the runner stamps
+  // on its own launch, so a launch looks like it set nothing and the env-pin drills lose the keys.
+  "TRANTOR_NO_HANDOFF_SPAWN", "TRANTOR_NO_BATON_SPAWN",
   // #14847: the A/B arm flags, same reason — a lean seat running the suite would hand every spawned
   // runner the lean contract and fail the drills that pin the full RULES text.
   "TRANTOR_LEAN_CONTRACT", "TRANTOR_SEAT_TIMEOUTS",

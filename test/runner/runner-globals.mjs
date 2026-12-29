@@ -1,3 +1,5 @@
+import { AGY_SEAT_COMMANDS } from "../../lib/agy-cli.mjs";
+import { agyTurn } from "../../lib/seat-drivers/agy.mjs";
 import { chooseQuotaContinuation } from "../../lib/quota-continuation.mjs";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -735,6 +737,8 @@ export function runnerGlobals(
   const globals = {
     spawnSeat: (shell, options) => globals.spawnSync("/bin/bash", ["-c", shell], options),
     CREW_ADAPTER_VERSION,
+    AGY_SEAT_COMMANDS,
+    agyTurn,
     ROLE: "seat",
     chooseQuotaContinuation,
     loadQuotaCapabilities: () => ({}),

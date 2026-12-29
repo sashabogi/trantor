@@ -31,6 +31,7 @@ function runnerContext(configuredLabel) {
   const timers = [];
   const context = createContext({
     CREW_ADAPTER_VERSION: "crew-v3", ROLE: "seat",
+    DRIVER: "claude",
     process: { env: {} }, cli: {}, join: (...parts) => parts.join('/'), homedir: () => '/fixture',
     resolveKeys: env => env, resolveSecrets: () => { secretsReads.push(true); return {}; },
     runnerAccountIdentity: ({ harness }) => {

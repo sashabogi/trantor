@@ -20,6 +20,7 @@ test("crew seat JSON shares launch specs, tiers and availability with the human 
     return provider === "deepseek" ? 0 : 2;
   });
   assert.deepEqual(rows, [
+    { agent: "gemini", spec: "gemini", tier: "", available: false, brought: false, models: null },
     { agent: "codex", spec: "codex", tier: "capped-sub", available: true, brought: false, models: null },
     { agent: "kimi", spec: "kimi", tier: "", available: false, brought: false, models: null },
     { agent: "deepseek", spec: "deepseek:deepseek", tier: "api", available: true, brought: false, models: 0 },
@@ -49,7 +50,7 @@ test("provider list --json emits only launchable seat rows, without status prose
     });
     assert.equal(result.status, 0, result.stderr);
     const rows = JSON.parse(result.stdout);
-    assert.deepEqual(rows.map(row => row.agent), ["codex", "kimi", "deepseek", "glm", "openrouter", "lab"]);
+    assert.deepEqual(rows.map(row => row.agent), ["gemini", "codex", "kimi", "deepseek", "glm", "openrouter", "lab"]);
     assert.equal(rows.find(row => row.agent === "glm").spec, "glm:zai-coding-plan");
     assert.equal(rows.find(row => row.agent === "deepseek").models, 2);
     assert.equal(rows.find(row => row.agent === "openrouter").available, false);

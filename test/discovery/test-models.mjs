@@ -39,7 +39,7 @@ test("all native and configured OpenCode providers have source-attributed eviden
     calls.push([binary, args]);
     return options().command(binary, args);
   } }));
-  assert.deepEqual(rows.map(row => row.provider), ["codex", "kimi", "claude", "gemini", "qwen", "zai-coding-plan", "lab"]);
+  assert.deepEqual(rows.map(row => row.provider), ["codex", "kimi", "claude", "gemini", "qwen", "agy", "zai-coding-plan", "lab"]);
   rows.forEach(row => resultSchema.parse(row));
   const glm = rowFor(rows, "zai-coding-plan").models;
   assert.equal(glm.length, 1);

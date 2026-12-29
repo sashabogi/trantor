@@ -4,6 +4,23 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.176 (2026-12-29)
+
+- There's an eye in the side rail while an agent is making something, in any project. Its ring fills as the work goes on and turns green when it's done. Point at it to see everything that's being made, click to open it.
+- The eye goes away once you've looked. Looking on the iPhone counts too, from TestFlight build 51 on.
+- "Your setup" is new in Settings, and a step when you first open Trantor. It shows what Trantor needs from Claude Code and Codex. Nothing changes until you click, and what you switch on there you can undo.
+- Gemini shows up next to the other agents, with how much of your Google plan is used.
+- In Live, films show a picture before you play them, and every item has a name.
+- Notes that agents and hooks send each other look like system messages in the chat. Some of them looked as if you had written them.
+- This needs CLI 0.18.291 on the hub.
+
+## CLI 0.18.291 (2026-12-29)
+
+- Gemini can work as an agent on your Google plan, through Google's Antigravity command line. Install `agy`, run `agy login`, then `trantor up gemini`.
+- `trantor doctor --setup` checks your Claude Code and Codex setup. `--fix` adds one thing, `--undo` takes it out again, and your own settings are left alone.
+- `trantor live start` asks for a title, so two films don't look like one.
+- The hub remembers what you've looked at in Live, so your Mac and iPhone agree.
+
 ## Trantor 2.1.175 (2026-12-29)
 
 - The Live card above the message box has a close button. Closed means closed, and only something new brings a card back.

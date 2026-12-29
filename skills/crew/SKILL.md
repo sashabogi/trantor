@@ -63,8 +63,9 @@ Every coding agent runs as a seat started here, never with `codex exec`, `claude
 
 `agent:provider` picks the best live model and `agent:provider/model` pins one. Never type a model id
 from memory: `trantor models <provider>` lists them. The user can add any opencode provider
-(`trantor provider add`), so a `launch` you don't recognize is fine. Never start `gemini` unless the
-user holds a paid enterprise key: the free seat is retired and crash-loops. A remote seat's worktree needs
+(`trantor provider add`), so a `launch` you don't recognize is fine. `gemini` runs on
+the user's Google plan through `agy` (signed in with `agy login` on that machine); without `agy` it needs a
+paid GEMINI_API_KEY. A remote seat's worktree needs
 `node_modules` before its first contract (`pnpm install --frozen-lockfile` there).
 
 ## 4. Contracts

@@ -8,12 +8,13 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { sumDshLog } from "../../lib/seat-drivers/dsh.mjs";
+import { AGY_SEAT_COMMANDS } from "../../lib/agy-cli.mjs";
 import { seatDriver } from "../../lib/seat-drivers/index.mjs";
 import { CODEX_SID, KIMI_SID, OPENCODE_SID, recordTurn } from "../lib/seat-recordings.mjs";
 import { RUNNER_SOURCE } from "./runner-globals.mjs";
 
 const start = RUNNER_SOURCE.indexOf("const CLI = {");
-const TABLE = runInNewContext(`${RUNNER_SOURCE.slice(start, RUNNER_SOURCE.indexOf("const NATIVE =", start))}\nCLI`, { join, homedir });
+const TABLE = runInNewContext(`${RUNNER_SOURCE.slice(start, RUNNER_SOURCE.indexOf("const NATIVE =", start))}\nCLI`, { join, homedir, AGY_SEAT_COMMANDS });
 const PROGRAMS = ["claude", "codex", "kimi", "opencode", "dsh", "gemini"];
 
 const READS = {
