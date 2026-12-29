@@ -4,6 +4,15 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.177 (2026-12-29)
+
+- A message you sent leaves the message box and stays gone, also after a restart. Before, it could come back when the chat had lost its connection for a moment.
+- Words you haven't sent are kept. What you type while Trantor is still starting joins the draft from before, and nothing gets overwritten.
+- If you paste text together with a picture of it, for example from an Office app, both go in.
+- Live shows whole pictures and upright films, on the cards and when you open them. Click one to see it large, with zoom, next and previous.
+- The columns in Live follow the width of its panel, so titles stay readable at the side.
+- The eye's list is sorted by project, yours first and the newest on top. "Mark all as seen" clears what's finished, and older things leave by themselves after a day.
+
 ## CLI 0.18.293 (2026-12-29)
 
 - The hub does much less work in the background. Every few seconds it read all cards in full just to plan, which could make the board and the chat wait.
