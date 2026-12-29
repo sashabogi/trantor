@@ -38,31 +38,61 @@ test('seen is private, per person and revision; idempotent across restart and re
   assert.equal(f.live.list('alpha', 'alice')[0].seen, false);
 });
 
-test('all defaults to the legacy hour and adds 30-day unseen stopped/done only on opt-in', t => {
+test('all defaults to the legacy hour; the eye keeps unseen finished work for a day', t => {
   const f = fixture(); t.after(f.close);
+  for (const person of ['alice', 'bob']) f.live.all(() => true, person, true);
   f.add('done', { state: 'done' }); f.add('stopped', { state: 'stopped', progress: .4 });
   f.live.seen('alpha', 'done', 'alice');
   assert.deepEqual(f.live.all(() => true, 'alice').map(i => i.id), ['done']);
   assert.equal(f.live.all(() => true, 'alice')[0].seen, true);
+  assert.equal(f.live.all(() => true, 'alice')[0].startedAt, undefined);
   assert.equal(f.live.all(() => true, 'alice', true).length, 2);
+  assert.equal(f.live.all(() => true, 'alice', true)[0].startedAt, 100 * 86400e3);
   f.advance(3600e3);
   assert.deepEqual(f.live.all(() => true, 'alice'), []);
   assert.deepEqual(f.live.all(() => true, 'bob'), []);
   assert.deepEqual(f.live.all(() => true, 'alice', true).map(i => i.id), ['stopped']);
   assert.equal(f.live.all(() => true, 'bob', true).length, 2);
   assert.equal(f.live.all(() => false, 'bob', true).length, 0);
-  f.advance(30 * 86400e3 - 3600e3);
+  f.advance(23 * 3600e3 - 1);
+  assert.equal(f.live.all(() => true, 'bob', true).length, 2);
+  f.advance(1);
   assert.equal(f.live.all(() => true, 'bob', true).length, 0);
+  assert.equal(f.live.list('alpha', 'bob').length, 2);
   f.add('running');
   assert.equal(f.live.all(() => true, 'bob')[0].state, 'running');
   assert.equal(f.live.all(() => true, 'bob', true)[0].state, 'running');
 });
 
+test('nobody starts with a pile: what was over before the first look counts as seen, a later result does not', t => {
+  const f = fixture(); t.after(f.close);
+  f.add('before', { state: 'done' }); f.add('grows', { state: 'done' }); f.add('running');
+  f.advance(1000);
+  assert.equal(f.live.list('alpha', 'alice').find(i => i.id === 'before').seen, false);
+  assert.deepEqual(f.live.all(() => true, 'alice', true).map(i => [i.id, i.seen]), [['before', true], ['grows', true], ['running', false]]);
+  assert.equal(f.live.list('alpha', 'alice').find(i => i.id === 'before').seen, true);
+  f.advance(1000);
+  f.add('grows', { note: 'New cut' }); f.add('running', { state: 'done' });
+  f.advance(3600e3);
+  assert.deepEqual(createLive(f.options).all(() => true, 'alice', true).map(i => i.id), ['grows', 'running']);
+  assert.deepEqual(f.live.all(() => true, '', true).length, 3, 'a reader without a name keeps the plain list');
+});
+
+test('a person who looked before first looks were kept loses nothing that came after', t => {
+  const f = fixture(); t.after(f.close);
+  f.add('older', { state: 'done' }); f.advance(1000);
+  f.add('looked', { state: 'done' }); f.advance(1000);
+  f.add('after', { state: 'done' }); f.advance(3600e3);
+  f.live.item('alpha', 'looked')._seen = [{ person: 'alice', rev: 1 }];
+  assert.deepEqual(f.live.all(() => true, 'alice', true).map(i => i.id), ['after']);
+});
+
 test('GET /live/all opts in only with unseen=1 and still scopes rows and seen to the caller', async t => {
   const f = fixture(); t.after(f.close);
-  f.add('expired', { state: 'done' }); f.advance(2 * 86400e3);
+  f.live.all(() => true, 'identity:owner', true);
+  f.add('expired', { state: 'done' }); f.advance(3600e3);
   f.add('old-done', { state: 'done' }); f.add('old-stopped', { state: 'stopped' });
-  f.advance(28 * 86400e3);
+  f.advance(23 * 3600e3);
   f.add('recent-done', { state: 'done' }); f.add('recent-stopped', { state: 'stopped' }); f.add('running');
   f.live.update('beta', { id: 'foreign', title: 'Foreign', state: 'done' }, { name: 'maker', key: 'key' });
   let response;
@@ -154,6 +184,10 @@ test('signed seen route: phone approver allowed; unsigned, agents, readers and o
   assert.equal((await request(owner, '/live?project=alpha')).items[0].seen, true);
   assert.equal((await request(reader, '/live?project=alpha')).items[0].seen, false);
   assert.equal((await request(phone, '/live/finished?limit=1', undefined, true)).items[0].seen, true);
+  const newcomer = await enroll('newcomer', 'approver');
+  assert.deepEqual((await request(newcomer, '/live/all?unseen=1')).items.filter(i => !i.seen), []);
+  assert.equal((await request(owner, '/live/item', { project: 'beta', title: 'Later write', state: 'done' })).status, 200);
   await hub.stop(); hub = await startTestHub({ dir, env });
   assert.equal((await request(owner, '/live?project=alpha')).items[0].seen, true);
+  assert.equal((await request(newcomer, '/live?project=alpha')).items[0].seen, true, 'the first look outlives a restart');
 });

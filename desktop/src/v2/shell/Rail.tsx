@@ -183,7 +183,7 @@ export function Rail({ client, pinnedProject, onOpenWindow, screen, project, pro
       </div>
       <div data-fleet="top" className={`flex shrink-0 flex-col gap-1 ${expanded ? "" : "items-center"}`}>
         {FLEET_TOP.map(fleet)}
-        <LiveRailButton items={liveItems} base={client?.baseUrl} expanded={expanded} onOpen={item => { revealLive(item.project, item.id); onNavigate("workspace", item.project); }} />
+        <LiveRailButton items={liveItems} base={client?.baseUrl} project={project} expanded={expanded} onProject={name => { revealLive(name); onNavigate("workspace", name); }} onOpen={item => { revealLive(item.project, item.id); onNavigate("workspace", item.project); }} />
       </div>
       {expanded ? (
         <div className="mt-2 flex h-6 shrink-0 items-center pr-0.5 pl-2">

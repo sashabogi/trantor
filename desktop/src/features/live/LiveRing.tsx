@@ -4,7 +4,7 @@ import { Icon, iconSize } from '../../v2/ui/Icon';
 import type { LiveItem } from './model';
 import './liveRing.css';
 
-export type RingItem = Pick<LiveItem, 'id' | 'project' | 'title' | 'state' | 'progress'> & Partial<Pick<LiveItem, 'kind' | 'step' | 'seen' | 'rev' | 'endedAt' | 'entries'>>;
+export type RingItem = Pick<LiveItem, 'id' | 'project' | 'title' | 'state' | 'progress'> & Partial<Pick<LiveItem, 'kind' | 'step' | 'seen' | 'rev' | 'startedAt' | 'updatedAt' | 'endedAt' | 'entries'>>;
 export const ringItems = <T extends RingItem>(items: T[]) => items.filter(i => i.state === 'running' || !i.seen);
 export const liveLabel = (items: RingItem[]) => items.map(i => `${i.title}, ${i.project}, ${i.state === 'done' ? 'finished, unseen' : i.state === 'stopped' ? 'stopped, unseen' : i.progress === null ? 'being made, progress unknown' : `${Math.round(i.progress * 100)}%`}`).join('; ');
 const pulsed = new Set<string>();

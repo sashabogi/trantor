@@ -18,13 +18,26 @@
 .live-rail-count { margin-left: auto; color: var(--v2-muted, #aaaab5); font-size: 12px; }
 .live-rail-button:hover, .live-rail-button[aria-expanded="true"] { background: var(--v2-hover, #252632); }
 .live-rail-button:focus-visible, .live-rail-list button:focus-visible { outline: 2px solid var(--v2-accent, #56c9dc); outline-offset: -2px; }
-.live-rail-list { position: fixed; z-index: 100; width: 330px; max-width: calc(100vw - 24px); max-height: min(480px, calc(100vh - 24px)); overflow-y: auto; border: 1px solid var(--v2-edge, #33343d); border-radius: 12px; background: var(--v2-chrome, #191a21); color: var(--v2-text, #eeeef3); box-shadow: 0 10px 30px #0005; padding: 8px; }
-.live-rail-list h2 { margin: 6px 10px 10px; font-size: 13px; font-weight: 600; }
-.live-rail-list button { width: 100%; display: flex; gap: 10px; align-items: center; text-align: left; color: inherit; border: 0; border-radius: 8px; background: transparent; padding: 10px; cursor: pointer; }
+.live-rail-list { position: fixed; z-index: 100; width: 348px; max-width: calc(100vw - 24px); overflow-y: auto; border: 1px solid var(--v2-edge, #33343d); border-radius: 12px; background: var(--v2-chrome, #191a21); color: var(--v2-text, #eeeef3); box-shadow: 0 10px 30px #0005; padding: 8px; outline: none; }
+.live-rail-list button { border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .live-rail-list button:hover { background: var(--v2-hover, #252632); }
-.live-rail-list strong { display: block; font-size: 13px; font-weight: 500; }
-.live-rail-list small { display: block; color: var(--v2-muted, #aaaab5); font-size: 12px; margin-top: 3px; }
-.live-rail-list .live-rail-info { min-width: 0; flex: 1; overflow-wrap: anywhere; }
-.live-rail-preview { width: 48px; height: 48px; flex-shrink: 0; background: #0003; border-radius: 8px; overflow: hidden; }
-.live-rail-preview img { width: 100%; height: 100%; object-fit: cover; }
+.live-rail-list button:disabled { opacity: .5; cursor: default; }
+.live-rail-list h2, .live-rail-list h3 { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
+.live-rail-list h3 { font-size: 12px; }
+.live-rail-list ul { margin: 0; padding: 0; list-style: none; }
+.live-rail-list section + section { margin-top: 6px; border-top: 1px solid var(--v2-edge, #33343d); padding-top: 6px; }
+.live-rail-head, .live-rail-group { display: flex; align-items: center; gap: 8px; min-height: 28px; padding-left: 6px; }
+.live-rail-list .live-rail-mark { flex-shrink: 0; padding: 4px 8px; color: var(--v2-muted, #aaaab5); font-size: 12px; }
+.live-rail-list .live-rail-mark:hover, .live-rail-list .live-rail-cross:hover { color: var(--v2-text, #eeeef3); }
+.live-rail-error { margin: 0 6px 6px; color: var(--v2-danger, #eb8d92); font-size: 12px; }
+.live-rail-row { display: flex; align-items: center; }
+.live-rail-list .live-rail-open { display: flex; flex: 1; min-width: 0; align-items: center; gap: 10px; padding: 3px 6px; text-align: left; }
+.live-rail-list .live-rail-cross { display: flex; flex-shrink: 0; align-items: center; justify-content: center; width: 28px; height: 28px; color: var(--v2-muted, #aaaab5); }
+.live-rail-info { min-width: 0; flex: 1; }
+.live-rail-info strong, .live-rail-info small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-rail-info strong { font-size: 13px; font-weight: 500; }
+.live-rail-info small { margin-top: 1px; color: var(--v2-muted, #aaaab5); font-size: 12px; }
+.live-rail-list .live-rail-more { display: flex; align-items: center; gap: 4px; margin-left: 58px; padding: 4px 6px; color: var(--v2-muted, #aaaab5); font-size: 12px; }
+.live-rail-preview { display: flex; align-items: center; justify-content: center; width: 48px; height: 48px; flex-shrink: 0; overflow: hidden; border-radius: 8px; background: #0003; color: var(--v2-muted, #aaaab5); }
+.live-rail-preview img, .live-rail-preview video { width: 100%; height: 100%; object-fit: contain; }
 @media (prefers-reduced-motion: reduce) { .live-ring-pulse, .live-ring-light { animation: none; } }

@@ -131,6 +131,7 @@ function normalizeState(loaded = {}) {
   s.liveSettings = loaded.liveSettings || { enabled: true, keepDays: 30, phone: true };
   s.liveItems = Array.isArray(loaded.liveItems) ? loaded.liveItems : [];
   s.liveUploads = Array.isArray(loaded.liveUploads) ? loaded.liveUploads : [];
+  s.liveReaders = loaded.liveReaders && typeof loaded.liveReaders === "object" ? loaded.liveReaders : {};
   s.liveActivities = Array.isArray(loaded.liveActivities) ? loaded.liveActivities : [];
   s.notificationRefs = Array.isArray(loaded.notificationRefs) ? loaded.notificationRefs : [];
   s.devices = Array.isArray(loaded.devices) ? loaded.devices : [];

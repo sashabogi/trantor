@@ -8,6 +8,7 @@ import { LiveOpenable, OpenFilm, useLarge } from "./LiveLarge";
 import { LiveFilesContext, LivePicture } from "./LiveAsset";
 import { displayEntries, duration, makerOf, timeOf, type LiveEntry, type LiveItem } from "./model";
 import { LiveMedia } from "./LiveMedia";
+import { newestFirst } from "./railGroups";
 import type { SideArea } from "./useLiveWorkspace";
 import { useDocumentVisible } from "./useLiveWorkspace";
 import "./live.css";
@@ -41,8 +42,7 @@ export function LivePanel({ items, api, area, change, close, browser, actions }:
   </section></LiveFilesContext.Provider>;
 }
 function LiveOverview({ items, choose }: { items: LiveItem[]; choose: (id: string) => void }) {
-  const running = items.filter(i => i.state === "running");
-  const ended = items.filter(i => i.state !== "running");
+  const { running, finished: ended } = newestFirst(items);
   return <div className="live-overview"><header className="live-heading"><h2>{running.length ? `${running.length} things being made` : "Live"}</h2><p>See what agents are making while they make it.</p></header>
     {!items.length && <p className="live-empty">Nothing being made here yet. What agents share will appear here.</p>}
     <div className="live-grid">{running.map(item => <button className="live-card" key={item.id} onClick={() => choose(item.id)}><LivePicture item={item} entry={displayEntries(item).slice(-1)[0]} /><div><strong>{item.title}</strong><p><Icon icon={LoaderCircle} size={12} /> {item.step}</p><Progress item={item} /><small>{makerOf(item.by)} · {item.place}<span>{item.costText || item.leftText}</span></small></div></button>)}</div>
@@ -81,11 +81,13 @@ function LiveDetail({ item, api, actions, browser, back, onCompare }: { onCompar
   const large = useLarge(item, item.kind === "media" ? [] : entries);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // An answer about a result is a look at it. The answer itself has gone out, so a failure here stays quiet and the item stays unseen.
+  const look = () => { if (item.state !== "running" && !item.seen) void api.seen(item.project, item.id, item.rev).catch(() => {}); };
   const run = async (action: () => Promise<void>) => { setBusy(true); setError(""); try { await action(); } catch (e) { setError(String(e instanceof Error ? e.message : e)); } finally { setBusy(false); } };
   const footer = (extra: ReactNode) => <footer className="live-footer"><span className="live-grow">{item.state === "running" ? "Not going the right way?" : item.state === "stopped" ? "Your saved work stays here." : "Finished work stays here."}</span>
       {item.kind === "job" && item.state === "running" && <button disabled={busy} onClick={() => void run(() => actions.send(`Please stop: ${item.title}`))}>Stop it</button>}
-      <button disabled={busy} onClick={() => void run(() => actions.draft(item, selected))}>Say what to change</button>
-      {item.state === "done" && <button className="live-primary" disabled={busy} onClick={() => void run(() => actions.send(`Looks good: ${item.title}`))}><Icon icon={Check} size={14} /> Looks good</button>}
+      <button disabled={busy} onClick={() => void run(async () => { await actions.draft(item, selected); look(); })}>Say what to change</button>
+      {item.state === "done" && <button className="live-primary" disabled={busy} onClick={() => void run(async () => { await actions.send(`Looks good: ${item.title}`); look(); })}><Icon icon={Check} size={14} /> Looks good</button>}
       {item.state === "stopped" && item.offers.map(offer => <button className="live-primary" key={offer} disabled={busy} onClick={() => void run(() => actions.send(offer))}>{offer}</button>)}
     {extra}</footer>;
   return <div className={`live-detail live-kind-${item.kind}`}>{large.view}<LiveHeading item={item} back={back} />

@@ -15,7 +15,7 @@ export function useAsset(item: LiveItem, entry?: LiveEntry) {
   return held.key === key ? held : { url: "", blob: null, error: "" };
 }
 // a small preview isn't worth a big download
-const PREVIEW_FILM = 24 * 1024 * 1024;
+export const PREVIEW_FILM = 24 * 1024 * 1024;
 // A short media fragment makes WebKit decode a frame before the user presses play.
 export function LivePicture({ item, entry }: { item: LiveItem; entry?: LiveEntry }) {
   const picture = posterOf(item, entry);

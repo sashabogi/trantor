@@ -1,15 +1,30 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Box, Film, Globe, TrendingUp } from 'lucide-react';
-import { Icon } from '../../v2/ui/Icon';
 import { LiveRing, liveLabel, ringItems, type RingItem } from './LiveRing';
-import { LiveRailPreview } from './LiveRailPreview';
+import { createLiveApi } from './api';
+import { record } from './model';
+import { LiveRailList } from './LiveRailList';
+import { railGroups } from './railGroups';
 
-export function LiveRailButton({ items, expanded, onOpen, base }: { items: RingItem[]; expanded: boolean; onOpen: (item: RingItem) => void; base?: string }) {
+/** A few at a time: the hub tells every window about each one. */
+async function markSeen(base: string | undefined, items: RingItem[]) {
+  if (!base) throw new Error('No hub.');
+  const api = createLiveApi(base), left = [...items];
+  let failed = false;
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    for (let item = left.shift(); item; item = left.shift()) {
+      try { if (record(await api.seen(item.project, item.id, item.rev)).ok !== true) failed = true; } catch { failed = true; }
+    }
+  }));
+  if (failed) throw new Error('Some items were not marked.');
+}
+
+type Props = { items: RingItem[]; expanded: boolean; onOpen: (item: RingItem) => void; onProject?: (project: string) => void; project?: string; base?: string };
+export function LiveRailButton({ items, expanded, onOpen, onProject = () => {}, project, base }: Props) {
   const rows = ringItems(items), id = useId();
   const button = useRef<HTMLButtonElement>(null), list = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
+  const [position, setPosition] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
   const [pinned, setPinned] = useState(false);
   const cancel = () => { if (timer.current) clearTimeout(timer.current); };
   const close = () => { cancel(); setPosition(null); setPinned(false); };
@@ -17,8 +32,9 @@ export function LiveRailButton({ items, expanded, onOpen, base }: { items: RingI
     cancel();
     const rect = button.current?.getBoundingClientRect();
     if (!rect) return;
-    setPosition({ left: Math.max(12, Math.min(rect.right + 8, window.innerWidth - 354)), top: Math.max(12, Math.min(rect.top, window.innerHeight - Math.min(480, 50 + rows.length * 78))) });
-    if (focus) { setPinned(true); timer.current = setTimeout(() => list.current?.querySelector('button')?.focus(), 0); }
+    const top = Math.max(12, Math.min(rect.top, window.innerHeight - 360));
+    setPosition({ left: Math.max(12, Math.min(rect.right + 8, window.innerWidth - 372)), top, maxHeight: Math.min(760, window.innerHeight - top - 12) });
+    if (focus) { setPinned(true); timer.current = setTimeout(() => list.current?.querySelector<HTMLElement>('.live-rail-open')?.focus(), 0); }
   };
   const leave = () => { if (!pinned) { cancel(); timer.current = setTimeout(close, 180); } };
   useEffect(() => {
@@ -38,14 +54,11 @@ export function LiveRailButton({ items, expanded, onOpen, base }: { items: RingI
       onClick={() => { if (rows.length === 1) { close(); onOpen(rows[0]); } else show(true); }}>
       <LiveRing items={rows} pulseScope="rail" />{expanded && <><span>Live</span><span className="live-rail-count">{rows.length}</span></>}
     </button>
-    {position && createPortal(<div ref={list} id={id} role="region" aria-label="Live items" className="live-rail-list" style={position}
+    {position && createPortal(<div ref={list} id={id} role="region" aria-label="Live items" className="live-rail-list" style={position} tabIndex={-1}
       onPointerEnter={cancel} onPointerLeave={leave} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget) && event.relatedTarget !== button.current) close(); }}>
-      <h2>{rows.filter(i => i.state === 'running').length} being made · {rows.filter(i => i.state !== 'running').length} unseen</h2>
-      {rows.map(item => <button key={`${item.project}:${item.id}`} onClick={() => { close(); onOpen(item); }} aria-label={liveLabel([item])}>
-        <LiveRailPreview item={item} base={base} />
-        <span className="live-rail-info"><strong>{item.title}</strong><small>{item.state === 'running' ? item.progress === null ? item.step || 'Being made' : `${Math.round(item.progress * 100)}%${item.step ? ` · ${item.step}` : ''}` : item.state === 'done' ? 'Finished' : 'Stopped'}</small><small>{item.project}</small></span>
-        <LiveRing items={[item]} size={32} pulseScope="list"><Icon icon={item.kind === 'model' ? Box : item.kind === 'media' ? Film : item.kind === 'page' ? Globe : TrendingUp} size={16} /></LiveRing>
-      </button>)}
+      <LiveRailList groups={railGroups(items, project)} base={base} actions={{ open: item => { close(); onOpen(item); }, project: name => { close(); onProject(name); },
+        // The pressed button goes with its row, so the list itself keeps the focus.
+        seen: rows => { list.current?.focus({ preventScroll: true }); return markSeen(base, rows); } }} />
     </div>, document.body)}
   </div>;
 }
