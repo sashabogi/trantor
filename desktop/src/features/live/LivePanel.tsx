@@ -20,6 +20,9 @@ export function LivePanel({ items, api, area, change, close, browser, actions }:
   const files = scope?.api === api ? scope.files : null;
   const [chosen, setChosen] = useState<string | null>(null);
   const item = items.find(i => i.id === chosen) ?? (items.length === 1 ? items[0] : undefined);
+  // Looked at once it's finished: the card above the message box has done its job.
+  const ended = item && item.state !== "running" && !area.dismissed.includes(item.id) ? item.id : "";
+  useEffect(() => { if (ended) change({ dismissed: [...area.dismissed, ended].slice(-500) }); }, [ended, area.dismissed, change]);
   return <LiveFilesContext.Provider value={files}><section className={`live-panel ${area.placement === "wide" ? "live-wide" : ""}`} aria-label="Live">
     <SideSwitch view="live" placement={area.placement} onView={view => change({ view })} onPlacement={placement => change({ placement })} onClose={close} />
     {item ? <LiveDetail onCompare={() => change({ placement: "wide" })} key={item.id} item={item} api={api} actions={actions} browser={browser} back={items.length > 1 ? () => setChosen(null) : undefined} /> : <LiveOverview items={items} choose={setChosen} />}
@@ -69,7 +72,7 @@ function LiveDetail({ item, api, actions, browser, back, onCompare }: { onCompar
   const footer = (extra: ReactNode) => <footer className="live-footer"><span className="live-grow">{item.state === "running" ? "Not going the right way?" : item.state === "stopped" ? "Your saved work stays here." : "Finished work stays here."}</span>
       {item.kind === "job" && item.state === "running" && <button disabled={busy} onClick={() => void run(() => actions.send(`Please stop: ${item.title}`))}>Stop it</button>}
       <button disabled={busy} onClick={() => void run(() => actions.draft(item, selected))}>Say what to change</button>
-      {item.state === "done" && <button className="live-primary" disabled={busy} onClick={() => void run(() => actions.send("Looks good"))}><Icon icon={Check} size={14} /> Looks good</button>}
+      {item.state === "done" && <button className="live-primary" disabled={busy} onClick={() => void run(() => actions.send(`Looks good: ${item.title}`))}><Icon icon={Check} size={14} /> Looks good</button>}
       {item.state === "stopped" && item.offers.map(offer => <button className="live-primary" key={offer} disabled={busy} onClick={() => void run(() => actions.send(offer))}>{offer}</button>)}
     {extra}</footer>;
   return <div className={`live-detail live-kind-${item.kind}`}><LiveHeading item={item} back={back} />

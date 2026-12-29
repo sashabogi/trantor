@@ -2,6 +2,7 @@ import { Eye } from "lucide-react";
 import { Icon } from "../../ui/Icon";
 import { flushSync } from "react-dom";
 import { LiveChatContext } from "../../../features/live/LiveChatSign";
+import { chatItem } from "../../../features/live/model";
 import { fitLiveWidth } from "../../../features/live/useLiveWidth";
 import { writeSideArea } from "../../../features/live/sideArea";
 import { useLiveWorkspace } from "../../../features/live/useLiveWorkspace";
@@ -689,7 +690,7 @@ function ProjectWorkspace(props: ScreenProps) {
   return (
     // #14250: the area under the project header is a chrome ground; every pane is its own panel with a 6px gap.
     <WorkspaceProvider agent={orchestrator?.brand || null}>
-    <LiveChatContext.Provider value={s.live.supported ? { project, item: s.live.items[0], api: s.live.api, shown: s.liveShown, visible: s.live.visible && sessionVisible, open: s.live.open } : null}>
+    <LiveChatContext.Provider value={s.live.supported ? { project, item: chatItem(s.live.items, s.live.area.dismissed), api: s.live.api, shown: s.liveShown, visible: s.live.visible && sessionVisible, open: s.live.open, dismiss: s.live.dismiss } : null}>
     <ChatLinks project={project} navigate={onNavigate}>
     <SeatPaneHosts key={project} project={project} seats={seats} client={client}
       selectedKey={selected?.key} messageRef={messageRef} draft={messageDraft} session={{

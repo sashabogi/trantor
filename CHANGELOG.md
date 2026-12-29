@@ -4,6 +4,12 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.175 (2026-12-29)
+
+- The Live card above the message box has a close button. Closed means closed, and only something new brings a card back.
+- When something is finished the card says "Look", and it goes away once you've looked. You still find everything in Live.
+- "Looks good" now tells the agent which piece of work you mean.
+
 ## Trantor 2.1.174 (2026-12-29)
 
 - "Live" is new, next to Browser. When an agent makes a 3D model, trains something, renders a film or builds a page, you see it while it happens. Turn the model, go back to an earlier step, play films and sounds, compare two.

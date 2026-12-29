@@ -120,3 +120,22 @@ it("leaves the chat its minimum width beside Live, whatever width was wished for
   expect(fitLiveWidth(700, 960, { placement: "rail", width: 240 })).toBe(536);
   expect(fitLiveWidth(700, 500, files)).toBe(320);
 });
+const card = () => host.querySelector<HTMLButtonElement>("[data-v2-chat] .live-sign");
+it("closes the card above the message box for good, and only a new item brings one back", async () => {
+  await show(); await settle(); await update(make("one")); await click("Close Live");
+  expect(card()?.textContent).toContain("Watch");
+  await click("Close Clay one"); expect(card()).toBeNull();
+  await update({ ...make("one"), state: "done", rev: 2 }); expect(card()).toBeNull();
+  await act(async () => root.unmount()); root = createRoot(host); await show(); await settle(); expect(card()).toBeNull();
+  rows = [make("two"), { ...make("one"), state: "done", rev: 2 }];
+  await act(async () => { await emit("hub-event", JSON.stringify({ type: "live.updated", project: "alpha", id: "two", state: "running", rev: 1 })); }); await settle();
+  expect(card()?.textContent).toContain("Clay two");
+  await click("Close Live"); await click("Close Clay two"); expect(card()).toBeNull();
+});
+it("a finished item says Look, and its card goes once it was looked at", async () => {
+  rows = [{ ...make("old"), state: "done" }];
+  await show(); await settle(); expect(card()?.textContent).toContain("Look"); expect(card()?.textContent).toContain("Finished");
+  await act(async () => card()?.click()); await settle();
+  expect(host.querySelector('section[aria-label="Live"]')?.textContent).toContain("Clay old"); expect(card()).toBeNull();
+  await click("Close Live"); expect(card()).toBeNull();
+});

@@ -24,6 +24,7 @@ export function useLiveWorkspace(client: HubClient, project: string, blocked: bo
     const area = writeSideArea(project, patch);
     setHeld({ project, area });
   }, [project]);
+  const dismiss = useCallback((id: string) => change({ dismissed: [...read(project).dismissed.filter(i => i !== id), id].slice(-500) }), [change, project]);
   useEffect(() => watchSideArea(project, area => setHeld({ project, area })), [project]);
   useEffect(() => {
     const reveal = (event: Event) => { if (event instanceof CustomEvent && event.detail === project) change({ open: true, view: "live" }); };
@@ -61,5 +62,5 @@ export function useLiveWorkspace(client: HubClient, project: string, blocked: bo
     });
     return () => { alive = false; off(); };
   }, [api, client, project, change, visible, prefs.loaded, prefs.supported]);
-  return { api, area, change, visible, items: data.project === project ? data.items : [], supported: prefs.supported && data.project === project && data.supported, error: data.project === project ? data.error : "", open: () => change({ open: true, view: "live" }), close: () => change({ open: false }) };
+  return { api, area, change, dismiss, visible, items: data.project === project ? data.items : [], supported: prefs.supported && data.project === project && data.supported, error: data.project === project ? data.error : "", open: () => change({ open: true, view: "live" }), close: () => change({ open: false }) };
 }

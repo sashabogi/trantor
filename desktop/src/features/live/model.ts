@@ -54,6 +54,11 @@ export function duration(item: LiveItem) {
   return minutes < 60 ? `${minutes} ${minutes === 1 ? "minute" : "minutes"}` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
+/** What the chat shows above the message box. A closed card stays closed, and never makes room for an older one. */
+export function chatItem(items: LiveItem[], dismissed: string[]) {
+  const open = (i?: LiveItem) => i && !dismissed.includes(i.id) ? i : undefined;
+  return items.find(i => i.state === "running" && open(i)) ?? open(items[0]);
+}
 export type LiveSigns = Record<string, "running" | "done" | "stopped">;
 export function parseSigns(value: JsonValue) {
   const rows = Array.isArray(value) ? value : record(value).items;

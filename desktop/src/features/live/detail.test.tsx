@@ -15,7 +15,7 @@ it("stopped work stays with its offers, and only opening Plain log fetches the l
   const api = createLiveApi("http://hub.test", async args => { requests.push(args.path); return { status: 200, body: JSON.stringify({ item: { ...item, log: ["Saved round 6."] } }) }; });
   const host = document.createElement("div"), root = createRoot(host);
   try {
-    await act(async () => root.render(<LivePanel api={api} items={[item]} area={{open:true,view:"live",placement:"side",width:700,seen:[]}} change={() => {}} close={() => {}} actions={{send:async text => { sent.push(text); },draft:async () => {}}} />));
+    await act(async () => root.render(<LivePanel api={api} items={[item]} area={{open:true,view:"live",placement:"side",width:700,seen: [], dismissed: []}} change={() => {}} close={() => {}} actions={{send:async text => { sent.push(text); },draft:async () => {}}} />));
     expect(requests).toEqual([]); expect(host.textContent).toContain("The machine stopped responding.");
     await act(async () => [...host.querySelectorAll("button")].find(b => b.textContent === "Go on from round 6")?.click());
     expect(sent).toEqual(["Go on from round 6"]);

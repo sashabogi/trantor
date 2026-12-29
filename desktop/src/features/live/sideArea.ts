@@ -1,5 +1,5 @@
 import { record, numberOf, stringsOf, type JsonRecord } from "./model";
-export type SideArea = { open: boolean; view: "live" | "browser"; placement: "side" | "wide"; width: number; seen: string[] };
+export type SideArea = { open: boolean; view: "live" | "browser"; placement: "side" | "wide"; width: number; seen: string[]; dismissed: string[] };
 export const SIDE_AREA_EVENT = "trantor:side-area";
 const key = (project: string) => `trantor.live.area.${project}`;
 export function readSideArea(project: string): SideArea {
@@ -7,7 +7,7 @@ export function readSideArea(project: string): SideArea {
   let v: JsonRecord = {};
   try { v = record(JSON.parse(localStorage.getItem(key(project)) || "{}")); } catch { /* Start closed when storage is unavailable. */ }
   // SAFETY: validate the persisted width and IDs before constructing SideArea.
-  return { open: v.open === true, view: v.view === "browser" ? "browser" : "live", placement: v.placement === "wide" ? "wide" : "side", width: numberOf(v.width) ? Math.max(320, Math.min(1200, numberOf(v.width))) : 700, seen: stringsOf(v.seen).slice(-500) };
+  return { open: v.open === true, view: v.view === "browser" ? "browser" : "live", placement: v.placement === "wide" ? "wide" : "side", width: numberOf(v.width) ? Math.max(320, Math.min(1200, numberOf(v.width))) : 700, seen: stringsOf(v.seen).slice(-500), dismissed: stringsOf(v.dismissed).slice(-500) };
 }
 export function writeSideArea(project: string, patch: Partial<SideArea>) {
   const area = { ...readSideArea(project), ...patch };
