@@ -37,7 +37,8 @@ test('active local seat refuses before any mutation or service call', async () =
 
 import { SERVICE_CATALOG } from '../../lib/service-catalog.mjs';
 import { readFileSync, readdirSync, rmSync } from 'node:fs';
-import { assertNoSessions } from '../../lib/uninstall-sessions.mjs';
+import { assertNoSessions, localProcesses } from '../../lib/uninstall-sessions.mjs';
+import { spawn } from 'node:child_process';
 for (const platform of ['darwin', 'linux']) test(`all catalog services are removed on ${platform} before package removal`, async () => {
   const f = fixture(platform), paths = [];
   for (const spec of SERVICE_CATALOG) {
@@ -174,4 +175,14 @@ test('CLI refusal is one line with stop instructions before showing a plan', asy
   assert.equal(run.stdout, '');
   assert.equal(run.stderr.trim().split('\n').length, 1);
   assert.match(run.stderr, /still running.*trantor down/);
+});
+test('the running programs are read whole on a busy machine', async () => {
+  // Together more than the 1 MB a child's output may have by default.
+  const env = Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`FIXTURE_${i}`, 'x'.repeat(60_000)]));
+  const children = Array.from({ length: 6 }, () => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { env, stdio: 'ignore' }));
+  try {
+    await Promise.all(children.map(child => new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); })));
+    const pids = new Set(localProcesses().map(row => row.pid));
+    for (const child of children) assert.ok(pids.has(child.pid), String(child.pid));
+  } finally { for (const child of children) child.kill('SIGKILL'); }
 });

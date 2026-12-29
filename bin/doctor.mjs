@@ -76,7 +76,9 @@ try {
     try { return readFileSync(path, "utf8"); } catch (error) { if (error.code === "ENOENT") return null; throw error; }
   } });
   note(status.summary);
-  if (status.issue) warn(status.pathSummary, RESTORE_FIX);
+  // Without herdr there is nothing to restore; its own row says how to get it.
+  if (status.issue && !has("herdr")) notSetUp("herdr is not installed, so agents' windows are not reopened after a restart", "https://herdr.dev");
+  else if (status.issue) warn(status.pathSummary, RESTORE_FIX);
   else note(status.pathSummary);
 } catch (error) { warn(`reboot restore state unreadable: ${error.message}`); }
 ok(`heavy gates: ${slotCount()} concurrent build/test slots (heavyGateSlots in machine config)`);
@@ -160,7 +162,7 @@ section("hub routing");
   const owner = String(cfg.ownerIdentity || "");
   // Unsigned, an enforce hub answers "signature required" and a full hub reads as deserted. Sign
   // as the owner when we have one, and say plainly when we cannot rather than guessing.
-  const identity = owner ? (() => { try { return loadOrCreate(owner, "human"); } catch { return null; } })() : null;
+  const identity = owner ? (() => { try { return loadOrCreate(owner, "human"); } catch { return null; } })() : wakeIdentity();
   if (!identity) note("no owner identity in config — hubs are probed UNSIGNED, so an enforce hub will refuse the read");
   let scanned = null;
   try { scanned = await scan(cfg, identity, { defaultUrl: DEFAULT_HUB_URL, timeoutMs: 6000 }); }
