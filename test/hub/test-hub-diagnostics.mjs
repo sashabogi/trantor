@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { createHubDiagnostics } from "../../lib/hub-diagnostics.mjs";
+import { createHubDiagnostics, measureSync } from "../../lib/hub-diagnostics.mjs";
 
 const lines = [];
 let lagClock = 0;
@@ -85,3 +85,22 @@ assert.equal(longLines.length, 1, "a real slow request right after a long-poll s
 assert.match(longLines[0], /slow request GET \/tasks 1400ms/);
 
 console.log("hub diagnostics: sub-500ms quiet; 700ms stall logged once with route and serialize size; slow routes thresholded and rate-limited");
+
+const phaseLines = [];
+const phaseHistogram = { ...histogram };
+const phases = createHubDiagnostics({ histogram: phaseHistogram, logIntervalMs: 0, log: line => phaseLines.push(line) });
+phases.recordDuration('dispatcher.board.project', 650, 382595);
+phases.recordStep('response.serialize', 14);
+phaseHistogram.max = 700e6;
+phases.checkLag();
+assert.match(phaseLines[0], /lastStep=response.serialize bytes=14/);
+assert.match(phaseLines[0], /slowestSync=dispatcher.board.project 650ms bytes=382595/);
+phaseHistogram.max = 700e6;
+phases.checkLag();
+assert.match(phaseLines[1], /slowestSync=none/);
+const measured = [];
+const recorder = { recordStep() {}, recordDuration: (...args) => measured.push(args) };
+assert.equal(measureSync(recorder, 'result', () => 42), 42);
+assert.throws(() => measureSync(recorder, 'failure', () => { throw new Error('test'); }), /test/);
+assert.deepEqual(measured.map(row => row[0]), ['result', 'failure']);
+assert.ok(measured.every(row => row[1] >= 0));

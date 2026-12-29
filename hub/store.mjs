@@ -6,6 +6,7 @@ import { basename, dirname, join } from "node:path";
 import { createPersistHealth } from "../lib/persist-health.mjs";
 import { DEFAULT_ORG } from "../lib/store-contract.mjs";
 import { createDispatcherOperations } from "../lib/dispatcher/operations.mjs";
+import { measureSync } from "../lib/hub-diagnostics.mjs";
 import { machineHealthRows } from "../lib/capacity-machines.mjs";
 import { seatsView } from "../lib/capacity.mjs";
 import { discoverModels, CACHE_TTL_MS } from "../lib/discovery/index.mjs";
@@ -177,7 +178,7 @@ let state = emptyState();
 if (STORE_KIND === "pg" || STORE_KIND === "postgres") {
   try {
     const { createPgStore } = await import("../lib/store-pg.mjs");
-    durableStore = createPgStore({ url: PG_URL, readOnly });
+    durableStore = createPgStore({ url: PG_URL, readOnly, diagnostics });
     // An event insert that hits ON CONFLICT DO NOTHING is a LOST append, not a no-op. Silence here
     // hid a dead log for 18 days. Never let it be quiet again.
     durableStore.onDroppedEvent = ({ id, type }) => {
@@ -362,7 +363,7 @@ const persistHealth = createPersistHealth({
 // Copy the array so later appends/trims cannot change prior membership. JSON writes stringify now,
 // so sharing immutable event rows is safe there too.
 let priorInstances = {};
-const snapshotState = () => {
+const snapshotState = () => measureSync(diagnostics, "snapshot.prepare", () => {
   const events = state.events.slice();
   const cardEvents = events.filter(e => ["created", "moved", "updated"].includes(e?.type));
   const messages = state.messages.slice();
@@ -381,7 +382,7 @@ const snapshotState = () => {
   snapshot.sendIds = state.sendIds;   // replaced on every change, never edited in place
   snapshot.seq = idBound(state);
   return snapshot;
-};
+});
 // This hub's writer id: saveDelta stamps it into every NOTIFY so we can tell our own change
 // notifications apart from a second writer's (importer, admin psql, another hub instance).
 const HUB_SRC = `hub-${process.pid}-${randomBytes(4).toString("hex")}`;
@@ -563,8 +564,8 @@ setInterval(persist, persistTickMs).unref?.();
         machines: () => machineHealthRows(Date.now()),
         seats: () => {
           const nowMs = Date.now();
-          const lastRows = turnTelemetry.readRows({ since: nowMs - 7 * 86400e3 });
-          return seatsView({ peers: state.peers, messages: state.messages, nowMs,
+          const lastRows = measureSync(diagnostics, "dispatcher.telemetry.read", () => turnTelemetry.readRows({ since: nowMs - 7 * 86400e3 }));
+          return measureSync(diagnostics, "dispatcher.seats.project", () => seatsView({ peers: state.peers, messages: state.messages, nowMs,
             onlineMs: Number(process.env.RELAY_ONLINE_MS || 5 * 60 * 1000), lastRows })
             .map(seat => {
               const turn = lastRows.find(row => `${row.persona}:${row.project}` === seat.session && row.ts === seat.lastTurn?.ts);
@@ -572,17 +573,17 @@ setInterval(persist, persistTickMs).unref?.();
                 adapterVersion: state.peers[seat.session]?.adapterVersion,
                 lastTurn: seat.lastTurn ? { ...seat.lastTurn, attemptId: turn?.executionAttemptId ?? turn?.attempt?.id ?? null,
                   effort: turn?.attempt?.effort ?? 'default' } : null };
-            });
+            }));
         },
         discovery: () => {
           if (!discovery || Date.now() - discoveryAt >= CACHE_TTL_MS) {
             discoveryAt = Date.now();
-            discovery = discoverModels(loadWorld().roster).catch(error => { discovery = null; throw error; });
+            discovery = discoverModels(measureSync(diagnostics, "dispatcher.discovery.world", () => loadWorld().roster)).catch(error => { discovery = null; throw error; });
           }
           return discovery;
         },
       };
-      dispatcher = createDispatcherOperations({ durableStore, orgId: ORG_ID, source: HUB_SRC, evidenceSources,
+      dispatcher = createDispatcherOperations({ durableStore, orgId: ORG_ID, source: HUB_SRC, evidenceSources, diagnostics,
         dispatcherBridgeGrant: process.env.RELAY_DISPATCHER_BRIDGE_GRANT || readConfig().dispatcherBridgeGrant || null });
     }
   }

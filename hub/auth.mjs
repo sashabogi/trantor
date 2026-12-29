@@ -1,5 +1,6 @@
 /* oxlint-disable anti-slop/no-runtime-typeof -- SAFETY: Auth normalizes untrusted request and persisted identity shapes at their established hub boundary; this split preserves those guards unchanged. */
 import { verifyRequest, verifyEndorsement, HDR } from "../lib/identity.mjs";
+import { tasksResponseJson } from "./tasks-response.mjs";
 import { readFileSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
 import { timingSafeEqual, randomBytes } from "node:crypto";
@@ -69,7 +70,7 @@ function json(res, code, obj) {
   if (res.headersSent || res.writableEnded || res.destroyed) return false;
   if (code === 200 && res.req?.method === "POST" && WORK.has(res.req.url.split("?")[0]) && !saving()) obj = { ...obj, saved: false };
   res.writeHead(code, { "content-type": "application/json", "access-control-allow-origin": "*" });
-  const payload = JSON.stringify(obj);
+  const payload = tasksResponseJson(obj) ?? JSON.stringify(obj);
   diagnostics?.recordStep("response.serialize", Buffer.byteLength(payload));
   res.end(payload);
   return true;
