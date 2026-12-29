@@ -127,6 +127,9 @@ function normalizeState(loaded = {}) {
   s.subagentCostReset = !!loaded.subagentCostReset;
   s.handoffLog = Array.isArray(loaded.handoffLog) ? loaded.handoffLog : [];
   s.identities = loaded.identities && typeof loaded.identities === "object" ? loaded.identities : {};
+  s.liveSettings = loaded.liveSettings || { enabled: true, keepDays: 30, phone: true };
+  s.liveItems = Array.isArray(loaded.liveItems) ? loaded.liveItems : [];
+  s.liveUploads = Array.isArray(loaded.liveUploads) ? loaded.liveUploads : [];
   s.liveActivities = Array.isArray(loaded.liveActivities) ? loaded.liveActivities : [];
   s.notificationRefs = Array.isArray(loaded.notificationRefs) ? loaded.notificationRefs : [];
   s.devices = Array.isArray(loaded.devices) ? loaded.devices : [];

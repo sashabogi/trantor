@@ -31,6 +31,15 @@ const answers = { person: "answer a question put to a person" };
 const recorder = { person: "speak for who recorded a ticket" };
 
 export const ACCESS = Object.freeze([
+  get("/live/settings", "read", "none", byRoute),
+  post("/live/settings", "owner", "none"),
+  get("/live", "read", "declared"),
+  get("/live/all", "read", "none", byRoute),
+  get("/live/item", "read", "declared"),
+  get("/live/file", "read", "declared"),
+  post("/live/item", "write", "declared"),
+  post("/live/file", "write", "declared"),
+  post("/live/remove", "write", "declared", { person: "remove a Live item" }),
   get("/needs-you", "read", "declared", byRoute),
   post("/needs-you/defer", "read", "none", { ...byRoute, ...approves }),
   get("/", "public", "declared"),

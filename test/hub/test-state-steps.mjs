@@ -69,7 +69,7 @@ test("an old JSON state goes through every step once and is saved with its versi
 });
 
 test("a state every step already covered only gains its version", () => {
-  const state = { stateVersion: 0, subagentCostReset: true, cardEventsBackfilled: true, eventSeq: 9,
+  const state = { stateVersion: 0, liveItems: [], liveUploads: [], liveSettings: { enabled: true, keepDays: 30, phone: true }, subagentCostReset: true, cardEventsBackfilled: true, eventSeq: 9,
     projectMeta: { p: { reviews: { version: 1, seats: { a: { tip: "x" } } } } },
     events: [{ id: 9, ts: 5, type: "created", taskId: 1 }],
     tasks: [{ id: 1, ts: 5, history: [{ to: "todo", ts: 5 }], log: [{ ts: 5, by: "a", text: "note" }] },
@@ -85,7 +85,7 @@ test("a JSON state newer than the code stops the hub and stays as it is", t => {
   const before = readFileSync(saved.path, "utf8");
   const result = smoke(saved.dir);
   assert.equal(result.status, 1, result.stderr);
-  assert.match(result.stderr, /bus\.json is at version 999, but this Trantor only knows version 6\. Update Trantor/);
+  assert.match(result.stderr, /bus\.json is at version 999, but this Trantor only knows version 7\. Update Trantor/);
   assert.equal(readFileSync(saved.path, "utf8"), before);
 });
 
@@ -98,14 +98,14 @@ test("the smoke check leaves the state file to the hub that is running", t => {
 });
 
 test("a newer JSON state this code can still read opens, and its newer steps run again later", async t => {
-  const saved = folder(t, { ...oldState(), stateVersion: 7, stateReadableFrom: 6 });
+  const saved = folder(t, { ...oldState(), stateVersion: 8, stateReadableFrom: 7 });
   const hub = await startTestHub({ dir: saved.dir });
   await fetch(`${hub.base}/task`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project: "p", title: "written by older code", by: "a" }) });
   await eventually(() => saved.read().tasks.some(task => task.title === "written by older code"), "the new card to be saved");
   await hub.stop();
   assert.equal(saved.read().stateVersion, STATE_VERSION);
-  const refused = folder(t, { ...oldState(), stateVersion: 7, stateReadableFrom: 7 });
-  assert.match(smoke(refused.dir).stderr, /bus\.json is at version 7, but this Trantor only knows version 6\. Update Trantor/);
+  const refused = folder(t, { ...oldState(), stateVersion: 8, stateReadableFrom: 8 });
+  assert.match(smoke(refused.dir).stderr, /bus\.json is at version 8, but this Trantor only knows version 7\. Update Trantor/);
 });
 
 test("the smoke check does not rewrite the turns file", t => {
@@ -156,6 +156,37 @@ pgTest("a Postgres state newer than the code stops the hub", async t => {
   const { store, env } = await database(t, "state_newer");
   await store.setKV("local", "meta", { stateVersion: 999, taskSeq: 7 });
   const { dir } = folder(t, {});
-  await assert.rejects(startTestHub({ dir, env }).then(hub => hub.stop()), /at version 999, but this Trantor only knows version 6/);
+  await assert.rejects(startTestHub({ dir, env }).then(hub => hub.stop()), /at version 999, but this Trantor only knows version 7/);
   assert.deepEqual(await store.getKV("local", "meta"), { stateVersion: 999, taskSeq: 7 });
+});
+
+function versionSix() {
+  const state = oldState();
+  state.tasks[2].title = 'A separate review';
+  migrateState(state);
+  state.stateVersion = 6;
+  delete state.liveItems; delete state.liveUploads; delete state.liveSettings;
+  return state;
+}
+function assertUpgrade(before, after) {
+  assert.equal(after.stateVersion, 7);
+  for (const key of ['tasks', 'messages', 'events', 'projectMeta', 'requests']) assert.deepEqual(after[key], before[key], key);
+  assert.deepEqual(after.liveItems, []); assert.deepEqual(after.liveUploads, []);
+  assert.deepEqual(after.liveSettings, { enabled: true, keepDays: 30, phone: true });
+}
+test('JSON upgrade from 6 preserves real rows and adds only Live state', async t => {
+  const before = versionSix(), saved = folder(t, before);
+  const hub = await startTestHub({ dir: saved.dir });
+  try { await eventually(() => saved.read().stateVersion === 7, 'JSON migration 7'); }
+  finally { await hub.stop(); }
+  assertUpgrade(before, saved.read());
+});
+pgTest('Postgres upgrade from 6 preserves real rows and adds only Live state', async t => {
+  const { store, env } = await database(t, 'state_six');
+  await store.saveDelta('local', null, versionSix());
+  const before = await store.loadSnapshot('local'), { dir } = folder(t, {});
+  const hub = await startTestHub({ dir, env });
+  try { await eventually(async () => (await store.loadSnapshot('local')).stateVersion === 7, 'Postgres migration 7'); }
+  finally { await hub.stop(); }
+  assertUpgrade(before, await store.loadSnapshot('local'));
 });

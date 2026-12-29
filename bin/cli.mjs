@@ -38,6 +38,7 @@ const WRITERS = {
   review: "trantor review publish [--json]",
   harvest: "trantor harvest <seat-sha> <main-sha> [--card N] [--seat <agent>] [--project P] [--no-note]",
   sync: "trantor sync [<seat>] [--project P] [--dry-run] [--no-fetch]",
+  live: "trantor live start|step|progress|log|add|note|cost|done|stop|show [--id ID] [--quiet]",
   unmerged: "trantor unmerged [--project P] [--json]",
   carry: "trantor carry save [<project> | --all] [--card N] | restore [<project>] [--from <machine>] [--quiet] | backups [<project>] [--restore <id> | --remove <id>] | recover [<project>] | status [<project>]  [--json]",
   release: "trantor release",
@@ -152,6 +153,7 @@ switch (cmd) {
   case "attribution": run("bin/attribution.mjs"); break;
   case "harvest": run("bin/harvest.mjs"); break;
   case "sync": run("bin/sync.mjs"); break;
+  case "live": run("bin/live.mjs"); break;
   case "unmerged": run("bin/unmerged.mjs"); break;
   case "carry": run("bin/carry.mjs"); break;
   case "down":    runCrew(); break;

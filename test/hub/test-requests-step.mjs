@@ -44,7 +44,7 @@ test("questions asked under the old rules are judged by them once", () => {
 
 test("an open question converts once and then no card move ends it", () => {
   const state = stateWith({ messages: [ask], tasks: [{ ...card }] });
-  assert.deepEqual(convert(state), [6]);
+  assert.deepEqual(convert(state), [6, 7]);
   assert.deepEqual(migrateState(state), []);
   convert(state);
   assert.deepEqual([state.requests.length, state.requests[0].state, state.requests[0].card], [1, "open", 10]);

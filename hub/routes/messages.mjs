@@ -151,7 +151,9 @@ function routeMessageViews({ req, res, q, P, auth, ctx }) {
       const entry = {
         session, res, events: q.events === "1", personFeed: q.audience === "person",
         readsMessage: m => inboxReadable(auth, m, session),
-        readsEvent: ev => ev.type === "history.requested"
+        readsEvent: ev => ev.type === "live.settings"
+          ? ctx.AUTH_MODE === "off" || !!auth?.identity?.scopes?.some(scope => ctx.scopeAllows(auth.identity, scope.project, "read"))
+          : ev.type === "history.requested"
           ? auth?.identity?.name === ev.host && ctx.scopeAllows(auth.identity, ev.project, "owner")
           : canRead(auth, ev.project || ""),
       };

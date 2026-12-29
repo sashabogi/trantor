@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createLiveClient, liveArguments, liveRequest } from './lib/live-client.mjs';
 // trantor MCP server — gives ANY MCP-capable agent (Claude Code, Codex, Gemini, …)
 // tools to talk to OTHER live agent sessions through the relay hub. Loaded per-session
 // via the agent's MCP config. Identity + hub URL come from env (RELAY_SESSION, RELAY_URL).
@@ -53,6 +54,8 @@ const SESSION_AGENT = process.env.RELAY_AGENT || process.env.RELAY_AGENT_FALLBAC
 const SESSION = process.env.RELAY_SESSION
   || (SESSION_AGENT ? `${SESSION_AGENT}:${PROJECT}` : `${hostId()}:${PROJECT}`);
 const sessionLedger = ledgerPaths(SESSION, "");
+const liveClient = createLiveClient({ project: PROJECT, session: SESSION, machine: hostId(),
+  request: (method, path, body, options) => liveRequest(method, path, body, { ...options, project: PROJECT, session: SESSION, instance: INSTANCE_ID }) });
 const INBOX_TIMEOUT_MS = Number(process.env.RELAY_INBOX_TIMEOUT_MS) || 15000;
 const INBOX_SEED_TIMEOUT_MS = Number(process.env.RELAY_INBOX_FIRST_TIMEOUT_MS || process.env.RELAY_INBOX_TIMEOUT_MS || 0);
 let cursor = 0;
@@ -520,6 +523,11 @@ server.tool("relay_scrooge", "Delegate a small, self-contained piece of grunt wo
     return { content: [{ type: "text", text: `${r.stdout.trim()}\n\n[receipt] ${receipt.trim()}` }] };
   });
 
+server.tool("relay_live", "Show work as it arrives: start, step, progress, log, add media, note, cost, done, stop or show. Uses this session's newest running item unless id is given. Requests stop after 5 seconds; failures never block your work. add accepts a local file or base64 data with a name.", liveArguments,
+  async args => {
+    try { return { content: [{ type: "text", text: JSON.stringify(await liveClient.run(args)) }] }; }
+    catch (error) { return { content: [{ type: "text", text: `Live: ${error.message.replace(/[\r\n]+/g, ' ')}` }], isError: true }; }
+  });
 server.tool("relay_lesson", "Record a LESSON learned from a failure so future crews avoid it — injected into agents' kickoff prompts automatically. Use when you diagnose a recurring or preventable failure. Lessons stay within this project. Choose role seat, orchestrator or both; scope 'global' applies to every agent brand in the project, or use an agent brand for a CLI quirk.",
   { text: z.string().describe("one-line imperative guardrail"), role: z.enum(["seat", "orchestrator", "both"]).describe("intended audience"), scope: z.string().optional().describe("'global' (default) or an agent brand") },
   async ({ text, scope, role }) => {

@@ -75,6 +75,11 @@ function reviewsPerProject(state) {
   for (const meta of Object.values(state.projectMeta)) meta.reviews ||= { version: 1, seats: {} };
 }
 
+function liveState(state) {
+  state.liveItems ||= []; state.liveUploads ||= [];
+  state.liveSettings ||= { enabled: true, keepDays: 30, phone: true };
+}
+
 export const STATE_STEPS = Object.freeze([
   { version: 1, readableFrom: 1, name: "card start times and clean notes", run: startTimesAndNotes },
   { version: 2, readableFrom: 1, name: "a key and count on every sub-agent card", run: keyPerSubagentCard },
@@ -82,6 +87,7 @@ export const STATE_STEPS = Object.freeze([
   { version: 4, readableFrom: 1, name: "events from card history", run: eventsFromCardHistory },
   { version: 5, readableFrom: 1, name: "reviews per project", run: reviewsPerProject },
   { version: 6, readableFrom: 1, name: "a stored request for everything that waits on a person", run: storeRequests },
+  { version: 7, readableFrom: 1, name: "Live items and resumable uploads", run: liveState },
 ]);
 
 export const STATE_VERSION = latestVersion(STATE_STEPS);

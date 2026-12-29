@@ -33,6 +33,8 @@ import { routeSeatChecks } from "./hub/routes/seat-checks.mjs";
 import { routeTryAnswer } from "./hub/routes/try-answer.mjs";
 import { routeReviews } from "./hub/routes/reviews.mjs";
 import { createLiveActivities } from "./hub/live-activities.mjs";
+import { createLive } from './hub/live.mjs';
+import { routeLive } from './hub/routes/live.mjs';
 import { routeLiveActivities } from "./hub/routes/live-activities.mjs";
 import { createNeedsYouRuntime } from "./hub/routes/needs-you.mjs";
 import { routeNotifications } from "./hub/routes/notifications.mjs";
@@ -232,13 +234,18 @@ needsYou = createNeedsYouRuntime(context);
 events.observeChanges(needsYou.changed);
 needsYou.refresh();
 const phonePreview = createPhonePreviewRuntime();
-const routes = [needsYou.route, phonePreview.route, routeLease, routeLiveActivities, routeNotifications, routeGitPolicy, routeSeatChecks, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeUnmerged, routeDevices, routeAdmin, routePeople, routeIntake, routeTryAnswer, routeRequests, routeProposals, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
+context.live = createLive({ state: store.state, dir: join(DATA_DIR, 'live'), markDirty: store.markDirty, stored: store.stored,
+  emit: events.pushEventToStreams });
+setInterval(() => {
+  try { context.live.sweep(); } catch (error) { console.error(`[trantor] Live upkeep: ${error.message}`); }
+}, 60_000).unref();
+const routes = [routeLive, needsYou.route, phonePreview.route, routeLease, routeLiveActivities, routeNotifications, routeGitPolicy, routeSeatChecks, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeUnmerged, routeDevices, routeAdmin, routePeople, routeIntake, routeTryAnswer, routeRequests, routeProposals, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
 
 const publicAuth = createAuthRuntime({
   state: store.state, markDirty: store.markDirty, AUTH_MODE: "enforce", SUPERSEDE_GRACE_MS,
   LOOPBACK_BIND: true, ENROLL_MODE: "invite", seenNonces, diagnostics, stored: store.stored, saving: () => store.persistHealth.view().ok,
 });
-const publicContext = { ...context, ...publicAuth, AUTH_MODE: "enforce" };
+const publicContext = { ...context, livePublic: true, ...publicAuth, AUTH_MODE: "enforce" };
 
 function requestHandler(runtime, ctx, gate = null) {
   return async (req, res) => {

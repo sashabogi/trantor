@@ -2,7 +2,7 @@ import { isIP } from "node:net";
 import { HDR } from "../lib/identity.mjs";
 
 const ALLOWED = new Set([
-  ...["/health", "/projects", "/catchup", "/tasks", "/card", "/events", "/stream",
+  ...["/live/settings", "/live", "/live/all", "/live/item", "/live/file", "/health", "/projects", "/catchup", "/tasks", "/card", "/events", "/stream",
     "/inbox", "/poll", "/recent", "/peers", "/holds", "/verify-gates", "/proposals",
     "/balances", "/economics", "/capacity", "/session/chat", "/session/prompt", "/session/prompts/status", "/crew/roster",
     "/needs-you", "/phone/history", "/phone/preview/targets", "/phone/preview/snapshot", "/phone/changes", "/phone/changes/diff",

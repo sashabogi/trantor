@@ -723,6 +723,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       delete state.projectMeta[k];
       forgetProject(state, k);
       ctx.forgetChat?.(k);
+      ctx.live?.forget(k);
       state.messages = state.messages.filter(m2 => (m2.project || "") !== k);
       // Forget its log too, or the FEED would keep replaying a project the board no longer shows.
       const ne = state.events.length;
