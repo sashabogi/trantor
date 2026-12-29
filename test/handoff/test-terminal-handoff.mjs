@@ -5,6 +5,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFil
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
+// needs the real herdr, which GitHub's runners don't have
+if (spawnSync('herdr', ['--version'], { timeout: 10000 }).error?.code === 'ENOENT') {
+  console.log('SKIP terminal handoff: herdr is not installed');
+  process.exit(0);
+}
 const authored = process.argv.includes('--authored');
 const root = resolve(import.meta.dirname, '../..');
 const scratch = join(root, '.agent-bus-out');
@@ -13,6 +18,8 @@ const home = mkdtempSync(join(scratch, 'th-'));
 const bin = join(home, "bin"); mkdirSync(bin);
 const bus = join(home, '.agent-bus'), project = join(home, 'sample');
 for (const dir of [bus, project]) mkdirSync(dir);
+// a Mac's login shell puts the system folders first again, and then the real claude would start
+writeFileSync(join(home, '.bash_profile'), `export PATH='${bin}':"$PATH"\n`);
 const env = {
   HOME: home, PATH: `${bin}:${process.env.PATH}`, SHELL: '/bin/bash', TERM: 'xterm-256color',
   AGENT_BUS_DIR: bus, RELAY_DATA_DIR: bus, RELAY_URL: 'http://127.0.0.1:9',

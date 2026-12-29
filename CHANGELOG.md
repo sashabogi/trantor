@@ -9,9 +9,9 @@ The desktop app shows its own section in "What's new" after an update, and every
 - "Live" is new, next to Browser. When an agent makes a 3D model, trains something, renders a film or builds a page, you see it while it happens. Turn the model, go back to an earlier step, play films and sounds, compare two.
 - It opens by itself beside the chat in the project you're in, and leaves your typing alone. Other projects only show a small sign. You can change that in Settings, Live.
 - It shows the step, the time and what it costs so far. When it's finished it stays, with "Looks good" and "Say what to change".
-- This needs CLI 0.18.289 on the hub.
+- This needs CLI 0.18.290 on the hub.
 
-## CLI 0.18.289 (2026-12-29)
+## CLI 0.18.290 (2026-12-29)
 
 - `trantor live` lets an agent on any machine show what it's making: steps, progress, pictures, 3D models, films, sounds and cost. Agents are told to use it before a long render, a training run or 3D work. The hub keeps it for 30 days, you can change that or turn it off.
 - Handoffs work in a plain terminal too. When the chat is nearly full you get one line that says what to do, and with the automatic setting a fresh session takes over.
