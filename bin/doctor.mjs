@@ -43,6 +43,18 @@ import { createDoctorReport, renderDoctorReport } from "../lib/doctor-report.mjs
 import { unreadAfterWake } from "../lib/doctor-wake.mjs";
 import { wakeIdentity } from "../lib/setup-wake.mjs";
 import { requireOwnerAccount } from "../lib/identity.mjs";
+import { setupArgs, setupCli } from "../lib/setup-check/cli.mjs";
+import { checkSetup, renderSetup } from "../lib/setup-check/index.mjs";
+if (setupArgs(process.argv.slice(2))) {
+  if (["--fix", "--allow", "--undo"].some(flag => process.argv.includes(flag))) {
+    try { requireOwnerAccount(); } catch (error) {
+      const result = { id: "setup", state: "failed", problem: { text: error.message, steps: [] } };
+      console.log(process.argv.includes("--json") ? JSON.stringify(result) : error.message); process.exit(1);
+    }
+  }
+  const result = await setupCli(process.argv.slice(2));
+  console.log(result.output); process.exit(result.code);
+}
 try { requireOwnerAccount(); }
 catch (error) { console.error(error.message); process.exit(1); }
 
@@ -732,6 +744,10 @@ note(seatRetirementDescription(seatRetirementPolicy(readConfig(), resolveProject
 }
 
 const issues = REPORT.issues.length;
-if (JSON_MODE) console.log(JSON.stringify({ ...REPORT, issueCount: issues }));
-else console.log(renderDoctorReport(REPORT));
+const setup = await checkSetup();
+if (JSON_MODE) console.log(JSON.stringify({ ...REPORT, setup, issueCount: issues }));
+else {
+  console.log(renderSetup(setup));
+  console.log("\n" + renderDoctorReport(REPORT));
+}
 process.exit(issues ? 1 : 0);

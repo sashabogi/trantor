@@ -1,3 +1,4 @@
+import { SetupHint } from "../../features/setup-check/SetupCheck";
 import { MACHINE_LOAD_WARN_PCT, machineLoad } from "../../features/fleet/machineLoad";
 import { Icon as UIIcon } from "../ui/Icon";
 import { useEffect, useMemo, useState } from "react";
@@ -118,6 +119,7 @@ export type PlansBarProps = {
   onOpenUsage: () => void;
   localHub?: LocalHub;
   onSetup?: () => void;
+  onOpenSetup?: () => void;
   peers?: Peer[];
   machineList?: Machine[];
   waiting?: WaitingItem[];
@@ -135,6 +137,7 @@ export function PlansBar({
   onOpenUsage,
   localHub,
   onSetup,
+  onOpenSetup,
   peers = [],
   machineList = [],
   waiting = [],
@@ -299,6 +302,7 @@ export function PlansBar({
         <span className="flex-1" />
 
         <span data-bar-machines className="flex shrink-0 flex-nowrap items-center gap-[18px] whitespace-nowrap">
+          {onOpenSetup && <SetupHint onOpen={onOpenSetup} />}
           {waiting.length > 0 && (
             <button
               type="button"
@@ -380,6 +384,7 @@ export function BottomBar({
   onOpenUsage,
   localHub,
   onSetup,
+  onOpenSetup,
   orchestratorStates,
   onFocusSeat,
   onOpenInbox,
@@ -388,6 +393,7 @@ export function BottomBar({
   onOpenUsage: () => void;
   localHub?: LocalHub;
   onSetup?: () => void;
+  onOpenSetup?: () => void;
   orchestratorStates?: Readonly<Record<string, OrchestratorState>>;
   onFocusSeat?: (project: string, seat: string) => void;
   onOpenInbox?: (key: string) => void;
@@ -431,6 +437,7 @@ export function BottomBar({
       onOpenUsage={onOpenUsage}
       localHub={localHub}
       onSetup={onSetup}
+      onOpenSetup={onOpenSetup}
       peers={peers}
       machineList={machineList}
       waiting={waiting}

@@ -290,7 +290,7 @@ export function ShellV2({ startDeps, recovery }: {
             : <FleetScreenView screen={screen} props={props} projects={data.projects} live={data.live} me={data.me} />}
         </main>
       </div>
-      <BottomBar client={data.client} onOpenUsage={() => onNavigate("usage")} localHub={localHub} onSetup={onboarding.open}
+      <BottomBar client={data.client} onOpenUsage={() => onNavigate("usage")} localHub={localHub} onSetup={onboarding.open} onOpenSetup={() => { openSettingsAt("setup"); onNavigate("settings"); }}
         orchestratorStates={data.states} onFocusSeat={focusWorkspaceSeat}
         onOpenInbox={key => { openInboxItem(key); onNavigate("inbox"); }} />
       {start.open && (

@@ -22,6 +22,8 @@ import { providerAccountsApi, type ProviderAccountsApi, type ProviderStatus } fr
 import { Autonomy, realAutonomyDialApi, type AutonomyDialApi } from "../settings/Autonomy";
 import { GenesisSheet } from "../genesis/GenesisSheet";
 import { WizardFrame } from "./WizardFrame";
+import { setupCheckApi, type SetupCheckApi, type SetupSnapshot } from "../setup-check/api";
+import { neededCount } from "../setup-check/hint";
 import { SetupStep } from "./SetupStep";
 import { setupApi as realSetupApi, type SetupApi, type SetupReport } from "../../shared/api/client";
 
@@ -34,6 +36,7 @@ export type OnboardingFlowDeps = {
   autonomyResolved: (project: string | null) => Promise<AutonomyResolved>;
   devRoot: () => Promise<string>;
   setupApi: SetupApi;
+  setupCheckApi?: SetupCheckApi;
   autonomyDialApi: AutonomyDialApi;
 };
 
@@ -48,6 +51,7 @@ const DEFAULT_ONBOARDING_DEPS: OnboardingFlowDeps = {
   },
   devRoot: () => invoke<string>("project_dev_root"),
   setupApi: realSetupApi,
+  setupCheckApi,
   autonomyDialApi: realAutonomyDialApi,
 };
 
@@ -85,7 +89,7 @@ const STEP_COPY = {
   },
   setup: {
     title: "Check your setup",
-    sub: "Node, the trantor CLI and herdr. You can skip this and come back from Settings.",
+    sub: "This is what Trantor found. Nothing changes until you click.",
   },
   providers: {
     title: "Connect providers",
@@ -270,6 +274,7 @@ export function OnboardingFlow({
   const [hasHubPin, setHasHubPin] = useState(false);
   const [projects, setProjects] = useState<string[]>([]);
   const [selectedProject, setSelectedProject] = useState(project);
+  const [doctorReport, setDoctorReport] = useState<SetupSnapshot | null>(null);
   const [setupReport, setSetupReport] = useState<SetupReport | null>(null);
   const [genesisRoot, setGenesisRoot] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -328,7 +333,7 @@ export function OnboardingFlow({
       : step === "project"
         ? projects.length > 0
         : true;
-  const setupGap = step === "setup" && setupReport !== null && !isSetupStepSatisfied(setupReport);
+  const setupGap = step === "setup" && (doctorReport ? neededCount(doctorReport) > 0 || (!doctorReport.found.claude && !doctorReport.found.codex) : setupReport !== null && !isSetupStepSatisfied(setupReport));
   const targetProject = selectedProject || projects[0] || project || undefined;
 
   const completeAndClose = async (completedStep: OnboardingStep, chosenProject?: string) => {
@@ -386,7 +391,7 @@ export function OnboardingFlow({
       <WizardFrame
         icon={<UIIcon icon={Sparkles} size={20} />}
         title={STEP_COPY[step].title}
-        sub={STEP_COPY[step].sub}
+        sub={step === "setup" && doctorReport && neededCount(doctorReport) === 0 ? "Nothing is missing." : STEP_COPY[step].sub}
         index={index}
         total={visible.length}
         footerLeft={
@@ -413,7 +418,7 @@ export function OnboardingFlow({
               type="button"
               onClick={() => void advance()}
               disabled={!canContinue || submitting}
-              className="flex items-center gap-1 rounded-lg bg-tr-doing/20 px-4 py-1.5 text-[12.5px] font-semibold text-tr-doing hover:bg-tr-doing/30 disabled:opacity-40"
+              className="flex items-center gap-1 whitespace-nowrap rounded-lg bg-tr-doing/20 px-4 py-1.5 text-[12.5px] font-semibold text-tr-doing hover:bg-tr-doing/30 disabled:opacity-40"
             >
               {last ? "Done" : setupGap ? "Skip for now" : "Continue"} <UIIcon icon={ChevronRight} size={14} />
             </button>
@@ -432,6 +437,8 @@ export function OnboardingFlow({
         {step === "setup" && (
           <SetupStep
             api={setupApi}
+            doctorApi={deps.setupCheckApi}
+            onDoctorReport={setDoctorReport}
             report={setupReport}
             onReport={setSetupReport}
             onCliInstalled={() => { if (onCliInstalled) onCliInstalled(); else void setupApi.hubEnsure().catch(() => {}); }}

@@ -1,3 +1,5 @@
+import { SetupCheck } from "../../../features/setup-check/SetupCheck";
+import { useSetupHint } from "../../../features/setup-check/hint";
 import { LiveSettingsPage } from "../../../features/live/LiveSettingsPage";
 import { ChatPage } from "./ChatPage";
 import { SitesPage } from "./SitesPage";
@@ -34,6 +36,7 @@ function sameConfigKey(schemaKey: string, actual: string): boolean {
 }
 
 export function SettingsScreen({ client, project, onNavigate, onStartProject }: ScreenProps) {
+  const setupHint = useSetupHint();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState<SectionId>(() => takeSettingsSection() ?? "general");
   const [picked, setPicked] = useState<string>();
@@ -91,11 +94,11 @@ export function SettingsScreen({ client, project, onNavigate, onStartProject }: 
 
   return (
     <div className="flex min-h-0 flex-1">
-      <SettingsNav sections={matches} active={active} query={query} notReady={notReady} onQuery={q => { setPicked(undefined); setQuery(q); }} onPick={(id, key) => { setPicked(key); setActive(id); }} />
+      <SettingsNav sections={matches} active={active} query={query} notReady={notReady} setupMissing={setupHint.count} onQuery={q => { setPicked(undefined); setQuery(q); }} onPick={(id, key) => { setPicked(key); setActive(id); }} />
       <div data-settings-content className="v2-settings-content min-w-0 flex-1 overflow-auto">
         <div ref={page} data-settings-page className="v2-settings-page flex max-w-[860px] flex-col">
           {/* Machines draws its own header: a machine's page has its name there instead. */}
-          {(active !== "machines" || !matches.length) && <PageHeader title={def?.label ?? "Settings"} subtitle={def ? def.desc[0].toUpperCase() + def.desc.slice(1) : ""} />}
+          {((active !== "machines" && active !== "setup") || !matches.length) && <PageHeader title={def?.label ?? "Settings"} subtitle={def ? def.desc[0].toUpperCase() + def.desc.slice(1) : ""} />}
           {matches.length ? <SettingsSchemaContext.Provider value={schema}><Page id={active} props={{ client, project, onStartProject }} data={data} query={query} onNavigate={onNavigate} onNotReady={setNotReady} /></SettingsSchemaContext.Provider> : <p className="text-v2-base text-[var(--v2-muted)]">Try another setting name.</p>}
         </div>
       </div>
@@ -114,6 +117,7 @@ type PageProps = {
 
 function Page({ id, props, data, query, onNavigate, onNotReady }: PageProps) {
   switch (id) {
+    case "setup": return <SetupCheck settings />;
     case "live": return <LiveSettingsPage client={props.client} project={props.project} browse={() => onNavigate("workspace", props.project)} />;
     case "chat": return <ChatPage project={props.project} projects={data.projects} />;
     case "sites": return <SitesPage project={props.project} projects={data.projects} />;

@@ -1,3 +1,4 @@
+import { useSetupHint } from "../../features/setup-check/hint";
 import { Icon as UIIcon } from "../ui/Icon";
 // The window's one title row: traffic lights, project,
 // mode, search, a drag gap, panels, bell, settings, account. Empty gaps carry data-tauri-drag-region;
@@ -201,6 +202,7 @@ function NotificationBellView({ count, onClick }: { count: number; onClick: () =
 export const NotificationBell = memo<typeof NotificationBellView>(NotificationBellView);
 
 export function TopBar(p: TopBarProps) {
+  const setupHint = useSetupHint();
   const navigate = useRef(p.onNavigate);
   useLayoutEffect(() => { navigate.current = p.onNavigate; }, [p.onNavigate]);
   const openInbox = useCallback(() => navigate.current("inbox"), []);
@@ -240,9 +242,10 @@ export function TopBar(p: TopBarProps) {
         <NotificationBell count={p.needsYou} onClick={openInbox} />
         <IconButton label={p.updateVersion ? `Settings, Trantor v${p.updateVersion} is available` : "Settings"}
           title={p.updateVersion ? `Settings: Trantor v${p.updateVersion} is available` : "Settings"} size={28}
-          onClick={() => { if (p.updateVersion) openSettingsAt("general"); p.onNavigate("settings"); }}>
+          onClick={() => { if (setupHint.count) openSettingsAt("setup"); else if (p.updateVersion) openSettingsAt("general"); p.onNavigate("settings"); }}>
           <UIIcon icon={Settings} size={16} aria-hidden />
-          {p.updateVersion && <span data-update-dot aria-hidden className="absolute top-1 right-1 h-2 w-2 rounded-full bg-[var(--v2-accent)]" />}
+          {setupHint.count > 0 && <span data-setup-dot aria-hidden className="absolute top-1 right-1 h-2 w-2 rounded-full bg-[var(--v2-warn)]" />}
+          {p.updateVersion && !setupHint.count && <span data-update-dot aria-hidden className="absolute top-1 right-1 h-2 w-2 rounded-full bg-[var(--v2-accent)]" />}
         </IconButton>
         <AccountMenu me={p.me} onNavigate={p.onNavigate} />
       </div>

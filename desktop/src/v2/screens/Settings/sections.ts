@@ -6,7 +6,7 @@ import type { ConfigMetadata } from "../../../shared/api/config";
 import { settingLabel, settingText, settingsIn } from "./settingPlaces";
 
 export type SectionId =
-  | "live" | "chat" | "general" | "notifications" | "keyboard" | "accounts" | "phone" | "prompts"
+  | "setup" | "live" | "chat" | "general" | "notifications" | "keyboard" | "accounts" | "phone" | "prompts"
   | "sites" | "agents" | "autonomy" | "tickets" | "seats" | "sessions"
   | "machines" | "source" | "extensions" | "hub" | "identity" | "privacy" | "guardian" | "about";
 
@@ -34,6 +34,7 @@ const PAGES: readonly SectionDef[] = [
   { id: "accounts", group: "You", label: "Accounts and providers", desc: "logins, keys, plan status", rows: ["api key", "login", "keychain", "provider", "plan", "threshold prepaid currency percent percentage remaining and warnings snapshots hubs"] },
   { id: "phone", group: "You", label: "Phone", desc: "pairing, what it may do", rows: ["pair", "qr", "iphone", "relay chat"] },
   { id: "prompts", group: "You", label: "Saved prompts", desc: "named prompts for the composer and Cmd-J", rows: ["quick commands", "run", "reuse"] },
+  { id: "setup", group: "Crew", label: "Your setup", desc: "what Trantor needs from Claude Code and Codex", rows: ["needed plugin wake service herdr good to have old chats handoff your choice tools permissions undo check again"] },
   { id: "agents", group: "Crew", label: "Agents and harnesses", desc: "installed CLIs, launch commands", rows: ["installed", "default agent", "launch command", "codex", "claude code", "agent clis", "versions", "compatibility"] },
   { id: "autonomy", group: "Crew", label: "Autonomy and permissions", desc: "what runs without asking", rows: ["commit", "push", "handoff mode", "baton", "automatic", "dials", "overseer", "your session", "agent permissions", "ask before acting", "act without asking", "harness", "scope", "checks on finished cards tests failed check send back to the seat rounds"] },
   { id: "tickets", group: "Crew", label: "Tickets", desc: "approve new tickets automatically, or stop and ask you", rows: ["capture tickets approval approve automatically stop and ask me per project recorder people"] },

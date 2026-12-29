@@ -1,10 +1,14 @@
+import { SetupCheck } from "../setup-check/SetupCheck";
+import type { SetupCheckApi, SetupSnapshot } from "../setup-check/api";
 import { Icon as UIIcon } from "../../v2/ui/Icon";
 import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, CircleAlert } from "lucide-react";
 import type { InstallTarget, SetupApi, SetupReport } from "../../shared/api/client";
 import { setupRows } from "./onboardingState";
 
-export function SetupStep({ api, report, onReport, onCliInstalled }: {
+export function SetupStep({ api, report, onReport, onCliInstalled, doctorApi, onDoctorReport }: {
+  doctorApi?: SetupCheckApi;
+  onDoctorReport?: (report: SetupSnapshot) => void;
   api: SetupApi;
   report: SetupReport | null;
   onReport: (r: SetupReport) => void;
@@ -35,6 +39,7 @@ export function SetupStep({ api, report, onReport, onCliInstalled }: {
     if (alive.current) { setRunning(null); await recheck(); }
   };
 
+  if (doctorApi && report?.trantorCompatible) return <SetupCheck api={doctorApi} onReport={onDoctorReport} />;
   if (!report) return <div className="tr-card px-4 py-3.5 text-[12.5px]">Checking your setup...</div>;
   return (
     <div className="flex flex-col gap-3">

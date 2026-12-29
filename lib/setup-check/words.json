@@ -1,0 +1,304 @@
+{
+  "version": 1,
+  "title": "Check your setup",
+  "description": "This is what Trantor found. Nothing changes until you click.",
+  "groups": {
+    "needed": {
+      "title": "Needed",
+      "description": "Trantor works properly with these three."
+    },
+    "good": {
+      "title": "Good to have",
+      "description": "Trantor works without them. Pick what you like."
+    },
+    "choice": {
+      "title": "Your choice",
+      "description": "These give agents more freedom. Both are off, and Trantor has no advice here."
+    },
+    "agent": {
+      "title": "Choose an agent",
+      "description": "You need an account with its maker. You sign in on the next page."
+    }
+  },
+  "rows": {
+    "plugin": {
+      "title": "Trantor’s add-on for Claude",
+      "description": "Agents know their role, hand work over, and get their messages.",
+      "action": "Add",
+      "details": [
+        {
+          "label": "What it is",
+          "text": "A small add-on that Trantor brings to Claude Code."
+        },
+        {
+          "label": "What works",
+          "text": "Each agent knows its role and the rules of the project. A full chat hands its work to a fresh one. Messages between agents arrive."
+        },
+        {
+          "label": "What changes",
+          "text": "Claude adds it from Trantor’s page on GitHub and loads it every time it starts."
+        },
+        {
+          "label": "The risk",
+          "text": "It runs in every Claude session on this Mac, also outside Trantor. Those sessions then show up in Trantor too."
+        },
+        {
+          "label": "Undo",
+          "text": "Claude removes the add-on. Your other settings stay as you set them."
+        }
+      ],
+      "files": [
+        "~/.claude/settings.json",
+        "~/.claude/plugins/"
+      ],
+      "filesNote": "Trantor saves a copy of your settings first."
+    },
+    "wake": {
+      "title": "Wake service",
+      "description": "A resting agent wakes up when a message comes for it. Uses no AI model.",
+      "action": "Turn on",
+      "details": [
+        {
+          "label": "What works",
+          "text": "You or another agent write to a resting agent, and it starts on it. Without this, the message waits until you open that chat."
+        },
+        {
+          "label": "What changes",
+          "text": "A small program starts when you log in and keeps looking for messages. It uses no AI model. An agent it wakes does its normal work, and that counts on your plan."
+        },
+        {
+          "label": "The risk",
+          "text": "One more thing runs in the background. Your Mac lists it under Login Items as trantor-wake-nudge."
+        },
+        {
+          "label": "Undo",
+          "text": "One click stops the program and removes its files."
+        }
+      ],
+      "files": [
+        "~/Library/LaunchAgents/com.trantor.wake-nudge.plist",
+        "~/.agent-bus/launchers/"
+      ],
+      "filesNote": "A new file, so there is nothing to copy."
+    },
+    "herdr": {
+      "title": "herdr, the session keeper",
+      "description": "Opens your agents’ chats and keeps them running. Trantor can’t open a chat without it.",
+      "action": "Install",
+      "details": [
+        {
+          "label": "What works",
+          "text": "Chats open in Trantor, and agents keep working when you close the window."
+        },
+        {
+          "label": "What changes",
+          "text": "Trantor downloads a separate program from herdr.dev and puts it in your home folder."
+        },
+        {
+          "label": "The risk",
+          "text": "It is not made by Trantor, and it comes from the internet."
+        },
+        {
+          "label": "Undo",
+          "text": "One click removes the program. Running chats end first, and Trantor asks before that."
+        }
+      ],
+      "files": [
+        "~/.local/bin/herdr"
+      ],
+      "filesNote": "A new file, so there is nothing to copy."
+    },
+    "chats": {
+      "title": "Keep old chats longer",
+      "description": "Claude deletes chats after 30 days. Kept for a year, History can still show them in full. They use disk space and stay on this Mac.",
+      "action": "Keep a year",
+      "details": [
+        {
+          "label": "What works",
+          "text": "You can read a whole chat from months ago in History. Trantor’s own copy is made for searching, not for reading the whole chat."
+        },
+        {
+          "label": "What changes",
+          "text": "One line in Claude’s settings: 365 days in place of 30."
+        },
+        {
+          "label": "The cost",
+          "text": "Disk space, more each month. And whatever you wrote in those chats stays on this Mac for a year."
+        },
+        {
+          "label": "Undo",
+          "text": "Back to 30 days. Claude then deletes everything older, and that can’t be brought back."
+        }
+      ],
+      "files": [
+        "~/.claude/settings.json, cleanupPeriodDays"
+      ],
+      "filesNote": "Trantor saves a copy of the file first."
+    },
+    "handoff": {
+      "title": "When a chat gets full",
+      "description": "Trantor writes a summary and a fresh chat carries on. It can ask you first, or do it by itself.",
+      "action": "Ask me first",
+      "details": [
+        {
+          "label": "Ask me first",
+          "text": "Trantor shows a question in the chat. Until you answer, the old chat goes on. This is how it is now."
+        },
+        {
+          "label": "By itself",
+          "text": "The fresh chat takes over when the agent has finished its turn."
+        },
+        {
+          "label": "The risk",
+          "text": "By itself can come at a moment you did not pick, and small details can get lost in the summary."
+        },
+        {
+          "label": "Undo",
+          "text": "Pick the other one, at any time."
+        }
+      ],
+      "files": [
+        "~/.agent-bus/autonomy.json, baton"
+      ],
+      "filesNote": "Trantor saves a copy of the file first."
+    },
+    "codex": {
+      "title": "Codex knows its role",
+      "description": "In Trantor projects, Codex learns that it works in a team and how.",
+      "action": "Add",
+      "details": [
+        {
+          "label": "What works",
+          "text": "Codex knows its role, reads its messages and works on cards."
+        },
+        {
+          "label": "What changes",
+          "text": "Codex gets Trantor’s tools and a short note. The note only counts in Trantor projects."
+        },
+        {
+          "label": "The risk",
+          "text": "Codex reads the note at the start of every chat, also in other projects. That costs a few words of its memory."
+        },
+        {
+          "label": "Undo",
+          "text": "One click takes the note and the tools out. Your own notes for Codex stay as they are."
+        }
+      ],
+      "files": [
+        "~/.codex/AGENTS.md",
+        "~/.codex/config.toml"
+      ],
+      "filesNote": "Trantor saves a copy of both files first."
+    },
+    "tools": {
+      "title": "Let Trantor’s own tools run without asking",
+      "description": "What you get: no question each time an agent sends a message or adds a card.",
+      "action": "Allow",
+      "details": [
+        {
+          "label": "What it is",
+          "text": "Trantor gives agents tools to send messages and to add and move cards. Claude asks you before each one."
+        },
+        {
+          "label": "What works",
+          "text": "Agents keep going while you are away, because these questions no longer stop them."
+        },
+        {
+          "label": "What changes",
+          "text": "One line in Claude’s list of things it may do without asking. Nothing else gets allowed."
+        },
+        {
+          "label": "The risk",
+          "text": "Every Claude session on this Mac can message other agents and move cards, and you are not asked. A wrong message can start work you did not want."
+        },
+        {
+          "label": "Undo",
+          "text": "One click takes the line out again. Messages already sent stay sent."
+        }
+      ],
+      "files": [
+        "~/.claude/settings.json",
+        "permissions.allow: mcp__plugin_trantor_relay__*"
+      ],
+      "filesNote": "Trantor saves a copy of your settings first.",
+      "riskSummary": "The risk: every Claude session on this Mac can message other agents and move cards, and you are not asked."
+    },
+    "wakeFree": {
+      "title": "Let messages wake agents that act without asking",
+      "description": "What you get: they wake at once. Now such a message waits for your yes and is dropped after five minutes.",
+      "action": "Allow",
+      "details": [
+        {
+          "label": "Who needs it",
+          "text": "Only people who have an agent set to act without asking. For all others nothing changes."
+        },
+        {
+          "label": "What works",
+          "text": "A message wakes that agent at once."
+        },
+        {
+          "label": "What changes",
+          "text": "One line in Claude’s settings."
+        },
+        {
+          "label": "The risk",
+          "text": "Another session on this Mac can give work to an agent that does not ask you first. It may change or delete files before you see it."
+        },
+        {
+          "label": "Undo",
+          "text": "One click takes the line out. Work already done stays done."
+        }
+      ],
+      "files": [
+        "~/.claude/settings.json, crossSessionInbound: accept"
+      ],
+      "filesNote": "Trantor saves a copy of the file first.",
+      "riskSummary": "The risk: another session on this Mac can give work to an agent that does not ask you first."
+    },
+    "agent-claude": {
+      "title": "Claude Code",
+      "description": "From Anthropic. Everything in Trantor works with it.",
+      "action": "Install",
+      "details": [],
+      "files": []
+    },
+    "agent-codex": {
+      "title": "Codex",
+      "description": "From OpenAI. Waking a resting agent doesn’t work with it.",
+      "action": "Install",
+      "details": [],
+      "files": []
+    },
+    "node": {
+      "title": "Node",
+      "description": "Trantor runs on it. You download it from its maker’s page.",
+      "action": "Open nodejs.org",
+      "details": [],
+      "files": []
+    },
+    "trantor": {
+      "title": "Trantor’s command line tool",
+      "description": "Runs the board and the agents. Needs Node first.",
+      "action": "Install",
+      "details": [],
+      "files": []
+    }
+  },
+  "own": {
+    "title": "What you chose yourself",
+    "description": "You set these before Trantor came. Trantor does not change them.",
+    "badge": "Your choice, we leave it",
+    "refused": "Messages between sessions are refused",
+    "refusedConsequence": "What doesn’t work because of it: a resting agent doesn’t wake when a message comes. It reads the message the next time you open it.",
+    "chatsTitle": "Old chats are kept for {days} days",
+    "chatsDescription": "Everything works with this.",
+    "toolsTitle": "Trantor’s own tools run without asking",
+    "toolsDescription": "Agents send messages and move cards, and you are not asked."
+  },
+  "codexOnly": {
+    "title": "Trantor for Codex",
+    "description": "Codex knows its role in Trantor projects, and can send messages and work on cards.",
+    "needed": "Trantor works properly with these two.",
+    "note": "These come with Claude Code: waking a resting agent, and keeping old chats for longer. If you install Claude Code later, Trantor looks again and shows you what is missing then."
+  }
+}

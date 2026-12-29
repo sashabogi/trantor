@@ -13,7 +13,7 @@ const [, , cmd, ...args] = process.argv;
 const WRITERS = {
   setup: "trantor setup",
   uninstall: "trantor uninstall [--yes] [--purge-data]",
-  doctor: "trantor doctor [--json] [--fix]",
+  doctor: "trantor doctor [--json] [--setup | --files | --fix <id|needed> | --allow <id> | --undo <id>] [--value ask|auto] (bare --fix keeps the herdr signing repair)",
   canary: "trantor canary [--json] [--daily] [--features <name…>] | check | attach <path…> | brief | install | uninstall | plist",
   sim: "trantor sim <boot|install|launch|screen|tap|swipe|type|shutdown> [options]",
   connect: "trantor connect [--dry-run]",
@@ -115,7 +115,7 @@ const runCrew = () => {
 
 // A key rotation the last run did not finish, before anything signs with the key it ended.
 try {
-  if (readdirSync(join(process.env.AGENT_BUS_DIR || join(homedir(), ".agent-bus"), "keys")).some(file => file.endsWith(".json.next"))) {
+  if (!(cmd === "doctor" && (args.includes("--setup") || args.includes("--files"))) && readdirSync(join(process.env.AGENT_BUS_DIR || join(homedir(), ".agent-bus"), "keys")).some(file => file.endsWith(".json.next"))) {
     const { finishRotations } = await import(join(ROOT, "lib/key-rotation.mjs"));
     for (const name of await finishRotations()) console.error(`trantor: finished the key rotation of ${name}`);
   }
