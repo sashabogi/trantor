@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -16,7 +17,9 @@ import {
   MAX_INVENTORY_LINES,
   providerForSpec,
   remoteAlternatives,
+  statusSource,
 } from "../../lib/capacity-inventory.mjs";
+import { createContext } from "../../bin/crew/core.mjs";
 import { usableMachinesFromCapacity } from "../../lib/kimi-auth.mjs";
 import { drillEnv } from "../drill-env.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
@@ -197,6 +200,14 @@ test("unit: fixture capacity formatting, quota classification, provider aliases,
   writeFileSync(join(unitHome, ".codex", "auth.json"), JSON.stringify({ tokens: { access_token: "live-codex" } }));
   const issue = await localProviderIssue("codex", { capacity: fixture, localNames: ["Workstation-A"], home: unitHome, env: {}, nowMs });
   assert.equal(issue?.state, "out_of_quota");
+});
+
+test("the sign-in check looks at this person's keychain also for the environment `trantor up` hands on", () => {
+  const ctx = createContext("up");
+  assert.notEqual(ctx.env, process.env, "up hands on a copy");
+  assert.equal("home" in statusSource(homedir(), ctx.env), false, "a home would switch the keychain off");
+  assert.deepEqual(statusSource(homedir(), process.env), {});
+  assert.equal(statusSource("/drill/home", { ...process.env }).home, "/drill/home");
 });
 
 test("SessionStart: orchestrator gets capacity inventory (fresh project + stale rows + hub down + 500), seats never do", async (t) => {

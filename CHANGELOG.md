@@ -4,6 +4,10 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.288 (2026-12-29)
+
+- `trantor up claude` works again on a Mac where Claude is signed in. Since 0.18.287 it could say Claude was signed out there and point to another machine.
+
 ## Trantor 2.1.173 (2026-12-28)
 
 - Each project keeps its own browser: open or closed, wide or beside the chat, and how wide. Opening it in one project no longer opens it in the next, and it's still as you left it after a restart.
