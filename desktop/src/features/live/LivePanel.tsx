@@ -4,7 +4,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Eye, Globe, X, Check, CircleAlert, LoaderCircle, ChevronLeft } from "lucide-react";
 import type { LiveApi } from "./api";
 import { LiveFiles } from "./files";
-import { LiveAsset, LiveFilesContext, LivePicture } from "./LiveAsset";
+import { LiveOpenable, OpenFilm, useLarge } from "./LiveLarge";
+import { LiveFilesContext, LivePicture } from "./LiveAsset";
 import { displayEntries, duration, makerOf, timeOf, type LiveEntry, type LiveItem } from "./model";
 import { LiveMedia } from "./LiveMedia";
 import type { SideArea } from "./useLiveWorkspace";
@@ -77,6 +78,7 @@ function LiveDetail({ item, api, actions, browser, back, onCompare }: { onCompar
   const entries = displayEntries(item);
   const [picked, setPicked] = useState<string | null>(null);
   const selected = entries.find(e => e.id === picked) ?? entries[entries.length - 1];
+  const large = useLarge(item, item.kind === "media" ? [] : entries);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const run = async (action: () => Promise<void>) => { setBusy(true); setError(""); try { await action(); } catch (e) { setError(String(e instanceof Error ? e.message : e)); } finally { setBusy(false); } };
@@ -86,13 +88,13 @@ function LiveDetail({ item, api, actions, browser, back, onCompare }: { onCompar
       {item.state === "done" && <button className="live-primary" disabled={busy} onClick={() => void run(() => actions.send(`Looks good: ${item.title}`))}><Icon icon={Check} size={14} /> Looks good</button>}
       {item.state === "stopped" && item.offers.map(offer => <button className="live-primary" key={offer} disabled={busy} onClick={() => void run(() => actions.send(offer))}>{offer}</button>)}
     {extra}</footer>;
-  return <div className={`live-detail live-kind-${item.kind}`}><LiveHeading item={item} back={back} />
+  return <div className={`live-detail live-kind-${item.kind}`}>{large.view}<LiveHeading item={item} back={back} />
     <div className="live-content">
       {item.kind === "media" ? <LiveMedia item={item} actions={actions} onCompare={onCompare} footer={footer} /> : <>
         {item.kind === "job" && <Progress item={item} />}
         <div className={`live-stage ${item.kind === "job" ? "live-pair" : ""}`}>
-          {item.kind === "job" && entries[0] && <figure><LiveAsset item={item} entry={entries[0]} /><figcaption>First try <small>{timeOf(entries[0].at)}</small></figcaption></figure>}
-          {item.kind === "page" && !picked ? <LivePage item={item}>{browser}</LivePage> : selected ? <figure><LiveAsset item={item} entry={selected} />{item.kind === "job" && <figcaption>{picked ? selected.title : item.state === "stopped" ? `Last saved: ${selected.title}` : "Latest"} <small>{timeOf(selected.at)}</small></figcaption>}</figure> : <p className="live-empty">Waiting for the first picture.</p>}
+          {item.kind === "job" && entries[0] && <figure><LiveOpenable item={item} entry={entries[0]} open={large.open} /><figcaption>First try <small>{timeOf(entries[0].at)}</small><OpenFilm entry={entries[0]} open={large.open} /></figcaption></figure>}
+          {item.kind === "page" && !picked ? <LivePage item={item}>{browser}</LivePage> : selected ? <figure><LiveOpenable item={item} entry={selected} open={large.open} />{item.kind === "job" && <figcaption>{picked ? selected.title : item.state === "stopped" ? `Last saved: ${selected.title}` : "Latest"} <small>{timeOf(selected.at)}</small><OpenFilm entry={selected} open={large.open} /></figcaption>}</figure> : <p className="live-empty">Waiting for the first picture.</p>}
           {picked && item.kind !== "job" && <div className="live-past"><strong>{selected?.title}</strong><small>as it was at {timeOf(selected?.at || 0)}</small><button onClick={() => setPicked(null)}>Back to the newest</button></div>}
         </div>
         {item.state !== "stopped" && <LiveHistory item={item} selected={selected} choose={setPicked} />}

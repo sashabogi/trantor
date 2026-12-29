@@ -55,3 +55,21 @@ it("loads a posterless film larger than 4 MiB in the chat card", async () => {
   await act(async () => root.render(null));
   expect(revoke).toHaveBeenCalledWith("blob:chat-film");
 });
+it("gives the player the film's own shape and drops a poster of another shape", async () => {
+  const images: { src: string; naturalWidth: number; naturalHeight: number; onload: (() => void) | null }[] = [];
+  vi.stubGlobal("Image", class { src = ""; naturalWidth = 1920; naturalHeight = 1080; onload = null; constructor() { images.push(this); } });
+  const entry = { ...film, poster: poster.id }, withPoster = { ...item, entries: [entry, poster] };
+  await act(async () => root.render(<LiveFilesContext.Provider value={files}><LiveAsset item={withPoster} entry={entry} /></LiveFilesContext.Provider>));
+  const video = host.querySelector("video")!;
+  const loaded = async (width: number, height: number) => {
+    Object.defineProperty(video, "videoWidth", { configurable: true, value: width }); Object.defineProperty(video, "videoHeight", { configurable: true, value: height });
+    await act(async () => { video.dispatchEvent(new Event("loadedmetadata")); images[0].onload?.(); });
+  };
+  await loaded(1280, 720);
+  expect(video.getAttribute("poster")).toBe("blob:poster");
+  await loaded(1080, 1920);
+  expect(video.style.getPropertyValue("--film-shape")).toBe("0.5625");
+  expect(video.hasAttribute("poster")).toBe(false);
+  expect(video.getAttribute("src")).toBe("blob:film#t=0.1");
+  vi.unstubAllGlobals();
+});
