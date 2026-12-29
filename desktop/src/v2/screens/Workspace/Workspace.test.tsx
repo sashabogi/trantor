@@ -136,6 +136,7 @@ describe("seat strip", () => {
   });
 
   it("activates Workspace panes and reflects each focused or tiled seat's working state", async () => {
+    mem.set("trantor.v2.workspace.previewOpen.trantor", "true");
     mem.set("trantor.v2.workspace.filesOpen", "false");
     browserStateReply = { ...EMPTY_BROWSER_STATE, project: "trantor", url: "https://example.com/" };
     await mountScreen(fakeClient([]));
@@ -530,6 +531,7 @@ describe("middle column (#14351)", () => {
 
   // Wide browser keeps the chat on the left; Esc restores the previous columns.
   it("the right browser widens beside chat and Esc puts the columns back", async () => {
+    mem.set("trantor.v2.workspace.previewOpen.trantor", "true");
     browserStateReply = { ...EMPTY_BROWSER_STATE, project: "trantor", url: "https://example.com/" };
     await mountScreen(fakeClient([]));
     expect(ipc.find(c => c.command === "browser_state")?.args).toEqual({ project: "trantor" });
@@ -644,6 +646,7 @@ describe("reopen state", () => {
   });
 
   it("a remembered Browser page reopens beside the terminal", async () => {
+    mem.set("trantor.v2.workspace.previewOpen.trantor", "true");
     mem.set(tabKey("trantor"), "browser");
     browserStateReply = { project: "trantor", url: "https://github.com", title: "GitHub", loading: false, can_back: true, can_forward: false,
       popped_out: false, driver: null, held_by_user: false, pages: [{ id: "p1", url: "https://github.com", title: "GitHub", loading: false, driver: null }],

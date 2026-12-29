@@ -4,6 +4,12 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.173 (2026-12-28)
+
+- Each project keeps its own browser: open or closed, wide or beside the chat, and how wide. Opening it in one project no longer opens it in the next, and it's still as you left it after a restart.
+- A page an agent opens in another project waits there until you go to it.
+- The first time, the browser opens beside the chat. It used to take the whole window. Your choice in Settings, Sites, still counts.
+
 ## Trantor 2.1.172 (2026-12-28)
 
 - The Mac now tells your iPhone when Claude has no connection, how many times it has tried and whether it gave up. The iPhone shows it with TestFlight build 48.

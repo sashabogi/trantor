@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openFoundServer, openInBrowserTab } from "../../shell/openInBrowserTab";
 import { BROWSER_REVEAL_EVENT, BROWSER_STATE_EVENT, type BrowserState } from "./browserModel";
-import { autoPreviewEnabled, usePreviewColumn } from "./chatColumnState";
+import { autoPreviewEnabled, readPreviewOpen, savePreviewOpen, usePreviewColumn } from "./chatColumnState";
 import { previewKey, previewStore, serverUrls, servesUrl, type SeatPreview } from "./previewStore";
 import { browserHasPage } from "./tabState";
 
@@ -13,7 +13,7 @@ function pageUrl(state: BrowserState) {
 }
 
 export function usePreviewDock(project: string, previews: SeatPreview[], onReveal: () => void) {
-  const preference = usePreviewColumn();
+  const preference = usePreviewColumn(project);
   const [held, setHeld] = useState({ project, present: false, url: "", error: "" });
   const current = held.project === project;
   const url = current ? held.url : "";
@@ -31,24 +31,30 @@ export function usePreviewDock(project: string, previews: SeatPreview[], onRevea
     setHeld({ project, present: false, url: "", error: "" });
     const state = listen<BrowserState>(BROWSER_STATE_EVENT, e => {
       if (!alive || e.payload.project !== project) return;
+      const restore = !changed && readPreviewOpen(project);
       changed = true;
       const present = browserHasPage(e.payload);
       const closedLastPage = hadPage && !present;
       hadPage = present;
+      if (closedLastPage) preference.setOpen(false);
       setHeld(h => {
-        const next = { project, present: present || (!closedLastPage && h.project === project && h.present), url: pageUrl(e.payload), error: "" };
+        const next = { project, present: present || restore || (!closedLastPage && h.project === project && h.present), url: pageUrl(e.payload), error: "" };
         return h.project === project && h.present === next.present && h.url === next.url && !h.error ? h : next;
       });
+      if (restore && !closedLastPage) onReveal();
     });
     const show = listen<{ project: string }>(BROWSER_REVEAL_EVENT, e => {
-      if (alive && e.payload.project === project) { changed = true; reveal(); }
+      if (!alive) return;
+      if (e.payload.project === project) { changed = true; reveal(); }
+      else savePreviewOpen(e.payload.project, true);
     });
     void invoke<BrowserState>("browser_state", { project }).then(known => {
-      if (alive && !changed && browserHasPage(known)) {
-        hadPage = true;
-        setHeld({ project, present: true, url: pageUrl(known), error: "" });
-        if (preference.open) onReveal();
-      }
+      if (!alive || changed) return;
+      changed = true;
+      hadPage = browserHasPage(known);
+      const restore = readPreviewOpen(project);
+      setHeld({ project, present: hadPage || restore, url: pageUrl(known), error: "" });
+      if (restore) onReveal();
     }).catch(() => {});
     return () => {
       alive = false;

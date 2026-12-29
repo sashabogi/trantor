@@ -197,7 +197,24 @@ function useColumn(cfg: ColumnConfig) {
   return { open, setOpen };
 }
 
-const PREVIEW_COLUMN: ColumnConfig = { openKey: "trantor.v2.workspace.previewOpen", defaultOpen: () => true };
-export const usePreviewColumn = () => useColumn(PREVIEW_COLUMN);
+const previewOpenKey = (project: string) => `trantor.v2.workspace.previewOpen.${project}`;
+export function readPreviewOpen(project: string): boolean {
+  try { return localStorage.getItem(previewOpenKey(project)) === "true"; } catch { return false; }
+}
+export function savePreviewOpen(project: string, open: boolean) {
+  writeBoolean(previewOpenKey(project), open);
+}
+
+// The old app-wide flag is deliberately not migrated to any project.
+export function usePreviewColumn(project: string) {
+  const [held, setHeld] = useState(() => ({ project, open: readPreviewOpen(project) }));
+  const open = held.project === project ? held.open : readPreviewOpen(project);
+  if (held.project !== project) setHeld({ project, open });
+  const setOpen = useCallback((open: boolean) => {
+    setHeld({ project, open });
+    savePreviewOpen(project, open);
+  }, [project]);
+  return { open, setOpen };
+}
 export const useChatColumn = () => useColumn(CHAT_COLUMN);
 export const useFilesColumn = () => useColumn(FILES_COLUMN);

@@ -103,6 +103,7 @@ const mount = async () => {
   </WorkspacePanesContext.Provider>));
 };
 it("opens a labelled browser, focuses Cmd-L, restores columns and retains the loaded page", async () => {
+  localStorage.setItem("trantor.browser.defaultMode", "wide");
   await mount();
   const files = host.querySelector('[aria-label="Source control"]');
   expect(files).toBeTruthy();
@@ -136,6 +137,7 @@ it("switches wide and column modes without another navigation", async () => {
   expect(navigate).toHaveBeenCalledTimes(1);
 });
 it("restores an open document after wide browsing", async () => {
+  localStorage.setItem("trantor.browser.defaultMode", "wide");
   await mount();
   await act(async () => setOpenIntent(project, {kind: "file", path: "a.ts"}));
   expect(host.querySelector('[data-slot="documents"]')?.className).not.toBe("hidden");
@@ -158,6 +160,7 @@ it("accepts Cmd-L from the native page only for this project", async () => {
   expect(document.activeElement?.getAttribute("aria-label")).toBe("Address");
 });
 it("keeps the hidden session preference when wide browsing over a narrow document", async () => {
+  localStorage.setItem("trantor.browser.defaultMode", "wide");
   vi.stubGlobal("innerWidth", 700);
   localStorage.setItem("trantor.v2.workspace.chatOpen", "false");
   await mount();
@@ -177,6 +180,7 @@ const restoreDesignBrowser = () => {
   ] };
 };
 it("opens a browser with persisted Design Mode without a growing band above the tabs", async () => {
+  localStorage.setItem("trantor.browser.defaultMode", "wide");
   await mount(); restoreDesignBrowser();
   await click('[aria-label="Browser"]');
   const region = host.querySelector('[data-testid="browser-region"]')!;
@@ -207,6 +211,7 @@ it("waits for the browser slot to open before starting persisted Design Mode or 
   expect(visible).toHaveBeenCalledWith({ project, visible: true });
 });
 it.each(["wide", "side"])("hides the native page on Close and restores it in %s", async placement => {
+  localStorage.setItem("trantor.browser.defaultMode", placement === "wide" ? "wide" : "column");
   await mount();
   current = page(first);
   await click('[aria-label="Browser"]');
@@ -289,4 +294,27 @@ it("keeps an explicitly closed browser closed when the last document closes", as
   await click('[aria-label="Close a.ts"]');
   expect(host.querySelector('[data-browser-mode="closed"]')).toBeTruthy();
   expect(host.querySelector('[data-testid="browser-region"]')).toBeNull();
+});
+
+it.each([700, 1800])("keeps browser state per project across switches and restart at width %i", async width => {
+  vi.stubGlobal("innerWidth", width);
+  const alpha = project;
+  const beta = `${project}-other`;
+  await mount(); await click('[aria-label="Browser"]');
+  await click('[aria-label="Wide browser"]');
+  const visit = async (next: string) => { project = next; current = page(first); await mount(); };
+  await visit(beta);
+  expect(host.querySelector('[data-browser-mode="closed"]')).toBeTruthy();
+  await click('[aria-label="Browser"]');
+  expect(host.querySelector('[data-browser-mode="side"]')).toBeTruthy();
+  await visit(alpha);
+  expect(host.querySelector('[data-browser-mode="wide"]')).toBeTruthy();
+  await visit(beta);
+  expect(host.querySelector('[data-browser-mode="side"]')).toBeTruthy();
+  if (width === 700) expect(host.querySelector('[aria-label="Preview drawer"]')).toBeTruthy();
+  await act(async () => root.unmount()); root = createRoot(host); await mount();
+  expect(host.querySelector('[data-browser-mode="side"]')).toBeTruthy();
+  await click('[aria-label="Close browser"]');
+  await visit(alpha); await visit(beta);
+  expect(host.querySelector('[data-browser-mode="closed"]')).toBeTruthy();
 });

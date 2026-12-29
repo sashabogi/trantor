@@ -337,6 +337,7 @@ it("#17675: a stopped server's untouched page closes without a word", async () =
 });
 
 it("#17675: a restored page of a dead server says so in place of an error, and can be tried again", async () => {
+  localStorage.setItem(`trantor.v2.workspace.previewOpen.${project}`, "true");
   await openPage(first, { url: first, reason: "The server at localhost:5174 was stopped.", stopped: true });
   await mount();
   expect(host.querySelector('[aria-label="Server stopped"]')?.textContent).toContain("The server at localhost:5174 was stopped.");
