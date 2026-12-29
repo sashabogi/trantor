@@ -6,7 +6,7 @@ import type { LiveItem } from "./model";
 import { displayEntries } from "./model";
 import { LiveFiles } from "./files";
 import { LiveFilesContext, LivePicture } from "./LiveAsset";
-export const LiveChatContext = createContext<{ project: string; item?: LiveItem; api: LiveApi; shown: boolean; visible: boolean; open: () => void; dismiss: (id: string) => void } | null>(null);
+export const LiveChatContext = createContext<{ project: string; item?: LiveItem; api: LiveApi; shown: boolean; visible: boolean; open: (id?: string) => void; dismiss: (id: string) => void } | null>(null);
 export function LiveChatSign({ project }: { project: string }) {
   const live = useContext(LiveChatContext);
   const [held, setHeld] = useState<{ api: LiveApi; files: LiveFiles } | null>(null);
@@ -14,14 +14,14 @@ export function LiveChatSign({ project }: { project: string }) {
   const visible = live?.visible;
   useEffect(() => {
     if (!api || !visible) return;
-    const files = new LiveFiles(api.file, 4 * 1024 * 1024);
+    const files = new LiveFiles(api.file);
     setHeld({ api, files });
     return () => files.dispose();
   }, [api, visible]);
   if (!live || live.project !== project || !live.item || !visible) return null;
   const item = live.item, running = item.state === "running";
   return <LiveFilesContext.Provider value={held && held.api === api ? held.files : null}><div className="live-sign-row">
-    <button className="live-sign" onClick={() => { live.open(); if (!running) live.dismiss(item.id); }}>
+    <button className="live-sign" onClick={() => live.open(item.id)}>
       <span className="live-sign-picture"><LivePicture item={item} entry={displayEntries(item).slice(-1)[0]} /></span>
       <span><small><Icon icon={Eye} size={12} /> Live</small><strong>{item.title}</strong><small>{running ? item.step : item.state === "done" ? "Finished" : "Stopped"}</small></span>
       <span>{live.shown ? "Showing in Live" : running ? "Watch" : "Look"}</span>

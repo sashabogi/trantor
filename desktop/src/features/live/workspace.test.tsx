@@ -19,12 +19,17 @@ import type { LiveItem } from "./model";
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const make = (id: string, project = "alpha"): LiveItem => ({ id, project, title: `Clay ${id}`, by: "seat-1", machine: "worker", place: "on a rented machine", kind: "model", state: "running", step: "Shaping", stepNumber: 1, stepTotal: 3, progress: .2, startedAt: Date.now(), updatedAt: Date.now(), endedAt: null, costText: "In your plan", leftText: "", note: "", problem: null, offers: [], savedIn: "", url: "", log: [], entries: [], rev: 1 });
 let rows: LiveItem[], paths: string[], old: boolean, root: Root, host: HTMLDivElement;
-const reply = (path: string) => {
+const reply = (path: string, input?: string | null) => {
   paths.push(path);
   const url = new URL(path, "http://hub.test");
   if (path.startsWith("/live") && old) return { status: 404, body: "" };
   let body;
   if (url.pathname === "/live/settings") body = { enabled: true, keepDays: 30, phone: true };
+  else if (url.pathname === "/live/seen") {
+    const seen = JSON.parse(input || '{}');
+    rows = rows.map(row => row.project === seen.project && row.id === seen.id && row.rev === seen.rev ? { ...row, seen: true } : row);
+    body = { ok: true, seen: true };
+  }
   else if (url.pathname === "/live") body = { items: rows.filter(i => i.project === url.searchParams.get("project")) };
   else if (url.pathname === "/peers") body = { peers: ["alpha", "beta"].map(project => ({ project, session: `studio-mac:${project}`, online: true, lastSeen: Date.now(), kind: "human" })) };
   else body = { peers: [], tasks: [], holds: [], entries: [], messages: [], items: [], prompts: [] };
@@ -48,8 +53,8 @@ beforeEach(() => {
   localStorage.setItem("trantor.v2.workspace.findServers", "false");
   mockIPC((cmd, payload) => {
     // SAFETY: native boundary fixture dispatches the documented IPC object arguments.
-    const args = payload as { path?: string; project?: string; args?: string[] };
-    if (cmd === "hub_request") return reply(args.path!);
+    const args = payload as { path?: string; project?: string; args?: string[]; body?: string | null };
+    if (cmd === "hub_request") return reply(args.path!, args.body);
     if (cmd === "config_command") return JSON.stringify({ value: args.args?.some(arg => arg.endsWith(".sites")) ? { sites: [] } : "self" });
     if (cmd === "browser_state") return { ...EMPTY_BROWSER_STATE, project: args.project };
     if (cmd === "herdr_seats") return JSON.stringify(["alpha", "beta"].map(project => ({ project, agent: "orch", surface: `surface-${project}`, kind: "orch", status: "idle" })));

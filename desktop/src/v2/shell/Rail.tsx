@@ -1,4 +1,6 @@
-import { revealLive, useLiveSigns } from "../../features/live/LiveSigns";
+import { revealLive } from "../../features/live/LiveSigns";
+import { useLiveFeed } from "../../features/live/useLiveFeed";
+import { LiveRailButton } from "../../features/live/LiveRailButton";
 import type { HubClient } from "../../shared/api/client";
 import { Icon as UIIcon } from "../ui/Icon";
 // The left rail from the Workspace artboard: fleet screens and open projects (#v2-F); Settings is in
@@ -6,7 +8,7 @@ import { Icon as UIIcon } from "../ui/Icon";
 // Dashboard and Inbox stay above one "Open projects" list in activity order; the less
 // frequent fleet screens move below it.
 import { memo, useCallback, useEffect, useState, type ReactNode } from "react";
-import { Eye, CircleAlert, ArrowDownToLine, BookOpen, Blocks, Bot, FolderOpen, Gauge, Inbox, LayoutDashboard, MessagesSquare, Play, Plus, X } from "lucide-react";
+import { ArrowDownToLine, BookOpen, Blocks, Bot, FolderOpen, Gauge, Inbox, LayoutDashboard, MessagesSquare, Play, Plus, X } from "lucide-react";
 import { openCode, type AppUpdate } from "../../shared/api/client";
 import type { Retry } from "../../shared/retry";
 import { shellProjectStyle } from "./ProjectFrame";
@@ -117,7 +119,7 @@ const FLEET_BOTTOM: FleetEntry[] = [
 ];
 
 export function Rail({ client, pinnedProject, onOpenWindow, screen, project, projects = [], live, activeAt = {}, states, retries, needsYou, decisionsFor = noDecisions, update, onNavigate, onWake }: RailProps) {
-  const liveSigns = useLiveSigns(client);
+  const liveItems = useLiveFeed(client);
   useEffect(() => watchSettingsSection(() => onNavigate("settings")), [onNavigate]);
   // #14070: each mode keeps its own choice, so Developer starts on icons whatever Orchestrator shows.
   const { railKey: modeRailKey, landing } = MODE_CONFIG[useShellMode()];
@@ -181,6 +183,7 @@ export function Rail({ client, pinnedProject, onOpenWindow, screen, project, pro
       </div>
       <div data-fleet="top" className={`flex shrink-0 flex-col gap-1 ${expanded ? "" : "items-center"}`}>
         {FLEET_TOP.map(fleet)}
+        <LiveRailButton items={liveItems} base={client?.baseUrl} expanded={expanded} onOpen={item => { revealLive(item.project, item.id); onNavigate("workspace", item.project); }} />
       </div>
       {expanded ? (
         <div className="mt-2 flex h-6 shrink-0 items-center pr-0.5 pl-2">
@@ -219,18 +222,15 @@ export function Rail({ client, pinnedProject, onOpenWindow, screen, project, pro
                     if (onOpenWindow && (event.metaKey || event.ctrlKey)) onOpenWindow(p);
                     else onNavigate(landing, p);
                   }}
-                  className={`relative flex h-9 shrink-0 items-center rounded-lg border-0 ${expanded ? `w-full gap-2.5 pl-2 ${liveSigns[p] ? "pr-6" : "pr-14"}` : "w-10 justify-center"} ${
+                  className={`relative flex h-9 shrink-0 items-center rounded-lg border-0 ${expanded ? "w-full gap-2.5 pl-2 pr-14" : "w-10 justify-center"} ${
                     current ? "v2-project-selected" : ""}`}>
                   <span className={`relative flex shrink-0 ${!current && !expanded && (mark.kind === "idle" || mark.kind === "stopped") ? "opacity-60" : ""}`}>
                     <ProjectTile name={p} size={expanded ? 22 : 26} />
                     {!expanded && <Mark {...mark} corner />}
                   </span>
                   {expanded && <span title={p} className="min-w-0 flex-1 truncate text-left text-v2-base">{p}</span>}
-                  {expanded && <span className={`flex shrink-0 items-center justify-center ${liveSigns[p] ? "w-11" : "w-[18px]"}`}>{!liveSigns[p] && <Mark {...mark} corner={false} />}</span>}
+                  {expanded && <span className="flex w-[18px] shrink-0 items-center justify-center"><Mark {...mark} corner={false} /></span>}
                 </NavRow></Tooltip>
-                {liveSigns[p] && <button className="live-rail-sign" data-stopped={liveSigns[p] === "stopped"} title={`Watch Live in ${p}`} aria-label={`Watch Live in ${p}`}
-                  style={{ position: "absolute", right: expanded ? 26 : -2, top: expanded ? 9 : -2 }}
-                  onClick={() => { revealLive(p); onNavigate("workspace", p); }}><UIIcon icon={liveSigns[p] === "stopped" ? CircleAlert : Eye} size={12} />{expanded && "Live"}</button>}
                 {expanded && (
                   <span data-row-actions className="absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5">
                     {canStart && (

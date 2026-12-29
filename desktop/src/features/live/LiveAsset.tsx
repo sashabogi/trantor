@@ -14,10 +14,15 @@ export function useAsset(item: LiveItem, entry?: LiveEntry) {
   }, [files, key, item.project, item.id, entry]);
   return held.key === key ? held : { url: "", blob: null, error: "" };
 }
+// a small preview isn't worth a big download
+const PREVIEW_FILM = 24 * 1024 * 1024;
+// A short media fragment makes WebKit decode a frame before the user presses play.
 export function LivePicture({ item, entry }: { item: LiveItem; entry?: LiveEntry }) {
   const picture = posterOf(item, entry);
-  const asset = useAsset(item, picture);
-  return asset.url ? <img src={asset.url} alt={entry?.title || item.title} /> : <div className="live-placeholder">{asset.error || (picture ? "Loading picture…" : entry?.type === "sound" ? "Sound" : "Picture not available yet")}</div>;
+  const preview = picture ?? (entry?.type === "film" && entry.size <= PREVIEW_FILM ? entry : undefined);
+  const asset = useAsset(item, preview);
+  if (asset.url && preview?.type === "film") return <video src={`${asset.url}#t=0.1`} aria-label={entry?.title || item.title} muted preload="metadata" playsInline />;
+  return asset.url ? <img src={asset.url} alt={entry?.title || item.title} /> : <div className="live-placeholder">{asset.error || (preview ? "Loading picture…" : entry?.type === "sound" ? "Sound" : entry?.type === "film" ? "Film" : "Picture not available yet")}</div>;
 }
 export function LiveAsset({ item, entry, controls = true }: { item: LiveItem; entry: LiveEntry; controls?: boolean }) {
   const usdz = entry.type === "model" && /\.usdz$/i.test(entry.name);
@@ -26,7 +31,7 @@ export function LiveAsset({ item, entry, controls = true }: { item: LiveItem; en
   if (usdz || asset.error) return <div className="live-fallback"><LivePicture item={item} entry={entry} /><p>{usdz ? "This model is available as a picture here." : "This file could not open. Here is its picture."}</p></div>;
   if (!asset.url) return <LivePicture item={item} entry={entry} />;
   if (entry.type === "model" && asset.blob) return <Suspense fallback={<LivePicture item={item} entry={entry} />}><ModelView blob={asset.blob} title={entry.title} fallback={<LivePicture item={item} entry={entry} />} /></Suspense>;
-  if (entry.type === "film") return <video src={asset.url} poster={poster.url || undefined} controls={controls} preload="metadata" playsInline />;
+  if (entry.type === "film") return <video src={poster.url ? asset.url : `${asset.url}#t=0.1`} poster={poster.url || undefined} controls={controls} preload="metadata" playsInline />;
   if (entry.type === "sound") return <audio src={asset.url} controls={controls} preload="metadata" />;
   return <img src={asset.url} alt={entry.title} />;
 }

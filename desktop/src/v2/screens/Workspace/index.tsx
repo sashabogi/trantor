@@ -1,5 +1,4 @@
-import { Eye } from "lucide-react";
-import { Icon } from "../../ui/Icon";
+import { LiveRing, liveLabel, ringItems } from "../../../features/live/LiveRing";
 import { flushSync } from "react-dom";
 import { LiveChatContext } from "../../../features/live/LiveChatSign";
 import { chatItem } from "../../../features/live/model";
@@ -544,7 +543,7 @@ function SessionNavigation(s: WorkspaceModel) {
     <>
       <SeatStrip compact={dev} previews={previews} project={project} seats={seats} selectedKey={selected?.key} onSelect={focusSeat} layout={layout} onLayout={pickLayout}
         onBrowser={s.toggleBrowser} browserOpen={s.browserShown}
-        liveButton={s.live.supported ? <button className="live-button" aria-label="Live" aria-pressed={s.liveShown} onClick={s.liveShown ? s.live.close : s.live.open}><Icon icon={Eye} size={14} /> Live{s.live.items.some(i => i.state === "running") && <span className="live-dot" />}</button> : undefined} crew={crew} cards={data.cards} mayDo={mayDo} needs={needs} proposals={data.proposals} pendingAsks={data.pendingAsks} seenAt={s.seenAt} />
+        liveButton={s.live.supported ? <button className="live-button" aria-label={ringItems(s.live.items).length ? `Live: ${liveLabel(ringItems(s.live.items))}` : "Live"} aria-pressed={s.liveShown} onClick={() => { if (s.liveShown) s.live.close(); else s.live.open(); }}><LiveRing items={s.live.items} size={22} pulseScope={`chat:${project}`} /> Live</button> : undefined} crew={crew} cards={data.cards} mayDo={mayDo} needs={needs} proposals={data.proposals} pendingAsks={data.pendingAsks} seenAt={s.seenAt} />
       {data.error && data.seats !== null && <div role="alert" className="m-5 text-v2-base text-[var(--v2-muted)]">Can't reach the hub. {data.error}</div>}
       {orchestratorLive === false && wake && (
         <div className="m-5 flex items-center gap-2">

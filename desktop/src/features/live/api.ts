@@ -1,11 +1,12 @@
 import type { JsonValue } from "../../shared/api/client";
 import { invoke } from "@tauri-apps/api/core";
 import { parseItems, record, parsePiece } from "./model";
+import { publishLiveSeen } from './seen';
 export type LiveTransport = (args: { base: string; method: string; path: string; body: string | null }) => Promise<{ status: number; body: string }>;
 export type HubLiveSettings = { enabled: boolean; keepDays: 7 | 30 | 0; phone: boolean };
 export type FilePiece = { data: string; offset: number; size: number; sha256: string };
 export function createLiveApi(base: string, transport: LiveTransport = args => invoke("hub_request", args)) {
-  async function request(path: string, body: Partial<HubLiveSettings> | null = null): Promise<JsonValue> {
+  async function request(path: string, body: Partial<HubLiveSettings> | { project: string; id: string; rev?: number } | null = null): Promise<JsonValue> {
     const result = await transport({ base, method: body ? "POST" : "GET", path, body: body ? JSON.stringify(body) : null });
     if (result.status === 404) return null;
     if (result.status >= 400) throw new Error("Live could not reach the hub. Try again.");
@@ -32,7 +33,12 @@ export function createLiveApi(base: string, transport: LiveTransport = args => i
       const value = await request(`/live/item?${new URLSearchParams({ project, id })}`);
       return parseItems([record(value).item ?? null]).find(item => item.project === project && item.id === id) ?? null;
     },
-    async all() { return request("/live/all"); },
+    async all({ unseen = false }: { unseen?: boolean } = {}) { return request(unseen ? "/live/all?unseen=1" : "/live/all"); },
+    async seen(project: string, id: string, rev?: number) {
+      const result = await request("/live/seen", { project, id, rev });
+      if (record(result).ok === true && record(result).seen !== false) publishLiveSeen({ base, project, id, rev });
+      return result;
+    },
     async file(project: string, item: string, entry: string, offset: number, length: number): Promise<FilePiece> {
       return parsePiece(await request(`/live/file?${new URLSearchParams({ project, item, entry, offset: String(offset), length: String(length) })}`));
     },

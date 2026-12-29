@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, existsSync, openSync, closeSync, readSync, writeSync, fsyncSync, readFileSync, renameSync, rmSync, ftruncateSync, copyFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { wasSeen, markSeen, finished } from './live-seen.mjs';
 
 export const LIVE_LIMITS = Object.freeze({ file: 64 * 1024 * 1024, piece: 2 * 1024 * 1024, project: 2 * 1024 ** 3, entries: 60 });
 const text = max => z.string().max(max).refine(v => !v.includes('\0'));
@@ -23,6 +24,10 @@ const patch = z.object({ title: text(200).optional(), machine: text(120).optiona
 const fileInput = z.object({ upload: identifier, name: text(255).min(1).refine(v => !/[\\/\r\n]/.test(v) && v !== '.' && v !== '..'),
   title: text(80).default(''), size: z.number().int().positive(), sha256: z.string().regex(/^[a-f0-9]{64}$/),
   offset: z.number().int().nonnegative(), data: z.string(), poster: identifier.nullable().optional() });
+const readableName = name => {
+  const words = name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim() || name.trim() || 'Media';
+  return (words.charAt(0).toUpperCase() + words.slice(1)).slice(0, 80);
+};
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const parse = (schema, value) => { const p = schema.safeParse(value); if (!p.success) fail(400, 'Some Live fields are invalid or too long.'); return p.data; };
@@ -103,6 +108,8 @@ function update(core, project, input, actor) {
   if (kinds.includes(input.kind)) fields.kind = input.kind;
   if ((fields.url || row?.url) && (fields.kind || row?.kind || 'job') !== 'page') fail(400, 'Only a page can have a Live URL.');
   if (!row) {
+    if (!fields.title?.trim()) fail(400, 'Give the new Live item a nonblank title in the title field.');
+    fields.title = fields.title.trim();
     row = { id: input.id || randomUUID(), project, title: '', by: actor.name, machine: '', place: '', kind: 'job', state: 'running',
       step: '', stepNumber: 0, stepTotal: 0, progress: null, startedAt: now(), updatedAt: now(), endedAt: null,
       costText: '', leftText: '', note: '', problem: null, offers: [], savedIn: '', log: [], entries: [], rev: 0, _key: actor.key };
@@ -167,7 +174,7 @@ function finish(core, row, up, path) {
   }
   const target = disk(row, up.sha256);
   if (path !== target) renameSync(path, target);
-  const entry = { id: randomUUID(), type: format[0], mime: format[1], title: up.title, at: now(), name: up.name,
+  const entry = { id: randomUUID(), type: format[0], mime: format[1], title: up.title.trim() || readableName(up.name), at: now(), name: up.name,
     size: up.size, sha256: up.sha256, poster: up.poster || null, _upload: up.upload };
   row.entries.push(entry);
   if (row.entries.length > limits.entries) {
@@ -245,10 +252,10 @@ export function createLive({ state, dir, markDirty, stored, emit = () => {}, now
   const partial = row => join(folder(row), `.upload-${hash(row.upload)}`);
   const disk = (row, sha) => join(folder(row), sha);
   const find = (project, id) => state.liveItems.find(row => row.project === project && row.id === id);
-  const view = (row, log = true) => {
-    const { _key, ...item } = row;
+  const view = (row, log = true, person = '') => {
+    const { _key, _seen, ...item } = row;
     const entries = item.entries.map(({ _upload, ...entry }) => entry);
-    const result = { ...item, entries };
+    const result = { ...item, entries, seen: wasSeen(row, person) };
     if (!log) delete result.log;
     return structuredClone(result);
   };
@@ -264,9 +271,14 @@ export function createLive({ state, dir, markDirty, stored, emit = () => {}, now
     queues.set(project, settled); return result;
   }
   return { setSettings, item, update, upload, read, remove, forget, sweep, serial, view, settings, lookup: find,
-    list: project => state.liveItems.filter(row => row.project === project).sort((a, b) => b.startedAt - a.startedAt).map(row => view(row, false)),
-    all: canRead => state.liveItems.filter(row => canRead(row.project) && (row.state === 'running' || (row.state === 'done' && now() - row.endedAt < 3600e3)))
+    seen: (...args) => markSeen(core, ...args),
+    finished: (...args) => finished(core, ...args),
+    list: (project, person) => state.liveItems.filter(row => row.project === project).sort((a, b) => b.startedAt - a.startedAt).map(row => view(row, false, person)),
+    all: (canRead, person, includeUnseen = false) => state.liveItems.filter(row => canRead(row.project) && (row.state === 'running' || (row.state === 'done' && now() - row.endedAt < 3600e3) ||
+      (includeUnseen && row.state !== 'running' && now() - row.endedAt < 30 * 86400e3 && !wasSeen(row, person))))
       .map(row => ({ project: row.project, id: row.id, title: row.title, state: row.state, step: row.step, progress: row.progress,
+        kind: row.kind, rev: row.rev, endedAt: row.endedAt, seen: wasSeen(row, person),
+        entries: row.entries.filter(e => e.type === 'image').slice(-1).map(({ _upload, ...entry }) => entry),
         poster: row.entries.findLast(e => e.type === 'image')?.id || null })),
   };
 }

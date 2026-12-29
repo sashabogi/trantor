@@ -1,8 +1,9 @@
 // The one answer to "who may call this route". A route without a row does not exist: the hub answers 404.
-//
+
 // needs     public, signed (any enrolled key), or the least role: read, write, approver, owner
 // project   where the project comes from that the role is asked about (hub/access-projects.mjs); "none" for the whole hub,
 //           whatever project the request names
+
 // unnamed   which signers pass when no project comes out of that. Left out: only those with the role on "*".
 //             route   the role on any project; the route itself checks every row it shows or changes
 //             shared  the role on any project; the whole fleet gets the same answer
@@ -11,6 +12,7 @@
 // person    what only a person's key may do, whatever the role
 // duty      the duty seat may do this in every project; it may read everywhere anyway
 // crosses   the project acted on, which may be another than the signer's when the owner linked the two (#6228)
+
 // by        "speaker": the body names the person whose words the signer passes on. "route": the route refuses any
 //           name but the signer's. "stored": the route keeps it, so the hub adds the signer's name where it is missing.
 //           Everywhere but "speaker" and "route" the hub writes the signer's name over any other
@@ -35,6 +37,8 @@ export const ACCESS = Object.freeze([
   post("/live/settings", "owner", "none"),
   get("/live", "read", "declared"),
   get("/live/all", "read", "none", byRoute),
+  get("/live/finished", "read", "none", byRoute),
+  post("/live/seen", "approver", "declared", { person: "mark a Live item seen" }),
   get("/live/item", "read", "declared"),
   get("/live/file", "read", "declared"),
   post("/live/item", "write", "declared"),

@@ -16,11 +16,11 @@ it("stopped work stays with its offers, and only opening Plain log fetches the l
   const host = document.createElement("div"), root = createRoot(host);
   try {
     await act(async () => root.render(<LivePanel api={api} items={[item]} area={{open:true,view:"live",placement:"side",width:700,seen: [], dismissed: []}} change={() => {}} close={() => {}} actions={{send:async text => { sent.push(text); },draft:async () => {}}} />));
-    expect(requests).toEqual([]); expect(host.textContent).toContain("The machine stopped responding.");
+    expect(requests).toEqual(["/live/seen"]); expect(host.textContent).toContain("The machine stopped responding.");
     await act(async () => [...host.querySelectorAll("button")].find(b => b.textContent === "Go on from round 6")?.click());
     expect(sent).toEqual(["Go on from round 6"]);
     await act(async () => { const log = host.querySelector<HTMLDetailsElement>("details.live-log")!; log.open = true; log.dispatchEvent(new Event("toggle")); });
-    expect(requests).toEqual(["/live/item?project=alpha&id=job"]); expect(host.textContent).toContain("Saved round 6.");
+    expect(requests).toEqual(["/live/seen", "/live/item?project=alpha&id=job"]); expect(host.textContent).toContain("Saved round 6.");
   } finally { await act(async () => root.unmount()); }
 });
 it("Live page uses the project's existing browser page and refuses remote URLs", async () => {

@@ -8,6 +8,7 @@ import { LiveAsset, LiveFilesContext, LivePicture } from "./LiveAsset";
 import { displayEntries, duration, makerOf, timeOf, type LiveEntry, type LiveItem } from "./model";
 import { LiveMedia } from "./LiveMedia";
 import type { SideArea } from "./useLiveWorkspace";
+import { useDocumentVisible } from "./useLiveWorkspace";
 import "./live.css";
 export type LiveActions = { send: (text: string) => Promise<void>; draft: (item: LiveItem, entry?: LiveEntry) => Promise<void> };
 export function SideSwitch({ view, placement, onView, onPlacement, onClose }: Pick<SideArea, "view" | "placement"> & { onView: (view: SideArea["view"]) => void; onPlacement: (placement: SideArea["placement"]) => void; onClose: () => void }) {
@@ -18,14 +19,24 @@ export function LivePanel({ items, api, area, change, close, browser, actions }:
   const [scope, setScope] = useState<{ api: LiveApi; files: LiveFiles } | null>(null);
   useEffect(() => { const files = new LiveFiles(api.file); setScope({ api, files }); return () => files.dispose(); }, [api]);
   const files = scope?.api === api ? scope.files : null;
-  const [chosen, setChosen] = useState<string | null>(null);
-  const item = items.find(i => i.id === chosen) ?? (items.length === 1 ? items[0] : undefined);
-  // Looked at once it's finished: the card above the message box has done its job.
-  const ended = item && item.state !== "running" && !area.dismissed.includes(item.id) ? item.id : "";
-  useEffect(() => { if (ended) change({ dismissed: [...area.dismissed, ended].slice(-500) }); }, [ended, area.dismissed, change]);
+  const item = items.find(i => i.id === area.selected) ?? (items.length === 1 ? items[0] : undefined);
+  const visible = useDocumentVisible();
+  const [seenError, setSeenError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const ended = item && item.state !== "running" && !item.seen ? item : undefined;
+  useEffect(() => {
+    if (!ended || !visible || !area.open || area.view !== "live") return;
+    let alive = true;
+    setSeenError("");
+    void api.seen(ended.project, ended.id, ended.rev).then(result => {
+      if (alive && result === null && !area.dismissed.includes(ended.id)) change({ dismissed: [...area.dismissed, ended.id].slice(-500) });
+    }).catch(() => { if (alive) setSeenError("Live could not save that you looked."); });
+    return () => { alive = false; };
+  }, [api, ended?.project, ended?.id, ended?.rev, visible, area.open, area.view, retry]);
   return <LiveFilesContext.Provider value={files}><section className={`live-panel ${area.placement === "wide" ? "live-wide" : ""}`} aria-label="Live">
     <SideSwitch view="live" placement={area.placement} onView={view => change({ view })} onPlacement={placement => change({ placement })} onClose={close} />
-    {item ? <LiveDetail onCompare={() => change({ placement: "wide" })} key={item.id} item={item} api={api} actions={actions} browser={browser} back={items.length > 1 ? () => setChosen(null) : undefined} /> : <LiveOverview items={items} choose={setChosen} />}
+    {seenError && <p role="alert" className="live-error">{seenError} <button onClick={() => setRetry(v => v + 1)}>Try again</button></p>}
+    {item ? <LiveDetail onCompare={() => change({ placement: "wide" })} key={item.id} item={item} api={api} actions={actions} browser={browser} back={items.length > 1 ? () => change({ selected: undefined }) : undefined} /> : <LiveOverview items={items} choose={selected => change({ selected })} />}
   </section></LiveFilesContext.Provider>;
 }
 function LiveOverview({ items, choose }: { items: LiveItem[]; choose: (id: string) => void }) {

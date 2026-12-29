@@ -1,19 +1,23 @@
 import { z } from 'zod';
 import { isOrchestrator } from '../project-lead.mjs';
-const paths = new Set(['/live', '/live/all', '/live/item', '/live/file', '/live/remove', '/live/settings']);
+import { personKey } from '../needs-you.mjs';
+const paths = new Set(['/live', '/live/all', '/live/item', '/live/file', '/live/remove', '/live/settings', '/live/seen', '/live/finished']);
 const input = z.object({}).passthrough();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
+const reader = (ctx, auth) => auth?.identity?.kind === 'human' ? personKey(ctx.state, auth.identity) : '';
 
 function read(P, q, auth, ctx) {
   const { live } = ctx;
   if (ctx.livePublic && !live.settings().phone) return { off: true, items: [] };
   if (P === '/live/settings') return live.settings();
-  if (P === '/live/all') return { items: live.all(p => ctx.canRead(auth, p)) };
+  const person = reader(ctx, auth);
+  if (P === '/live/all') return { items: live.all(p => ctx.canRead(auth, p), person, q.unseen === '1') };
+  if (P === '/live/finished') return live.finished(p => ctx.canRead(auth, p), person, q);
   const project = ctx.canon(q.project || '');
   if (!project || !ctx.canRead(auth, project)) fail(403, 'This project is not available.');
-  if (P === '/live') return { items: live.list(project), serverTime: Date.now() };
+  if (P === '/live') return { items: live.list(project, person), serverTime: Date.now() };
   const row = live.item(project, q.id || q.item);
-  if (P === '/live/item') return { item: live.view(row) };
+  if (P === '/live/item') return { item: live.view(row, true, person) };
   if (P === '/live/file') return live.read(row, q);
   fail(404, 'Not found.');
 }
@@ -23,6 +27,10 @@ function write(P, b, project, auth, ctx) {
   if (P === '/live/settings') return live.setSettings(b);
   if (['/live/item', '/live/file'].includes(P) && !live.settings().enabled) return { off: true };
   if (!project || !ctx.canRead(auth, project)) fail(403, 'This project is not available.');
+  if (P === '/live/seen') {
+    if (auth?.identity?.kind !== 'human' || auth.warning || !ctx.scopeAllows(auth.identity, project, 'approver')) fail(403, 'A person with approver rights must look at this item.');
+    return live.seen(project, b.id, reader(ctx, auth), b.rev);
+  }
   const actor = { name: auth?.identity?.name || b.by || '', key: auth?.pubkey || '' };
   const row = P === '/live/item' ? live.lookup(project, b.id) : b.id || b.item ? live.item(project, b.id || b.item) : null;
   if (ctx.AUTH_MODE !== 'off' && row && P !== '/live/remove' && !(actor.key && row._key === actor.key) &&

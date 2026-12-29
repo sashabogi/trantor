@@ -1,4 +1,5 @@
 import { publishProjectSign } from "./projectSign";
+import { watchLiveSeen } from './seen';
 import { useLivePreferences } from "./preferences";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { HubClient } from "../../shared/api/client";
@@ -26,6 +27,10 @@ export function useLiveWorkspace(client: HubClient, project: string, blocked: bo
   }, [project]);
   const dismiss = useCallback((id: string) => change({ dismissed: [...read(project).dismissed.filter(i => i !== id), id].slice(-500) }), [change, project]);
   useEffect(() => watchSideArea(project, area => setHeld({ project, area })), [project]);
+  useEffect(() => watchLiveSeen(value => {
+    if (value.base !== client.baseUrl || value.project !== project) return;
+    setData(data => ({ ...data, items: data.items.map(item => item.id === value.id && (value.rev === undefined || value.rev === item.rev) ? { ...item, seen: true } : item) }));
+  }), [client.baseUrl, project]);
   useEffect(() => {
     const reveal = (event: Event) => { if (event instanceof CustomEvent && event.detail === project) change({ open: true, view: "live" }); };
     window.addEventListener("trantor:live-reveal", reveal);
@@ -62,5 +67,5 @@ export function useLiveWorkspace(client: HubClient, project: string, blocked: bo
     });
     return () => { alive = false; off(); };
   }, [api, client, project, change, visible, prefs.loaded, prefs.supported]);
-  return { api, area, change, dismiss, visible, items: data.project === project ? data.items : [], supported: prefs.supported && data.project === project && data.supported, error: data.project === project ? data.error : "", open: () => change({ open: true, view: "live" }), close: () => change({ open: false }) };
+  return { api, area, change, dismiss, visible, items: data.project === project ? data.items : [], supported: prefs.supported && data.project === project && data.supported, error: data.project === project ? data.error : "", open: (selected?: string) => change({ open: true, view: "live", selected }), close: () => change({ open: false }) };
 }

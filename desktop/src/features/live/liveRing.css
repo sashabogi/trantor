@@ -1,0 +1,30 @@
+.live-ring { display: inline-flex; position: relative; flex-shrink: 0; vertical-align: middle; color: var(--v2-text, #eeeef3); }
+.live-ring > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; stroke-width: 2.4; stroke-linecap: round; }
+.live-ring g { color: var(--v2-accent, #56c9dc); }
+.live-ring g[data-state="done"], .live-ring-result[data-state="done"] { color: var(--v2-success, #7bc39c); }
+.live-ring g[data-state="stopped"], .live-ring-result[data-state="stopped"] { color: var(--v2-danger, #eb8d92); }
+.live-ring-track { stroke: currentColor; opacity: .22; }
+.live-ring-fill, .live-ring-unknown, .live-ring-light { stroke: currentColor; }
+.live-ring g[data-unknown="true"] .live-ring-track { opacity: 0; }
+.live-ring-light { animation: live-ring-wait 2s linear infinite; }
+.live-ring-icon { margin: auto; display: flex; }
+.live-ring-result { display: flex; position: absolute; right: -1px; bottom: 0; background: var(--v2-chrome, #191a21); border-radius: 50%; }
+.live-ring-pulse { animation: live-ring-done 1.6s ease-in-out 3; }
+@keyframes live-ring-wait { to { stroke-dashoffset: -100; } }
+@keyframes live-ring-done { 50% { filter: drop-shadow(0 0 3px currentColor); opacity: .6; } }
+.live-rail-control { position: relative; }
+.live-rail-button { display: flex; align-items: center; justify-content: center; gap: 8px; width: 40px; height: 40px; border: 0; border-radius: 8px; background: transparent; color: var(--v2-text, #eeeef3); cursor: pointer; }
+.live-rail-button[data-expanded="true"] { width: 100%; padding: 0 8px; justify-content: flex-start; }
+.live-rail-count { margin-left: auto; color: var(--v2-muted, #aaaab5); font-size: 12px; }
+.live-rail-button:hover, .live-rail-button[aria-expanded="true"] { background: var(--v2-hover, #252632); }
+.live-rail-button:focus-visible, .live-rail-list button:focus-visible { outline: 2px solid var(--v2-accent, #56c9dc); outline-offset: -2px; }
+.live-rail-list { position: fixed; z-index: 100; width: 330px; max-width: calc(100vw - 24px); max-height: min(480px, calc(100vh - 24px)); overflow-y: auto; border: 1px solid var(--v2-edge, #33343d); border-radius: 12px; background: var(--v2-chrome, #191a21); color: var(--v2-text, #eeeef3); box-shadow: 0 10px 30px #0005; padding: 8px; }
+.live-rail-list h2 { margin: 6px 10px 10px; font-size: 13px; font-weight: 600; }
+.live-rail-list button { width: 100%; display: flex; gap: 10px; align-items: center; text-align: left; color: inherit; border: 0; border-radius: 8px; background: transparent; padding: 10px; cursor: pointer; }
+.live-rail-list button:hover { background: var(--v2-hover, #252632); }
+.live-rail-list strong { display: block; font-size: 13px; font-weight: 500; }
+.live-rail-list small { display: block; color: var(--v2-muted, #aaaab5); font-size: 12px; margin-top: 3px; }
+.live-rail-list .live-rail-info { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.live-rail-preview { width: 48px; height: 48px; flex-shrink: 0; background: #0003; border-radius: 8px; overflow: hidden; }
+.live-rail-preview img { width: 100%; height: 100%; object-fit: cover; }
+@media (prefers-reduced-motion: reduce) { .live-ring-pulse, .live-ring-light { animation: none; } }

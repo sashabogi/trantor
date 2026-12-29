@@ -9,17 +9,21 @@ export type LiveItem = {
   step: string; stepNumber: number; stepTotal: number; progress: number | null;
   startedAt: number; updatedAt: number; endedAt: number | null; costText: string; leftText: string;
   note: string; problem: { title: string; lines: string[] } | null; offers: string[]; savedIn: string;
-  url: string; log: string[]; entries: LiveEntry[]; rev: number;
+  url: string; log: string[]; entries: LiveEntry[]; rev: number; seen?: boolean;
 };
 export const record = (v: JsonValue): JsonRecord => v !== null && typeof v === "object" && !Array.isArray(v) ? v : {};
 const str = (v: JsonValue | undefined) => typeof v === "string" ? v : "";
 const num = (v: JsonValue | undefined) => typeof v === "number" && Number.isFinite(v) ? v : 0;
 const strings = (v: JsonValue | undefined) => Array.isArray(v) ? v.filter((s): s is string => typeof s === "string") : [];
+function readableName(name: string) {
+  const words = name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ").trim() || name.trim() || "Media";
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
 export function parseEntry(value: JsonValue): LiveEntry | null {
   const v = record(value);
   if (!str(v.id) || !["image", "model", "film", "sound"].includes(str(v.type))) return null;
   // SAFETY: entry type is checked against the four supported wire values above.
-  return { id: str(v.id), type: v.type as LiveEntry["type"], title: str(v.title), at: num(v.at), name: str(v.name), mime: str(v.mime), size: num(v.size), sha256: str(v.sha256), poster: str(v.poster) || null };
+  return { id: str(v.id), type: v.type as LiveEntry["type"], title: str(v.title).trim() || readableName(str(v.name)), at: num(v.at), name: str(v.name), mime: str(v.mime), size: num(v.size), sha256: str(v.sha256), poster: str(v.poster) || null };
 }
 export function parseItems(values: JsonValue | undefined): LiveItem[] {
   if (!Array.isArray(values)) return [];
@@ -27,12 +31,16 @@ export function parseItems(values: JsonValue | undefined): LiveItem[] {
     const v = record(value);
     if (!str(v.id) || !str(v.project) || !["model", "job", "media", "page"].includes(str(v.kind)) || !["running", "done", "stopped"].includes(str(v.state))) return [];
     const p = record(v.problem ?? null);
+    const entries = Array.isArray(v.entries) ? v.entries.flatMap(e => parseEntry(e) ?? []).slice(-60) : [];
+    const posters = new Set(entries.map(e => e.poster).filter(Boolean));
+    const last = entries.filter(e => !posters.has(e.id)).slice(-1)[0];
+    const title = str(v.title).trim() || last?.title || "Without a name";
     // SAFETY: kind and state have been checked against the supported wire values.
-    return [{ id: str(v.id), project: str(v.project), title: str(v.title), by: str(v.by), machine: str(v.machine), place: str(v.place), kind: v.kind as LiveItem["kind"], state: v.state as LiveItem["state"],
+    return [{ id: str(v.id), project: str(v.project), title, by: str(v.by), machine: str(v.machine), place: str(v.place), kind: v.kind as LiveItem["kind"], state: v.state as LiveItem["state"],
       step: str(v.step), stepNumber: num(v.stepNumber), stepTotal: num(v.stepTotal), progress: typeof v.progress === "number" ? Math.max(0, Math.min(1, v.progress)) : null,
       startedAt: num(v.startedAt), updatedAt: num(v.updatedAt), endedAt: num(v.endedAt) || null, costText: str(v.costText), leftText: str(v.leftText), note: str(v.note),
       problem: str(p.title) ? { title: str(p.title), lines: strings(p.lines).slice(0, 5) } : null, offers: strings(v.offers).slice(0, 2), savedIn: str(v.savedIn), url: str(v.url), log: strings(v.log).slice(-500),
-      entries: Array.isArray(v.entries) ? v.entries.flatMap(e => parseEntry(e) ?? []).slice(-60) : [], rev: num(v.rev) }];
+      entries, rev: num(v.rev), seen: v.seen === true }];
   });
 }
 export function posterOf(item: LiveItem, entry?: LiveEntry) {
@@ -56,7 +64,7 @@ export function duration(item: LiveItem) {
 
 /** What the chat shows above the message box. A closed card stays closed, and never makes room for an older one. */
 export function chatItem(items: LiveItem[], dismissed: string[]) {
-  const open = (i?: LiveItem) => i && !dismissed.includes(i.id) ? i : undefined;
+  const open = (i?: LiveItem) => i && !dismissed.includes(i.id) && (i.state === "running" || !i.seen) ? i : undefined;
   return items.find(i => i.state === "running" && open(i)) ?? open(items[0]);
 }
 export type LiveSigns = Record<string, "running" | "done" | "stopped">;
