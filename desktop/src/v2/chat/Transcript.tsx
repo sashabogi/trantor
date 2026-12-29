@@ -70,6 +70,20 @@ const Turns = memo(function Turns({ turns, results, working, systemMode }: { tur
   return (
     <>
         {grouped.map((t, i) => {
+          if (t.role === "system" && t.blocks.some(b => b.kind === "system_notice")) {
+            if (systemMode === "hide") return null;
+            if (systemMode === "compact" && t.blocks.length > 1) {
+              const message = { raw: t.blocks.map(b => b.text).join("\n\n"), tag: "notices",
+                label: "System", text: `${t.blocks.length} system messages`, icon: "harness" as const };
+              return <SystemMessage key={i} message={message} ts={t.ts} mode={systemMode} />;
+            }
+            return <div key={i}>{t.blocks.map((b, j) => {
+              const envelopes = parseAgentEnvelopes(b.text);
+              if (envelopes) return envelopes.map((item, k) => <AgentEnvelopeRow key={`${j}.${k}`} item={item} ts={t.ts} mode={systemMode} />);
+              const message = parseSystemMessage(b.text) ?? { raw: b.text, tag: "notice", label: "System", text: b.text, icon: "harness" as const };
+              return <SystemMessage key={j} message={message} ts={t.ts} mode={systemMode} />;
+            })}</div>;
+          }
           if (isDividerTurn(t)) {
             return (
               <div key={i}>
@@ -83,7 +97,7 @@ const Turns = memo(function Turns({ turns, results, working, systemMode }: { tur
                 {t.blocks.map((b, j) => {
                   if (b.kind === "image") return <div key={j} className="text-v2-small text-[var(--v2-muted)]">[image]</div>;
                   if (b.kind !== "text") return null;
-                  const envelopes = parseAgentEnvelopes(b.text);
+                  const envelopes = t.user_authored ? null : parseAgentEnvelopes(b.text);
                   if (envelopes) {
                     return systemMode === "hide" ? null : (
                       <div key={j} className="flex min-w-0 flex-col">
@@ -91,7 +105,7 @@ const Turns = memo(function Turns({ turns, results, working, systemMode }: { tur
                       </div>
                     );
                   }
-                  const system = parseSystemMessage(b.text);
+                  const system = t.user_authored ? null : parseSystemMessage(b.text);
                   if (system) return systemMode === "hide" ? null : <SystemMessage key={j} message={system} ts={t.ts} mode={systemMode} />;
                   const data: PromptData = { id: `${i}.${j}`, ts: t.ts, reply: facts[i]?.reply, workedMs: facts[i]?.workedMs, files: changed[i] };
                   return <UserMessage key={j} text={b.text} queued={t.queued} prompt={data} />;

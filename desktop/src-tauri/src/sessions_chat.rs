@@ -36,6 +36,11 @@ pub(crate) fn chat_row(row: Value) -> Value {
         _ => return row,
     };
     result["timestamp"] = row["timestamp"].clone();
+    for key in ["isMeta", "promptSource"] {
+        if let Some(value) = row.get(key).or_else(|| payload.get(key)) {
+            result[key] = value.clone();
+        }
+    }
     result
 }
 

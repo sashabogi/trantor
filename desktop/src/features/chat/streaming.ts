@@ -15,7 +15,7 @@ type DiffLine = { op: "+" | "-"; text: string };
 /** Tool blocks may carry the backend's facts (#14327), all optional: `tool_kind`, `paths` (absolute
  *  against the row's cwd), and for edits and writes `added`/`removed` counts plus up to 8 `diff` lines. */
 export type Block = {
-  kind: "text" | "thinking" | "tool" | "image" | "divider" | "dequeue"; text: string; session_boundary?: boolean; tool?: string; tool_id?: string; ask?: AskQuestion[]; path?: string;
+  kind: "text" | "thinking" | "tool" | "image" | "divider" | "dequeue" | "system_notice"; text: string; session_boundary?: boolean; tool?: string; tool_id?: string; ask?: AskQuestion[]; path?: string;
   say?: string; started_at?: number;
   tool_kind?: ToolKind; paths?: string[]; added?: number; removed?: number; diff?: DiffLine[];
 };
@@ -24,7 +24,7 @@ export type Block = {
  *  `ts`: epoch ms from the row that opened the turn, absent stays absent (#14084). `endTs`: epoch
  *  ms of the LAST row folded into a grouped turn, so worked time spans the reply's tail (#14250). */
 export type Turn = {
-  role: "user" | "assistant" | "system"; blocks: Block[]; queued?: boolean; ts?: number; endTs?: number;
+  role: "user" | "assistant" | "system"; user_authored?: boolean; blocks: Block[]; queued?: boolean; ts?: number; endTs?: number;
   /** The row of a message that waited in the queue (#18736): it takes the place of its bubble. */
   from_queue?: boolean;
   /** Set by the reducer: out of the queue, and its own row is on the way. */
@@ -112,7 +112,7 @@ function absorb(s: ChatState, fresh: Turn[], rs: ToolResult[], m: Meta, receipts
     return true;
   };
   for (const t of fresh) {
-    if (t.role === "user" && t.blocks.length === 1 && t.blocks[0].kind === "text" && isGeneratedStartup(t.blocks[0].text)) continue;
+    if (!t.user_authored && t.role === "user" && t.blocks.length === 1 && t.blocks[0].kind === "text" && isGeneratedStartup(t.blocks[0].text)) continue;
     const marker = t.role === "system" && t.blocks.length === 1 && t.blocks[0].kind === "dequeue";
     if (!marker) {
       if (t.role === "user" && !t.queued) {
@@ -124,7 +124,7 @@ function absorb(s: ChatState, fresh: Turn[], rs: ToolResult[], m: Meta, receipts
         if (!change(c => !!c.delivered && mine(c), () => null) && t.from_queue &&
             !change(c => !!c.queued && mine(c), () => null)) change(c => !!c.delivered, () => null);
       }
-      const blocks = t.blocks.filter(b => b.kind !== "text" || !isGeneratedHookFeedback(b.text));
+      const blocks = t.user_authored ? t.blocks : t.blocks.filter(b => b.kind !== "text" || !isGeneratedHookFeedback(b.text));
       if (blocks.length) additions.push(blocks.length === t.blocks.length ? t : { ...t, blocks });
       continue;
     }

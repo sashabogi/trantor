@@ -27,11 +27,13 @@ export function group(turns: Turn[]): Turn[] {
     const last = out[out.length - 1];
     // A queued turn never merges into a seen one (or vice versa) — merging would erase the one
     // flag that tells the operator "the session has not read this yet".
-    if (last && last.role === t.role && !!last.queued === !!t.queued) {
+    const notices = t.role === "system" && blocks.every(b => b.kind === "system_notice")
+      && last?.blocks.every(b => b.kind === "system_notice");
+    if (last && (t.role !== "system" || notices) && last.role === t.role && last.user_authored === t.user_authored && !!last.queued === !!t.queued) {
       last.blocks = [...last.blocks, ...blocks];
       // #14250: the folded rows' last timestamp survives, so worked time spans the whole reply.
       if (t.ts !== undefined) last.endTs = t.ts;
-    } else out.push({ role: t.role, blocks: [...blocks], queued: t.queued, ts: t.ts, endTs: t.ts });
+    } else out.push({ role: t.role, user_authored: t.user_authored, blocks: [...blocks], queued: t.queued, ts: t.ts, endTs: t.ts });
   }
   return out;
 }

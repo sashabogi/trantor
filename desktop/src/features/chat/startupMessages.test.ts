@@ -81,3 +81,13 @@ it.each(hookFeedback)("preserves quoted or discussed hook feedback: %s", feedbac
   ];
   expect(applyBackfill(emptyChat, [turns, [], 5, emptyChat.meta], 0).turns).toEqual(turns);
 });
+
+
+it("preserves explicit user authorship and decoded system notices through backfill", () => {
+  const turns: Turn[] = [
+    { ...turn(hookFeedback[0]), user_authored: true },
+    { ...turn(shortKickoff), user_authored: true },
+    { role: "system", blocks: [{ kind: "system_notice", text: hookFeedback[0] }] },
+  ];
+  expect(applyBackfill(emptyChat, [turns, [], 3, emptyChat.meta], 0).turns).toEqual(turns);
+});

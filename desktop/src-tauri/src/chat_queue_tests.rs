@@ -50,9 +50,7 @@ fn a_notice_or_an_event_ahead_of_it_does_not_take_its_place() {
         dequeue(), dequeue(), dequeue(), dequeue(),
     ]);
     let gone = left(&out["turns"]);
-    assert_eq!(gone.len(), 2);
-    assert_eq!(gone[0], pair("typed", "delivered"));
-    assert!(gone[1].0.starts_with("<cross-session-message"));
+    assert_eq!(gone, [pair("typed", "delivered")]);
 }
 
 #[test]

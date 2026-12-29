@@ -78,14 +78,16 @@ fn a_person_mentioning_system_reminder_mid_text_still_shows() {
 }
 
 #[test]
-fn a_real_system_reminder_stays_hidden() {
+fn a_real_system_reminder_keeps_its_system_identity() {
     let row = serde_json::json!({
         "type": "user",
         "message": { "content": "<system-reminder>tokens are running low</system-reminder>" }
     })
     .to_string();
     let snap = decode_chat_lines_with_context_window([row], 1, 0);
-    assert!(snap.turns.is_empty());
+    assert_eq!(snap.turns.len(), 1);
+    assert_eq!(snap.turns[0].role, "system");
+    assert_eq!(snap.turns[0].blocks[0].kind, "system_notice");
 }
 
 #[test]
@@ -177,7 +179,7 @@ fn local_command_blocks_render_as_system_dividers() {
 }
 
 #[test]
-fn is_meta_user_entry_renders_as_system_divider() {
+fn is_meta_user_entry_renders_as_system_notice() {
     let row = serde_json::json!({
         "type": "user",
         "isMeta": true,
@@ -187,7 +189,7 @@ fn is_meta_user_entry_renders_as_system_divider() {
     let snap = decode_chat_lines_with_context_window([row], 1, 0);
     assert_eq!(snap.turns.len(), 1);
     assert_eq!(snap.turns[0].role, "system");
-    assert_eq!(snap.turns[0].blocks[0].kind, "divider");
+    assert_eq!(snap.turns[0].blocks[0].kind, "system_notice");
     assert_eq!(snap.turns[0].blocks[0].text, "bookkeeping note");
 }
 
@@ -246,6 +248,7 @@ fn a_queued_harness_notification_never_wears_the_operators_face() {
     ];
     let snap = decode_chat_lines_with_context_window(rows, 3, 0);
     assert_eq!(snap.turns.len(), 1);
+    assert_eq!(snap.turns[0].role, "user");
     assert_eq!(snap.turns[0].blocks[0].text, "real words from a person");
 }
 

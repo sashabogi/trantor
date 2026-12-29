@@ -1,3 +1,4 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
 // Chat panel preferences: reading-comfort dials (#5522) and the terminal tray's folded state
 // (#5523), pure and persisted to localStorage as "trantor.chat.open"/"trantor.chat.dock",
 // siblings of AppShell's own panel keys. The store is injected like TerminalDeps injects the
@@ -164,10 +165,21 @@ export function saveSystemMessageMode(mode: SystemMessageMode): void {
       temporarySystemMessages = undefined;
     }
   } catch { /* Keep the preference in memory when storage is unavailable. */ }
+  syncSystemMessageMode();
   systemMessageListeners.forEach(listener => listener());
 }
 
+function syncSystemMessageMode(): void {
+  if (!isTauri()) return;
+  void invoke("relay_chat_set", { systemMessages: systemMessageMode() })
+    .catch(error => console.warn("Could not sync system message display to the phone", error));
+}
+
+// Sync the saved Mac preference on app load, even before opening a chat.
+syncSystemMessageMode();
+
 export function watchSystemMessageMode(listener: () => void) {
+  syncSystemMessageMode();
   systemMessageListeners.add(listener);
   window.addEventListener("storage", listener);
   return () => {

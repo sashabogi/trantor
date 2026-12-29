@@ -9,6 +9,7 @@ import { saveSystemMessageMode } from "../../features/chat/prefs";
 import { LatestPill } from "./LatestPill";
 import { LinkProvider, type LinkContextValue } from "./LinkContext";
 import { Transcript } from "./Transcript";
+import machineSequence from "../../../src-tauri/test-fixtures/sessions/system-notes.json";
 import { workedFor } from "./WorkedFooter";
 
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
@@ -503,4 +504,65 @@ describe("#18378 chat explains its steps", () => {
     expect(host.querySelector('[data-testid="tool-row"]')?.textContent).toContain("Committed");
     expect(host.querySelector('[data-testid="tool-row"]')?.textContent).toContain("fix");
   });
+});
+
+
+describe("recorded system provenance", () => {
+  const note = "Stop hook feedback: Read the handoff before recapping.";
+  it.each(["all", "compact", "hide"] as const)("respects %s for decoded notices", async mode => {
+    saveSystemMessageMode(mode);
+    await show(<Transcript turns={[{ role: "system", blocks: [{ kind: "system_notice", text: note }] }]} results={{}} />);
+    expect(host.querySelector("[data-prompt-id]")).toBeNull();
+    expect(host.querySelector("[data-system-message]") !== null).toBe(mode !== "hide");
+    if (mode === "hide") expect(host.textContent).not.toContain(note);
+    expect(host.querySelector("[data-system-message-raw]") !== null).toBe(mode === "all");
+  });
+  it("keeps explicitly personal envelope text in the person's bubble", async () => {
+    const raw = "<system-reminder>These are my own words.</system-reminder>";
+    await show(<Transcript turns={[{ ...user(raw), user_authored: true }]} results={{}} />);
+    expect(host.querySelector("[data-system-message]")).toBeNull();
+    expect(host.querySelector("[data-prompt-id]")?.textContent).toBe(raw);
+  });
+});
+
+
+describe("consecutive system notices", () => {
+  const notices: Turn[] = ["Hook note", "Other session note", "Takeover note"].map(text => ({ role: "system", blocks: [{ kind: "system_notice", text }] }));
+  it("folds an adjacent run into one compact line without losing its contents", async () => {
+    await show(<Transcript turns={[user("before"), ...notices, user("after")]} results={{}} />);
+    expect(host.querySelectorAll("[data-system-message]")).toHaveLength(1);
+    expect(host.querySelectorAll("[data-prompt-id]")).toHaveLength(2);
+    expect(host.querySelector("[data-system-message-raw]")).toBeNull();
+    await click(host.querySelector("[data-system-message] button"));
+    for (const turn of notices) expect(host.querySelector("[data-system-message-raw]")?.textContent).toContain(turn.blocks[0].text);
+  });
+  it("shows each note in all and none in hide", async () => {
+    saveSystemMessageMode("all");
+    await show(<Transcript turns={notices} results={{}} />);
+    expect(host.querySelectorAll("[data-system-message-raw]")).toHaveLength(3);
+    await act(async () => saveSystemMessageMode("hide"));
+    await show(<Transcript turns={notices} results={{}} />);
+    expect(host.querySelectorAll("[data-system-message]")).toHaveLength(0);
+  });
+  it("does not fold across a personal message or a session boundary", async () => {
+    const boundary: Turn = { role: "system", blocks: [{ kind: "divider", text: "continued", session_boundary: true }] };
+    await show(<Transcript turns={[notices[0], user("middle"), notices[1], boundary, notices[2]]} results={{}} />);
+    expect(host.querySelectorAll("[data-system-message]")).toHaveLength(3);
+    expect(host.textContent).toContain("continued");
+  });
+});
+
+
+it("renders the shared sequence's four personal messages and one folded run of three notes", async () => {
+  const turns: Turn[] = machineSequence.expected.map(turn => ({
+    role: turn.role === "user" ? "user" : "system", user_authored: turn.role === "user" || undefined,
+    blocks: turn.blocks.map(block => ({ kind: block.kind === "text" ? "text" : "system_notice", text: block.text })),
+  }));
+  await show(<Transcript turns={turns} results={{}} />);
+  expect(host.querySelectorAll("[data-prompt-id]")).toHaveLength(4);
+  expect(host.querySelectorAll("[data-system-message]")).toHaveLength(1);
+  expect(host.textContent).toContain("3 system messages");
+  await click(host.querySelector("[data-system-message] button"));
+  const raw = host.querySelector("[data-system-message-raw]")?.textContent;
+  for (const turn of turns.filter(turn => turn.role === "system")) expect(raw?.split(turn.blocks[0].text)).toHaveLength(2);
 });

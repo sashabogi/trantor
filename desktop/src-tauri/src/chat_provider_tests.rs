@@ -145,3 +145,131 @@ fn opencode_binding_and_pane_identity_require_the_same_recorded_provider() {
     assert!(sessions::open_code_pane_agent(&root, "ses_fixture", None).is_none(), "unknown format");
     std::fs::remove_dir_all(root).unwrap();
 }
+
+
+#[test]
+fn machine_notes_keep_provenance_and_personal_copies_stay_personal() {
+    let notes = [
+        "Stop hook feedback: Read the handoff before recapping.",
+        "Another Claude session sent a message:\n<agent-message from=\"helper\">Ready</agent-message>",
+        "<system-reminder>Read your inbox.</system-reminder>",
+        "You have just taken over via handoff. Recap now per your instructions.",
+    ];
+    for text in notes {
+        for meta in [true, false] {
+            let row = json!({"parentUuid":"previous", "uuid":"note", "sessionId":"fixture-session",
+                "type":"user", "isMeta":meta, "timestamp":"2026-12-29T08:45:00Z",
+                "message":{"role":"user", "content":[{"type":"text", "text":text}]}}).to_string();
+            let snap = decode_chat_lines_with_context_window([row], 1, 200_000);
+            assert_eq!(snap.turns.len(), 1, "{text}");
+            assert_eq!(snap.turns[0].role, if meta { "system" } else { "user" });
+            assert_eq!(snap.turns[0].blocks[0].kind, if meta { "system_notice" } else { "text" });
+            assert_eq!(snap.turns[0].blocks[0].text, text);
+            assert_eq!(snap.receipt_texts, [text]);
+        }
+    }
+}
+
+
+#[test]
+fn provider_normalization_keeps_explicit_authorship() {
+    for is_meta in [true, false] {
+        let row = json!({"role":"user", "isMeta":is_meta,
+            "content":[{"type":"text", "text":"Another Claude session sent a message: hello"}]}).to_string();
+        let snap = decode_chat_lines_with_context_window([row], 1, 200_000);
+        assert_eq!(snap.turns[0].role, if is_meta { "system" } else { "user" });
+    }
+}
+
+#[test]
+fn queued_machine_notes_wait_for_the_real_row() {
+    let text = "Another Claude session sent a message: hello";
+    let rows = [json!({"type":"queue-operation", "operation":"enqueue", "content":text}),
+        json!({"type":"queue-operation", "operation":"remove", "content":text}),
+        json!({"type":"user", "promptSource":"system", "isMeta":true, "message":{"role":"user", "content":text}})];
+    let snap = decode_chat_lines_with_context_window(rows.iter().map(ToString::to_string), rows.len(), 200_000);
+    assert_eq!(snap.turns.len(), 1);
+    assert_eq!(snap.turns[0].role, "system");
+    assert_eq!(snap.turns[0].blocks[0].kind, "system_notice");
+}
+
+
+#[test]
+fn real_shaped_machine_sequence_keeps_only_four_typed_messages_and_three_notes() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!("../test-fixtures/sessions/system-notes.json")).unwrap();
+    let rows: Vec<String> = fixture["rows"].as_array().unwrap().iter().map(ToString::to_string).collect();
+    let snap = decode_chat_lines_with_context_window(&rows, rows.len(), 200_000);
+    let expected = fixture["expected"].as_array().unwrap();
+    assert_eq!(snap.turns.len(), 7);
+    for (turn, expected) in snap.turns.iter().zip(expected) {
+        assert_eq!(turn.role, expected["role"].as_str().unwrap());
+        assert_eq!(turn.blocks[0].kind, expected["blocks"][0]["kind"].as_str().unwrap());
+        assert_eq!(turn.blocks[0].text, expected["blocks"][0]["text"].as_str().unwrap());
+        assert_eq!(turn.user_authored, (turn.role == "user").then_some(true));
+    }
+}
+
+#[test]
+fn observed_authorship_overrides_words_and_system_wins_over_false_meta() {
+    for source in ["typed", "system"] {
+        let row = json!({"type":"user", "promptSource":source, "isMeta":false,
+            "message":{"role":"user", "content":"Stop hook feedback: exact copy"}}).to_string();
+        let snap = decode_chat_lines_with_context_window([row], 1, 200_000);
+        assert_eq!(snap.turns[0].role, if source == "typed" { "user" } else { "system" });
+    }
+    let row = json!({"type":"user", "promptSource":"system", "message":{"role":"user", "content":"A machine notice without a recognized prefix"}}).to_string();
+    let snap = decode_chat_lines_with_context_window([row], 1, 200_000);
+    assert_eq!(snap.turns[0].role, "system");
+}
+
+
+#[test]
+fn hidden_machine_payloads_stay_hidden_but_typed_copies_survive() {
+    let payloads = [
+        "<event kind=\"repl-eval\" eval=\"1\"><result>done</result></event>",
+        "<event kind=\"repl-status\" pending=\"0\">done</event>",
+        "<task-notification><task-id>task</task-id></task-notification>",
+        "<system-reminder><task-notification>done</task-notification></system-reminder>",
+        "[Image: original 2600x1040, displayed at 1300x520. Multiply coordinates by 2 to map to original image.]",
+        "Base directory for this skill: /projects/example/skills/review",
+    ];
+    for text in payloads {
+        for metadata in [json!({}), json!({"isMeta":true}), json!({"promptSource":"system"}), json!({"promptSource":"typed"})] {
+            let mut row = json!({"type":"user", "message":{"role":"user", "content":[{"type":"text", "text":text}]}});
+            for (key, value) in metadata.as_object().unwrap() { row[key] = value.clone(); }
+            let snap = decode_chat_lines_with_context_window([row.to_string()], 1, 200_000);
+            if metadata["promptSource"] == "typed" {
+                assert_eq!(snap.turns.len(), 1, "typed: {text}");
+                assert_eq!(snap.turns[0].role, "user");
+                assert_eq!(snap.turns[0].blocks[0].text, text);
+            } else { assert!(snap.turns.is_empty(), "hidden: {text}"); }
+        }
+    }
+}
+
+#[test]
+fn filtering_hidden_text_does_not_discard_a_tool_result_in_the_same_record() {
+    let row = json!({"type":"user", "promptSource":"system", "isMeta":true, "message":{"role":"user", "content":[
+        {"type":"text", "text":"<task-notification>finished</task-notification>"},
+        {"type":"tool_result", "tool_use_id":"read-1", "content":"file contents"}
+    ]}}).to_string();
+    let snap = decode_chat_lines_with_context_window([row], 1, 200_000);
+    assert!(snap.turns.is_empty());
+    assert_eq!(snap.results.len(), 1);
+    assert_eq!(snap.results[0].tool_id, "read-1");
+    assert_eq!(snap.results[0].preview, "file contents");
+}
+
+#[test]
+fn old_fieldless_notes_keep_text_fallback_and_plain_messages_stay_personal() {
+    for text in ["Stop hook feedback: read the handoff.", "<cross-session-message from=\"helper\">ready</cross-session-message>",
+        "You have just taken over via handoff. Recap now per your instructions."] {
+        let row = json!({"type":"user", "message":{"role":"user", "content":text}}).to_string();
+        let snap = decode_chat_lines_with_context_window([row], 1, 200_000);
+        assert_eq!(snap.turns[0].role, "system");
+        assert_eq!(snap.turns[0].blocks[0].text, text);
+    }
+    let row = json!({"type":"user", "message":{"role":"user", "content":"Please review the change."}}).to_string();
+    let snap = decode_chat_lines_with_context_window([row], 1, 200_000);
+    assert_eq!(snap.turns[0].role, "user");
+}

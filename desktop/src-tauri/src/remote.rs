@@ -78,11 +78,20 @@ pub(crate) fn save_setting(key: &str, on: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub(crate) fn relay_chat_set(on: bool) -> Result<bool, String> {
+pub(crate) fn relay_chat_set(on: Option<bool>, system_messages: Option<String>) -> Result<bool, String> {
     let _guard = crate::lock_or_recover(&SETTING_WRITE);
-    save_preference(&crate::desktop_bus_dir().join("config.json"), on)?;
-    enabled().store(on, Ordering::SeqCst);
-    Ok(on)
+    let path = crate::desktop_bus_dir().join("config.json");
+    if let Some(mode) = system_messages {
+        if !matches!(mode.as_str(), "all" | "compact" | "hide") { return Err("invalid system message mode".into()); }
+        let mut config = read_config(&path)?;
+        config.as_object_mut().ok_or("config.json is not an object")?.insert("systemMessages".into(), json!(mode));
+        crate::config_file::write(&path, &config)?;
+    }
+    if let Some(on) = on {
+        save_preference(&path, on)?;
+        enabled().store(on, Ordering::SeqCst);
+    }
+    Ok(enabled().load(Ordering::SeqCst))
 }
 
 trait Hub {
@@ -321,6 +330,7 @@ struct Mirror {
     /// The working session only tries to reach its API again (#18754).
     retry: Option<Retry>,
     controls: Value,
+    system_messages: String,
     controls_sampled: u64,
     last_mode: Option<(std::time::Instant, &'static str)>,
     /// herdr's blocked bit for the seat's pane, sampled every tick (#15166).
@@ -540,6 +550,14 @@ impl Mirror {
         turns
     }
 
+    fn observe_system_messages(&mut self, config: &Value) {
+        let mode = match config["systemMessages"].as_str() { Some("all") => "all", Some("hide") => "hide", _ => "compact" };
+        if self.system_messages != mode {
+            self.system_messages = mode.into();
+            self.dirty = true;
+        }
+    }
+
     fn observe_agent(&mut self, session: &str, agent: &str) {
         if self.session == session && self.agent != agent {
             self.agent = agent.into();
@@ -573,6 +591,7 @@ impl Mirror {
             turns.push(turn);
         }
         let mut meta = json!({"working": self.working, "blocked": self.blocked, "agent": self.agent,
+            "systemMessages": if self.system_messages.is_empty() { "compact" } else { &self.system_messages },
             "model": self.meta.model, "context": self.meta.context, "controls": self.controls, "retry": self.retry});
         if let Some(started) = self.meta.turn_started { meta["turnStarted"] = json!(started); }
         json!({"project": project, "session": self.session, "total": self.total, "turns": turns,
@@ -1270,6 +1289,9 @@ pub(crate) fn start(app: tauri::AppHandle) {
                             }
                         }
                         mirror.observe_agent(&session, &binding.agent);
+                        if let Ok(config) = read_config(&crate::desktop_bus_dir().join("config.json")) {
+                            mirror.observe_system_messages(&config);
+                        }
                         if epoch_millis().saturating_sub(mirror.controls_sampled) >= 15_000 {
                             mirror.read_controls(&binding);
                             mirror.controls_sampled = epoch_millis();

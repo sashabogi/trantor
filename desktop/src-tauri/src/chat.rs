@@ -147,6 +147,8 @@ pub(crate) fn parse_ask_questions(input: &serde_json::Value) -> Option<Vec<AskQu
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct ChatTurn {
     pub(crate) role: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) user_authored: Option<bool>,
     pub(crate) blocks: Vec<ChatBlock>,
     /// When the transcript row that opened this turn was recorded, epoch ms (#14084). A row with
     /// no readable timestamp stays None and the timeline renders no send time.
@@ -376,6 +378,53 @@ pub(crate) fn idle_compaction_row(v: &serde_json::Value) -> bool {
         && v.get("content")
             .and_then(|c| c.as_str())
             .is_some_and(|c| c.contains("Compacted while idle"))
+}
+
+// Explicit transcript authorship wins over legacy text envelopes, including pasted examples.
+fn user_authored(v: &serde_json::Value, content: &serde_json::Value) -> bool {
+    v["isMeta"] != true && v["promptSource"] != "system"
+        && (v["promptSource"] == "typed" || v["isMeta"] == false
+            || text_content(content).trim_start().starts_with("<pasted_content"))
+}
+
+fn retained_machine_text(text: &str) -> bool {
+    let text = text.trim_start();
+    ["Stop hook feedback:", "Stop hook blocking error from command",
+        "Another Claude session sent a message:", "<cross-session-message", "<agent-message",
+        "<teammate-message", "<trantor-inbox", "<system-reminder",
+        "You have just taken over via handoff. ",
+        "FIRST run `trantor claim` to claim the pending handoff and load your context. "]
+        .iter().any(|prefix| text.starts_with(prefix))
+}
+
+// Tool traffic and injected context stay absent even when the record marks them as system input.
+fn hidden_machine_text(text: &str) -> bool {
+    let text = text.trim();
+    if text.starts_with("<system-reminder") {
+        if let Some((_, body)) = text.split_once('>') {
+            let body = body.rsplit_once("</system-reminder").map_or(body, |(body, _)| body);
+            return hidden_machine_text(body);
+        }
+    }
+    is_picture_scale_note(text)
+        || text.starts_with("Base directory for this skill")
+        || text.starts_with("# AGENTS.md instructions")
+        || text.starts_with("<event ")
+        || text.starts_with("<task-notification")
+        || text.starts_with("<system>authentic event nonces")
+        || text.starts_with("<tools-used-before-summary>")
+        || (is_harness_injection(text) && !retained_machine_text(text))
+}
+
+fn machine_note(v: &serde_json::Value, content: &serde_json::Value) -> Option<String> {
+    if user_authored(v, content) { return None; }
+    let text = text_content(content);
+    if text.trim().is_empty() || hidden_machine_text(&text) { return None; }
+    (v["isMeta"] == true || v["promptSource"] == "system" || retained_machine_text(&text)).then_some(text)
+}
+
+fn queued_personal_text(text: &str) -> bool {
+    !text.trim().is_empty() && !hidden_machine_text(text) && !retained_machine_text(text)
 }
 
 pub(crate) fn bookkeeping_divider_text(v: &serde_json::Value, content: &serde_json::Value) -> Option<String> {
@@ -987,7 +1036,7 @@ impl Carried {
     }
 
     fn read_queue(&mut self, op: Option<&str>, content: Option<&str>) -> Vec<(String, Option<&'static str>)> {
-        let shown = |text: &str| !text.trim().is_empty() && !is_harness_injection(text);
+        let shown = queued_personal_text;
         match op {
             Some("enqueue") => {
                 self.waiting.push(content.unwrap_or_default().to_string());
@@ -1165,6 +1214,7 @@ where
                 for (text, how) in left {
                     turns.push(ChatTurn {
                         role: "system".into(),
+                        user_authored: None,
                         blocks: vec![ChatBlock {
                             kind: "dequeue".into(),
                             text: unwrap_pasted(&text).to_string(),
@@ -1182,12 +1232,12 @@ where
                 }
                 if op == Some("enqueue") {
                     if let Some(text) = v.get("content").and_then(|c| c.as_str()) {
-                        // The queue carries the HARNESS too: task-notifications and system
-                        // notices are enqueued exactly like operator messages. Same filter as
-                        // every other user-shaped row.
-                        if !text.trim().is_empty() && !is_harness_injection(text) {
+                        // Machine enqueues are transport only; their later user-shaped row owns display.
+                        if queued_personal_text(text) {
+                            let content = serde_json::Value::String(text.into());
                             turns.push(ChatTurn {
                                 role: "user".into(),
+                                user_authored: user_authored(&v, &content).then_some(true),
                                 blocks: vec![ChatBlock {
                                     kind: "text".into(),
                                     text: unwrap_pasted(text).to_string(),
@@ -1218,6 +1268,7 @@ where
                 if idle_compaction_row(&v) {
                     turns.push(ChatTurn {
                         role: "system".into(),
+                        user_authored: None,
                         blocks: vec![ChatBlock {
                             kind: "divider".into(),
                             text: IDLE_COMPACTION_NOTICE.into(),
@@ -1273,10 +1324,21 @@ where
             Some(c) => c,
             None => continue,
         };
-        if role == "user" {
+        let authored = role == "user" && user_authored(&v, content);
+        if role == "user" && !authored && !hidden_machine_text(&text_content(content)) {
+            if let Some(text) = machine_note(&v, content) {
+                turns.push(ChatTurn {
+                    role: "system".into(), user_authored: None,
+                    blocks: vec![ChatBlock { kind: "system_notice".into(), text,
+                        tool: None, tool_id: None, ask: None, path: None, facts: Default::default() }],
+                    ts: sessions::chat_timestamp(&v), queued: None, from_queue: None, gave_up: None,
+                });
+                continue;
+            }
             if let Some(text) = bookkeeping_divider_text(&v, content) {
                 turns.push(ChatTurn {
                     role: "system".into(),
+                    user_authored: None,
                     blocks: vec![ChatBlock {
                         kind: "divider".into(),
                         text,
@@ -1298,7 +1360,7 @@ where
         match content {
             // A typed message is a plain string — and so is every hook injection, which is why
             // this branch has to filter exactly like the array branch does.
-            serde_json::Value::String(s) if !s.trim().is_empty() && !is_harness_injection(s) => {
+            serde_json::Value::String(s) if !s.trim().is_empty() && (authored || (!is_harness_injection(s) && (role != "user" || !hidden_machine_text(s)))) => {
                 blocks.push(ChatBlock {
                     kind: "text".into(),
                     text: unwrap_pasted(s).to_string(),
@@ -1316,7 +1378,7 @@ where
                             let t = b.get("text").and_then(|t| t.as_str()).unwrap_or("").trim();
                             // Injected context is addressed to the model, not the reader, and it
                             // dwarfs what the person actually typed.
-                            if t.is_empty() || is_harness_injection(t) {
+                            if t.is_empty() || (!authored && (is_harness_injection(t) || (role == "user" && hidden_machine_text(t)))) {
                                 continue;
                             }
                             blocks.push(ChatBlock {
@@ -1431,6 +1493,7 @@ where
             .flatten();
         turns.push(ChatTurn {
             role: role.to_string(),
+            user_authored: authored.then_some(true),
             blocks,
             ts: sessions::chat_timestamp(&v),
             queued: None,

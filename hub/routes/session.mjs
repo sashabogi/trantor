@@ -115,6 +115,7 @@ export function createSessionRuntime({ state, markDirty, appendEvent, pushEventT
         ...retryTurn(t),
       };
       if (t.queued) clean.queued = true;
+      if (t.user_authored === true) clean.user_authored = true;
       const said = Number(t.ts);
       if (Number.isFinite(said) && said > 0) clean.ts = said;
       for (const block of clean.blocks) {
@@ -134,6 +135,7 @@ export function createSessionRuntime({ state, markDirty, appendEvent, pushEventT
     // Property access on a primitive is safe (undefined); only null/undefined would throw.
     const meta = b.meta || {};
     m.meta = {
+      systemMessages: meta.systemMessages === "all" || meta.systemMessages === "hide" ? meta.systemMessages : "compact",
       working: !!meta.working,
       blocked: !!meta.blocked,
       model: String(meta.model || "").slice(0, 120),

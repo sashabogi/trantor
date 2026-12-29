@@ -1498,3 +1498,68 @@ fn a_message_that_waited_reaches_the_phone_with_how_it_left_the_queue() {
     assert_eq!(Mirror::default().payload("demo", true)["meta"].get("turnStarted"), None);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+
+#[test]
+fn system_notes_survive_the_reader_and_setting_changes_publish_without_new_text() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.agent-bus-out").join(format!("system-notes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("transcript.jsonl");
+    let text = "Stop hook feedback: Read the handoff before recapping.";
+    let rows = [true, false].map(|is_meta| json!({"type":"user", "isMeta":is_meta,
+        "uuid":"fixture", "sessionId":"s", "message":{"role":"user", "content":[{"type":"text", "text":text}]}}).to_string());
+    std::fs::write(&path, rows.join("\n") + "\n").unwrap();
+    let mut mirror = Mirror::default();
+    mirror.read("s", &path).unwrap();
+    assert_eq!(mirror.turns[0]["role"], "system");
+    assert_eq!(mirror.turns[0]["blocks"][0]["kind"], "system_notice");
+    assert_eq!(mirror.turns[1]["role"], "user");
+    for mode in ["all", "compact", "hide"] {
+        mirror.dirty = false;
+        mirror.observe_system_messages(&json!({"systemMessages":mode}));
+        assert!(mirror.dirty);
+        let payload = mirror.payload("p", true);
+        assert_eq!(payload["meta"]["systemMessages"], mode);
+        assert_eq!(payload["turns"][0]["blocks"][0]["text"], text);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+
+#[test]
+fn machine_queue_traffic_does_not_consume_the_phone_turn_window() {
+    let fixture: Value = serde_json::from_str(include_str!("../test-fixtures/sessions/system-notes.json")).unwrap();
+    let rows = fixture["rows"].as_array().unwrap();
+    let dir = scratch("machine-window");
+    let path = dir.join("transcript.jsonl");
+    let mut raw = String::new();
+    let mut live = Mirror::default();
+    for row in rows {
+        raw += &format!("{row}\n");
+        std::fs::write(&path, &raw).unwrap();
+        live.read("sid", &path).unwrap();
+    }
+    assert_eq!(live.total, 7);
+    assert_eq!(live.turns.len(), 7);
+    // More hidden queue operations than WINDOW must not evict an earlier personal message.
+    for i in 0..WINDOW + 1 {
+        let text = format!("<cross-session-message from=\"helper\">queued {i}</cross-session-message>");
+        raw += &format!("{}\n{}\n", json!({"type":"queue-operation", "operation":"enqueue", "content":text}),
+            json!({"type":"queue-operation", "operation":"remove", "content":text}));
+    }
+    std::fs::write(&path, &raw).unwrap();
+    live.read("sid", &path).unwrap();
+    let mut whole = Mirror::default();
+    whole.read("sid", &path).unwrap();
+    assert_eq!(live.turns, whole.turns);
+    assert_eq!(live.total, 7);
+    let payload = live.payload("demo", true);
+    let turns = payload["turns"].as_array().unwrap();
+    assert_eq!(turns.len(), 7);
+    for (i, (turn, expected)) in turns.iter().zip(fixture["expected"].as_array().unwrap()).enumerate() {
+        assert_eq!(turn["idx"], json!(i));
+        assert_eq!(turn["role"], expected["role"]);
+        assert_eq!(turn["blocks"][0]["text"], expected["blocks"][0]["text"]);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

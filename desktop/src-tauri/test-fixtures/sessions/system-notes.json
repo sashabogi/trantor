@@ -1,0 +1,782 @@
+{
+  "rows": [
+    {
+      "type": "user",
+      "parentUuid": "previous-row",
+      "uuid": "row-0",
+      "sessionId": "fixture-session",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Stop hook feedback: these are my typed words."
+          }
+        ]
+      },
+      "promptSource": "typed"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"0\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"1\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"2\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"3\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"4\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"5\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"6\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"7\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"8\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"9\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"10\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"11\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"12\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"13\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"14\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"15\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"16\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"17\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"18\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"19\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"20\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"21\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"22\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"23\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"24\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"25\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"26\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"27\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"28\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"29\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"30\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"31\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"32\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"33\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"34\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"35\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"36\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"37\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"38\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"39\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"40\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"41\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"42\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"43\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"44\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"45\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"46\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"47\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"48\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"49\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"50\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"51\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"52\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"53\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"54\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"55\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"56\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"57\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-eval\" eval=\"58\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "queue-operation",
+      "operation": "enqueue",
+      "content": "<event kind=\"repl-status\" eval=\"59\" pending=\"1\">queued tool update</event>",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "sessionId": "fixture-session"
+    },
+    {
+      "type": "user",
+      "parentUuid": "previous-row",
+      "uuid": "row-61",
+      "sessionId": "fixture-session",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "<task-notification><task-id>task-0</task-id><summary>Finished</summary></task-notification>"
+          }
+        ]
+      },
+      "promptSource": "system"
+    },
+    {
+      "type": "user",
+      "parentUuid": "previous-row",
+      "uuid": "row-62",
+      "sessionId": "fixture-session",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "<task-notification><task-id>task-1</task-id><summary>Finished</summary></task-notification>"
+          }
+        ]
+      },
+      "promptSource": "system"
+    },
+    {
+      "type": "user",
+      "parentUuid": "previous-row",
+      "uuid": "row-63",
+      "sessionId": "fixture-session",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "<task-notification><task-id>task-2</task-id><summary>Finished</summary></task-notification>"
+          }
+        ]
+      },
+      "promptSource": "system"
+    },
+    {
+      "type": "user",
+      "parentUuid": "previous-row",
+      "uuid": "row-64",
+      "sessionId": "fixture-session",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "<task-notification><task-id>task-3</task-id><summary>Finished</summary></task-notification>"
+          }
+        ]
+      },
+      "promptSource": "system"
+    },
+    {
+      "type": "user",
+      "parentUuid": "previous-row",
+      "uuid": "row-65",
+      "sessionId": "fixture-session",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "<task-notification><task-id>task-4</task-id><summary>Finished</summary></task-notification>"
+          }
+        ]
+      },
+      "promptSource": "system"
+    },
+    {
+      "type": "user",
+      "parentUuid": "previous-row",
+      "uuid": "row-66",
+      "sessionId": "fixture-session",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "<task-notification><task-id>task-5</task-id><summary>Finished</summary></task-notification>"
+          }
+        ]
+      },
+      "promptSource": "system"
+    },
+    {
+      "type": "user",
+      "parentUuid": "previous-row",
+      "uuid": "row-67",
+      "sessionId": "fixture-session",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "<task-notification><task-id>task-6</task-id><summary>Finished</summary></task-notification>"
+          }
+        ]
+      },
+      "promptSource": "system"
+    },
+    {
+      "type": "user",
+      "parentUuid": "previous-row",
+      "uuid": "row-68",
+      "sessionId": "fixture-session",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "<task-notification><task-id>task-7</task-id><summary>Finished</summary></task-notification>"
+          }
+        ]
+      },
+      "promptSource": "system"
+    },
+    {
+      "type": "user",
+      "parentUuid": "previous-row",
+      "uuid": "row-69",
+      "sessionId": "fixture-session",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "<task-notification><task-id>task-8</task-id><summary>Finished</summary></task-notification>"
+          }
+        ]
+      },
+      "promptSource": "system"
+    },
+    {
+      "type": "user",
+      "parentUuid": "previous-row",
+      "uuid": "row-70",
+      "sessionId": "fixture-session",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "<task-notification><task-id>task-9</task-id><summary>Finished</summary></task-notification>"
+          }
+        ]
+      },
+      "promptSource": "system"
+    },
+    {
+      "type": "user",
+      "parentUuid": "previous-row",
+      "uuid": "row-71",
+      "sessionId": "fixture-session",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "<task-notification>This is my example.</task-notification>"
+          }
+        ]
+      },
+      "promptSource": "typed"
+    },
+    {
+      "type": "user",
+      "parentUuid": "previous-row",
+      "uuid": "row-72",
+      "sessionId": "fixture-session",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Stop hook feedback: read handoff note 1."
+          }
+        ]
+      },
+      "isMeta": true
+    },
+    {
+      "type": "user",
+      "parentUuid": "previous-row",
+      "uuid": "row-73",
+      "sessionId": "fixture-session",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Stop hook feedback: read handoff note 2."
+          }
+        ]
+      },
+      "isMeta": true
+    },
+    {
+      "type": "user",
+      "parentUuid": "previous-row",
+      "uuid": "row-74",
+      "sessionId": "fixture-session",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Stop hook feedback: read handoff note 3."
+          }
+        ]
+      },
+      "isMeta": true
+    },
+    {
+      "type": "user",
+      "parentUuid": "previous-row",
+      "uuid": "row-75",
+      "sessionId": "fixture-session",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Another Claude session sent a message: this is my example."
+          }
+        ]
+      },
+      "promptSource": "typed"
+    },
+    {
+      "type": "user",
+      "parentUuid": "previous-row",
+      "uuid": "row-76",
+      "sessionId": "fixture-session",
+      "timestamp": "2026-12-29T08:45:00.000Z",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Base directory for this skill: this is my example."
+          }
+        ]
+      },
+      "promptSource": "typed"
+    }
+  ],
+  "expected": [
+    {
+      "role": "user",
+      "user_authored": true,
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Stop hook feedback: these are my typed words."
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "user_authored": true,
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "<task-notification>This is my example.</task-notification>"
+        }
+      ]
+    },
+    {
+      "role": "system",
+      "blocks": [
+        {
+          "kind": "system_notice",
+          "text": "Stop hook feedback: read handoff note 1."
+        }
+      ]
+    },
+    {
+      "role": "system",
+      "blocks": [
+        {
+          "kind": "system_notice",
+          "text": "Stop hook feedback: read handoff note 2."
+        }
+      ]
+    },
+    {
+      "role": "system",
+      "blocks": [
+        {
+          "kind": "system_notice",
+          "text": "Stop hook feedback: read handoff note 3."
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "user_authored": true,
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Another Claude session sent a message: this is my example."
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "user_authored": true,
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Base directory for this skill: this is my example."
+        }
+      ]
+    }
+  ]
+}

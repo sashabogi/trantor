@@ -1616,7 +1616,9 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
         {!v2 && grouped.map((t, i) =>
           // Bookkeeping, not speech (#5502): a /compact record or a harness caveat renders as a
           // centered quiet mono line with no speaker label — never a bubble, never "you".
-          isDividerTurn(t) ? (
+          t.role === "system" && t.blocks.some(b => b.kind === "system_notice") ? (
+            <Transcript key={i} turns={[t]} results={{}} />
+          ) : isDividerTurn(t) ? (
             <div key={i}>
               {t.blocks.map((b, j) => (
                 <div key={j} title={b.text} className="tr-mono my-2 truncate text-center text-[length:calc(10.5px*var(--chat-scale,1))] text-tr-muted">
