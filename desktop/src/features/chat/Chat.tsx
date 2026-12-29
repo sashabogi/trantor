@@ -18,7 +18,7 @@ import { ArrowLeft, ChevronDown, ChevronRight, PanelBottom, PanelBottomClose, Pa
 import { orchestratorOf, surfaceFor, type HerdrSeat } from "../workspace/herdr";
 import { DEFAULT_TERMINAL_DEPS, revealTerminalPrompt, TerminalPane, type TerminalDeps } from "../workspace/TerminalPane";
 import { bannerCountdown, type HandoffCountdown } from "./banner";
-import { clearQueuedEchoes, sendEcho, useChatInput, useLocalEchoes, type ChatBinding } from "./composerDraft";
+import { clearQueuedEchoes, sendEcho, sentMessages, useChatInput, useLocalEchoes, type ChatBinding } from "./composerDraft";
 import { Composer, EchoConversation, type Provenance } from "./Composer";
 import { dialModel, projectModelApi, useLiveSessionModel, type ConfiguredModel } from "./projectModel";
 import { MarkdownText } from "./MarkdownText";
@@ -556,6 +556,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
     binding.pane === surface && active === watchRef.current ? `chat:${active.generation}` : null;
   const userTexts = chat.receiptTexts.length ? chat.receiptTexts
     : chat.turns.filter(t => t.role === "user").map(t => t.blocks.filter(b => b.kind === "text").map(b => b.text).join("\n"));
+  const sent = useMemo(() => sentMessages(chat.turns), [chat.turns]);
   const echoes = useLocalEchoes(project, history ? null : target, userTexts);
   const [error, setError] = useState<string | null>(null);
   // Reading comfort (#5522): the size the last drag left the panel at (null = the designed
@@ -1790,6 +1791,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
         working={working}
         assistantActivity={assistantActivity}
         userTexts={userTexts}
+        sentMessages={sent}
         context={chat.meta.context}
         fontStep={fontStep}
         onFontStep={pickFont}

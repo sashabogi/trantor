@@ -190,6 +190,21 @@ describe("Composer2 attachments", () => {
     expect(chips().length).toBe(1);
   });
 
+  it.each([
+    ["words with a picture of them", "two words\nand a line", false],
+    ["an image with its link", "https://example.com/a.png", true],
+    ["an image file with its name", "Screenshot at 5.07.png", true],
+  ])("a clipboard holding %s never loses the words (#18935)", async (_name, text, prevented) => {
+    await mount();
+    const file = imageFile("clip.png");
+    const ev = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(ev, "clipboardData", { value: { getData: () => text, items: [{ kind: "file", type: "image/png", getAsFile: () => file }] } });
+    await act(async () => { host.querySelector("textarea")?.dispatchEvent(ev); });
+    await flush();
+    expect(ev.defaultPrevented).toBe(prevented);
+    expect(chips().length).toBe(1);
+  });
+
   it("the paperclip picker turns chosen images into chips", async () => {
     await mount();
     const input = host.querySelector<HTMLInputElement>('input[type="file"]');

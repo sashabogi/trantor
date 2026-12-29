@@ -2,7 +2,6 @@
 // project key until the orchestrator claims that draft on its first verified watch.
 use serde_json::Value;
 use std::collections::HashMap;
-use std::fs;
 use std::path::PathBuf;
 
 static DRAFT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -31,11 +30,9 @@ fn with_map(config: &Value, map: &HashMap<String, Value>) -> Result<Value, Strin
     Ok(config)
 }
 
-fn read_config() -> Value {
-    fs::read_to_string(config_path())
-        .ok()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_else(|| Value::Object(Default::default()))
+/// A file that cannot be read is an error, never "no drafts": saving over it would lose them all.
+fn read_config() -> Result<Value, String> {
+    crate::remote::read_config(&config_path())
 }
 
 fn write_config(v: &Value) -> Result<(), String> {
@@ -54,7 +51,7 @@ fn legacy_project(slot: &str) -> Option<String> {
 
 pub fn get(slot: String) -> Result<Option<Value>, String> {
     let _guard = crate::lock_or_recover(&DRAFT_LOCK);
-    let config = read_config();
+    let config = read_config()?;
     let mut map = map_from(&config);
     if let Some(value) = map.get(&slot) {
         return Ok(Some(value.clone()));
@@ -71,7 +68,7 @@ pub fn get(slot: String) -> Result<Option<Value>, String> {
 pub fn set(slot: String, draft: String) -> Result<(), String> {
     let value: Value = serde_json::from_str(&draft).map_err(|e| e.to_string())?;
     let _guard = crate::lock_or_recover(&DRAFT_LOCK);
-    let config = read_config();
+    let config = read_config()?;
     let mut map = map_from(&config);
     if value.is_object() {
         map.insert(slot, value);
@@ -85,6 +82,7 @@ pub fn set(slot: String, draft: String) -> Result<(), String> {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::fs;
 
     #[test]
     fn with_map_preserves_other_keys_and_other_maps() {
@@ -136,7 +134,12 @@ mod tests {
         set(next.clone(), a.to_string()).unwrap();
         assert_eq!(get(first.clone()).unwrap(), Some(b));
         set(first, "null".into()).unwrap();
-        assert_eq!(get(next).unwrap(), Some(a));
+        assert_eq!(get(next).unwrap(), Some(a.clone()));
+
+        fs::write(base.join("config.json"), "{ half a file").unwrap();
+        assert!(get("a".into()).is_err(), "an unreadable file is not an empty one");
+        assert!(set("a".into(), a.to_string()).is_err());
+        assert_eq!(fs::read_to_string(base.join("config.json")).unwrap(), "{ half a file");
 
         match prior {
             Some(v) => unsafe { std::env::set_var("AGENT_BUS_DIR", v) },

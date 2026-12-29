@@ -52,6 +52,18 @@ export function removeChip(chips: readonly AttachmentChip[], id: string): Attach
   return chips.filter(c => c.id !== id);
 }
 
+type PastedImage = { file: File | null; keepsText: boolean };
+/** The image on a clipboard, and whether the words beside it must be pasted too. Office apps put a
+ *  picture of the text next to the text; words are never given up for it (#18935). The link or file
+ *  name that comes with a copied image is not words. */
+export function pastedImage(data: DataTransfer | null | undefined): PastedImage {
+  const item = Array.from(data?.items ?? []).find(i => i.kind === "file" && i.type.startsWith("image/"));
+  const file = item?.getAsFile() ?? null;
+  const text = file ? (data?.getData?.("text/plain") ?? "").trim() : "";
+  const label = !text.includes("\n") && (/^(?:https?|file|data):\S+$/i.test(text) || IMAGE_EXT_RE.test(text));
+  return { file, keepsText: !!text && !label };
+}
+
 /** Serialize chips into the send text, matching the shapes #5507/#5709 already produce:
  *  one chip stays inline ("path draft"); two or more go one path per line before the prose,
  *  without "(image N)" markers. No chips: the draft passes through untouched. */

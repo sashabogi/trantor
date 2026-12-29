@@ -2,8 +2,8 @@
 // Legacy composers still address their draft by project (#11665).
 import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { useEffect, useLayoutEffect, useSyncExternalStore, type RefObject } from "react";
-import { receiptFor, type PromptVerdict } from "./streaming";
-import { makeChip, type AttachmentChip } from "./attachments";
+import { prepareChatText, receiptFor, type PromptVerdict, type Turn } from "./streaming";
+import { addChips, makeChip, serializeForSend, type AttachmentChip } from "./attachments";
 import { unsavedDraft } from "./unsavedDraft";
 
 export type ChatBinding = {
@@ -183,7 +183,9 @@ export function useChatInput(binding: ChatBinding | null | undefined, target: st
 
 type InvokeFn = <T>(cmd: string, args?: InvokeArgs) => Promise<T>;
 
-export type ComposerDraft = { project: string; text: string; chips: AttachmentChip[] };
+/** `at` is when the words were last edited, epoch ms; a draft saved before #18935 has none. */
+export type ComposerDraft = DraftPart & { project: string; parts?: DraftPart[] };
+type DraftPart = { text: string; chips: AttachmentChip[]; at?: number };
 
 export const emptyDraft = (project: string): ComposerDraft => ({ project, text: "", chips: [] });
 
@@ -204,30 +206,122 @@ export const nextChipId = (): string => `chip-${chipSeq += 1}`;
 // for the project, an emptied one included, so a cleared draft is not resurrected from disk.
 const slots = new Map<string, ComposerDraft>();
 
-// Claim an older project draft once. Subsequent watches and handoffs only see their own slots.
-function adoptProjectDraft(project: string, slot: string) {
-  const legacy = slots.get(project);
-  if (!legacy || slots.has(slot) || isEmptyDraft(legacy)) return;
-  const draft = { ...legacy, project: slot };
-  slots.delete(project);
-  slots.set(slot, draft);
-  scheduleSave(emptyDraft(project));
+/** Two drafts in one box, once if equal. `parts` names what stood there before the newest words. */
+function join(slot: string, first: ComposerDraft | undefined, second: ComposerDraft | undefined): ComposerDraft {
+  const a = first ?? emptyDraft(slot), b = second ?? emptyDraft(slot);
+  if (isEmptyDraft(a)) return { ...b, project: slot };
+  if (isEmptyDraft(b)) return { ...a, project: slot };
+  const chips = addChips(a.chips, b.chips);
+  if (a.text.trim() === b.text.trim()) return { ...b, project: slot, chips };
+  return {
+    project: slot, text: [a.text, b.text].filter(Boolean).join("\n"), chips, at: b.at ?? a.at,
+    parts: [...(a.parts ?? [{ text: a.text, chips: a.chips, at: a.at }]), ...(b.parts ?? [])],
+  };
+}
+
+const slotListeners = new Set<(draft: ComposerDraft) => void>();
+/** Tells an open box that a draft read late has joined its words. */
+export function watchSlot(slot: string, on: (draft: ComposerDraft) => void) {
+  const listener = (draft: ComposerDraft) => { if (draft.project === slot) on(draft); };
+  slotListeners.add(listener);
+  return () => { slotListeners.delete(listener); };
+}
+function putJoined(draft: ComposerDraft) {
+  slots.set(draft.project, draft);
   scheduleSave(draft);
+  slotListeners.forEach(listener => listener(draft));
+}
+
+// A slot is "unread" until its saved draft was read: its words stay beside the saved ones and
+// nothing overwrites those. A failed read is tried again, never taken for "no draft" (#18935).
+const RETRY_MS = 2_000, RETRY_MAX_MS = 60_000;
+let launch = 0;
+const unread = new Set<string>();
+const opened = new Map<string, Promise<void>>();
+/** The session that takes over what is written, or was saved, for a project without a session. */
+const heirs = new Map<string, string>();
+
+async function untilDone(step: () => Promise<void>): Promise<void> {
+  const mine = launch;
+  for (let delay = RETRY_MS; mine === launch; delay = Math.min(delay * 2, RETRY_MAX_MS)) {
+    try { await step(); return; } catch { await new Promise(resolve => setTimeout(resolve, delay)); }
+  }
+}
+
+async function readRow(slot: string): Promise<ComposerDraft | null> {
+  const stored = unsavedDraft.read(slot) ?? await invoke<string | null>("composer_draft_get", { project: slot }) ?? "null";
+  // SAFETY: JSON.parse yields a JsonValue by construction; fromStored checks every field it reads.
+  return fromStored(slot, JSON.parse(stored) as JsonValue);
+}
+
+/** Reads a slot's saved draft once per launch and joins it with what was written meanwhile. */
+export function openDraft(slot: string, before: () => Promise<void> = async () => {}): Promise<void> {
+  const known = opened.get(slot);
+  if (known) return known;
+  if (slots.has(slot)) return Promise.resolve();
+  unread.add(slot);
+  const early = unsavedDraft.readEarly(slot);
+  // SAFETY: as in readRow; only keepEarly writes this value.
+  const left = early === null ? null : fromStored(slot, JSON.parse(early) as JsonValue);
+  if (left) putJoined(left);
+  const mine = launch;
+  const done = untilDone(async () => {
+    await before();
+    const saved = await readRow(slot);
+    if (mine !== launch) return;
+    unread.delete(slot);
+    if (saved || slots.has(slot)) {
+      const joined = join(slot, saved ?? undefined, slots.get(slot));
+      putJoined(joined);
+      void saveNow(joined);
+    }
+    unsavedDraft.keepEarly(slot, "null");
+  });
+  opened.set(slot, done);
+  return done;
+}
+
+/** `older` when the project's words were saved before the session's were written. */
+function handOver(project: string, older = false) {
+  const slot = heirs.get(project);
+  const written = slots.get(project);
+  if (!slot || !written || isEmptyDraft(written)) return;
+  slots.delete(project);
+  putJoined(older ? join(slot, written, slots.get(slot)) : join(slot, slots.get(slot), written));
+  if (!unread.has(project)) scheduleSave(emptyDraft(project));
+  else unsavedDraft.keepEarly(project, "null");
+}
+
+// While no session is verified (a start, a reconnect) the box writes to the project's slot. The
+// orchestrator's next verified watch takes those words over and empties that slot. Left behind they
+// would seem lost now, and come back after the operator had sent them again (#18935).
+function adoptProjectDraft(project: string, slot: string) {
+  heirs.set(project, slot);
+  void openDraft(slot, async () => {
+    await openDraft(project);
+    handOver(project, true);
+    // Rust moves a project's row into a session without one. Emptied first, it cannot come twice.
+    if (!await saveNow(emptyDraft(project))) throw new Error("the project's draft was not handed over");
+  });
+  handOver(project);
 }
 
 export const draftSlots = {
   get: (project: string): ComposerDraft | undefined => slots.get(project),
   put: (draft: ComposerDraft): void => { slots.set(draft.project, draft); },
   /** Test seam: forget every slot, the way a fresh app launch starts. */
-  reset: (): void => { publishEchoes([]); slots.clear(); pending.forEach(p => clearTimeout(p.timer)); pending.clear(); },
+  reset: (): void => { publishEchoes([]); slots.clear(); pending.forEach(p => clearTimeout(p.timer)); pending.clear(); writes.clear();
+    launch++; unread.clear(); opened.clear(); heirs.clear(); },
 };
 
 /** The persisted shape of a draft: the project is the row key, a chip is its path and size. */
-type StoredDraft = { text: string; chips: { path: string; size: number | null }[] };
+type StoredPart = { text: string; chips: { path: string; size: number | null }[]; at?: number };
+type StoredDraft = StoredPart & { parts?: StoredPart[] };
+const storedPart = (d: DraftPart): StoredPart => ({ text: d.text, chips: d.chips.map(c => ({ path: c.path, size: c.size })), at: d.at });
 
 export function toStored(d: ComposerDraft): StoredDraft | null {
   if (isEmptyDraft(d)) return null;
-  return { text: d.text, chips: d.chips.map(c => ({ path: c.path, size: c.size })) };
+  return { ...storedPart(d), parts: d.parts?.map(storedPart) };
 }
 
 /** What a parsed config.json row can hold; fromStored narrows it field by field. */
@@ -237,10 +331,7 @@ const isJsonObject = (v: JsonValue | undefined): v is JsonObject => v instanceof
 const isJsonString = (v: JsonValue | undefined): v is string => String(v) === v;
 const isJsonNumber = (v: JsonValue | undefined): v is number => Number.isFinite(v);
 
-/** A stored row back into a draft for `project`, or null when it is not a draft we wrote. */
-export function fromStored(project: string, raw: JsonValue): ComposerDraft | null {
-  if (!isJsonObject(raw)) return null;
-  const text = isJsonString(raw.text) ? raw.text : "";
+function partFrom(raw: JsonObject): DraftPart {
   const chips: AttachmentChip[] = [];
   if (Array.isArray(raw.chips)) {
     for (const c of raw.chips) {
@@ -248,9 +339,21 @@ export function fromStored(project: string, raw: JsonValue): ComposerDraft | nul
       chips.push(makeChip(nextChipId(), c.path, isJsonNumber(c.size) ? c.size : null));
     }
   }
-  const draft: ComposerDraft = { project, text, chips };
+  return { text: isJsonString(raw.text) ? raw.text : "", chips, at: isJsonNumber(raw.at) ? raw.at : undefined };
+}
+
+/** A stored row back into a draft for `project`, or null when it is not a draft we wrote. */
+export function fromStored(project: string, raw: JsonValue): ComposerDraft | null {
+  if (!isJsonObject(raw)) return null;
+  const parts = Array.isArray(raw.parts) ? raw.parts.filter(isJsonObject).map(partFrom) : undefined;
+  const draft: ComposerDraft = { project, ...partFrom(raw), ...(parts && { parts }) };
   return isEmptyDraft(draft) ? null : draft;
 }
+
+// One save per slot at a time, and the last one wins: a write that waited behind a slow one is
+// skipped when a newer one came, so old words can never land after the empty box (#18935).
+type Writes = { last: number; tail: Promise<void> | null };
+const writes = new Map<string, Writes>();
 
 export const composerDraftApi = {
   get: async (project: string, invokeFn: InvokeFn = invoke): Promise<ComposerDraft | null> => {
@@ -260,12 +363,28 @@ export const composerDraftApi = {
       return fromStored(project, JSON.parse(stored) as JsonValue);
     } catch { return null; }
   },
-  set: async (draft: ComposerDraft, invokeFn: InvokeFn = invoke): Promise<void> => {
-    try {
-      const stored = JSON.stringify(toStored(draft));
-      await invokeFn("composer_draft_set", { project: draft.project, draft: stored });
-      unsavedDraft.saved(draft.project, stored);
-    } catch { /* a refusing store keeps the draft in memory for this session only */ }
+  /** Whether the row now holds this draft; false when refused, or left to a newer save. */
+  set: async (draft: ComposerDraft, invokeFn: InvokeFn = invoke): Promise<boolean> => {
+    const slot = draft.project;
+    const queue: Writes = writes.get(slot) ?? { last: 0, tail: null };
+    writes.set(slot, queue);
+    const turn = ++queue.last;
+    const stored = JSON.stringify(toStored(draft));
+    let landed = false;
+    const write = async () => {
+      if (turn !== queue.last) return;
+      try {
+        await invokeFn("composer_draft_set", { project: slot, draft: stored });
+        landed = true;
+        // Words equal to these may have been typed again since; their own save drops the copy.
+        if (turn === queue.last && !pending.has(slot)) unsavedDraft.saved(slot, stored);
+      } catch { /* a refusing store keeps the draft in memory for this session only */ }
+    };
+    const tail = queue.tail ? queue.tail.then(write) : write();
+    queue.tail = tail;
+    await tail;
+    if (queue.tail === tail) queue.tail = null;
+    return landed;
   },
 };
 
@@ -275,7 +394,9 @@ const SAVE_DELAY_MS = 400;
 const pending = new Map<string, { draft: ComposerDraft; timer: ReturnType<typeof setTimeout> }>();
 
 export function scheduleSave(draft: ComposerDraft, invokeFn: InvokeFn = invoke, delayMs = SAVE_DELAY_MS): void {
-  unsavedDraft.keep(draft.project, JSON.stringify(toStored(draft)));
+  const stored = JSON.stringify(toStored(draft));
+  if (unread.has(draft.project)) { unsavedDraft.keepEarly(draft.project, stored); return; }
+  unsavedDraft.keep(draft.project, stored);
   const prior = pending.get(draft.project);
   if (prior) clearTimeout(prior.timer);
   const timer = setTimeout(() => {
@@ -285,12 +406,66 @@ export function scheduleSave(draft: ComposerDraft, invokeFn: InvokeFn = invoke, 
   pending.set(draft.project, { draft, timer });
 }
 
+/** Saves without the pause, in place of what was waiting for it. */
+function saveNow(draft: ComposerDraft): Promise<boolean> {
+  scheduleSave(draft);
+  const due = pending.get(draft.project);
+  if (due) { clearTimeout(due.timer); pending.delete(draft.project); }
+  return composerDraftApi.set(draft);
+}
+
 export function flushSaves(invokeFn: InvokeFn = invoke): void {
-  for (const { draft, timer } of [...pending.values()]) {
+  const due = [...pending.values()];
+  pending.clear();
+  for (const { draft, timer } of due) {
     clearTimeout(timer);
     void composerDraftApi.set(draft, invokeFn);
   }
-  pending.clear();
+}
+
+/** A message of the person's as the transcript shows it: its words, and when it was written. */
+export type SentMessage = { text: string; at: number };
+const SENT_TO_COMPARE = 20;
+/** The person's last messages, for the check below. A row without a time cannot be compared. */
+export function sentMessages(turns: readonly Turn[]): SentMessage[] {
+  return turns.filter(t => t.role === "user" && t.ts !== undefined).slice(-SENT_TO_COMPARE)
+    .map(t => ({ text: t.blocks.filter(b => b.kind === "text").map(b => b.text).join("\n"), at: t.ts ?? 0 }));
+}
+
+const words = (text: string) => text.replace(/\s+/g, " ").trim();
+function wasSent(draft: DraftPart, sent: readonly SentMessage[]): boolean {
+  const text = words(prepareChatText(serializeForSend(draft.chips, draft.text)));
+  return !!text && sent.some(m => m.at >= (draft.at ?? 0) && words(m.text) === text);
+}
+
+/** What is left once the sent words are gone; the draft itself when none were sent. A joined part is
+ *  taken only where it still stands as whole lines, unchanged. */
+function withoutSent(draft: ComposerDraft, sent: readonly SentMessage[]): ComposerDraft {
+  if (wasSent(draft, sent)) return emptyDraft(draft.project);
+  let left = draft;
+  for (const part of draft.parts ?? []) {
+    if (!wasSent(part, sent)) continue;
+    const at = !part.text ? -1 : `\n${left.text}\n`.indexOf(`\n${part.text}\n`);
+    if (at < 0 && part.text) continue;
+    const text = at < 0 ? left.text : left.text.slice(0, Math.max(0, at - 1)) + left.text.slice(at + part.text.length + (at ? 0 : 1));
+    left = { ...left, text, chips: left.chips.filter(c => !part.chips.some(p => p.path === c.path)), parts: left.parts?.filter(p => p !== part) };
+  }
+  return left;
+}
+
+// "yes" may be on its way to "yes, but": words are only taken from a box that has come to rest.
+const REST_MS = 1_500;
+/** Takes words from the box that the transcript shows as sent after they were written (#18935). */
+export function useSentDraft(draft: ComposerDraft, sent: readonly SentMessage[] | undefined, replace: (draft: ComposerDraft, left: ComposerDraft) => void) {
+  useEffect(() => {
+    if (!sent) return;
+    const left = withoutSent(draft, sent);
+    if (left === draft) return;
+    const rest = (draft.at ?? 0) + REST_MS - Date.now();
+    if (rest <= 0) { replace(draft, left); return; }
+    const timer = setTimeout(() => replace(draft, left), rest);
+    return () => clearTimeout(timer);
+  }, [draft, sent]);  // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 // Session-local sends outlive a composer unmount; only transcript arrival retires them.

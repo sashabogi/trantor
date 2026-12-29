@@ -447,10 +447,10 @@ describe("ComposerAdapter chat draft", () => {
     await advance(DRAFT_DELAY_MS - 1);
     expect(disk.get("trantor")).toBeUndefined();
     await advance(1);
-    expect(disk.get("trantor")).toBe(JSON.stringify({ text: "finish the ring", chips: [] }));
+    expect(JSON.parse(disk.get("trantor") ?? "null")).toMatchObject({ text: "finish the ring", chips: [] });
     typeInto(el.querySelector("textarea"), "finish the ring today");
     await act(async () => { localRoot.unmount(); });
-    expect(disk.get("trantor")).toBe(JSON.stringify({ text: "finish the ring today", chips: [] }));
+    expect(JSON.parse(disk.get("trantor") ?? "null")).toMatchObject({ text: "finish the ring today", chips: [] });
     el.remove();
   });
 
@@ -470,7 +470,7 @@ describe("ComposerAdapter chat draft", () => {
     const first = await mountHere();
     typeInto(first.el.querySelector("textarea"), "off it goes");
     await advance(DRAFT_DELAY_MS);
-    expect(disk.get("trantor")).toBe(JSON.stringify({ text: "off it goes", chips: [] }));
+    expect(JSON.parse(disk.get("trantor") ?? "null")).toMatchObject({ text: "off it goes", chips: [] });
     await act(async () => { first.el.querySelector<HTMLButtonElement>('button[aria-label="Send"]')?.click(); });
     await advance(DRAFT_DELAY_MS);
     expect(disk.get("trantor")).toBe("null");

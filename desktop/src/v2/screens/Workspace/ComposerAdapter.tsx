@@ -8,19 +8,20 @@ import { ReviewDraftContext, takeReviewDraft } from "./reviewDraft";
 // `deps.Composer` seam. It sends over the identical path: invoke("pane_send") with herdr's verdict (#13987).
 // #14488: words and chips live in the classic composerDraft slots — one per project, debounced to
 // composer_draft_set — so a draft survives a restart and never rides into another project.
-import { useCallback, useContext, useEffect, useRef, useState, type ComponentProps } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Composer } from "../../../features/chat/Composer";
 import { modelLabel } from "../../../features/chat/modelLabel";
 import { useSessionModels } from "../../../features/chat/useSessionModels";
 import { brandOfModel, modelLabel as vendorModelLabel } from "../../ui/identity";
-import { useBoundChat, sendEcho, canSendDraft, composerDraftApi, draftSlots, emptyDraft, flushSaves, isEmptyDraft, scheduleSave, type ComposerDraft } from "../../../features/chat/composerDraft";
+import { useBoundChat, sendEcho, canSendDraft, draftSlots, emptyDraft, flushSaves, isEmptyDraft, openDraft, scheduleSave, useSentDraft, watchSlot, type ComposerDraft } from "../../../features/chat/composerDraft";
 import { useSavedPrompts } from "../../../features/chat/savedPrompts";
 import { takeSavedPrompt, watchSavedPrompt } from "../../shell/savedPromptIntent";
 import { prepareChatText, composerSlot, type PromptVerdict } from "../../../features/chat/streaming";
 import { parseAutonomy } from "./useWorkspaceData";
 import { savePermission } from "../../../features/settings/savePermission";
+import { addChips } from "../../../features/chat/attachments";
 import { useAttachments } from "../../ui/useAttachments";
 import { Composer2, type Choice } from "../../ui/Composer2";
 import { fullAutoMode, useAgentMode } from "./useAgentMode";
@@ -117,19 +118,35 @@ function useHarness(project: string) {
 export function ComposerAdapter(p: ClassicProps) {
   const input = useBoundChat(p.project, p.target);
   const consumed = useRef<string | null>(null);
+  const caret = useRef<Caret | null>(null);
   if (p.target?.startsWith("chat:") && !input) return null;
   // Remount the attachment hook too. A pending clipboard read belongs to the outgoing draft.
   const slot = input?.slot ?? p.project;
-  return <SessionComposer key={slot} {...p} slot={slot} input={input} consumed={consumed} />;
+  return <SessionComposer key={slot} {...p} slot={slot} input={input} consumed={consumed} caret={caret} />;
 }
 
+type Caret = { project: string; start: number; end: number };
+
 function SessionComposer(p: ClassicProps & {
-  slot: string; input: ReturnType<typeof useBoundChat>; consumed: React.RefObject<string | null>;
+  slot: string; input: ReturnType<typeof useBoundChat>; consumed: React.RefObject<string | null>; caret: React.RefObject<Caret | null>;
 }) {
-  const { slot, input, consumed } = p;
+  const { slot, input, consumed, caret } = p;
   const [current, setCurrent] = useState<ComposerDraft>(() => draftSlots.get(slot) ?? emptyDraft(slot));
   const reviewDraft = useContext(ReviewDraftContext);
   const composerRoot = useRef<HTMLDivElement>(null);
+  // A reconnect swaps the box for a new one. Without the caret the next paste goes nowhere (#18935).
+  useLayoutEffect(() => {
+    const box = composerRoot.current?.querySelector("textarea");
+    const held = caret.current;
+    caret.current = null;
+    if (box && held?.project === p.project && document.activeElement === document.body && !box.closest("[hidden],[inert]")) {
+      box.focus();
+      box.setSelectionRange(held.start, held.end);
+    }
+    return () => {
+      if (box && document.activeElement === box) caret.current = { project: p.project, start: box.selectionStart, end: box.selectionEnd };
+    };
+  }, []);  // eslint-disable-line react-hooks/exhaustive-deps
   const [focusReview, setFocusReview] = useState(false);
   useEffect(() => {
     if (!focusReview) return;
@@ -177,7 +194,7 @@ function SessionComposer(p: ClassicProps & {
   useEffect(() => {
     if (seenChips.current === attachments.chips) return;
     seenChips.current = attachments.chips;
-    setCurrent(c => ({ ...c, chips: attachments.chips }));
+    setCurrent(c => c.chips.length || attachments.chips.length ? { ...c, chips: attachments.chips } : c);
   }, [attachments.chips]);
   // Every edit lands in the project's slot and, debounced, on disk. An untouched empty draft is
   // not written: it would clobber the persisted one before the restore below has read it.
@@ -187,24 +204,29 @@ function SessionComposer(p: ClassicProps & {
     scheduleSave(current);
   }, [current]);
   useEffect(() => () => flushSaves(), []);
+  useSentDraft(current, p.sentMessages, (sent, left) => {
+    // The chips may have made a new object of the same draft by now: compared by identity, a draft
+    // read at start was never cleared, and each try asked for the next one without end (#18935).
+    setCurrent(c => c.text === sent.text && c.at === sent.at ? left : c);
+    if (left.chips.length !== sent.chips.length) attachments.restore(left.chips);
+  });
   useEffect(() => {
     const draft = draftSlots.get(slot);
-    if (draft) { attachments.restore(draft.chips); return; }
-    let alive = true;
-    void composerDraftApi.get(slot).then(saved => {
-      if (!alive || !saved || draftSlots.get(slot)) return;
-      draftSlots.put(saved);
-      setCurrent(c => isEmptyDraft(c) ? saved : c);
-      attachments.restore(saved.chips);
+    if (draft) attachments.restore(draft.chips);
+    // The saved draft may come late: it joins what was typed and attached meanwhile.
+    const off = watchSlot(slot, joined => {
+      setCurrent(joined);
+      attachments.restore(addChips(joined.chips, seenChips.current));
     });
-    return () => { alive = false; };
+    void openDraft(slot);
+    return off;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slot]);
   useEffect(() => {
     if (reviewDraft?.project !== p.project || (input && input.seat !== "orchestrator")) return;
     const text = takeReviewDraft(reviewDraft);
     if (text === null) return;
-    setCurrent(c => ({ ...c, text: text + (c.text ? `\n${c.text}` : "") }));
+    setCurrent(c => ({ ...c, at: Date.now(), text: text + (c.text ? `\n${c.text}` : "") }));
     if (reviewDraft.chips?.length) attachments.restore([...attachments.chips, ...reviewDraft.chips]);
     setFocusReview(true);
   }, [reviewDraft, p.project, p.target, input]);
@@ -339,7 +361,7 @@ function SessionComposer(p: ClassicProps & {
       {p.switchHost ? createPortal(switching.panel, p.switchHost) : switching.panel}
       <div className="v2-composer-float flex flex-col gap-1.5">
         {shown && <div role="status" className="text-v2-body text-[var(--v2-warn)]">{shown}</div>}
-        <Composer2 switchChoices={switching.choices} onAgentSwitch={switching.pick} switchBusy={switching.switching} fileSearch={fileSearch} onPickFile={attachments.addPath} busy={p.working} value={value} onChange={v => { setCurrent(c => ({ ...c, text: v })); if (note) setNote(null); mode.clearError(); }} onSend={send} {...modeProps}
+        <Composer2 switchChoices={switching.choices} onAgentSwitch={switching.pick} switchBusy={switching.switching} fileSearch={fileSearch} onPickFile={attachments.addPath} busy={p.working} value={value} onChange={v => { setCurrent(c => ({ ...c, text: v, at: Date.now() })); if (note) setNote(null); mode.clearError(); }} onSend={send} {...modeProps}
           permissionHeading={PERMISSION_HEADING}
           label="Message the orchestrator" placeholder={switching.switching ? "Messages wait for the new agent" : "Message the orchestrator (⇧⏎ new line)"}
           agent="orchestrator" agentProvider={p.agent} model={{ id: p.model || "unknown", label: shownModel(p.model) }}

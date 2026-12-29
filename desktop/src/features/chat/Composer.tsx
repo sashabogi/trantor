@@ -16,8 +16,8 @@ import { searchFiles } from "../code/fileApi";
 import { savePermission } from "../settings/savePermission";
 import { attachmentInfo } from "../../shared/api/client";
 import { describeHit, dropPointToCss } from "../../shared/dropPoint";
-import { addChips, formatBytes, makeChip, removeChip, serializeForSend, type AttachmentChip } from "./attachments";
-import { useLocalEchoes, dismissEcho, sendEcho, canSendDraft, composerDraftApi, draftSlots, emptyDraft, flushSaves, isEmptyDraft, nextChipId, scheduleSave, type ComposerDraft } from "./composerDraft";
+import { addChips, formatBytes, makeChip, pastedImage, removeChip, serializeForSend, type AttachmentChip } from "./attachments";
+import { useLocalEchoes, dismissEcho, sendEcho, canSendDraft, draftSlots, emptyDraft, flushSaves, isEmptyDraft, nextChipId, openDraft, scheduleSave, useSentDraft, watchSlot, type ComposerDraft, type SentMessage } from "./composerDraft";
 import { clampComposerPx, growComposerPx, loadComposerHeight, maxComposerPx, minComposerPx, saveComposerHeight } from "./composerHeight";
 import { FONT_STEPS, type FontStep } from "./prefs";
 import { gaugeLabel, gaugeTone, gaugeUnknownWindow, composerSlot, prepareChatText, type ContextGauge, type OpenQuestion, type PromptVerdict } from "./streaming";
@@ -308,7 +308,7 @@ export function composerTakesDrop(hit: Element | null, root: Element | null): bo
 // named and this handler's verdict, so a misrouted drop is diagnosed from the log alone.
 const traceDrop = (line: string) => { void invoke("app_log", { line: `drop #11513 ${line}` }).catch(() => {}); };
 
-export function Composer({ project, target, agent = "claude", live, liveWhy, blockedAsk, model, modelSource, working, assistantActivity = "", userTexts, context, fontStep, onFontStep, onSent, onLongRunChange, onDispatch, onDraftChange, suggestion, onSuggestionHandled, ccSuggestion }: {
+export function Composer({ project, target, agent = "claude", live, liveWhy, blockedAsk, model, modelSource, working, assistantActivity = "", userTexts, sentMessages, context, fontStep, onFontStep, onSent, onLongRunChange, onDispatch, onDraftChange, suggestion, onSuggestionHandled, ccSuggestion }: {
   project: string;
   target: string | null;
   agent?: string;
@@ -332,6 +332,8 @@ export function Composer({ project, target, agent = "claude", live, liveWhy, blo
   assistantActivity?: string;
   /** Transcript user turns at submit: existing rows cannot acknowledge this new send. */
   userTexts: string[];
+  /** The person's last messages with their times: a draft among them was sent (#18935). */
+  sentMessages?: SentMessage[];
   /** The context window as the transcript reports it (#5508) — the gauge beside the dials. */
   context: ContextGauge;
   /** The reading size (#5522): owned by the panel (the var applies to its root), dialled here. */
@@ -359,7 +361,7 @@ export function Composer({ project, target, agent = "claude", live, liveWhy, blo
   const draft = current.text;
   const chips = current.chips;
   const setDraft = useCallback((v: string | ((prev: string) => string)) =>
-    setCurrent(c => ({ ...c, text: v instanceof Function ? v(c.text) : v })), []);
+    setCurrent(c => ({ ...c, text: v instanceof Function ? v(c.text) : v, at: Date.now() })), []);
   // Attachments live as CHIPS below the text (#6070): the text area holds only words the operator
   // typed — a path inside the text is exactly what dictation splits apart (#5773).
   const setChips = useCallback((fn: (cs: AttachmentChip[]) => AttachmentChip[]) =>
@@ -372,18 +374,14 @@ export function Composer({ project, target, agent = "claude", live, liveWhy, blo
     scheduleSave(current);
   }, [current]);
   useEffect(() => () => flushSaves(), []);
-  // After a restart the slot is empty but the disk may hold this project's draft: read it once the
-  // project is shown, unless the operator already typed (a slot exists by then).
+  // After a restart the slot is empty but the disk may hold this project's draft: it is read once
+  // the project is shown, and joins what the operator typed meanwhile.
   useEffect(() => {
-    if (draftSlots.get(project)) return;
-    let alive = true;
-    void composerDraftApi.get(project).then(saved => {
-      if (!alive || !saved || draftSlots.get(project)) return;
-      draftSlots.put(saved);
-      setCurrent(c => (c.project === project && isEmptyDraft(c) ? saved : c));
-    });
-    return () => { alive = false; };
+    const off = watchSlot(project, draft => setCurrent(c => c.project === project ? draft : c));
+    void openDraft(project);
+    return off;
   }, [project]);
+  useSentDraft(current, sentMessages, (sent, left) => setCurrent(c => c === sent ? left : c));
   // Chat's suggestion chips hide while there are words in the box (#5929): report the SHOWN
   // project's text, which also covers a swap on a project switch.
   useEffect(() => {
@@ -641,14 +639,11 @@ export function Composer({ project, target, agent = "claude", live, liveWhy, blo
   // Paste-an-image: a textarea silently swallows image data, so paste must be handled explicitly
   // rather than left to the browser default. The clipboard image is written to a real file
   // (Rust, ~/.agent-bus/attachments/) and lands as a CHIP (#6070), the same attach mechanism
-  // drop uses. Plain text pastes are untouched; failures surface in the error line, never silently.
+  // drop uses. Text always goes in at once, by the browser itself; failures surface in the error line, never silently.
   const onPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const img = Array.from(e.clipboardData?.items ?? []).find(
-      i => i.kind === "file" && i.type.startsWith("image/"),
-    );
-    const file = img?.getAsFile();
+    const { file, keepsText } = pastedImage(e.clipboardData);
     if (!file) return;
-    e.preventDefault();
+    if (!keepsText) e.preventDefault();
     void file.arrayBuffer().then(buf => {
       // chunked, because String.fromCharCode(...multi-MB-array) blows the argument limit
       const u8 = new Uint8Array(buf);

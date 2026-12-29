@@ -5,7 +5,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { attachmentInfo } from "../../shared/api/client";
 import { describeHit, dropPointToCss } from "../../shared/dropPoint";
 import { createDragTrace } from "../../shared/dragTrace";
-import { addChips, chipKind, makeChip, removeChip, serializeForSend, type AttachmentChip } from "../../features/chat/attachments";
+import { addChips, chipKind, makeChip, pastedImage, removeChip, serializeForSend, type AttachmentChip } from "../../features/chat/attachments";
 import { nextChipId } from "../../features/chat/composerDraft";
 import { composerTakesDrop } from "../../features/chat/Composer";
 
@@ -158,10 +158,9 @@ export function useAttachments(): AttachmentsApi {
   }, [attachPaths, saveAll]);
 
   const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
-    const img = Array.from(e.clipboardData?.items ?? []).find(i => i.kind === "file" && i.type.startsWith("image/"));
-    const file = img?.getAsFile();
+    const { file, keepsText } = pastedImage(e.clipboardData);
     if (!file) return;
-    e.preventDefault();
+    if (!keepsText) e.preventDefault();
     saveAll([file]);
   };
 
