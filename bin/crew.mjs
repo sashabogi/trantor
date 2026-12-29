@@ -246,6 +246,7 @@ function explainPlace(place, config, asked) {
 async function up(args) {
   const asked = takeMachine(args);
   const options = parseUpArgs(asked.args);
+  if (ctx.projectNote) console.error(ctx.projectNote);
   if (options.dry) ctx.dry = true;
   if (options.job) {
     // A canned first turn out of a closed list, never free text: the runner starts with it

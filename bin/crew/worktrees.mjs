@@ -1,6 +1,6 @@
 import { basename, join } from "node:path";
 import { existsSync } from "node:fs";
-import { call, shellQuote } from "./core.mjs";
+import { call, shellQuote, projectBadge } from "./core.mjs";
 import { checkoutFor, localCheckoutFor, devRootFor, readProjectId } from "../../lib/project.mjs";
 
 // #18106: without a commit a seat gets no worktree and works in the folder itself. "" when there is one.
@@ -17,7 +17,7 @@ function gitRoot(dir) {
 
 export function resolveOrchestratorDir(ctx, projectArg) {
   const target = projectArg || ctx.project;
-  const badge = ctx.env.TRANTOR_ORCH || ctx.env.TRANTOR_SEAT || "";
+  const badge = projectBadge(ctx.env);
   const root = gitRoot(ctx.dir);
   // The checkout's recorded id outranks its directory name (#6724): a renamed dir is the same project.
   const here = root ? (readProjectId(root) || basename(root)) : "";
@@ -44,7 +44,7 @@ function linkedByTest(env, badge, project) {
 }
 
 export function guardCrossProjectUp(ctx) {
-  const badge = ctx.env.TRANTOR_ORCH || ctx.env.TRANTOR_SEAT || "";
+  const badge = projectBadge(ctx.env);
   if (!badge || badge === ctx.project) return true;
   let linked = linkedByTest(ctx.env, badge, ctx.project);
   if (linked === null) linked = call(process.execPath, [join(ctx.root, "bin/policy.mjs"), "check", badge, ctx.project], { env: ctx.env }).ok;

@@ -259,7 +259,9 @@ ok "linked proceed announces the link, not a refusal" 'echo "$OUT20B" | grep -q 
 OUT20C="$(CREW_DRY_RUN=1 HOME="$TMP" PATH="$TMP/fakebin:$PATH" RELAY_PROJECT=example-project-f "${CREW[@]}" up codex </dev/null 2>&1)"; RC20C=$?
 ok "unbadged shell (no TRANTOR_ORCH/TRANTOR_SEAT) proceeds" '[ "$RC20C" = "0" ]'
 
-OUT20D="$(TRANTOR_ORCH=example-project-f CREW_DRY_RUN=1 HOME="$TMP" PATH="$TMP/fakebin:$PATH" RELAY_PROJECT=example-project-f "${CREW[@]}" up codex </dev/null 2>&1)"; RC20D=$?
+mkdir -p "$TMP/example-project-f/.trantor"
+echo '{"id":"example-project-f"}' > "$TMP/example-project-f/.trantor/project.json"
+OUT20D="$(cd "$TMP/example-project-f" && TRANTOR_ORCH=example-project-f CREW_DRY_RUN=1 HOME="$TMP" PATH="$TMP/fakebin:$PATH" RELAY_PROJECT=example-project-f "${CREW[@]}" up codex </dev/null 2>&1)"; RC20D=$?
 ok "badge matching the target project is not cross-project" '[ "$RC20D" = "0" ]'
 
 # A parked named seat is restartable without allocating its next sibling.

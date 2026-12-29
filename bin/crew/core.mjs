@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { STATE_FLAGS } from "../../lib/state/flags.mjs";
+import { checkoutFor, gitRoot, resolveProjectInfo } from "../../lib/project.mjs";
 
 // the card limits the runner reads (#11559 budget, #11855 context cap), tunable at `trantor up`
 // #14847: TRANTOR_LEAN_CONTRACT and TRANTOR_SEAT_TIMEOUTS ride the same way, so `trantor up` carries the A/B arm.
@@ -102,10 +103,41 @@ export function workingDir(env = process.env, cwd = process.cwd()) {
   }
 }
 
+// The #6228 badge identifies the shell's inherited project; a different RELAY_PROJECT
+// is a deliberate override. Share the badge precedence with the cross-project guard.
+export const projectBadge = env => env.TRANTOR_ORCH || env.TRANTOR_SEAT || "";
+
+// The project's own checkout can have another name (config projectFolders), and a folder that is
+// neither marked nor in Git says nothing about a project: the inherited one stays for both.
+function folderOutranks(folder, badge, dir, env) {
+  if (folder.project === badge || folder.via === "basename") return false;
+  const real = path => { try { return realpathSync(path); } catch { return path; } };
+  const own = checkoutFor(badge, env);
+  return !own || real(gitRoot(dir)) !== real(own);
+}
+
+function upProject(dir, env) {
+  const folder = resolveProjectInfo(dir, { ...env, RELAY_PROJECT: "" });
+  const badge = projectBadge(env);
+  // Seats and the remote receiver already carry an assigned identity, independent of cwd.
+  const inherited = env.TRANTOR_ORCH && !env.TRANTOR_SEAT && env.RELAY_PROJECT === badge
+    && env.TRANTOR_UP_HERE !== "1";
+  const byFolder = inherited && folderOutranks(folder, badge, dir, env);
+  const project = byFolder ? folder.project : env.RELAY_PROJECT || folder.project;
+  // Without a badge RELAY_PROJECT was set for this command, nothing to explain.
+  if (!badge || !env.RELAY_PROJECT || folder.project === env.RELAY_PROJECT) return { project, projectNote: "" };
+  const why = byFolder ? `this folder's project; the shell brought '${badge}' along`
+    : inherited ? `the shell's own; the folder is '${folder.project}'`
+    : `RELAY_PROJECT says so; the folder is '${folder.project}', the shell '${badge}'`;
+  return { project, projectNote: `[crew] project '${project}': ${why}.` };
+}
+
 export function createContext(command, env = process.env) {
   const dir = workingDir(env);
   const home = env.HOME || "";
-  const project = env.RELAY_PROJECT || projectFromGit(dir);
+  const { project, projectNote } = command === "up" ? upProject(dir, env)
+    : { project: env.RELAY_PROJECT || projectFromGit(dir) };
+  if (command === "up") env = { ...env, RELAY_PROJECT: project };
   const have = {
     herdr: commandExists("herdr", env),
     tmux: commandExists("tmux", env),
@@ -116,6 +148,7 @@ export function createContext(command, env = process.env) {
     dir,
     home,
     project,
+    projectNote,
     root: ROOT,
     hub: resolveHub(home, project, env),
     statePath: join(home, ".agent-bus", "crew-windows.txt"),
