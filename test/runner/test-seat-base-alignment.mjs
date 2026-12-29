@@ -22,7 +22,7 @@ const root = mkdtempSync(join(resolve(".agent-bus-out"), "seat-base-"));
 // Exercise the delivery block directly to force skips that normal explicit-base policy prevents.
 async function alignmentGuardScenarios() {
   const source = read(resolve("bin/crew-runner.mjs"));
-  const start = source.indexOf("    const card = resumedAfterAsk ?");
+  const start = source.indexOf("    const wakeCards = new Map();");
   const end = source.indexOf("    const baseText =", start);
   if (start < 0 || end < 0) throw new Error("runner alignment block not found");
   const block = source.slice(start, end);
@@ -40,12 +40,13 @@ async function alignmentGuardScenarios() {
     const calls = [], saved = [];
     let turns = 0;
     const context = {
-      resumedAfterAsk: false, sessionCard: 15745, wakeForTurn: [],
+      resumedAfterAsk: false, sessionCard: 15745, wakeForTurn: [], baseReadFailure: null,
       SESSION: "codex:seat-base", PROJ: "seat-base", PERSONA: "codex",
       TURN_DIR: "/fixture/seat", IN_SEAT_WORKTREE: entry.inSeat ?? true,
       resolveWakeCard: async () => entry.card ?? 15745,
       servedContractCard: () => 15745,
       contractBase: () => entry.stated === false ? "" : base,
+      cardContractBase: () => "", contractSender: () => "owner:seat-base", orchestratorTarget: async () => "owner:seat-base",
       originMainHead: () => base,
       shouldAlignForContract: () => entry.align ?? true,
       resolvesHere: () => true,
@@ -61,7 +62,7 @@ async function alignmentGuardScenarios() {
         ? { ok: false, reason: "fixture dirty worktree" }
         : { ok: true },
       assigners: [{ from: "owner:seat-base", id: 1 }],
-      api: async (path, body) => { calls.push({ path, body }); },
+      api: async (path, body) => { if (path.startsWith("/card?")) return { task: { id: 15745, log: [] } }; calls.push({ path, body }); },
       outbox: { post: async body => { calls.push({ path: "/send", body }); } },
       log: () => {}, pendingWake: [{ id: 1 }], pendingBcast: [],
       savePending: wake => saved.push(wake),

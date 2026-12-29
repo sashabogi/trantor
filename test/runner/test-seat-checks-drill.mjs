@@ -183,7 +183,9 @@ test("#17871: the second card of a seat does not answer for test files of the fi
     s.card = json.task.id;
     writeFileSync(join(s.dir, "turn-2.sh"), readFileSync(join(s.dir, "turn-1.sh"), "utf8")
       .replaceAll("early.mjs", "late.mjs").replaceAll(`"id":${first},`, `"id":${s.card},`));
-    await s.contract();
+    // This drill starts independent work while the first card is still testing.
+    // Its unmerged commit requires an explicit base; preserve the file-scope assertion.
+    await s.say(`contract: #${s.card} make value good\nbase: ${s.git("rev-parse", "origin/main")}`, { kind: "contract" });
     const second = await eventually(async () => (await s.heard())[1], "the result of the second card");
     assert.match(second.text, /checks passed/);
     assert.match(second.text, /made of: test\/late\.mjs, value\./);
@@ -193,10 +195,14 @@ test("#17871: the second card of a seat does not answer for test files of the fi
 test("three reds: exactly one message, the card is in failed and the seat stays quiet", async () => {
   const s = await scenario("reds", { turns: [["bad"], ["worse"], ["awful"], ["good"]] });
   try {
+    // A card-only base starts the contract, but must not reset the subsequent repair.
+    await call(s.id, "POST", "/task/update", { id: s.card, by: s.orch,
+      note: `base: ${s.git("rev-parse", "origin/main")}` });
     await s.contract();
     const m = await s.only();
     assert.match(m.text, /failed 3 times[\s\S]*1\. \w{7} exit 1[\s\S]*2\. \w{7} exit 1[\s\S]*3\. \w{7} exit 1/);
     assert.equal(s.turns(), 3);
+    assert.match(s.git("log", "--format=%s", "seat/codex"), /^value awful\nvalue worse\nvalue bad\n/);
     assert.equal((await s.task()).status, "failed");
     const { counts } = (await call(owner, "GET", "/projects/reds/checks")).json;
     assert.deepEqual(counts, { rounds: 3, firstGreen: 0, fixed: 0, gaveUp: 1, notSeat: 0 });

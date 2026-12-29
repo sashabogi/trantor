@@ -40,7 +40,7 @@ import {
   readPromptText, stripPromptEcho, quotaEvidence,
 } from "../lib/classify-failure.mjs";
 import { createRefusals, signedOut } from "../lib/refused-turn.mjs";
-import { capWake, capBcast, composePrompt, nextWakes, contractBase, baseLine, contractVariant, seatContract, seatRules, LEAN_CONTRACT_ENV } from "./crew-payload.mjs";
+import { capWake, capBcast, composePrompt, nextWakes, contractBase, cardContractBase, baseLine, contractVariant, seatContract, seatRules, LEAN_CONTRACT_ENV } from "./crew-payload.mjs";
 import {
   cardRefs, servedContractCard, parseTurnTokens, parseResetAt, reasonWithBalances, queuedWording, turnDelivered, budgetPause, PARKING_REASONS,
   senderProjectOf, isLinkedProject, stateSkipReason, isMessageCardTitle, OPEN_CARD_STATUSES,
@@ -91,7 +91,7 @@ import { RESUME_MARK, releaseStateFrom, saveForRelease } from "../lib/seat-resum
 import { startLine } from "../lib/seat-wait.mjs";
 import { createOutbox } from "../lib/outbox.mjs";
 import { OWED_TTL_MS, cancelledOwedIds, isCancel, owedDropNote, pruneOwedWake } from "../lib/owed-queue.mjs";
-import { resolveOrchestratorTarget } from "../lib/orchestrator-target.mjs";
+import { contractSender, resolveOrchestratorTarget } from "../lib/orchestrator-target.mjs";
 import { codexRelayFlags, codexSeatProfileFlags } from "./crew/codex-relay.mjs";
 import { claudeSeatProfileFlags } from "./crew/claude-profile.mjs";
 import { codexSessionId, geminiSessionId, herdrReportArgs, runnerResumeArgv } from "../lib/herdr-integration.mjs";
@@ -527,6 +527,7 @@ const RETRY_MS = (() => {
 // #7756: while an ask awaits its answer the contract's wake stays owed but is NOT redelivered —
 // a direct reply, the original recipient or the project orchestrator can release it.
 let awaitingAsk = null;
+let baseReadFailure = null;
 // #7756: set the moment an answer releases a held ask, consumed by the next deliverWake — the
 // answer resumes the held session unless it carries a replacement contract.
 let askReleased = false;
@@ -1972,7 +1973,7 @@ async function newestOwnCard(session, why, messages = []) {
     return list.length ? list[0].id : 0;
   } catch { return 0; }   // board unreadable: no binding beats a guessed one
 }
-async function resolveWakeCard(messages, { session }) {
+async function resolveWakeCard(messages, { session, cards }) {
   // #10824: the contract message BEING SERVED names the card — the newest direct message's own
   // binding — never a contract still queued behind it and never the session's previous card.
   const cited = servedContractCard(messages, { session });
@@ -1980,6 +1981,7 @@ async function resolveWakeCard(messages, { session }) {
   try {
     const { task } = await api(`/card?project=${encodeURIComponent(PROJ)}&id=${cited}`)
       .catch(error => { if (error.status === 404) return {}; throw error; });
+    if (task) cards?.set(cited, task);
     if (!task) { log(`#${cited}: the wake cites a card this board does not have — no card binding; the mine view is the first call`); return 0; }
     if (isMessageCardTitle(task.title)) return newestOwnCard(session, `#${cited} is a message-card ("${String(task.title).slice(0, 60)}")`, messages);
     return cited;
@@ -2665,20 +2667,110 @@ async function resolveWakeCard(messages, { session }) {
     // #7061: bound by SHAPE, not position, so an order opening with what shipped binds the right card.
     // #7763: a message-card (or phantom) citation never binds — the seat's own newest card does.
     // #10824: the binding is the SERVED contract's; #7756's answer-released turn keeps the held card.
-    const card = resumedAfterAsk ? sessionCard : await resolveWakeCard(wakeForTurn, { session: SESSION });
+    const wakeCards = new Map();
+    const card = resumedAfterAsk ? sessionCard : await resolveWakeCard(wakeForTurn, { session: SESSION, cards: wakeCards });
     // #7754: a `base:` sha this worktree cannot resolve after fetching is never worked from origin/main — the card
     // goes to blocked, the assigner is told, and no model turn is spent. The check keeps the id the
     // served contract cites: #7763's rebinding covers confirmed message-card ids only, never a
     // card cited in the text, so the unresolvable-base branch blocks the cited card.
     const baseCard = card || servedContractCard(wakeForTurn, { session: SESSION });
-    const statedBase = contractBase(wakeForTurn);
+    const cardMessages = wakeForTurn.filter(m => servedContractCard([m], { session: SESSION }) === card);
+    const baseSender = contractSender(cardMessages.length ? cardMessages : wakeForTurn, { session: SESSION });
+    let statedBase = contractBase(wakeForTurn);
+    // Repairs belong to the checked commits, not a historical base in a card note.
+    const repairs = !statedBase && wakeForTurn.some(m => m.kind === CHECKS_KIND && m.card === card);
+    const holdForBase = async reason => {
+      const to = baseSender || await orchestratorTarget();
+      const re = assigners.find(a => a.from === to)?.id;
+      if (!to) throw new Error(`cannot ask for the base of #${card}: no contract sender or orchestrator`);
+      const question = { from: SESSION, to, project: PROJ, kind: "ask",
+        text: `❓ ask on #${card}: ${reason} The seat branch is unchanged. Which base: <sha> should this contract use?` };
+      if (re) question.re = re;
+      const sent = await api("/send", question);
+      if (!sent?.id) throw new Error(`base question for #${card} was not acknowledged`);
+      awaitingAsk = { id: sent.id, to };
+      // No CLI has started this contract. Its answer must bind a fresh session.
+      sessionCard = 0; sid = null;
+      saveSeat({ card: 0, sid: "" });
+      savePending(pendingWake, pendingBcast);
+      log(`holding contract #${card} for base answer to ask #${sent.id}; branch unchanged`);
+    };
+    if (!statedBase && card && !repairs) {
+      let task;
+      try {
+        task = wakeCards.get(card) || (await api(`/card?project=${encodeURIComponent(PROJ)}&id=${card}`)).task;
+        if (!task) throw new Error("card unavailable");
+      } catch (error) {
+        // Retry a transient outage once, then persist a question instead of silently polling forever.
+        const key = `${card}:${wakeForTurn.map(m => m.id).join(",")}`;
+        if (baseReadFailure === key) {
+          await holdForBase("The hub could not provide the card's base notes after a retry. Restore card access and reply, or state an explicit base.");
+          baseReadFailure = null;
+        } else {
+          baseReadFailure = key;
+          retryAt = Date.now() + RETRY_MS[0];
+          savePending(pendingWake, pendingBcast);
+          log(`holding contract #${card}: card read failed; retrying (${error.message})`);
+        }
+        return;
+      }
+      baseReadFailure = null;
+      statedBase = cardContractBase(task.log, {
+        sender: baseSender,
+        orchestrator: await orchestratorTarget(), session: SESSION,
+      });
+    }
     const recentCardCommits = card && !statedBase
       ? gitOut(["log", "-5", "--format=%s%n%b"], TURN_DIR)
       : "";
     // #17851: a failed check is about the commits on this branch, so it never moves the branch.
-    const repairs = !statedBase && wakeForTurn.some(m => m.kind === CHECKS_KIND && m.card === card);
     const alignForContract = !repairs && shouldAlignForContract(card, statedBase, sessionCard, recentCardCommits);
     const base = statedBase || originMainHead(!card || alignForContract);
+    // #18896: squashed work is absent by SHA but arrived when its card is done.
+    // Audit before alignment, including harvest writes; unknown state keeps the branch.
+    if (!statedBase && IN_SEAT_WORKTREE && card && alignForContract) {
+      const main = base || gitOut(["rev-parse", "--verify", "--quiet", "refs/heads/main^{commit}"], TURN_DIR);
+      const reasons = new Set();
+      const states = new Map();
+      const inspected = new Set();
+      if (!main) reasons.add("main cannot be resolved");
+      for (const ref of main ? ["HEAD", `refs/heads/seat/${PERSONA}`] : []) {
+        const runGit = args => spawnSync("git", args, {
+          cwd: TURN_DIR, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 8000,
+        });
+        const commits = runGit(["log", "--format=%H%x1f%s%x1f%(trailers:only)%x1e", `${main}..${ref}`]);
+        const cherry = runGit(["cherry", main, ref]);
+        if (commits.status !== 0 || cherry.status !== 0) {
+          reasons.add("the seat commits cannot be checked");
+          continue;
+        }
+        const arrived = new Set(String(cherry.stdout).split("\n").filter(line => line.startsWith("- ")).map(line => line.slice(2).trim()));
+        for (const row of String(commits.stdout).split("\x1e").filter(row => row.trim())) {
+          const [sha, subject, trailers] = row.trim().split("\x1f");
+          if (arrived.has(sha) || inspected.has(sha)) continue;
+          inspected.add(sha);
+          const ids = [...new Set([
+            ...Array.from(subject.matchAll(/#(\d+)\b/g), match => Number(match[1])),
+            ...Array.from((trailers || "").matchAll(/^(?:Trantor-)?Card:\s*#?(\d+)\b/gim), match => Number(match[1])),
+          ])];
+          if (!ids.length) reasons.add(`commit ${sha.slice(0, 7)} names no card`);
+          for (const id of ids) {
+            if (!states.has(id)) {
+              const reply = await api(`/card?project=${encodeURIComponent(PROJ)}&id=${id}`).catch(() => null);
+              states.set(id, reply?.task?.id === id ? reply.task.status : "");
+            }
+            const status = states.get(id);
+            if (status !== "done") reasons.add(status
+              ? `your work on #${id} isn't finished on the board (${status})`
+              : `the hub cannot say whether your work on #${id} is finished`);
+          }
+        }
+      }
+      if (reasons.size) {
+        await holdForBase(`No base was stated in the contract or its trusted card notes: ${[...reasons].join("; ")}.`);
+        return;
+      }
+    }
     // #17384: fetch the advertised default branch even when the base object is already local.
     let originDefaultHead = "";
     let originFetchFailed = false;

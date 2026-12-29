@@ -192,3 +192,9 @@ export function contractBase(wake) {
   }
   return "";
 }
+
+// Card logs are append-only. Only the contract sender and registered project lead can pin a base.
+export function cardContractBase(log, { sender, orchestrator, session }) {
+  const authors = new Set([sender, orchestrator].filter(by => by && by !== session));
+  return contractBase((Array.isArray(log) ? log : []).filter(note => authors.has(note?.by)));
+}

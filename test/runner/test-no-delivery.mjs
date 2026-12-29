@@ -117,6 +117,10 @@ async function drill(mode, { failCard = false, persona = "codex", until } = {}) 
   writeFileSync(join(REPO, "seed.txt"), "seed\n");
   g("add -A");
   g("-c user.name=d -c user.email=d@d commit -qm init");
+  // This case tests the END-of-turn read, so an explicit base allows the turn to start.
+  // Unavailable base notes are covered by test-card-base-alignment.
+  MSG.text = `contract: work card #${CARD} — run the tests and gate output${failCard
+    ? `\nbase: ${execSync("git rev-parse HEAD", { cwd: REPO, encoding: "utf8" }).trim()}` : ""}`;
   const fakebin = join(root, "bin"); mkdirSync(fakebin, { recursive: true });
   const LOGF = join(root, "turns.log"), CNTF = join(root, "count");
   const PROJ = "tt-nodelivery";
