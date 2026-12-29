@@ -20,6 +20,7 @@ export function presenceOf(p: Peer, needsYou: ReadonlySet<string>, now = Date.no
 }
 
 const VENDORS: [RegExp, string][] = [
+  [/gemini|agy/, "Gemini"],
   [/claude|anthropic|opus|sonnet|haiku/, "Claude"],
   [/codex|openai|gpt/, "Codex"],
   [/glm|zai|zhipu/, "GLM"],
@@ -156,6 +157,10 @@ export function chipForVendor(vendor: string, report: BalancesReport | null): Ba
 export function planLine(entry: BalanceEntry | undefined): PlanState {
   if (!entry) return { tone: "none", line: "no reading" };
   if (!entry.ok) return { tone: "bad", line: "unreachable" };
+  if (entry.provider === "agy") {
+    const chip = chipFrom(entry);
+    return { tone: chip?.tone === "warn" ? "warn" : chip?.tone === "fail" ? "bad" : "none", line: chip?.value || "quota unknown" };
+  }
   if (entry.remainingPct != null) {
     const used = Math.round(100 - entry.remainingPct);
     return entry.low ? { tone: "warn", line: `${used}% · wait` } : { tone: "ok", line: `${used}% · room` };

@@ -35,7 +35,8 @@ export type PromptCacheStats = {
   lastMissCause?: string | null;
 };
 
-export type BalanceRow = Omit<BalanceEntry, "kind"> & {
+export type BalanceRow = Omit<BalanceEntry, "kind" | "plan"> & {
+  plan?: string | null;
   promptCache?: PromptCacheStats | null;
   kind: BalanceEntry["kind"] | "windows";
   usage?: number | null;
@@ -96,6 +97,7 @@ const BRAND = {
   zhipu:      { label: "GLM",        mono: "GL", icon: "glm",        hue: "#6366F1", fg: "#eef0ff" },
   kimi:       { label: "Kimi",       mono: "Ki", icon: "kimi",       hue: "#C9C9CF", fg: "#f2f2f5" },
   moonshot:   { label: "Kimi",       mono: "MS", icon: "kimi",       hue: "#C9C9CF", fg: "#f2f2f5" },
+  agy:        { label: "Gemini",     mono: "Ge", icon: "gemini",     hue: "#8E75B2", fg: "#eef0ff" },
   gemini:     { label: "Gemini",     mono: "Ge", icon: null,         hue: "#8A8A92", fg: "#1a1a1e" },
   openrouter: { label: "OpenRouter", mono: "OR", icon: "openrouter", hue: "#8B5CF6", fg: "#f1ecff" },
   qwen:       { label: "Qwen",       mono: "Qw", icon: "qwen",       hue: "#6336E7", fg: "#eef0ff" },
@@ -230,6 +232,11 @@ function windowsInfo(e: BalanceRow, now: number): WindowsInfo {
   // now, so it drops out of the chip. When every window has expired the chip says so plainly.
   const wins = all.filter(w => !isExpired(w, now));
   const seg = (w: BalanceWindow): BalanceChipSegment | null => {
+    if (e.provider === "agy" && (w.usedPct == null || epochMs(w.resetsAt) == null)) {
+      const used = w.usedPct == null ? "usage unknown" : `${Math.round(w.usedPct)}% used`;
+      const reset = untilLong(w.resetsAt, now);
+      return { name: w.name, text: `${w.name} ${used} · ${reset ? `resets in ${reset}` : "reset unknown"}`, age: null, stale: isWindowStale(w, now) };
+    }
     if (w.usedPct == null) return null;
     const used = `${Math.round(w.usedPct)}% used`;
     const base = (w.scoped || !dictGet(WINDOW_LABEL, w.name))
@@ -278,6 +285,7 @@ export function isStale(snapshotTs: number, now = Date.now()): boolean {
 }
 
 export function isZombie(e: BalanceRow, snapshotTs: number, now = Date.now()): boolean {
+  if (e.provider === "agy") return false;
   // Gemini's CLI was retired: a gemini row is ALWAYS a ghost (a stale profile
   // entry the hub faithfully reconciled), never a live seat. Hide it outright; the old
   // 24h-staleness rule let a fresh snapshot resurrect it.
@@ -310,7 +318,7 @@ export function chipFrom(e: BalanceRow, opts: ChipOpts = {}): BalanceChip | null
   const name = e.label ?? e.provider ?? "?";
   const brand = dictGet(BRAND, e.provider ?? "")
     ?? { label: name, mono: name.slice(0, 2).toUpperCase(), icon: null, hue: "#8A8A92", fg: "#1a1a1e" };
-  const full = name;
+  const full = e.provider === "agy" ? brand.label : name;
   let value = "?";
   let segments: BalanceChipSegment[] | undefined;
   let barPct: number | null = null;
@@ -324,7 +332,8 @@ export function chipFrom(e: BalanceRow, opts: ChipOpts = {}): BalanceChip | null
   const keptAge = isKeptReading(e) ? rowAgeMs(e, now) : null;
   // The adapter's skip cause names the state in the bar itself: a dead Kimi login must not hide
   // behind a bare "?" the operator has to hover.
-  const unreadValue = e.reason === "token_expired" ? "token expired" : "?";
+  const unreadValue = e.provider === "agy" ? e.reason === "not_logged_in" ? "Sign in" : "quota unknown"
+    : e.reason === "token_expired" ? "token expired" : "?";
 
   if (!e.ok) {
     detail = e.error ? `error: ${e.error}` : "unreachable";

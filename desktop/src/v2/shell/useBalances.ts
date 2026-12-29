@@ -31,7 +31,8 @@ export type PlansReport = Omit<BalancesReport, "entries"> & { entries: readonly 
 export function visibleBalanceRows(report: PlansReport | null): BalanceRow[] {
   const rows = [...(report?.entries ?? [])];
   const ts = report?.ts ?? 0;
-  return sortRows(rows.filter(e => !isZombie(e, ts))).filter(e => chipFrom(e, { snapshotTs: ts }) != null);
+  return sortRows(rows.filter(e => !isZombie(e, ts) && !(e.provider === "agy" && e.reason === "not_installed")))
+    .filter(e => chipFrom(e, { snapshotTs: ts }) != null);
 }
 
 /** The app-trace.log line for one balances read (#14055). The Rust `balances refresh:` line only

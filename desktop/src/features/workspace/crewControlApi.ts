@@ -5,7 +5,7 @@ import type { AgentSettingsStatus, AgentStatus } from "../settings/agents/agentS
 export type SeatWhy = { state: string; why: string; advice: string };
 type CrewResult = { ok: boolean; action: string; seat: string; to?: string; reason?: string; fallbackReason?: string };
 type CrewAction = "up" | "down" | "swap";
-export type Balance = { provider: string; ok: boolean; remaining?: number; remainingPct?: number; currency?: string; error?: string; resetTime?: string | number; windows?: { usedPct: number; resetsAt?: string | number; locked?: string | null; scoped?: boolean }[] };
+export type Balance = { provider: string; ok: boolean; remaining?: number; remainingPct?: number; currency?: string; error?: string; resetTime?: string | number; windows?: { name?: string; usedPct: number | null; resetsAt?: string | number | null; locked?: string | null; scoped?: boolean }[] };
 export type CrewCatalog = { agents: AgentStatus[]; balances: Balance[] };
 export type CliRunner = (project: string, args: string[]) => Promise<string>;
 const runCliJson: CliRunner = async (project, args) => {
@@ -53,12 +53,20 @@ export function startFailureReason(seat: string, reason: string | undefined, why
   return reason?.trim() || `${seat} did not start and the CLI gave no reason`;
 }
 function balanceFor(agent: AgentStatus, balances: Balance[]) {
-  const provider = agent.launch.split(":")[1]?.split("/")[0] ?? agent.id;
+  const provider = agent.id === "gemini" && agent.cli === "agy" ? "agy" : agent.launch.split(":")[1]?.split("/")[0] ?? agent.id;
   return balances.find(b => b.provider === provider || (provider === "zai-coding-plan" && b.provider === "zai"));
 }
 export function availableAgent(agent: AgentStatus, balances: Balance[]) {
   const b = balanceFor(agent, balances);
-  return agent.installed && agent.enabled && (!b || (b.ok && (b.remainingPct == null || b.remainingPct > 0) && (b.remaining == null || b.remaining > 0) && !b.windows?.some(w => !w.scoped && (w.usedPct >= 100 || w.locked))));
+  if (agent.id === "gemini" && agent.cli === "agy" && (!b?.ok || b.windows?.length !== 2 || b.windows.some(w => w.usedPct == null))) return false;
+  return agent.installed && agent.enabled && (!b || (b.ok && (b.remainingPct == null || b.remainingPct > 0) && (b.remaining == null || b.remaining > 0) && !b.windows?.some(w => !w.scoped && ((w.usedPct ?? -1) >= 100 || w.locked))));
+}
+
+export function agentUsageLine(agent: AgentStatus, balances: Balance[]): string | undefined {
+  if (agent.id !== "gemini" || agent.cli !== "agy") return undefined;
+  const reason = agentDisabledReason(agent, balances);
+  if (reason) return reason;
+  return balanceFor(agent, balances)?.windows?.map(w => `${w.name || "window"} ${w.usedPct == null ? "quota unknown" : `${Math.round(w.usedPct)}% used`}`).join(" · ");
 }
 
 export function agentDisabledReason(agent: AgentStatus, balances: Balance[]): string | null {
@@ -66,9 +74,11 @@ export function agentDisabledReason(agent: AgentStatus, balances: Balance[]): st
   if (!agent.enabled) return "Agent is disabled in Settings";
   if (availableAgent(agent, balances)) return null;
   const balance = balanceFor(agent, balances);
-  const resets = balance?.windows?.filter(w => !w.scoped && (w.usedPct >= 100 || w.locked)).map(w => w.resetsAt) ?? [];
+  if (agent.id === "gemini" && agent.cli === "agy" && (!balance || (balance.ok && (!balance.windows?.length || balance.windows.some(w => w.usedPct == null))))) return "Gemini quota unknown";
+  const resets = balance?.windows?.filter(w => !w.scoped && ((w.usedPct ?? -1) >= 100 || w.locked)).map(w => w.resetsAt) ?? [];
   if (balance?.resetTime) resets.push(balance.resetTime);
-  const times = resets.flatMap(value => {
+  const knownResets = agent.id === "gemini" && resets.some(value => value == null) ? [] : resets;
+  const times = knownResets.flatMap(value => {
     if (value == null) return [];
     // oxlint-disable-next-line anti-slop/no-runtime-typeof -- SAFETY: CLI balance reset values are ISO strings or epoch seconds/milliseconds; normalize at this boundary.
     const time = typeof value === "number" ? (value < 1e12 ? value * 1000 : value) : Date.parse(value);

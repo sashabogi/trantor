@@ -123,7 +123,15 @@ if (has("codex")) {
 }
 
 // ---- Gemini CLI ----  (relay entry env is REFRESHED: ||= kept an older connect's stale env forever)
-if (has("gemini")) {
+if (has("agy")) {
+  const p = join(homedir(), ".gemini", "config", "mcp_config.json");
+  report("agy", patchJson(p, d => {
+    d.mcpServers ||= {};
+    d.mcpServers.relay = { command: process.execPath, args: [MCP], env: relayEnv("gemini") };
+  }), p);
+}
+
+if (has("gemini") && process.env.GEMINI_API_KEY) {
   const p = join(homedir(), ".gemini", "settings.json");
   report("gemini", patchJson(p, d => {
     d.mcpServers ||= {};
@@ -308,5 +316,5 @@ const found = out.length;
 }
 console.log(`trantor connect${DRY ? " (dry run)" : ""} — project: ${PROJECT_AT_CONNECT}, hub: ${URL_}`);
 for (const r of out) console.log(`  ${r.cli.padEnd(9)} ${r.status}${r.detail ? `  (${r.detail})` : ""}`);
-if (!found) console.log("  no supported CLIs found on PATH (claude, codex, gemini, kimi, opencode, dsh)");
+if (!found) console.log("  no supported CLIs found on PATH (claude, codex, agy, gemini, kimi, opencode, dsh)");
 console.log(DRY ? "\nRun without --dry-run to apply." : "\nDone. New sessions of each CLI auto-join the bus.");

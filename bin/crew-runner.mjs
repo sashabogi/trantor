@@ -11,6 +11,8 @@ import { reviveCommand, restartRetryAt } from "../lib/seat-revival.mjs";
 import { resolveKeys, parseEnvFile } from "../lib/provider-keys.mjs";
 import { CREW_ADAPTER_VERSION } from "../lib/dispatcher/harness/contract.mjs";
 import { runnerAccountIdentity } from "../lib/dispatcher/accounts.mjs";
+import { selectGeminiDriver, AGY_SEAT_COMMANDS } from "../lib/agy-cli.mjs";
+import { agyTurn } from "../lib/seat-drivers/agy.mjs";
 import { execSync, spawnSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync, unlinkSync, existsSync, appendFileSync, mkdirSync, realpathSync, rmSync, renameSync } from "node:fs";
@@ -363,6 +365,7 @@ const CLI = {
   codex:    { first: `codex exec{M}{R} --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox "$(cat {P})" < /dev/null`,
               next:  `codex exec resume --last{M}{R} --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox "$(cat {P})" < /dev/null`,
               nextById: `codex exec resume {SID}{M}{R} --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox "$(cat {P})" < /dev/null`, mflag: " -m " },
+  agy: AGY_SEAT_COMMANDS,
   gemini:   { first: `gemini --yolo{M} -p "$(cat {P})"`,
               next:  `gemini --yolo{M} -r latest -p "$(cat {P})"`,
               nextById: `gemini --yolo{M} -r {SID} -p "$(cat {P})"`, mflag: " -m " },
@@ -402,7 +405,11 @@ const CLI = {
 // <label>:<provider>` for any opencode vendor the user configured — run with no per-provider code
 // here; its model id arrives pre-qualified (`<provider>/<model>`) as CREW_MODEL.
 const NATIVE = new Set(["codex", "gemini", "kimi", "claude", "dsh"]);
-const DRIVER = process.env.CREW_SWAP_DRIVER || AGENT;
+const requestedDriver = process.env.CREW_SWAP_DRIVER || AGENT;
+const DRIVER = requestedDriver === "gemini"
+  ? selectGeminiDriver(name => spawnSync("/usr/bin/which", [name], { stdio: "ignore", timeout: 3000 }).status === 0)
+  : requestedDriver;
+if (!DRIVER) { console.error("Gemini needs agy, or legacy gemini with a paid GEMINI_API_KEY. Install Antigravity and run agy login."); process.exit(1); }
 const cli = CLI[DRIVER] || (NATIVE.has(AGENT) ? null : CLI.opencode);
 if (!cli) { console.error(`unknown agent '${AGENT}' (native: ${[...NATIVE].join(", ")}; any other name = an opencode provider seat)`); process.exit(1); }
 if (!CLI[AGENT]) log(`'${AGENT}' is not a built-in seat — running it as an opencode provider (BYOM)`);
@@ -781,6 +788,7 @@ async function answerParkedContracts(messages, heldMessages) {
 
 // One decision per park episode, persisted before executing so a failed command cannot loop.
 async function continueExhaustedCard(messages) {
+  if (DRIVER === "agy") return null; // Keep a Google quota park on its own login; never rotate accounts.
   if (!sessionCard || parkState?.reason !== "exhausted" || parkState.continuation) return null;
   const card = sessionCard;
   let decision = { branch: "none", command: "", args: [], reason: "no headroom anywhere" };
@@ -880,7 +888,7 @@ async function balanceRows() {
     // here would report "no key" and quietly leave every silent turn classified as a crash.
     const { resolveKeys, keyFiles } = await import("../lib/provider-keys.mjs");
     return await Promise.race([
-      fetchBalances(resolveKeys(process.env, keyFiles(), resolveSecrets(process.env)), { only: [cachedAccountIdentity.provider] }),
+      fetchBalances(resolveKeys(process.env, keyFiles(), resolveSecrets(process.env)), { only: [cachedAccountIdentity.provider], agyModel: DRIVER === "agy" ? MODEL : undefined }),
       new Promise((r) => setTimeout(() => r([]), 4000)),
     ]);
   } catch { return []; }
@@ -890,7 +898,7 @@ async function balanceRows() {
 const ACCOUNT_IDENTITY_REFRESH_MS = 5 * 60_000;
 let cachedAccountIdentity;
 function refreshAccountIdentity() {
-  cachedAccountIdentity = runnerAccountIdentity({ harness: AGENT, model: MODEL,
+  cachedAccountIdentity = runnerAccountIdentity({ harness: DRIVER === "agy" ? DRIVER : AGENT, model: MODEL,
     env: resolveKeys(process.env, [cli.env, join(homedir(), ".agent-bus", ".env")].filter(Boolean), resolveSecrets(process.env)) });
 }
 refreshAccountIdentity();
@@ -1249,7 +1257,7 @@ async function runTurn(prompt, isFirst, trigger = "kickoff", opts = {}) {
   const busSeqBefore = await latestBusEventId();
   // #6154: a pinned seat with no sid yet resumes as FRESH — the guard below fails open, because
   // a resume without an id must fall back to a new session, never to `next`'s bare resume shape.
-  let cmd = isFirst || ((cli.sid || cli.pinned) && !sid)
+  let cmd = isFirst || ((cli.sid || cli.pinned || DRIVER === "agy") && !sid)
     ? (sid && cli.firstById ? cli.firstById : cli.first)
     : (runnerOption("resume") && sid && cli.nextById ? cli.nextById : cli.next);
   // The flagged row (TDD §4.6). `{S}` exists only in `stateNext`, so the replaceAll below is a
@@ -1518,6 +1526,11 @@ exit $turn_exit`;
   // before anything downstream looks at the text.
   let ownOut = "";
   try { ownOut = stripPromptEcho(readFileSync(ERRF, "utf8"), readPromptText(pf)); } catch { ownOut = ""; }
+  const agyRecord = DRIVER === "agy" ? agyTurn(ownOut) : null;
+  if (agyRecord) {
+    if (agyRecord.sessionId) sid = agyRecord.sessionId;
+    ownOut = agyRecord.text;
+  }
   lastErrText = ownOut.slice(-4000);
   if (opts.state) {
     try { lastEnvelope = redactKeys(readFileSync(ENVF, "utf8")); } catch { lastEnvelope = ""; }
@@ -1550,7 +1563,7 @@ exit $turn_exit`;
   }
   // A zero exit is not proof the turn ran (#5405): an exit-0 auth turn is FAILED when the CLI's own
   // output is short enough to be just the error (#5868). Telemetry keeps the real exit.
-  let effExit = realExit;
+  let effExit = agyRecord?.error ? realExit || 1 : realExit;
   // #5868: a NEW commit since turn start is real work, and an exit-0 turn with real output is
   // never re-labelled auth — the qwen specimen exited 0 with a shipped commit (aa3c340) while a
   // short capture of echoed contract text tripped the regex.
@@ -1601,6 +1614,7 @@ exit $turn_exit`;
     : AGENT === "dsh" ? dshTurnUsage(join(homedir(), ".dsh", "sessions"), TURN_DIR, t0, Date.now())
     : DRIVER === "codex" && sid ? codexTurnUsage(join(homedir(), ".codex", "sessions"), sid, TURN_DIR, t0, Date.now())
     : DRIVER === "kimi" ? kimiTurnUsage(join(homedir(), ".kimi-code", "sessions"), sid, t0, Date.now())
+    : DRIVER === "agy" ? agyRecord?.usage
     : DRIVER === "claude" ? claudeTurnUsage(lastEnvelope || ownOut)
     : null;
   if (usage) tokens = usageTotal(usage);
@@ -1679,6 +1693,7 @@ exit $turn_exit`;
   const endedAt = Date.now();
   const transcriptModel = DRIVER === "codex" ? codexTurnModel(join(homedir(), ".codex", "sessions"), t0, TURN_DIR)
     : DRIVER === "kimi" ? kimiTurnModel(join(homedir(), ".kimi-code", "sessions"), sid, t0)
+    : DRIVER === "agy" ? agyRecord?.model
     : DRIVER === "claude" ? claudeTurnModel(TRANSCRIPT_DIR, t0) : null;
   // #14654: structured transcript metadata, else the pinned model; free-text model: lines are never read.
   const actualModel = transcriptModel || MODEL || "unknown";

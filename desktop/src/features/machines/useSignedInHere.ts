@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { providerAccountsApi, type ProviderAccountsApi } from "../settings/providers/providerStatus";
 
-const AGENTS = [["claude", "Claude"], ["codex", "Codex"], ["kimi", "Kimi"], ["zai", "GLM"]] as const;
+const AGENTS = [["claude", "Claude"], ["codex", "Codex"], ["kimi", "Kimi"], ["zai", "GLM"], ["agy", "Gemini"]] as const;
 
 /** null until it answers, and when it can't. */
 export function useSignedInHere(api: Pick<ProviderAccountsApi, "status"> = providerAccountsApi): string[] | null {

@@ -450,7 +450,10 @@ const kimiMachines = has("kimi") && !kimiAuth.signedIn
   ? await fetchKimiSignedInMachines({ hub: hubUp ? HUB : "", home: H, env: process.env, project: PROJECT })
   : undefined;
 const configuredProviders = new Set();
+const agyLogin = has("agy") ? spawnSync("agy", ["login", "--status"], { stdio: "ignore", timeout: 8000 }) : null;
 const CLIS = [
+  { name: "gemini (Antigravity)", bin: "agy", wired: () => !!read(join(H, ".gemini", "config", "mcp_config.json"))?.mcpServers?.relay,
+    auth: () => agyLogin?.status === 0, login: "agy login (Google's own sign-in)" },
   // Claude is a SEAT, not only the orchestrator — crew-runner.mjs has a `claude` entry and the fleet
   // duty agent runs on it. It was checked only under "claude (the orchestrator)", which the Agents
   // view filters out, so the one harness that is always present had no card. Wired = the plugin,
@@ -460,10 +463,8 @@ const CLIS = [
     auth: () => !!process.env.ANTHROPIC_API_KEY || existsSync(join(H, ".claude", ".credentials.json")) || keychainHas("Claude Code-credentials"),
     login: "claude   (sign in with your Anthropic account on first run)" },
   { name: "codex",  bin: "codex",  wired: () => (readFileSync(join(H, ".codex", "config.toml"), "utf8")).includes("[mcp_servers.relay]"), auth: () => existsSync(join(H, ".codex", "auth.json")), login: "codex   (sign in with your ChatGPT account on first run)" },
-  // Gemini CLI was retired for free/Pro/Ultra (Google → Antigravity `agy`). Kept as an
-  // optional seat for enterprise/paid-key holders; for everyone else the seat moved to GLM/opencode,
-  // and Gemini lives on only as a Scrooge cheap-model via GEMINI_API_KEY (the API/models aren't retired).
-  { name: "gemini (CLI retired 2026-06-18)", bin: "gemini",   wired: () => !!read(join(H, ".gemini", "settings.json"))?.mcpServers?.relay, auth: () => existsSync(join(H, ".gemini", "oauth_creds.json")) || !!process.env.GEMINI_API_KEY || !!process.env.GOOGLE_API_KEY, login: "Gemini CLI retired 2026-06-18 (free/Pro/Ultra). Crew seat → GLM (opencode) or Antigravity `agy`. Gemini still serves as a Scrooge cheap-model via GEMINI_API_KEY." },
+  { name: "gemini (paid API key)", bin: "gemini", wired: () => !!read(join(H, ".gemini", "settings.json"))?.mcpServers?.relay,
+    auth: () => !!process.env.GEMINI_API_KEY, login: "Use agy login for Google plans; legacy gemini requires a paid GEMINI_API_KEY." },
   { name: "kimi",   bin: "kimi",
     wired: () => !!read(join(H, ".kimi-code", "mcp.json"))?.mcpServers?.relay || !!read(join(H, ".kimi", "mcp.json"))?.mcpServers?.relay,
     auth: () => kimiAuth.signedIn,
@@ -496,7 +497,7 @@ for (const c of CLIS) {
     ? ok(c.authedMsg || `${c.name}: authenticated`)
     : warn(c.unauthedMsg ? c.unauthedMsg() : `${c.name}: NOT authenticated — it will join the bus but fail on its first turn`, c.login);
 }
-if (!installed) notSetUp("no crew CLIs found", "install at least one of: codex, gemini, kimi, opencode — Trantor orchestrates whatever you have");
+if (!installed) notSetUp("no crew CLIs found", "install at least one of: codex, agy, kimi, opencode — Trantor orchestrates whatever you have");
 
 // ── providers: READY, not merely installed (#6390) ──────────────────────────────────────────
 // The crew-CLI rows above say installed/wired. lib/providers.mjs says READY: one live usage call

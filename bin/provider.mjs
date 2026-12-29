@@ -3,6 +3,7 @@
 // provider configured there (or declared here) becomes a seat with no code change (#6390).
 //   status [--json] · login <name> · verify <name> --key … (writes nothing) · add <name> [--key …]
 //   [--plan …] [--label …] [--base-url <url> [--models m1,m2]] · remove <name> [--credentials]
+import { AGY_INSTALL_URL, AGY_INSTALL_COMMAND } from "../lib/agy-cli.mjs";
 import { isMain } from "../lib/is-main.mjs";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, chmodSync, appendFileSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -194,7 +195,7 @@ function removeProvider(name, opts = {}) {
   if (opts.credentials && provider?.logoutRun) {
     const logout = spawnSync(provider.logoutRun[0], provider.logoutRun.slice(1), {
       encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["ignore", "pipe", "pipe"], timeout: 30000,
     });
     if (logout.error || (logout.status !== 0 && logout.status !== null)) {
       const detail = String(logout.stderr || logout.error?.message || "").trim();
@@ -214,7 +215,7 @@ function removeProvider(name, opts = {}) {
   }
   // The Accounts pane's "remove" affordance (#6391) passes --credentials: drop the key line too,
   // so removing a provider from the UI doesn't leave a live secret in the crew's .env.
-  if (opts.credentials) {
+  if (opts.credentials && name.toLowerCase() !== "agy") {
     const k = envKeyName(name);
     try {
       const dropped = dropSecret(k);
@@ -238,6 +239,13 @@ function removeProvider(name, opts = {}) {
 // in the foreground (stdio inherited — OAuth flows print QR codes/URLs and need real stdin),
 // then point at the status board for the live re-check. api-key providers have no login to run;
 // the hint is the paste-key path.
+export function installProvider(name, run = spawnSync) {
+  if (name !== "agy") throw new Error("Only the Google Antigravity installer is supported here");
+  console.log(`Google Antigravity installer: ${AGY_INSTALL_URL}`);
+  const result = run("/bin/bash", ["-o", "pipefail", "-c", AGY_INSTALL_COMMAND], { stdio: "inherit", timeout: 300000 });
+  if (result.error || result.status !== 0) throw new Error("Google Antigravity installation failed or timed out");
+}
+
 function loginProvider(name) {
   if (!name || name.startsWith("--") || name === "help") {
     console.error("usage: trantor provider login <name>");
@@ -297,8 +305,13 @@ if (isMain(import.meta.url)) {
   if (!sub || sub === "list") await defaultList();
   else if (sub === "status") await statusCmd(opts);
   else if (sub === "verify") await verifyCmd(pos[0], opts);
+  else if (sub === "install") installProvider(pos[0]);
+  else if (sub === "usage" && pos[0] === "agy") {
+    const usage = spawnSync("agy", ["usage"], { stdio: "inherit", timeout: 30000 });
+    if (usage.error || usage.status !== 0) process.exitCode = 1;
+  }
   else if (sub === "login") loginProvider(pos[0]);
   else if (sub === "add") addProvider(pos[0], opts);
   else if (sub === "remove" || sub === "rm") removeProvider(pos[0], opts);
-  else { console.error(`unknown subcommand '${sub}' — use: list | status | verify | login | add | remove`); process.exit(1); }
+  else { console.error(`unknown subcommand '${sub}' — use: list | status | verify | install | usage | login | add | remove`); process.exit(1); }
 }

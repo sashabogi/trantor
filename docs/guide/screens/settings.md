@@ -157,3 +157,5 @@ See the [resource guardian reference](../../reference/resource-guardian.md).
 ### About
 
 Shows the installed Trantor Desktop version and **What's new**, which opens the current release's notes.
+
+Gemini uses Google's Antigravity CLI. In **Accounts and providers**, its row offers **Install** (with Google's installer address shown first), **Sign in** in a terminal pane, **View usage**, and **Remove login**. See [Gemini seats](../../reference/gemini-agy.md) for the command flow and fields awaiting live verification.

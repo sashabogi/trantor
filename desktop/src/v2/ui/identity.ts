@@ -76,9 +76,11 @@ export const VENDOR_COLOR = {
   Moonshot: "#8B8BF5",
   DeepSeek: "#5786FE",
   Qwen: "#B484E8",
+  Gemini: "#8E75B2",
 } as const;
 
 const SEAT_PALETTES: [RegExp, SeatPalette][] = [
+  [/gemini|agy/, { bg: "#292238", fg: VENDOR_COLOR.Gemini }],
   [/orchestrator|claude|opus|sonnet|anthropic/, { bg: "#3A2A24", fg: VENDOR_COLOR.Claude }],
   [/codex|openai|gpt/, { bg: "#1E2A26", fg: VENDOR_COLOR.Codex }],
   [/glm|zai|zhipu/, { bg: "#1E2338", fg: VENDOR_COLOR["GLM (Z.ai)"] }],
@@ -206,6 +208,7 @@ export function modelHue(model: string): string {
   if (/kimi|moonshot/.test(m)) return VENDOR_COLOR.Kimi;
   if (/deepseek/.test(m)) return VENDOR_COLOR.DeepSeek;
   if (/qwen/.test(m)) return VENDOR_COLOR.Qwen;
+  if (/gemini|agy/.test(m)) return VENDOR_COLOR.Gemini;
   return "#C9CAD1";
 }
 

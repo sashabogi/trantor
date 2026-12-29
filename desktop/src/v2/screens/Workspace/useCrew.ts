@@ -3,7 +3,7 @@ import { machineApi, type Machine } from "../../../features/machines/api";
 import { defaultSeatMachine, fallbackSentence, type DefaultSeatMachine } from "../../../features/machines/seatMachine";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState } from "react";
-import { agentDisabledReason, availableAgent, crewApi, startFailureReason, type CrewApi, type CrewCatalog } from "../../../features/workspace/crewControlApi";
+import { agentDisabledReason, agentUsageLine, availableAgent, crewApi, startFailureReason, type CrewApi, type CrewCatalog } from "../../../features/workspace/crewControlApi";
 import { useCrewPreferences } from "./crewPreferences";
 import type { AgentStatus } from "../../../features/settings/agents/agentSettings";
 
@@ -13,7 +13,7 @@ type Notice = { text: string; failed: boolean; quiet?: boolean; retry?: () => Pr
 export type Crew = {
   /** Agents that are installed, enabled and have quota: what Add seat and Swap can offer. */
   available: AgentStatus[];
-  choices?: (AgentStatus & { disabledReason: string | null })[];
+  choices?: (AgentStatus & { disabledReason: string | null; usageLine?: string })[];
   controlsVisible?: boolean;
   /** Where a seat starts when no machine is named: the CLI's setting, or a choice an older app kept. */
   defaultMachine?: () => Promise<DefaultSeatMachine>;
@@ -107,7 +107,7 @@ export function useCrew(project: string, onChanged: () => void, api: CrewApi = c
   return {
     controlsVisible: preferences.visible,
     defaultMachine: () => defaultSeatMachine(project, preferences.machine),
-    choices: catalog?.agents.map(a => ({ ...a, disabledReason: agentDisabledReason(a, catalog.balances) })),
+    choices: catalog?.agents.map(a => ({ ...a, disabledReason: agentDisabledReason(a, catalog.balances), usageLine: agentUsageLine(a, catalog.balances) })),
     available: catalog ? catalog.agents.filter(a => availableAgent(a, catalog.balances)) : [],
     unavailableReason: exclude => catalogError ?? unavailableAgentReason(catalog, exclude),
     notice, busy,

@@ -24,7 +24,7 @@ function routeModel(ctx, provider, candidates, task, difficulty) {
 
 export function resolveModel(ctx, agent, provider, task, difficulty) {
   const result = call("opencode", ["models", provider], { env: ctx.env });
-  const missing = seatCliProblem(agent, cli => commandExists(cli, ctx.env));
+  const missing = seatCliProblem(agent, cli => commandExists(cli, ctx.env), ctx.env);
   if (!ctx.dry && !result.ok && missing && !commandExists("opencode", ctx.env)) throw new Error(missing);
   const candidates = result.ok ? result.stdout.split(/\s+/).filter(Boolean).join(" ") : "";
   let model = routeModel(ctx, provider, candidates, task, difficulty);

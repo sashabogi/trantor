@@ -37,7 +37,7 @@ async function checkProvider(ctx, spec, capacity, localNames) {
 
 export async function checkSeatsHere(ctx, specs) {
   const agents = [...new Set(specs.map(spec => spec.split(":")[0]))];
-  const missing = agents.map(agent => seatCliProblem(agent, cli => commandExists(cli, ctx.env))).filter(Boolean);
+  const missing = agents.map(agent => seatCliProblem(agent, cli => commandExists(cli, ctx.env), ctx.env)).filter(Boolean);
   if (missing.length) throw new Error(missing.join("\n"));
   checkAgentCliLaunch(agents, { env: ctx.env });
   const asRoot = claudeAsRootProblem(agents);

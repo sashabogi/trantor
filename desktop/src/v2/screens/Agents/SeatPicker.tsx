@@ -31,7 +31,7 @@ export function SeatPicker({ crew, trigger }: { crew: Crew; trigger: PickerTrigg
     const found = await crew.defaultMachine?.().catch(() => null);
     if (found) setStandard(found);
   };
-  const choices = crew.choices ?? crew.available.map(a => ({ ...a, disabledReason: null }));
+  const choices = crew.choices ?? crew.available.map(a => ({ ...a, disabledReason: null, usageLine: undefined }));
   const target = machines.find(row => row.label === selected);
   const named = selected !== DEFAULT && selected !== HERE;
   const nameOf = (machine: string) => machine === HERE || machine === local ? "this machine" : machines.find(row => row.label === machine)?.name ?? machine;
@@ -54,7 +54,7 @@ export function SeatPicker({ crew, trigger }: { crew: Crew; trigger: PickerTrigg
       </Submenu>
       <MenuSeparator />
       {!choices.length && <p className="px-3 text-v2-body">{crew.unavailableReason?.() ?? "Reading installed agents"}</p>}
-      {choices.map(agent => <MenuItem key={agent.id} disabledReason={disabled || agent.disabledReason} onSelect={() => void crew.start(agent.id, selected || standard.pass, difficulty)}>{agent.label}</MenuItem>)}
+      {choices.map(agent => <MenuItem key={agent.id} disabledReason={disabled || agent.disabledReason} onSelect={() => void crew.start(agent.id, selected || standard.pass, difficulty)}>{agent.label}{agent.usageLine && <span className="ml-2 text-v2-small text-[var(--v2-muted)]">{agent.usageLine}</span>}</MenuItem>)}
     </Menu>
   </span>;
 }

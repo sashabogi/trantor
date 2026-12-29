@@ -32,6 +32,7 @@ export const BRANDS = {
   moonshot:   { svg: markSvg(moonshotSvg), hex: VENDOR_COLOR["Moonshot"], label: "Moonshot" },
   glm:        { svg: markSvg(zaiSvg), hex: VENDOR_COLOR["GLM (Z.ai)"], label: "GLM (Z.ai)" },
   zai:        { svg: markSvg(zaiSvg), hex: VENDOR_COLOR["Z.ai"], label: "Z.ai" },
+  agy:        { svg: markSvg(geminiSvg), hex: VENDOR_COLOR.Gemini, label: "Gemini" },
   gemini:     { svg: markSvg(geminiSvg), hex: "#8E75B2", label: "Gemini" },
   openrouter: { svg: markSvg(openrouterSvg), hex: "#94A3B8", label: "OpenRouter" },
   ollama:     { svg: markSvg(ollamaSvg), hex: "#c8c8d0", label: "Ollama" },

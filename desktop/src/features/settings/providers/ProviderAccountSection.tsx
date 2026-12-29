@@ -157,6 +157,31 @@ function KeyAccountSection(props: ProviderAccountSectionProps) {
   );
 }
 
+function AgyAccountSection(props: ProviderAccountSectionProps) {
+  const { status, project, api, busy, onBusy, onChanged, onRemove, onError } = props;
+  const run = async (action: "install" | "login" | "usage") => {
+    onBusy(true);
+    try {
+      const execute = api[action];
+      if (!execute) throw new Error("This action is unavailable in this app build.");
+      await execute(status.provider, project);
+      await onChanged();
+    } catch (error) { onError(error instanceof Error ? error.message : String(error)); }
+    finally { onBusy(false); }
+  };
+  return <div className="space-y-3">
+    <StatusLine status={status} />
+    {!status.binary.installed && <p className="text-[12px] text-[var(--color-tr-muted)]">Install runs Google's own installer from <a href="https://antigravity.google/cli/install.sh" target="_blank" rel="noreferrer">https://antigravity.google/cli/install.sh</a> in a terminal pane.</p>}
+    <div className="flex flex-wrap justify-end gap-2">
+      {!status.binary.installed && <button type="button" className="tr-input" disabled={busy || !api.install} onClick={() => void run("install")}>Install</button>}
+      {status.binary.installed && !status.auth.present && <button type="button" className="tr-input" disabled={busy} onClick={() => void run("login")}>Sign in</button>}
+      {status.auth.present && <button type="button" className="tr-input" disabled={busy || !api.usage} onClick={() => void run("usage")}>View usage</button>}
+      <button type="button" className="tr-input" disabled={busy} onClick={() => void onChanged()}>Refresh</button>
+      {status.binary.installed && <button type="button" className="tr-input" disabled={busy} onClick={onRemove}>Remove login</button>}
+    </div>
+  </div>;
+}
+
 function ReadonlyAccountSection(props: ProviderAccountSectionProps) {
   const { status, busy, onChanged } = props;
   return (
@@ -176,7 +201,8 @@ export function ProviderAccountSection(props: ProviderAccountSectionProps) {
     <section data-provider={props.status.provider} data-state={props.status.state} className="scroll-mt-6 space-y-1 py-2">
       <SectionHeader status={props.status} />
       <div className="tr-card mt-3 p-4">
-        {presentation.mode === "system" ? <SystemAccountSection {...props} />
+        {presentation.mode === "agy" ? <AgyAccountSection {...props} />
+          : presentation.mode === "system" ? <SystemAccountSection {...props} />
           : presentation.mode === "key" ? <KeyAccountSection {...props} />
             : <ReadonlyAccountSection {...props} />}
       </div>

@@ -38,6 +38,8 @@ export type ProviderStatusResult =
   | { available: false; reason: string };
 
 export type ProviderAccountsApi = {
+  install?: (provider: string, project: string) => Promise<void>;
+  usage?: (provider: string, project: string) => Promise<void>;
   status: () => Promise<ProviderStatusResult>;
   login: (provider: string, project: string) => Promise<void>;
   verifyKey: (provider: string, key: string) => Promise<ProviderStatus>;
@@ -131,6 +133,8 @@ export function createProviderAccountsApi(
       status: command => run<string>(command),
     }),
     login: (provider, project) => action<void>("provider_login", { provider, project }),
+    install: (provider, project) => action<void>("provider_login", { provider, project, action: "install" }),
+    usage: (provider, project) => action<void>("provider_login", { provider, project, action: "usage" }),
     verifyKey: async (provider, key) => JSON.parse(await action<string>("provider_verify", { name: provider, key })),
     saveKey: (provider, key) => action<void>("provider_save_key", { provider, key }),
     remove: provider => action<void>("provider_remove", { provider }),

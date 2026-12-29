@@ -29,6 +29,7 @@ function soonestReset(ms: UsageMetric[], now: number): string | null {
 }
 
 function rowSummary(e: BalanceRow, state: ReturnType<typeof rowState>, ms: UsageMetric[], now: number) {
+  if (e.provider === "agy" && !e.ok) return { text: e.reason === "not_logged_in" ? "Sign in" : "quota unknown", color: "var(--v2-muted)" };
   if (state !== "usage") {
     return {
       text: ROSTER_COPY[state],
@@ -46,7 +47,7 @@ function rowSummary(e: BalanceRow, state: ReturnType<typeof rowState>, ms: Usage
       color: TONE_COLOR[usageTone(tight.pct)],
     };
   }
-  return { text: "no usage data", color: "var(--v2-muted)" };
+  return { text: e.provider === "agy" ? "quota unknown" : "no usage data", color: "var(--v2-muted)" };
 }
 
 function detailPairs(e: BalanceRow, ms: UsageMetric[], snapshotTs: number, now: number): Array<{ k: string; v: string; color?: string }> {
@@ -62,13 +63,13 @@ function detailPairs(e: BalanceRow, ms: UsageMetric[], snapshotTs: number, now: 
   }
   if (e.kind === "windows" || e.kind === "quota") {
     for (const m of ms) {
-      if (m.pct == null) continue;
+      if (m.pct == null && e.provider !== "agy") continue;
       const r = resetLabel(m.resetAt, now);
-      const resetPart = r ? ` · ${r.toLowerCase()}` : "";
+      const resetPart = r ? ` · ${r.toLowerCase()}` : e.provider === "agy" ? " · reset unknown" : "";
       const label = m.label === "weekly" ? "Weekly, all models"
         : m.label === "5-hour window" ? "Session (5h)"
         : m.scoped ? `Weekly, ${m.label}` : m.label;
-      out.push({ k: label, v: `${Math.round(m.pct)}% used${resetPart}`, color: TONE_COLOR[usageTone(m.pct)] });
+      out.push({ k: label, v: `${m.pct == null ? "usage unknown" : `${Math.round(m.pct)}% used`}${resetPart}`, color: m.pct == null ? "var(--v2-muted)" : TONE_COLOR[usageTone(m.pct)] });
     }
   }
   if (e.plan) out.push({ k: "Plan", v: e.plan });
@@ -155,7 +156,7 @@ export function UsagePopover({ rows, snapshotTs, onOpenUsage, onClose }: {
                     hue={c?.hue ?? "var(--v2-muted)"}
                     fg={c?.fg ?? "var(--v2-ink)"}
                   />
-                  <span className="min-w-0 truncate">{e.label ?? e.provider}</span>
+                  <span className="min-w-0 truncate">{c?.label ?? e.label ?? e.provider}</span>
                   <span className="flex-1" />
                   <span className="v2-mono shrink-0 text-v2-small font-medium" style={{ color: summary.color }}>
                     {summary.text}

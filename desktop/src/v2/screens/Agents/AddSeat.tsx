@@ -8,7 +8,7 @@ import { entryForVendor, planLine } from "./model";
 import { SeatPicker } from "./SeatPicker";
 import type { Crew } from "../Workspace/useCrew";
 
-const VENDORS = ["Codex", "Kimi", "GLM", "DeepSeek", "Claude"] as const;
+const VENDORS = ["Codex", "Kimi", "GLM", "DeepSeek", "Gemini", "Claude"] as const;
 const TONE = { ok: "var(--v2-ok)", warn: "var(--v2-warn)", bad: "var(--v2-bad)", none: "var(--v2-muted)" } as const;
 
 export function AddSeat({ report, crew }: { report: BalancesReport | null; crew: Crew }) {
@@ -18,7 +18,9 @@ export function AddSeat({ report, crew }: { report: BalancesReport | null; crew:
       <div className="flex flex-wrap gap-2">
         {VENDORS.map(v => {
           const own = v === "Claude";
-          const plan = own ? { tone: "none" as const, line: "your Claude plan" } : planLine(entryForVendor(v, report));
+          const choice = v === "Gemini" ? crew.choices?.find(a => a.id === "gemini") : undefined;
+          const plan = own ? { tone: "none" as const, line: "your Claude plan" }
+            : choice?.disabledReason ? { tone: "none" as const, line: choice.disabledReason } : planLine(entryForVendor(v, report));
           return (
             <span key={v} title={own ? "Uses your Claude plan" : `${v} plan: ${plan.line}`}
               className="inline-flex items-center gap-2 rounded-lg border border-[var(--v2-edge-2)] px-2.5 py-1.5 text-v2-body text-[var(--v2-text)]">

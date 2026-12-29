@@ -10,16 +10,17 @@ export type SwitchInventory = {
   agents: AgentStatus[]; providers: ProviderStatus[]; machines: string[];
   capacity: SwitchCapacityReport | null; checkedAt: number; error: string;
 };
-const NATIVE = new Set(["claude", "codex", "kimi"]);
+const NATIVE = new Set(["claude", "codex", "kimi", "gemini"]);
 const ADAPTERS = new Set(["claude", "codex", "kimi", "glm", "deepseek"]);
 export const SWITCH_FRESH_MS = 10 * 60_000;
-const aliases = new Map([["claude", "anthropic"], ["kimi", "kimi-code"], ["glm", "zai-coding-plan"]]);
+const aliases = new Map([["gemini", "agy"], ["claude", "anthropic"], ["kimi", "kimi-code"], ["glm", "zai-coding-plan"]]);
 const budgetAliases = new Map([["anthropic", "claude"], ["openai", "codex"], ["glm", "zai"], ["zai-coding-plan", "zai"], ["kimi-code", "kimi"]]);
 const canonicalBudget = (provider: string) => budgetAliases.get(provider) ?? provider;
 export function modelProvider(agent: AgentStatus): string {
   return aliases.get(agent.id) ?? agent.launch.split(":")[1]?.split("/")[0] ?? agent.id;
 }
 export function modelsForAgent(agent: AgentStatus): { value: string; label: string }[] {
+  if (agent.id === "gemini") return [{ value: "", label: "Agent default" }];
   const prefix = `${modelProvider(agent)}/`;
   const models = Object.keys(catalog.models).filter(id => id.startsWith(prefix)).map(id => ({
     value: NATIVE.has(agent.id) ? id.slice(prefix.length) : id,

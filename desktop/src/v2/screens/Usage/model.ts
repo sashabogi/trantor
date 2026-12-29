@@ -34,10 +34,11 @@ export function barDays(w: RangeWindow, earliest: string | null): string[] {
   return out;
 }
 
-export const VENDORS = ["Claude", "Codex", "GLM", "Kimi", "DeepSeek", "Qwen", "Other"] as const;
+export const VENDORS = ["Claude", "Codex", "GLM", "Kimi", "DeepSeek", "Qwen", "Gemini", "Other"] as const;
 export type Vendor = (typeof VENDORS)[number];
 
 const VENDOR_RULES: [RegExp, Vendor][] = [
+  [/gemini|agy/i, "Gemini"],
   [/orchestrator|claude|opus|sonnet|haiku|fable|anthropic/i, "Claude"], [/codex|openai|gpt/i, "Codex"],
   [/glm|zai|zhipu/i, "GLM"], [/kimi|moonshot/i, "Kimi"], [/deepseek/i, "DeepSeek"], [/qwen/i, "Qwen"],
 ];
@@ -75,7 +76,7 @@ export const filterAgents = (stats: AgentStat[], f: Filters): AgentStat[] =>
   stats.filter(a => (!f.vendor || a.vendor === f.vendor) && (!f.agent || a.agent === f.agent));
 
 export type DailyBar = { day: string; byVendor: Record<Vendor, number>; total: number };
-const emptyVendors = () => ({ Claude: 0, Codex: 0, GLM: 0, Kimi: 0, DeepSeek: 0, Qwen: 0, Other: 0 }) satisfies Record<Vendor, number>;
+const emptyVendors = () => ({ Claude: 0, Codex: 0, GLM: 0, Kimi: 0, DeepSeek: 0, Qwen: 0, Gemini: 0, Other: 0 }) satisfies Record<Vendor, number>;
 
 function bars(days: string[]): Map<string, DailyBar> {
   return new Map(days.map(day => [day, { day, byVendor: emptyVendors(), total: 0 }]));

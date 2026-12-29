@@ -115,7 +115,16 @@ fn created_pane(raw: &str) -> Result<String, String> {
         .ok_or_else(|| "herdr split returned no pane id".to_string())
 }
 
-fn login_blocking(provider: String, project: String) -> Result<(), String> {
+fn provider_action(provider: &str, action: &str) -> Result<(), String> {
+    match action {
+        "login" => Ok(()),
+        "install" | "usage" if provider == "agy" => Ok(()),
+        _ => Err("unsupported provider terminal action".into()),
+    }
+}
+
+fn login_blocking(provider: String, project: String, action: String) -> Result<(), String> {
+    provider_action(&provider, &action)?;
     crate::trantor_cli::require_compatible_blocking()?;
     let provider = checked_slug(&provider, "provider")?;
     let project = checked_slug(&project, "project")?;
@@ -161,7 +170,7 @@ fn login_blocking(provider: String, project: String) -> Result<(), String> {
 
     successful(
         "herdr",
-        &["pane", "rename", &pane, &format!("Log in · {provider}")],
+        &["pane", "rename", &pane, &format!("{action} · {provider}")],
         None,
     )?;
     let nonce = SystemTime::now()
@@ -169,7 +178,7 @@ fn login_blocking(provider: String, project: String) -> Result<(), String> {
         .unwrap_or_default()
         .as_nanos();
     let marker = format!("__TRANTOR_PROVIDER_LOGIN_{nonce}__");
-    let provider_login = crate::trantor_cli::shell_command(&["provider", "login", &provider]);
+    let provider_login = crate::trantor_cli::shell_command(&["provider", &action, &provider]);
     let login = format!("{provider_login}; rc=$?; printf '\\n{marker}:%s\\n' \"$rc\"");
     successful("herdr", &["pane", "run", &pane, &login], None)?;
     successful(
@@ -191,8 +200,14 @@ fn login_blocking(provider: String, project: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn provider_login(provider: String, project: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || login_blocking(provider, project))
+pub async fn provider_login(
+    provider: String,
+    project: String,
+    action: Option<String>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        login_blocking(provider, project, action.unwrap_or_else(|| "login".into()))
+    })
         .await
         .map_err(|e| format!("provider login task failed: {e}"))?
 }
@@ -260,6 +275,16 @@ mod tests {
                 .as_deref(),
             Some("w2:p2")
         );
+    }
+
+    #[test]
+    fn agy_terminal_actions_are_allowlisted() {
+        assert!(provider_action("agy", "install").is_ok());
+        assert!(provider_action("agy", "usage").is_ok());
+        assert!(provider_action("agy", "login").is_ok());
+        assert!(provider_action("codex", "login").is_ok());
+        assert!(provider_action("codex", "install").is_err());
+        assert!(provider_action("agy", "install; echo bad").is_err());
     }
 
     #[test]

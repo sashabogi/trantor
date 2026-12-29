@@ -2,7 +2,7 @@ import type { ProviderStatus } from "./providerStatus";
 import { dictGet } from "../../../shared/dict";
 
 export type ProviderPresentation = {
-  mode: "system" | "key" | "readonly";
+  mode: "system" | "key" | "readonly" | "agy";
   description: string;
   homepage: string;
   source?: string;
@@ -76,8 +76,8 @@ const PRESENTATIONS = {
     steps: KEY_STEPS,
   },
   agy: {
-    mode: "readonly",
-    description: "Shows sign-in readiness detected from the Antigravity CLI on this machine.",
+    mode: "agy",
+    description: "Use Gemini with your Google plan through Antigravity. Sign in with your own Google account in its terminal; Trantor does not store or switch Google logins.",
     homepage: "https://antigravity.google/",
   },
 } satisfies Record<string, ProviderPresentation>;

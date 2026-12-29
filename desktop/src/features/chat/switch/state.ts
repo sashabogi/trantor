@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 
 export type SwitchAgent = string;
 export const agentName = (agent: string) => new Map([
-  ["claude", "Claude"], ["codex", "Codex"], ["kimi", "Kimi"], ["glm", "GLM"], ["deepseek", "DeepSeek"], ["openrouter", "OpenRouter"],
+  ["claude", "Claude"], ["codex", "Codex"], ["kimi", "Kimi"], ["gemini", "Gemini"], ["glm", "GLM"], ["deepseek", "DeepSeek"], ["openrouter", "OpenRouter"],
 ]).get(agent) ?? agent;
 const validAgent = (agent: string) => /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$/.test(agent);
 export type SwitchSettings = { enabled: boolean; ask: boolean; models: Record<string, string> };

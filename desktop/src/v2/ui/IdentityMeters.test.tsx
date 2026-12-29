@@ -26,7 +26,7 @@ describe("identity and meter consistency (#16331)", () => {
     expect(meters.map(m => m?.innerHTML)).toEqual([meters[0]?.innerHTML, meters[0]?.innerHTML, meters[0]?.innerHTML]);
   });
   it("gives every chart vendor its BrandMark and the same colour as its plotted series", () => {
-    const row: DailyBar = { day: "2026-12-15", total: 6, byVendor: { Claude: 1, Codex: 1, GLM: 1, Kimi: 1, DeepSeek: 1, Qwen: 1, Other: 0 } };
+    const row: DailyBar = { day: "2026-12-15", total: 7, byVendor: { Claude: 1, Codex: 1, GLM: 1, Kimi: 1, DeepSeek: 1, Qwen: 1, Gemini: 1, Other: 0 } };
     const el = dom(renderToStaticMarkup(<DailyChart bars={{ turns: [row], saved: [] }} available={["turns"]} rangeLabel="Today" vendor={null} onVendor={() => {}} />));
     for (const vendor of VENDORS.filter(v => v !== "Other")) {
       const mark = el.querySelector<HTMLElement>(`[aria-label="Filter to ${vendor}"] [data-brand]`);

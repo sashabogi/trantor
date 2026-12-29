@@ -85,12 +85,17 @@ export function planCards(rows: BalanceRow[], snapshotTs: number, now: number): 
     if (!chip || isZombie(row, snapshotTs, now)) continue;
     const base = { key: row.provider, label: chip.label, hue: chip.hue, kind: withPlan(row) };
     if (!row.ok) {
-      out.push({ ...base, headline: "unreachable", pct: null, warn: true, noMeter: false, detail: row.error ?? "the provider did not answer", forecast: null });
+      out.push({ ...base, headline: row.provider === "agy" ? chip.value : "unreachable", pct: null, warn: true, noMeter: false, detail: row.error ?? "the provider did not answer", forecast: null });
       continue;
     }
     const shown = row.kind === "windows" ? windowsCard(row, now)
       : row.kind === "quota" && row.remainingPct != null ? quotaCard(row, now)
       : row.kind === "prepaid" ? prepaidCard(row) : null;
+    if (row.provider === "agy") {
+      out.push({ ...base, headline: shown?.headline ?? "quota unknown", pct: shown?.pct ?? null,
+        detail: chip.value, forecast: shown?.forecast ?? null, warn: chip.tone !== "ok", noMeter: false });
+      continue;
+    }
     if (!shown) {
       out.push({ ...base, headline: "no meter", pct: null, warn: false, noMeter: true, detail: row.detail || "the provider exposes no usage", forecast: null });
       continue;

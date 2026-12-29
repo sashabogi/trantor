@@ -18,9 +18,9 @@ const read = (p, fb) => { try { return JSON.parse(readFileSync(p, "utf8")); } ca
 
 // ---- crew roster: BUILT-IN seats + ANY opencode provider the user has brought (BYOM) ----
 // Each seat: the CLI binary (`cli`), the `trantor up` LAUNCH spec, the bus SESSION label, the
-// profile PROVIDER key and, for opencode seats, the opencode provider id (`providerOc`). Gemini is
-// absent (its free CLI seat was retired; GLM via opencode replaced it); buildRoster() finds the rest.
+// profile PROVIDER key and, for opencode seats, the opencode provider id (`providerOc`).
 export const BUILTIN_ROSTER = {
+  gemini: { cli: "agy", launch: "gemini", session: "gemini", provider: "agy" },
   codex:      { cli: "codex",    launch: "codex",                   session: "codex",      provider: "codex" },
   kimi:       { cli: "kimi",     launch: "kimi",                    session: "kimi",       provider: "kimi" },
   deepseek:   { cli: "opencode", launch: "deepseek:deepseek",       session: "deepseek",   provider: "deepseek",   providerOc: "deepseek" },
@@ -30,7 +30,7 @@ export const BUILTIN_ROSTER = {
 // opencode provider ids already claimed by a built-in (so discovery never duplicates them) + the
 // names that are native CLIs / built-in profile aliases (never opencode-driven seats).
 const BUILTIN_OC = new Set(Object.values(BUILTIN_ROSTER).filter(s => s.providerOc).map(s => s.providerOc));
-const NEVER_DISCOVER = new Set(["claude", "codex", "kimi", "gemini", "zai", "opencode"]);
+const NEVER_DISCOVER = new Set(["claude", "codex", "kimi", "gemini", "agy", "zai", "opencode"]);
 
 // Discover opencode providers the user configured (opencode.json `provider` keys and profile
 // providers from `trantor provider add`) that aren't built in. Each becomes an opencode-driven
@@ -101,8 +101,7 @@ export function scroogeModelFor(registry, caps, kind = "code", difficulty = "eas
 // crude per-package token forecast (input+output through the executor)
 const FORECAST = { easy: 0.3e6, medium: 1.5e6, hard: 6e6 };  // tokens
 // crew agent preference per difficulty: frontier subs take hard, cheap takes easy.
-// (gemini retired → its slot goes to glm, a strong coding-plan seat on $0 marginal quota.)
-const CREW_PREF = { hard: ["codex", "glm", "kimi", "deepseek", "openrouter"], medium: ["kimi", "glm", "codex", "deepseek", "openrouter"], easy: ["deepseek", "kimi", "glm", "codex", "openrouter"] };
+const CREW_PREF = { hard: ["codex", "glm", "kimi", "deepseek", "openrouter", "gemini"], medium: ["kimi", "glm", "codex", "deepseek", "openrouter", "gemini"], easy: ["deepseek", "kimi", "glm", "codex", "openrouter", "gemini"] };
 
 export function advise(input, world = loadWorld()) {
   const { profile, registry, caps, agents, scrooge, roster = BUILTIN_ROSTER, record } = world;
