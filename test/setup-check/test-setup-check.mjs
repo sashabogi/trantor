@@ -17,7 +17,7 @@ const row = (report,id) => report.rows.find(r=>r.id===id);
 test('first look is read-only apart from private facts; rows follow installed agents', async t => {
  const f=fixture(t); const raw='{ "theme" : "dark" }\n'; f.put('.claude/settings.json',raw);
  const report=await checkSetup(f.options); assert.deepEqual(report.changed,[]);
- assert.deepEqual(report.rows.filter(r=>r.group==='needed').map(r=>r.id),['plugin','wake','herdr']);
+ assert.deepEqual(report.rows.filter(r=>r.group==='needed').map(r=>r.id),['herdr','plugin','wake']);
  assert.equal(row(report,'chats').state,'missing'); assert.equal(row(report,'handoff').value,'ask'); assert.equal(row(report,'wakeFree'),undefined);
  assert.equal(f.get('.claude/settings.json'),raw); assert.equal(statSync(join(f.home,'.agent-bus/setup-check.json')).mode&0o777,0o600);
  assert.ok(!f.get('.agent-bus/setup-check.json').includes('theme'));
@@ -52,7 +52,7 @@ test('choices require allow; needed never grants choices; invalid handoff value 
  assert.equal(existsSync(join(f.home,'.claude/settings.json')),false);
  assert.equal((await changeSetup('allow','chats',f.options)).state,'failed');
  const seen=[]; const r=await changeSetup('fix','needed',{...f.options,prepare:async id=>{seen.push(id);throw Error('fixture unavailable');}});
- assert.deepEqual(seen,['plugin','wake','herdr']); assert.equal(r.results.length,3); assert.ok(!seen.includes('tools'));
+ assert.deepEqual(seen,['herdr','plugin','wake']); assert.equal(r.results.length,3); assert.ok(!seen.includes('tools'));
  assert.equal((await changeSetup('fix','handoff',{...f.options,value:'wrong'})).state,'failed');
  assert.equal(existsSync(join(f.home,'.agent-bus/autonomy.json')),false);
 });

@@ -579,7 +579,7 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       if (mSnap?.profile && Object.keys(mSnap.profile).length) prof = mSnap.profile;
       else { try { prof = JSON.parse(readFileSync(join(homedir(), ".agent-bus", "profile.json"), "utf8")).providers || {}; } catch {} }
       const profByCanon = {}; for (const [p, v] of Object.entries(prof)) profByCanon[canonP(p)] = v;
-      const detectedCli = new Set(["claude", "codex"]);
+      const detectedCli = new Set(["claude", "codex", "agy"]);
       const detectedRow = e => detectedCli.has(e.provider) || (e.provider === "kimi" && e.via === "oauth");
       // API-key rows remain profile-scoped so a stray ambient key never appears. Claude and Codex
       // arrive only after the client registry detects their binary, auth artifact and probe — a

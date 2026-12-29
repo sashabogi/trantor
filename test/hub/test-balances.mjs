@@ -403,6 +403,7 @@ await post("/balances", { ts: 2000, by: "new:trantor", balances: [
   { provider: "deepseek", label: "DeepSeek", kind: "prepaid", ok: true, remaining: 2.10, currency: "USD" },
   { provider: "zai", label: "Z.ai (GLM)", kind: "quota", ok: true, remainingPct: 6, plan: "GLM Coding Max" },
   { provider: "codex", label: "Codex", kind: "windows", ok: true, windows: [{ name: "5h", usedPct: 12 }] },
+  { provider: "agy", label: "Gemini", kind: "windows", ok: true, signedIn: true, quotaGroup: "Gemini Models", windows: [{ name: "5h", usedPct: 1 }, { name: "7d", usedPct: 1 }] },
   { provider: "moonshot", label: "Kimi (Moonshot)", kind: "prepaid", ok: false, error: "HTTP 401" },
   { provider: "xai", label: "xAI", kind: "prepaid", ok: true, remaining: 99, currency: "USD" },   // NOT in profile
 ] });
@@ -422,6 +423,8 @@ const claude = g.entries.find(e => e.provider === "claude");
 ok(!claude, "hub: Claude profile entry alone does not manufacture a CLI-login row");
 const codex = g.entries.find(e => e.provider === "codex");
 ok(codex?.kind === "windows", "hub: detected Codex row survives without a quota profile entry");
+const gemini = g.entries.find(e => e.provider === "agy");
+ok(gemini?.kind === "windows" && gemini.windows.length === 2, "hub: detected Gemini row survives without a quota profile entry");
 ok(g.entries.filter(e => e.provider === "moonshot" || e.provider === "kimi").length === 1, "hub: no duplicate Kimi/Moonshot entry");
 
 // older snapshot must not clobber newer

@@ -34,6 +34,7 @@ mod identity_env;
 mod key_drill;
 mod onboarding;
 mod provider_accounts;
+mod setup_check;
 pub mod identity;
 mod sessions;
 mod terminal;

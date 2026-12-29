@@ -122,3 +122,24 @@ it('keeps the missing-needed hint quiet and lets Settings switch it off', async 
   await click(toggle); expect(host.querySelectorAll('.setup-quiet-hint')).toHaveLength(1);
   expect(api.change).not.toHaveBeenCalled();
 });
+
+it('offers Login Items only for a failed installed wake service', async () => {
+  const missing = { ...row('wake', 'needed'), problem: { text: 'A resting agent does not wake when a message comes.', steps: [] } };
+  const api = apiFor(snapshot([missing]));
+  await mount(api);
+  await click(host.querySelector<HTMLButtonElement>('button[aria-expanded]')!);
+  expect(host.textContent).toContain(missing.problem.text);
+  expect(button('Open Login Items')).toBeUndefined();
+  const failed = { ...missing, state: 'failed' as const, problem: { text: missing.problem.text, steps: ['Open Login Items.', 'Switch on trantor-wake-nudge.'] } };
+  await act(async () => { root.render(<SetupCheck api={apiFor(snapshot([failed]))} key="failed" />); });
+  await click(host.querySelector<HTMLButtonElement>('button[aria-expanded]')!);
+  expect(button('Open Login Items')).toBeTruthy();
+});
+
+it.each([1, 2])('matches the choice summary to %i visible rows', async count => {
+  await mount(apiFor(snapshot([row('tools', 'choice'), ...(count === 2 ? [row('wakeFree', 'choice')] : [])])));
+  const section = [...host.querySelectorAll('section')].find(item => item.querySelector('h3')?.textContent === 'Your choice')!;
+  expect(section.querySelector('p')?.textContent).toBe(count === 1
+    ? 'This gives agents more freedom. It is off, and Trantor has no advice here.'
+    : 'These give agents more freedom. Both are off, and Trantor has no advice here.');
+});
