@@ -2,7 +2,7 @@
 
 Live shows pictures, models, films, sounds and progress as an agent makes them. An item belongs to one project and one maker. It is separate from chat and the Inbox: a progress change does not send a message or a push notification.
 
-Start before a long render, training run, 3D task, series of media files or a web page. Add results as they arrive. Text and source code stay in their usual views.
+Start before a long render, training run, 3D task, series of media files or a web page. Add results as they arrive. Text and source code stay in their usual views. Announce Live once; a failed Live call must never hold up the work.
 
 ```sh
 trantor live start "A model" --kind model --steps 5 --place "on a rented machine"

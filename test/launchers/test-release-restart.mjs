@@ -94,6 +94,8 @@ async function drill(daemon, dir) {
   const install = join(dir, "install"), home = join(dir, "home"), bus = join(dir, "bus");
   const probe = join(dir, "probe"), gate = join(dir, "gate");
   for (const folder of ["bin", "lib", "hooks"]) cpSync(join(root, folder), join(install, folder), { recursive: true });
+  mkdirSync(join(install, "engine"), { recursive: true });
+  cpSync(join(root, "engine", "services.json"), join(install, "engine", "services.json"));
   mkdirSync(join(bus, "keys"), { recursive: true });
   // The wake daemon's idle-retirement child is its own CLI with its own hub needs; it is not under test.
   writeFileSync(join(install, "bin", "retire.mjs"), "process.exit(0);\n");
@@ -106,7 +108,7 @@ process.exit(2);
 `);
   // The collector publishes each round to real hub URLs; a fixture round must never reach one.
   writeFileSync(join(install, "lib", "balance-publish.mjs"), `export async function publishBudgetSnapshot() { throw new Error("fixture: no hub takes the snapshot"); }\n`);
-  writeFileSync(join(bus, "keys", "claude_trantor-duty.json"), JSON.stringify({ pubkey: "fixture", privkey: "fixture" }));
+  writeFileSync(join(bus, "keys", "claude_trantor-duty.json"), JSON.stringify({ name: "claude:trantor-duty", pubkey: "fixture", privkey: "fixture" }));
   if (daemon.from) writeFileSync(join(install, "package.json"), JSON.stringify({ type: "module", version: daemon.from }));
   let output = "";
   const child = spawn(process.execPath, [join(install, "bin", daemon.script), "run", ...(daemon.args || [])], {
@@ -114,6 +116,7 @@ process.exit(2);
     env: { HOME: home, AGENT_BUS_DIR: bus, PATH: process.env.PATH, TMPDIR: dir, RELAY_URL: "http://127.0.0.1:9",
       TRANTOR_NO_KEYCHAIN: "1", TRANTOR_SECRETS_BACKEND: "file", FIXTURE_PROBE: probe, FIXTURE_GATE: gate },
   });
+  const closed = new Promise(done => child.once("close", done));
   child.stdout.on("data", chunk => { output += chunk; });
   child.stderr.on("data", chunk => { output += chunk; });
   const lines = pattern => output.split("\n").filter(line => pattern.test(line));
@@ -142,7 +145,7 @@ process.exit(2);
     return `${daemon.name}: pid ${pid} ${daemon.from || "unreadable"} -> ${to}`;
   } finally {
     try { process.kill(-child.pid, "SIGKILL"); } catch {}
-    await new Promise(done => child.once("close", done));
+    await closed;
   }
 }
 
@@ -150,6 +153,9 @@ test("a guardian, wake-nudge and balances collector running from an install exec
   { skip: !process.execve, timeout: 60000 }, async t => {
     const dir = mkdtempSync(join(out, "drill-"));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
-    const results = await Promise.all(DAEMONS.map(daemon => drill(daemon, join(dir, daemon.slug))));
+    const settled = await Promise.allSettled(DAEMONS.map(daemon => drill(daemon, join(dir, daemon.slug))));
+    const failed = settled.find(result => result.status === "rejected");
+    if (failed) throw failed.reason;
+    const results = settled.map(result => result.value);
     console.log(`PASS release-restart drill: ${results.join("; ")}`);
   });

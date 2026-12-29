@@ -223,10 +223,10 @@ section("duty seat (the fleet watcher)");
     } else if (!lastTurn && lastBoot && Date.now() - lastBoot < 10 * 60e3) {
       note(`duty seat: restarted ${ago(Date.now() - lastBoot)} ago — no turn yet (the kickoff lands within minutes)`);
     } else if (lastTurn) {
-      optional(`duty seat: ALIVE but turnless — the process is up (pid ${pid}) yet its last turn was ${ago(Date.now() - lastTurn)} ago (${when(lastTurn)}); nothing has triaged the fleet since`,
+      warn(`duty seat: ALIVE but turnless — the process is up (pid ${pid}) yet its last turn was ${ago(Date.now() - lastTurn)} ago (${when(lastTurn)}); nothing has triaged the fleet since`,
         "trantor duty up   (a seat that is up but not turning is parked or hub-lost; a restart revives it)");
     } else {
-      optional(`duty seat: process up (pid ${pid}) but NO turn on record — it has never woken`,
+      warn(`duty seat: process up (pid ${pid}) but NO turn on record — it has never woken`,
         "trantor duty up   (restart it; the kickoff turn should land within minutes)");
     }
   }
@@ -272,14 +272,14 @@ section("duty seat (the fleet watcher)");
       note(`duty seat: hub feed UNKNOWN — ${fleet} did not answer the duty read${cfg.ownerIdentity ? "" : " (no owner identity to sign with)"}`);
       pid ? ok(`duty seat: process running (pid ${pid})`) : optional("duty seat: not running and its hub feed cannot be checked", FIX_UP);
     } else if (pid && dutySession && ageMin != null && ageMin > 5) {
-      optional(`duty seat: process up (pid ${pid}) but the hub heard nothing for ${Math.floor(ageMin / 60) >= 1 ? Math.floor(ageMin / 60) + "h " : ""}${ageMin % 60}m — it is running deaf`, "trantor duty down && trantor duty up");
+      warn(`duty seat: process up (pid ${pid}) but the hub heard nothing for ${Math.floor(ageMin / 60) >= 1 ? Math.floor(ageMin / 60) + "h " : ""}${ageMin % 60}m — it is running deaf`, "trantor duty down && trantor duty up");
     } else if (pid) {
       ok(`duty seat: running (pid ${pid}${dutySession ? `, ${dutySession} on the fleet hub` : ""}, ${age})`);
       if (process.platform === "darwin" && !keepalive) optional("duty seat: running WITHOUT a keepalive — a crash or reboot leaves it down", FIX_UP);
     } else if (dutySession) {
-      optional(`duty seat: the hub still points at ${dutySession} but no seat process is running — escalations go into a hole`, FIX_UP);
+      warn(`duty seat: the hub still points at ${dutySession} but no seat process is running — escalations go into a hole`, FIX_UP);
     } else if (keepalive) {
-      optional("duty seat: keepalive installed but the seat is down — launchd should have relaunched it", `launchctl list | grep com.trantor.duty   then: trantor duty down && trantor duty up`);
+      warn("duty seat: keepalive installed but the seat is down — launchd should have relaunched it", `launchctl list | grep com.trantor.duty   then: trantor duty down && trantor duty up`);
     } else {
       notSetUp("duty seat: optional model-backed triage is not enabled; idle-session wake runs separately", FIX_UP);
     }
@@ -437,6 +437,7 @@ const kimiAuth = readKimiAuth(H);
 const kimiMachines = has("kimi") && !kimiAuth.signedIn
   ? await fetchKimiSignedInMachines({ hub: hubUp ? HUB : "", home: H, env: process.env, project: PROJECT })
   : undefined;
+const configuredProviders = new Set();
 const CLIS = [
   // Claude is a SEAT, not only the orchestrator — crew-runner.mjs has a `claude` entry and the fleet
   // duty agent runs on it. It was checked only under "claude (the orchestrator)", which the Agents
@@ -476,6 +477,7 @@ for (const c of CLIS) {
   if (!has(c.bin)) { note(`${c.name}: not installed (optional)`); continue; }
   installed++;
   let wired = false; try { wired = c.wired(); } catch {}
+  if (wired) configuredProviders.add(c.bin);
   wired ? ok(`${c.name}: wired to the bus`) : warn(`${c.name}: installed but not wired`, `node ${join(ROOT, "bin", "connect.mjs")}`);
   let authed = false; try { authed = c.auth(); } catch {}
   authed
@@ -500,7 +502,7 @@ section("providers");
   for (const r of rows) {
     const line = `${r.provider}: ${r.state} — ${r.reason}`;
     if (r.state === "connected") ok(line);
-    else if (!r.auth?.present && ["not_installed", "not_logged_in"].includes(r.state)) notSetUp(line);
+    else if (!r.auth?.present && !configuredProviders.has(r.provider) && ["not_installed", "not_logged_in"].includes(r.state)) notSetUp(line);
     else if (r.state === "unknown") note(line);
     else warn(line, r.actions.includes("paste-key") ? `probe the key first: trantor provider verify ${r.provider} --key sk-…` : null);
   }

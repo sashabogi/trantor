@@ -422,7 +422,11 @@ try {
   ok("another Mac cannot claim the same offline message", r.status === 409);
   await sFetch(base, owner, "POST", "/session/prompt/ack", { id: expId, host: "mac", outcome: "delivered" });
   // A held row rests for a second first, and a fast machine gets here before that is over (#18632).
-  const claimProbe = async () => (r = await sFetch(base, owner, "POST", "/session/prompt/claim", { id: probeId, host: "mac" })).status !== 409;
+  // Only a post from the Mac releases it, so keep posting: the one above can come too early.
+  const claimProbe = async () => {
+    await sFetch(base, owner, "POST", "/session/chat", { project: "projA", session: "s2", total: 0, turns: [], prompt: null, meta: { blocked: false } });
+    return (r = await sFetch(base, owner, "POST", "/session/prompt/claim", { id: probeId, host: "mac" })).status !== 409;
+  };
   await eventually(claimProbe, "the held row's rest to pass");
   ok("a persisted held row is claimable after the first post-restart unblocked mirror", r.status === 200, JSON.stringify(r.json));
   r = await sFetch(base, owner, "POST", "/session/prompt/ack", { id: probeId, host: "mac", outcome: "delivered" });

@@ -1,4 +1,5 @@
 import "../isolate-bus.mjs";
+import { installSystemdStub } from "../lib/systemd-stub.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -12,6 +13,8 @@ const root = mkdtempSync(resolve(".agent-bus-out/runner-release-"));
 const install = join(root, "install"), home = join(root, "home"), fakebin = join(root, "bin");
 for (const dir of [install, home, fakebin, join(home, ".agent-bus")]) mkdirSync(dir, { recursive: true });
 for (const dir of ["bin", "lib", "hooks"]) cpSync(resolve(dir), join(install, dir), { recursive: true });
+mkdirSync(join(install, "engine"), { recursive: true });
+cpSync(resolve("engine/services.json"), join(install, "engine/services.json"));
 const classifier = readFileSync(join(install, "lib/classify-failure.mjs"), "utf8");
 const bump = version => {
   writeFileSync(join(install, "lib/classify-failure.mjs"), classifier.replace(
@@ -21,6 +24,7 @@ const bump = version => {
 };
 bump("1.0.0");
 symlinkSync(process.execPath, join(fakebin, "node"));
+installSystemdStub(fakebin);
 const turns = join(root, "turns.jsonl"), release = join(root, "release");
 writeFileSync(join(fakebin, "dsh"), `#!${process.execPath}
 import * as fs from 'node:fs';
@@ -70,6 +74,7 @@ const startRunner = (releaseState) => {
       TRANTOR_NO_KEYCHAIN: "1", TRANTOR_SECRETS_BACKEND: "file", TRANTOR_NO_DESKTOP_NOTIFY: "1",
       TRANTOR_TURN_MAX_MS: "0", CREW_RELEASE_STATE: releaseState ? JSON.stringify(releaseState) : "" },
   });
+  child.closed = new Promise(done => child.once("close", done));
   child.stdout.on("data", c => { output += c; });
   child.stderr.on("data", c => { output += c; });
   return child;
@@ -144,7 +149,7 @@ try {
   console.log("PASS runner release drill: held wake, cursor, stable PID, one exec per version, mid-turn deferral, interrupted contract recovery, saved cursor, bus and seat logs");
 } finally {
   try { process.kill(-runner.pid, "SIGKILL"); } catch {}
-  await new Promise(r => runner.once("close", r));
+  await runner.closed;
   server.closeAllConnections();
   await new Promise(r => server.close(r));
   rmSync(root, { recursive: true, force: true });

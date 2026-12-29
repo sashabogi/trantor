@@ -419,10 +419,10 @@ test("trantor doctor reports standing duty episodes and orphaned identities with
     reclaim("example-project-g", "example-project-g-renamed");
     const text = await doctor(false);
     const orphanLineOut = text.split("\n").find(line => /orphaned identit/.test(line)) || "";
-    assert.match(orphanLineOut, /^  – 1 orphaned identity \(.*\): example-project-h \(pinned\) — reclaim it inside its checkout, where the pin, board and orchestrator row then follow the id: trantor project example-project-h$/);
+    assert.match(orphanLineOut, /^  1 orphaned identity \(.*\): example-project-h \(pinned\) — reclaim it inside its checkout, where the pin, board and orchestrator row then follow the id: trantor project example-project-h$/);
     assert.equal(text.split("\n").filter(line => /✗.*orphaned identit/.test(line)).length, 0);
-    assert.ok(text.split("\n").some(line => line.startsWith("  – 5 dormant projects (")), text);
-    assert.ok(text.split("\n").some(line => /^  ✗ duty seat cannot reach project live-app:.* — failing for 3h$/.test(line)), text);
+    assert.ok(text.split("\n").some(line => line.startsWith("  5 dormant projects (")), text);
+    assert.ok(text.split("\n").some(line => /^  duty seat \(the fleet watcher\): duty seat cannot reach project live-app:.* — failing for 3h$/.test(line)), text);
 
     // Reclaiming the last one: the line is gone and the section reads clean.
     reclaim("example-project-h", "example-project-h");
@@ -544,9 +544,9 @@ test("trantor doctor reports a gone seat's leftover mail once, quietly, and keep
     assert.ok(fleet(report).some(entry => new RegExp(`^queued-opencode-${A}: 1 queued, oldest 0\\.1h — within the retry ladder$`).test(entry.message)), JSON.stringify(fleet(report)));
     assert.equal(fleet(report).some(entry => /no live seat is sitting on undelivered mail/.test(entry.message)), false);
     const text = await doctor(false);
-    assert.ok(text.split("\n").some(row => row.startsWith("  – 4 gone seats hold 15 undelivered message(s) (stopped or retired")), text);
+    assert.ok(text.split("\n").some(row => row.startsWith("  4 gone seats hold 15 undelivered message(s) (stopped or retired")), text);
     assert.equal(text.split("\n").filter(row => /✗ (torn-9|torn-10|stopped-codex|retired-glm)-/.test(row)).length, 0, text);
-    assert.ok(text.split("\n").some(row => /^  ✗ homed-kimi-example-project-a: 2 message\(s\) undelivered, oldest 10\.0h old — mail is not moving$/.test(row)), text);
+    assert.ok(text.split("\n").some(row => /^  the fleet \(is it actually running\?\): homed-kimi-example-project-a: 2 message\(s\) undelivered, oldest 10\.0h old — mail is not moving$/.test(row)), text);
 
     // A seat whose runner is up is live whatever its ledger or the two absences say: the stopped
     // seat and the torn-down name both go back to red while a runner answers to them.

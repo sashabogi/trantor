@@ -74,7 +74,8 @@ test('a stop failure keeps the service definition and the package', async () => 
   const path = join(f.home, 'Library/LaunchAgents/com.trantor.duty.plist');
   writeFileSync(path, '/fixture/.agent-bus/launchers/trantor-duty\n');
   f.options.execute = (cmd, args) => { f.calls.push([cmd, args]); throw new Error('fixture failure'); };
-  await assert.rejects(removeSetup(f.options), /Cannot stop/);
+  const failures = await removeSetup(f.options);
+  assert.match(failures[0], /Cannot stop/);
   assert.ok(existsSync(path));
   assert.ok(!f.calls.some(([cmd]) => cmd === 'npm'));
 });
@@ -185,4 +186,32 @@ test('the running programs are read whole on a busy machine', async () => {
     const pids = new Set(localProcesses().map(row => row.pid));
     for (const child of children) assert.ok(pids.has(child.pid), String(child.pid));
   } finally { for (const child of children) child.kill('SIGKILL'); }
+});
+
+for (const denied of ['stop', 'remove']) test(`a denied system service ${denied} keeps the package and continues other cleanup`, async () => {
+  const f = fixture();
+  const machine = join(f.options.daemonDir, 'com.trantor.machine.fixture.plist');
+  const user = join(f.home, 'Library/LaunchAgents/com.trantor.duty.plist');
+  const spec = SERVICE_CATALOG.find(row => row.id === 'machine');
+  writeFileSync(machine, `${spec.matches[0]}\n`);
+  writeFileSync(user, '/fixture/.agent-bus/launchers/trantor-duty\n');
+  mkdirSync(join(f.home, '.codex'));
+  writeFileSync(join(f.home, '.codex/AGENTS.md'), '<!-- trantor:orchestrator-brief:start -->managed<!-- trantor:orchestrator-brief:end -->personal');
+  const error = Object.assign(new Error('permission denied'), { code: 'EACCES' });
+  f.options.execute = (cmd, args) => {
+    f.calls.push([cmd, args]);
+    if (denied === 'stop' && cmd === 'launchctl' && args.includes('system/com.trantor.machine.fixture')) throw error;
+    return '';
+  };
+  f.options.removeService = path => { if (denied === 'remove' && path === machine) throw error; rmSync(path); };
+  const failures = await removeSetup(f.options);
+  assert.equal(failures.length, 1);
+  assert.match(failures[0], /package kept\. Run: sudo sh -c /);
+  assert.ok(failures[0].includes(machine));
+  assert.equal(failures[0].includes('launchctl bootout'), denied === 'stop');
+  assert.ok(existsSync(machine));
+  assert.equal(existsSync(user), false);
+  assert.equal(readFileSync(join(f.home, '.codex/AGENTS.md'), 'utf8'), 'personal');
+  assert.ok(f.calls.some(([cmd]) => cmd === 'claude'));
+  assert.ok(!f.calls.some(([cmd]) => cmd === 'npm'));
 });

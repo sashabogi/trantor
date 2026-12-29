@@ -19,7 +19,7 @@ const run = (path) => {
   try { return JSON.parse(execFileSync(process.execPath, [join(HERE, "bin", "doctor.mjs"), "--json"], opts)); }
   catch (e) { return JSON.parse(e.stdout); }
 };
-const crewOf = (r) => [...r.ok, ...r.issues, ...r.notes].filter(e => String(e.section || "").startsWith("crew"));
+const crewOf = (r) => [...r.ok, ...r.issues, ...r.notSetUp, ...r.notes].filter(e => String(e.section || "").startsWith("crew"));
 // The exact rule desktop/src/features/agents/Agents.tsx applies.
 const brandsOf = (entries) => entries
   .map(e => { const i = e.message.indexOf(":"); return i > 0 ? e.message.slice(0, i).trim() : null; })
@@ -38,8 +38,8 @@ ok("no brand is a bare English word from a sentence", !richBrands.some(b => ["no
 // 2. A machine with NOTHING installed — the Finder-PATH case that produced the "no" card.
 const bare = run("/usr/bin:/bin:/usr/sbin:/sbin");
 const bareEntries = crewOf(bare);
-const aggregate = bareEntries.find(e => /no crew CLIs found/.test(e.message));
-ok("an empty machine still emits the aggregate warning", !!aggregate);
+const aggregate = bare.notSetUp.find(e => /no crew CLIs found/.test(e.message));
+ok("an empty machine still emits the Not set up aggregate", !!aggregate);
 ok("the aggregate carries NO colon, so the view's rule can drop it", !!aggregate && !aggregate.message.includes(":"));
 const bareBrands = brandsOf(bareEntries);
 ok("parsing an empty machine invents no seat called 'no'", !bareBrands.includes("no"), bareBrands.join(", "));
@@ -153,10 +153,10 @@ ok("every surviving brand came from a real seat line", bareBrands.every(b => /^[
   hubState.dutySession = ""; hubState.sessions = [];
   let h = mkDutyHome();
   let r = await runDuty(h);
-  ok("no duty process, no keepalive, no hub seat → nobody is watching the fleet",
-    dutyIssues(r).some(e => /nobody is watching the fleet/.test(e.message)), JSON.stringify(dutyIssues(r)));
+  ok("no duty process, no keepalive, no hub seat → Not set up",
+    r.notSetUp.some(e => /duty seat: optional model-backed triage is not enabled/.test(e.message)), JSON.stringify(dutyIssues(r)));
   ok("…and the fix names trantor duty up with the keepalive it installs",
-    dutyIssues(r).some(e => /trantor duty up/.test(e.fix || "") && /com\.trantor\.duty/.test(e.fix || "")), JSON.stringify(dutyIssues(r).map(e => e.fix)));
+    r.notSetUp.some(e => /trantor duty up/.test(e.fix || "") && /com\.trantor\.duty/.test(e.fix || "")), JSON.stringify(dutyIssues(r).map(e => e.fix)));
 
   // (b) seat process up, hub beat fresh — the healthy state
   hubState.dutySession = "claude:trantor-duty";
@@ -296,8 +296,10 @@ ok("every surviving brand came from a real seat line", bareBrands.every(b => /^[
   writeFileSync(join(h, ".agent-bus", "duty-launch.sh"),
     `#!/bin/bash\nexport PATH='/usr/bin:/bin'\n${nodeResolverSnippet()}\nexec "$NODE_BIN" ${JSON.stringify(crewRunner)} 'claude' ${JSON.stringify(join(h, ".agent-bus", "trantor-duty"))}\n`);
   let r = await runHome(h);
-  ok("healthy modern launchers (exec-time node) read as ok, with no agent flagged",
-    agentsOks(r).some(e => /every com\.trantor\.\* launch agent's program path exists \(2 agents\)/.test(e.message))
+  const inSeat = h.includes(".agent-bus/worktrees/");
+  ok("modern launchers resolve their programs; a fixture inside a seat still warns about pruning",
+    inSeat ? agentsIssues(r).length === 5 && agentsIssues(r).every(row => row.message.includes("pins a seat worktree path") && row.message.includes(h))
+    : agentsOks(r).some(e => /every com\.trantor\.\* launch agent's program path exists \(2 agents\)/.test(e.message))
     && agentsIssues(r).length === 0,
     JSON.stringify([...agentsOks(r), ...agentsIssues(r)]));
 

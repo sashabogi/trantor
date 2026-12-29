@@ -36,17 +36,17 @@ test('Client uses newest own running item, five second requests and bounded uplo
 const { orchestratorBrief } = await import('../../lib/dispatcher/preflight.mjs');
 const { seatRules, leanRules } = await import('../../bin/crew-payload.mjs');
 const { validateConfigValue } = await import('../../lib/config-schema.mjs');
-test('Live settings and every shared agent brief honor the off setting', () => {
-  for (const brief of [orchestratorBrief, seatRules, leanRules]) {
-    assert.match(brief({ liveStatus: {} }), /Live: before a long render/);
-    assert.doesNotMatch(brief({ liveStatus: { enabled: false } }), /Live: before/);
+test('Live settings and full agent briefs honor the off setting', () => {
+  for (const brief of [orchestratorBrief, seatRules]) {
+    assert.match(brief({ liveStatus: {} }), /Live: use relay_live/);
+    assert.doesNotMatch(brief({ liveStatus: { enabled: false } }), /Live: use relay_live/);
   }
   for (const key of ['live.enabled', 'live.keepDays', 'live.phone']) assert.throws(() => validateConfigValue(key, true), /Unknown/);
   assert.equal(validateConfigValue('live.open', 'sign'), 'sign');
   assert.throws(() => validateConfigValue('live.open', 'always'));
 });
 
-const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs');
+const { cpSync, existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs');
 const { join, resolve } = await import('node:path');
 const { execFile } = await import('node:child_process');
 const { promisify } = await import('node:util');
@@ -56,7 +56,7 @@ const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
 const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
 const exec = promisify(execFile);
 const root = resolve(import.meta.dirname, '../..');
-test('Real CLI and MCP share an item through a signed isolated hub', { timeout: 45000 }, async () => {
+test('Real CLI and plugin MCP without node_modules share an item through a signed isolated hub', { timeout: 45000 }, async () => {
   mkdirSync(join(root, '.agent-bus-out'), { recursive: true });
   const dir = mkdtempSync(join(root, '.agent-bus-out/live-client-'));
   let hub, mcp;
@@ -73,8 +73,11 @@ test('Real CLI and MCP share an item through a signed isolated hub', { timeout: 
     await cli(['add', file]);
     const shown = JSON.parse(await cli(['show', '--id', id]));
     assert.equal(shown.item.entries.length, 1); assert.equal(shown.item.stepNumber, 1);
+    const snapshot = join(dir, 'plugin');
+    for (const name of ['lib', 'bin', 'hooks', 'engine', 'mcp.mjs', 'package.json']) cpSync(join(root, name), join(snapshot, name), { recursive: true });
+    assert.equal(existsSync(join(snapshot, 'node_modules')), false);
     mcp = new Client({ name: 'live-test', version: '1' });
-    await mcp.connect(new StdioClientTransport({ command: process.execPath, args: [join(root, 'mcp.mjs')], cwd: dir, env, stderr: 'pipe' }));
+    await mcp.connect(new StdioClientTransport({ command: process.execPath, args: [join(snapshot, 'mcp.mjs')], cwd: dir, env, stderr: 'pipe' }));
     assert.ok((await mcp.listTools()).tools.some(tool => tool.name === 'relay_live'));
     const result = await mcp.callTool({ name: 'relay_live', arguments: { action: 'note', value: 'Smoother edges', id } });
     assert.equal(result.isError, undefined, JSON.stringify(result));

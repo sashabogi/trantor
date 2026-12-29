@@ -523,7 +523,7 @@ server.tool("relay_scrooge", "Delegate a small, self-contained piece of grunt wo
     return { content: [{ type: "text", text: `${r.stdout.trim()}\n\n[receipt] ${receipt.trim()}` }] };
   });
 
-server.tool("relay_live", "Show work as it arrives: start, step, progress, log, add media, note, cost, done, stop or show. Uses this session's newest running item unless id is given. Requests stop after 5 seconds; failures never block your work. add accepts a local file or base64 data with a name.", liveArguments,
+server.tool("relay_live", "Before long renders, training, 3D work, media series or web pages, start a Live item and add results as they arrive. Never for text or code. Say it once. Actions: start, step, progress, log, add media, note, cost, done, stop or show. Uses this session's newest running item unless id is given. Requests stop after 5 seconds; failures never block your work. add accepts a local file or base64 data with a name.", liveArguments,
   async args => {
     try { return { content: [{ type: "text", text: JSON.stringify(await liveClient.run(args)) }] }; }
     catch (error) { return { content: [{ type: "text", text: `Live: ${error.message.replace(/[\r\n]+/g, ' ')}` }], isError: true }; }

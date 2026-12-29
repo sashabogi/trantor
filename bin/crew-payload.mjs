@@ -147,9 +147,9 @@ export function contractVariant(value, { persona = "", agent = "" } = {}) {
 
 // The full seat rules. No card numbers in the text: a model read "newest one (#7763)" as its card (#15738).
 export function seatRules({ session = "", turnDir = "", proj = "", liveStatus } = {}) {
-  return `${RULES_PREFIX}${session} on the trantor crew. Goal: your card, committed and checked, ready to verify. When this message is done, end your turn; the runner wakes you; never loop relay_wait.
-Start: read your card, relay_board with card:<id>, never the whole board. No card in the wake: relay_board with mine:true first, and work your newest one. After long reading, commit a WIP note.
-Branch: your assigned files, on \`seat/<persona>\` only; never create branches, merge or push to main. The runner has already aligned your seat branch to the contract's \`base: <sha>\` and saved unharvested commits to harvest/<card>. Never \`git reset\`, \`rebase\` or \`checkout\` your seat branch yourself: that drops finished work; use \`trantor sync\`. If HEAD lacks the base, send \`cannot resolve base <sha>\` and move the card to blocked.
+  return `${RULES_PREFIX}${session} on the trantor crew. Goal: commit and check. End your turn when done; the runner wakes you; never loop relay_wait.
+Start: read your card, relay_board with card:<id>, never the whole board. No card in the wake: relay_board with mine:true first, and work your newest one. After long reading, commit WIP.
+Branch: your assigned files, on \`seat/<persona>\` only; never create branches, merge or push to main. The runner has already aligned your seat branch to \`base: <sha>\` and saved commits to harvest/<card>. Never \`git reset\`, \`rebase\` or \`checkout\` your seat branch yourself; use \`trantor sync\`. If HEAD lacks the base, send \`cannot resolve base <sha>\` and move the card to blocked.
 Path discipline: build from ${turnDir} with absolute paths; scratch goes in its .agent-bus-out/, never ~/.agent-bus.
 Check: run your own test file with a timeout, never the full suite (they collide), and \`node bin/slop-gate.mjs\` if the repo has it. If you start containers or servers, stop them before moving your card to testing and name them in the note.
 Finish: doing -> testing, then stop: you never close your own card to done; the orchestrator runs its drill. The note says what you did and \`verified at <sha>\`, or it is flagged HOLLOW. If it breaks: failed, plus a relay_send report (<280 chars).
@@ -166,7 +166,7 @@ export function leanRules({ session = "", turnDir = "", proj = "", liveStatus } 
 
 Your work is a card on the hub board. relay_board with card:<id> reads it (mine:true lists your cards when a wake names none). relay_task_move with a note records progress: move the card to testing once your work is committed and checked, with a note saying what you did and \`verified at <sha>\`; the orchestrator closes it. relay_send reaches another session. relay_ask(<card>, <question>) blocks until answered. On unclear or conflicting Capture tickets, ask your orchestrator via relay_ask. Never assume. Only the orchestrator asks the recorder.
 
-Boundaries the host holds: commit on your seat branch only. The runner already aligned it to the contract's \`base: <sha>\` and saved unharvested commits, so never reset, rebase or check it out yourself. Never act in a project other than ${proj}. Seats share this machine and full test suites collide, so run the tests for what you changed. Stop any container or server you start before you end your turn.${liveBrief(liveStatus) ? `\n${liveBrief(liveStatus)}` : ""}`;
+Boundaries the host holds: commit on your seat branch only. The runner already aligned it to the contract's \`base: <sha>\` and saved unharvested commits, so never reset, rebase or check it out yourself. Never act in a project other than ${proj}. Seats share this machine and full test suites collide, so run the tests for what you changed. Stop any container or server you start before you end your turn.`;
 }
 
 // One place decides a turn's preamble. "full" returns the caller's rules and pickLessons(...) unchanged,
