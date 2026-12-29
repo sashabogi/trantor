@@ -64,7 +64,7 @@ async function scenario(program, mode) {
   installSystemdStub(fakebin);
   symlinkSync(process.execPath, join(fakebin, 'node'));
   for (const cli of ['codex', 'claude', 'kimi', 'opencode', 'dsh', 'gemini', ...(program === 'gemini' ? [] : ['agy'])]) writeFileSync(join(fakebin, cli),
-    '#!/bin/sh\nif grep -q "NEW BUS MESSAGE" "$HOME/.agent-bus/turn-worker-card-base.txt"; then\n git rev-parse HEAD >> "$ALIGN_TEST_LOG"\n basename "$0" >> "$ALIGN_TEST_LOG.cli"\nfi\necho "fixture completed"\n', { mode: 0o755 });
+    '#!/bin/sh\nif grep -q "NEW BUS MESSAGE" "$HOME/.agent-bus/turn-worker-card-base.txt"; then\n basename "$0" >> "$ALIGN_TEST_LOG.cli"\n git rev-parse HEAD >> "$ALIGN_TEST_LOG"\nfi\necho "fixture completed"\n', { mode: 0o755 });
   // Never let a test call the host terminal manager.
   writeFileSync(join(fakebin, 'herdr'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   let delivered = false, polls = 0, answer = null;

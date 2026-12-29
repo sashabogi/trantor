@@ -4,7 +4,7 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
-## CLI 0.18.292 (2026-12-29)
+## CLI 0.18.293 (2026-12-29)
 
 - The hub does much less work in the background. Every few seconds it read all cards in full just to plan, which could make the board and the chat wait.
 - Films and other large files reach Live on a slow line too. They go up in smaller pieces with more time for each.
