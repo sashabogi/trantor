@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { isMain } from "../lib/is-main.mjs";
 import { parseArgs } from 'node:util';
+import { setTimeout as delay } from 'node:timers/promises';
 import { PgStore } from '../lib/store-pg.mjs';
 import { DISPATCHER_MIGRATION_ID, DISPATCHER_MIGRATION_LOCK_SQL,
   DISPATCHER_SCHEMA_SQL, DISPATCHER_SCHEMA_VERSION } from '../lib/dispatcher/store.mjs';
@@ -11,7 +12,23 @@ export async function migrateDispatcher({ store, batchSize = 1000, onCheckpoint 
   if (!Number.isSafeInteger(batchSize) || batchSize < 1 || batchSize > 1000) {
     throw new RangeError('batch size must be between 1 and 1000');
   }
-  const transaction = store.transaction.bind(store);
+  const transaction = async (operation, options) => {
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        return await store.transaction(async client => {
+          await client.query("SET LOCAL lock_timeout='250ms'");
+          await client.query("SET LOCAL statement_timeout='5s'");
+          return operation(client);
+        }, options);
+      } catch (error) {
+        if (error.code !== '55P03') throw error;
+        if (attempt === 3) throw Object.assign(new Error(
+          'Dispatcher migration lock unavailable after 3 attempts (250ms lock_timeout); transaction rolled back. Close the blocking transaction and retry.',
+          { cause: error }), { code: 'dispatcher_migration_busy' });
+        await delay(attempt * 50);
+      }
+    }
+  };
   await transaction(async client => {
     await client.query(DISPATCHER_MIGRATION_LOCK_SQL);
     await client.query(DISPATCHER_SCHEMA_SQL);

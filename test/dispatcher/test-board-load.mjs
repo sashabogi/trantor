@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { setTimeout as pause } from 'node:timers/promises';
+import { createHubDiagnostics } from '../../lib/hub-diagnostics.mjs';
 import { PgStore } from '../../lib/store-pg.mjs';
 import { migrateDispatcher } from '../../bin/migrate-dispatcher.mjs';
 import { createDispatcherOperations, PACING_PREVIOUS_SQL } from '../../lib/dispatcher/operations.mjs';
@@ -19,7 +20,8 @@ pgTest('toasted board: parity, pre-lock reads, query plans and steady contention
   await store.init();
   await store.upsertIdentity('local', { pubkey: 'owner', kind: 'human', scopes: [{ project: '*', role: 'owner' }] });
   await migrateDispatcher({ store });
-  const service = createDispatcherOperations({ durableStore: store, orgId: 'local' });
+  const diagnostics = createHubDiagnostics({ log: () => {} });
+  const service = createDispatcherOperations({ durableStore: store, orgId: 'local', diagnostics });
   const { hash: _hash, ...raw } = DEFAULT_POLICY;
   const projects = Array.from({ length: 30 }, (_, i) => `p${i}`);
   const policy = createPolicy({ ...raw, version: 'load', modeByProject: Object.fromEntries(projects.map(p => [p, 'shadow'])) });
@@ -52,6 +54,7 @@ pgTest('toasted board: parity, pre-lock reads, query plans and steady contention
     assert.equal(await projectBoardCards(pool, 'local', policy), 0);
     assert.equal(await dump(), before, 'every projected row is byte-identical to the base');
   }
+  await projectBoardCards(pool, 'local', policy);
   // Index plans at realistic log size, without disabling sequential scans.
   await pool.query(`INSERT INTO dispatcher_audit SELECT 'local','fixture-'||i,i,
     jsonb_build_object('action',CASE WHEN i%100=0 THEN 'pacing-sample' ELSE 'unrelated' END,'accountId','fixture-account')
@@ -81,15 +84,55 @@ pgTest('toasted board: parity, pre-lock reads, query plans and steady contention
   const steadyMs = Number(process.env.TRANTOR_BOARD_STEADY_MS || 1000);
   const start = performance.now();
   let admissions = 0;
-  do {
-    const tickStart = performance.now();
-    await Promise.all([service.tick(), ...Array.from({ length: 4 }, () => service.store.locked('local', async client => {
-      await client.query('SELECT 1'); admissions++;
-    }))]);
-    report.ticks.push(performance.now() - tickStart);
-    await pause(100);
-  } while (performance.now() - start < steadyMs);
-  assert.equal(taskReads, readsAfterWarmup, 'unchanged ticks do not read or allocate task projections');
+  const writesPerSecond = Number(process.env.TRANTOR_BOARD_WRITES_PER_SECOND || 0);
+  let writing = writesPerSecond > 0;
+  let writerError = null;
+  let writes = 0, noteWrites = 0, readyTick = null;
+  const writer = (async () => {
+    while (writing) {
+      const nextWrite = start + writes * 1000 / writesPerSecond;
+      await pause(Math.max(0, nextWrite - performance.now()));
+      if (!writing) break;
+      if (writes % 2 === 0) {
+        await pool.query(`UPDATE tasks SET updated=updated+1,
+          extra=jsonb_set(extra,'{log,0,text}',to_jsonb($1::text)) WHERE org_id='local' AND id=1`, [`note-${writes}`]);
+        noteWrites++;
+      } else {
+        await pool.query(`UPDATE tasks SET extra=jsonb_set(extra,'{drill}',to_jsonb($1::text))
+          WHERE org_id='local' AND id=1`, [`Inspect result ${writes}`]);
+      }
+      writes++;
+    }
+  })().catch(error => { writerError = error; writing = false; });
+  try {
+    if (writesPerSecond) await store.upsertTask('local', { id: 1807, project: 'p0', title: 'New ready card',
+      status: 'todo', difficulty: 'easy', created: 1, updated: 1, deps: [], history: [], drill: 'Inspect new card' });
+    do {
+      const tickStart = performance.now();
+      await Promise.all([service.tick(), ...Array.from({ length: 4 }, () => service.store.locked('local', async client => {
+        await client.query('SELECT 1'); admissions++;
+      }))]);
+      report.ticks.push(performance.now() - tickStart);
+      if (writesPerSecond && !readyTick) {
+        const ready = await pool.query("SELECT 1 FROM dispatcher_cards WHERE org_id='local' AND card=1807");
+        if (ready.rows.length) readyTick = report.ticks.length;
+        assert.ok(readyTick || report.ticks.length < 3, 'ready card must appear within three ticks with the writer active');
+      }
+      if (writerError) throw writerError;
+      await pause(100);
+    } while (performance.now() - start < steadyMs);
+  } finally { writing = false; await writer; }
+  if (writerError) throw writerError;
+  if (!writesPerSecond) assert.equal(taskReads, readsAfterWarmup, 'unchanged ticks do not read or allocate task projections');
+  else {
+    assert.ok(writes >= Math.floor(steadyMs / 1000 * writesPerSecond), `writer completed ${writes} writes`);
+    assert.ok(Math.abs(noteWrites - writes / 2) <= 1);
+  }
+  report.writes = writes;
+  report.noteWrites = noteWrites;
+  report.readyTick = readyTick;
+  report.discardedTicks = diagnostics.counters()['dispatcher.board.discarded'] || 0;
+  report.lockedFallbacks = diagnostics.counters()['dispatcher.board.lockedFallback'] || 0;
   assert.ok(Math.max(...report.locked) < 100, `locked max ${Math.max(...report.locked)}ms`);
   report.elapsedMs = performance.now() - start;
   report.admissions = admissions;

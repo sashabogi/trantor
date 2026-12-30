@@ -3,10 +3,14 @@ import assert from 'node:assert/strict';
 import { setTimeout as pause } from 'node:timers/promises';
 import { createHubDiagnostics } from '../../lib/hub-diagnostics.mjs';
 import { PerformanceObserver } from 'node:perf_hooks';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { snapshotInstances } from '../../hub/store.mjs';
 import { PgStore } from '../../lib/store-pg.mjs';
 
-assert.ok(global.gc, 'run with node --expose-gc');
+// the suite runner starts plain node, without --expose-gc
+setFlagsFromString('--expose-gc');
+const collect = runInNewContext('gc');
 const ballast = Array.from({ length: 64 }, (_, i) => new Array(1_000_000).fill(i));
 const retainedMB = Math.round(process.memoryUsage().heapUsed / 1048576);
 assert.ok(retainedMB >= 480);
@@ -19,7 +23,7 @@ diagnostics.start();
 const report = { retainedMB, phases: {} };
 try {
   await pause(50);
-  global.gc();
+  collect();
   await pause(100);
   assert.ok(lines.some(line => /slowestSync=gc\./.test(line)), JSON.stringify(lines));
   const tasks = Array.from({ length: 1806 }, (_, i) => ({ id: i + 1, project: 'fixture', status: 'todo',

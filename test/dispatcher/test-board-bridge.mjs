@@ -11,7 +11,7 @@ import { fixture as admissionFixture } from './b5-fixture.mjs';
 import { plan, nextAdmission } from '../../lib/dispatcher/planner.mjs';
 import { pgTest as test, postgresConnection } from './pg-fixture.mjs';
 
-async function fixture(t, evidenceSources) {
+async function fixture(t, evidenceSources, diagnostics) {
   const connection = await postgresConnection();
   const schema = `board_bridge_${randomBytes(8).toString('hex')}`;
   const admin = new pg.Pool(connection);
@@ -24,7 +24,7 @@ async function fixture(t, evidenceSources) {
   await durableStore.upsertIdentity('local', { ...owner, kind: 'human', scopes: [{ project: '*', role: 'owner' }] });
   await migrateDispatcher({ store: durableStore });
   let nowMs = 10_000;
-  const service = createDispatcherOperations({ durableStore, orgId: 'local', clock: () => nowMs, evidenceSources });
+  const service = createDispatcherOperations({ durableStore, orgId: 'local', clock: () => nowMs, evidenceSources, diagnostics });
   const { hash: _hash, ...raw } = DEFAULT_POLICY;
   const policy = createPolicy({ ...raw, version: 'board-bridge', modeByProject: { p: 'shadow', a: 'shadow', off: 'off' } });
   await service.activatePolicy('local', { expectedVersion: null, policy, reason: 'board fixture', approvalId: 'shadow' }, owner);
@@ -244,4 +244,54 @@ test('change token is transactional, follows org moves and catches dispatcher ro
   assert.ok(await version('other'));
   await f.service.tick();
   assert.deepEqual(await f.rows(), []);
+});
+
+test('a writer racing every tick cannot defer a new ready card beyond three ticks', async t => {
+  const counts = {};
+  const f = await fixture(t, undefined, { recordStep() {}, recordDuration() {}, increment(name) { counts[name] = (counts[name] || 0) + 1; } });
+  for (let id = 1; id <= 300; id++) await f.put(id);
+  await f.service.tick();
+  await f.put(301);
+  const lock = f.service.store.locked;
+  let writes = 0;
+  // One committed relevant edit in every preparation/lock gap, including fallback.
+  // The writer remains enabled through the visibility assertion.
+  f.service.store.locked = async (...args) => {
+    if (args[0] === 'local') {
+      await f.pool.query("UPDATE tasks SET extra=jsonb_set(extra,'{drill}',to_jsonb($1::text)) WHERE id=1", [`writer-${++writes}`]);
+    }
+    return lock(...args);
+  };
+  let visibleTick = null;
+  for (let tick = 1; tick <= 3; tick++) {
+    await f.service.tick();
+    if ((await f.rows()).some(row => Number(row.card) === 301)) { visibleTick = tick; break; }
+  }
+  assert.ok(visibleTick !== null, 'new ready card must be visible within three ticks while writes continue');
+  assert.equal(visibleTick, 3);
+  assert.equal(counts['dispatcher.board.discarded'], 2);
+  assert.equal(counts['dispatcher.board.lockedFallback'], 1);
+  assert.ok(writes >= 3);
+});
+
+test('only projection inputs invalidate the task change token', async t => {
+  const f = await fixture(t);
+  await f.put(1);
+  const token = async () => (await f.pool.query("SELECT revision FROM dispatcher_board_changes WHERE org_id='local'")).rows[0].revision;
+  let before = await token();
+  await f.pool.query(`UPDATE tasks SET title='new title',updated=999,assignee='seat',
+    extra=extra || '{"log":[{"text":"a note"}],"heartbeat":999,"other":"metadata"}'::jsonb WHERE id=1`);
+  assert.equal(await token(), before, 'notes, timestamps and unprojected fields do not discard preparation');
+  await f.pool.query("UPDATE tasks SET history='[{\"to\":\"done\",\"ts\":123,\"by\":\"a\"}]'::jsonb WHERE id=1");
+  assert.notEqual(await token(), before);
+  before = await token();
+  await f.pool.query("UPDATE tasks SET history=jsonb_set(history,'{0,by}','\"b\"') WHERE id=1");
+  assert.equal(await token(), before, 'history attribution is not an input');
+  for (const assignment of ["extra=jsonb_set(extra,'{drill}','\"new drill\"')", "extra=jsonb_set(extra,'{revision}','9')",
+    "extra=jsonb_set(extra,'{kind}','\"code\"')", "extra=jsonb_set(extra,'{subsystem}','\"core\"')",
+    "history=jsonb_set(history,'{0,ts}','456')", "deps='[2]'", "difficulty='hard'", "created=123", "status='done'", "project='a'"]) {
+    before = await token();
+    await f.pool.query(`UPDATE tasks SET ${assignment} WHERE id=1`);
+    assert.notEqual(await token(), before, assignment);
+  }
 });

@@ -136,3 +136,16 @@ try {
 } finally { gcDiagnostics.stop(); }
 assert.equal(disconnected, 1);
 console.log('GC attribution: queued major, delivered minor, larger synchronous work, reset and disconnect pass');
+
+const counterLines = [];
+let counterTime = 0;
+const counted = createHubDiagnostics({ now: () => counterTime, logIntervalMs: 1000, log: line => counterLines.push(line) });
+assert.equal(counted.increment('dispatcher.board.discarded'), 1);
+counted.increment('dispatcher.board.discarded');
+assert.equal(counterLines.length, 1, 'counter output is rate-limited');
+assert.equal(counted.counters()['dispatcher.board.discarded'], 2, 'suppressed logs still count');
+counterTime = 1000;
+counted.increment('dispatcher.board.discarded');
+assert.match(counterLines[1], /dispatcher.board.discarded total=3/);
+counted.increment('dispatcher.board.lockedFallback');
+assert.deepEqual(counted.counters(), { 'dispatcher.board.discarded': 3, 'dispatcher.board.lockedFallback': 1 });
