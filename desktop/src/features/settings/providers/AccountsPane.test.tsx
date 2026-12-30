@@ -223,6 +223,17 @@ describe("Settings Accounts pane", () => {
     expect(section?.querySelector(`a[aria-label="${status.label} documentation"]`)).toBeTruthy();
   });
 
+  it("says on the card that a sign-in didn't work after its window was closed, and names no file", async () => {
+    let exit: (code: number) => void = () => {};
+    const opened = vi.fn(), logins = createMachineLogins({ open: async (_machine, _agent, _bytes, ended) => { opened(); exit = ended; return { sub: 1, leave: () => {}, stop: async () => {} }; }, check: async (_machine, _agent, ended) => ended === 0 });
+    await mount(apiFor([{ ...row("unknown", 1), provider: "kimi", label: "Kimi Code", connect: "cli-login", reason: "live probe failed — ~/.kimi-code/config.toml names no host" }, { ...row("not_logged_in", 2), provider: "codex", label: "Codex", connect: "cli-login" }]), logins);
+    const card = (name: string) => host.querySelector(`[data-provider="${name}"]`)?.textContent ?? "";
+    expect(card("kimi")).toContain("What Kimi Code has left could not be read."); expect(card("kimi")).not.toMatch(/~\/|\.env|\.toml/);
+    await click(button("Sign in")); await click(button("Close")); await act(async () => { exit(1); });
+    expect(card("codex")).toContain("The sign-in to Codex didn't work."); expect(card("kimi")).not.toContain("didn't work");
+    await click(button("Try again")); expect(opened).toHaveBeenCalledTimes(2); expect(card("codex")).toContain("Finish signing in in the window.");
+    await act(async () => { exit(0); }); expect(card("codex")).not.toContain("didn't work");
+  });
   it("opens the sign-in for Codex over the page and re-probes when it ends", async () => {
     const api = apiFor([row("connected")]);
     let exit: (code: number) => void = () => {};

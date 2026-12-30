@@ -283,6 +283,15 @@ describe("when a plan cannot do it", () => {
     await show(fake(async () => OUTSIDE)); await click("Sign in to Claude"); await click("Close"); await end();
     expect(page()).toContain("Claude isn't signed in yet."); expect(button("Sign in to Claude")).toBeDefined();
   });
+  it("still knows after the app was closed that somebody signed in after the failed update", async () => {
+    const kept = new Map<string, string>(); vi.stubGlobal("localStorage", { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) });
+    const failed = (startedAt: string): MapStatus => ({ ...READY, saved: "claude", error: "Claude is not logged in on this machine. Sign in and try the map again.", progress: { done: 0, total: 9, startedAt } });
+    kept.set("trantor.signedInHere", JSON.stringify({ claude: Date.parse("2026-12-30T10:00:00Z") }));
+    await show(fake(async () => failed("2026-12-30T09:00:00Z"))); expect(host.textContent).not.toContain("isn't signed in");
+    // A run that failed for it after that sign-in still says so.
+    await act(async () => root.unmount()); root = createRoot(host);
+    await show(fake(async () => failed("2026-12-30T11:00:00Z"))); expect(host.textContent).toContain("Claude isn't signed in on this Mac.");
+  });
   it("forgets the failed run's reason once somebody signed in after it, over a map too", async () => {
     let answer: MapStatus = { ...INSIDE, error: OUT, progress: { done: 0, total: 8, startedAt: "2026-01-01T00:00:00Z" } };
     await show(fake(async () => answer)); expect(host.querySelector("h2")?.textContent).toContain("could not be made");

@@ -16,13 +16,17 @@ export type LoginTransport = {
   check: (machine: string, agent: AgentId, ended?: number | null) => Promise<boolean>;
 };
 const DEADLINE = 600_000;
-// Output stays in memory only, bounded, and is discarded on retry. Never log sign-in output.
-export function loginError(output: string): string {
-  return output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/\r/g, "\n")
-    .replace(/(?:sk-|ghp_|gho_|github_pat_)[A-Za-z0-9_-]{16,}/g, "[redacted]")
-    .replace(/Bearer\s+\S+|(?:access_token|refresh_token|password|secret|api_key)["'\s:=]+[^\s,}]+/gi, "[redacted]")
-    .replace(/\/(?:Users|home)\/[^\s/'"]+/g, "~").split("\n").filter(line => line.trim()).slice(-5).join("\n").slice(-1200);
+/** When each agent was last signed in on this Mac. It outlives the app, unlike the rows: an older failed run must not come back as "isn't signed in". */
+const SIGNED_IN = "trantor.signedInHere";
+function signedInTimes(): Partial<Record<AgentId, number>> {
+  try {
+    // SAFETY: only this file writes the record; a value that is no number is dropped where it is read.
+    return JSON.parse(localStorage.getItem(SIGNED_IN) ?? "{}") as Partial<Record<AgentId, number>> ?? {};
+  } catch { return {}; }
 }
+export function signedInHereAt(agent: AgentId): number | null { const at = signedInTimes()[agent]; return Number.isFinite(at) ? at ?? null : null; }
+function rememberSignIn(agent: AgentId, at: number) { try { localStorage.setItem(SIGNED_IN, JSON.stringify({ ...signedInTimes(), [agent]: at })); } catch { /* It then counts until the app is closed. */ } }
+// Output stays in memory only, bounded, and is discarded on retry. Never log sign-in output.
 export function createMachineLogins(transport: LoginTransport) {
   let rows: readonly Login[] = [];
   const subscribers = new Set<() => void>();
@@ -40,7 +44,9 @@ export function createMachineLogins(transport: LoginTransport) {
     const finish = async (state: Login["state"], error?: string) => {
       if (closed) return;
       closed = true; clearInterval(poll); clearTimeout(deadline);
-      update({ state, error, at: Date.now() });
+      const at = Date.now();
+      if (state === "signed-in" && machine === HERE) rememberSignIn(agent, at);
+      update({ state, error, at });
       try { if (ended === undefined) await handle?.stop(); else handle?.leave(); }
       catch { if (ended === undefined) update({ state: "failed", error: "The sign-in terminal could not be stopped. Quit Trantor before trying again." }); }
       finally { running.delete(key); }
@@ -53,8 +59,8 @@ export function createMachineLogins(transport: LoginTransport) {
         // Signing in again: the old sign-in proves nothing, only the command's own success does.
         before ??= signedIn && ended === undefined;
         if (signedIn && (!before || ended === 0)) { await finish("signed-in"); return; }
-        if (ended !== undefined) await finish("failed", `The sign-in command ended${ended === null ? "" : ` with code ${ended}`} before sign-in was confirmed.\n${loginError(row.output)}`);
-      } catch { if (ended !== undefined) await finish("failed", `Could not confirm the sign-in.\n${loginError(row.output)}`); }
+        if (ended !== undefined) await finish("failed", "It ended before you were signed in. The last lines above say why.");
+      } catch { if (ended !== undefined) await finish("failed", "It ended, but whether you are signed in could not be checked. Try again."); }
       finally { checking = false; }
     };
     const poll = setInterval(() => void check(), 3000);

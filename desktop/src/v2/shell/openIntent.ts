@@ -10,7 +10,7 @@ export type OpenIntent =
   | { kind: "change"; path: string; seat?: string }
   /** #14344: open the merge view on a conflicted file (the Workspace sidebar's Resolve). */
   | { kind: "conflict"; path: string; seat?: string }
-  | { kind: "commit"; sha: string; seat?: string };
+  | { kind: "commit"; sha: string; seat?: string; fromGraph?: boolean };
 
 const pending = new Map<string, OpenIntent>();
 const watchers = new Map<string, Set<() => void>>();

@@ -32,6 +32,6 @@ export function MachineLogin({ machine, name, agent, onClose, store = machineLog
     </>}>
     <div ref={host} aria-label={`${AGENT_NAMES[agent]} sign-in terminal`} className="h-80 bg-[var(--v2-panel)] text-[var(--v2-text)]" />
     {login?.state === "waiting" && <p role="status">Waiting for {AGENT_NAMES[agent]} to confirm</p>}
-    {(login?.error || error) && <ErrorState title="Sign-in needs attention" detail={login?.error || error} />}
+    {(login?.error || error) && <ErrorState title={`${AGENT_NAMES[agent]} isn't signed in`} detail={login?.error || error} />}
   </Dialog>;
 }

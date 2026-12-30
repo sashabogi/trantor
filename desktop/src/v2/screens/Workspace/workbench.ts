@@ -62,7 +62,11 @@ export function useWorkbench(project: string, host: WorkbenchHost = {}) {
     } else if (intent.kind === "folder") onRevealFolder?.(intent.path, seat);
     else if (intent.kind === "change") openDiff(intent.path, seat);
     else if (intent.kind === "conflict") openConflict(intent.path, seat);
-    else if (intent.kind === "commit") openHistory(seat, intent.sha);
+    else if (intent.kind === "commit") {
+      openHistory(seat, intent.sha);
+      if (intent.fromGraph) setGraphBack({ project, sha: intent.sha });
+      else clearGraphBack();
+    }
     else if (intent.machine && seat) openRemote(seat, intent.machine);
     else { onSourceControl?.(seat); openHistory(seat); }
   }, [project, openFile, openDiff, openConflict, openHistory, openRemote, onRevealFolder, onSourceControl]);

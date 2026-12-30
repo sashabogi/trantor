@@ -99,12 +99,14 @@ describe("embedded classic lenses", () => {
     expect(takeOpenIntent(project)).toEqual({ kind: "file", path: "server/orders.mjs", fromGraph: true });
     expect(currentGraphBack()).toEqual({ project, path: "server/orders.mjs" });
     press("Commit 2222222");
-    expect(takeOpenIntent(project)).toEqual({ kind: "commit", sha: "2222222" });
+    expect(takeOpenIntent(project)).toEqual({ kind: "commit", sha: "2222222", fromGraph: true });
+    expect(currentGraphBack()).toEqual({ project, sha: "2222222" });
     press("The parts");
     const input = host.querySelector<HTMLInputElement>('input[aria-label="Ask about this project"]');
     act(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "What is slow?"); input?.dispatchEvent(new Event("input", { bubbles: true })); });
     act(() => { input?.form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
     expect(takeSavedPrompt(project)?.text).toBe("On the project map: What is slow?");
+    expect(currentGraphBack()).toEqual({ project, question: true });
     expect(gone).toEqual(["workspace", "workspace", "workspace"]);
   });
 });

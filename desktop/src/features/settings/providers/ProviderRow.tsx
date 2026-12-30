@@ -22,5 +22,7 @@ export function stateReason({ state, reason, label, connect, auth, binary }: Pro
     const machines = /signed in on ([^;]+);/.exec(reason)?.[1];
     return `Sign in to use ${label} on this Mac.${machines ? ` It is signed in on ${machines}.` : ""}`;
   }
-  return reason.replace(/ — run:? .*$/, "");
+  const words = reason.replace(/ — run:? .*$/, "");
+  // A reason that names a file is for a terminal.
+  return /(?:^|[\s(])(?:~|\/[\w.-]+)\/\S/.test(words) ? `What ${label} has left could not be read.` : words;
 }

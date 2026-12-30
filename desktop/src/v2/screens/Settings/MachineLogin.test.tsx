@@ -49,3 +49,11 @@ it("signing in again does not close from the previous success", async () => {
   expect(w.stop).toHaveBeenCalledOnce();
   expect(store.get("dialog-fixture", "codex")?.state).toBe("waiting");
 });
+it("a failed sign-in says so in plain words and leaves the terminal's own lines to the terminal", async () => {
+  const w = setup(); let end: (code: number | null) => void = () => {};
+  store = createMachineLogins({ open: async (_machine, _agent, bytes, ended) => { end = ended; bytes(new TextEncoder().encode("OAuth error 7f3\n")); return { sub: 7, leave: () => {}, stop: w.stop }; }, check: async () => false });
+  await act(async () => root!.render(<MachineLogin machine="dialog-fixture" name="Fixture" agent="codex" onClose={w.close} store={store} terminal={async () => () => {}} />));
+  await act(async () => { end(1); await vi.advanceTimersByTimeAsync(1); });
+  expect(host.textContent).toContain("Codex isn't signed in"); expect(host.textContent).toContain("It ended before you were signed in.");
+  for (const word of ["OAuth error", "code 1", "confirmed"]) expect(host.querySelector('[role="alert"]')?.textContent).not.toContain(word);
+});

@@ -22,6 +22,9 @@ import { Omnibox } from "./Omnibox";
 import { peekReviewMessage, takeReviewMessage, type ReviewMessage } from "../../ui/ScmSidebar/reviewScope";
 import { isWorktreeScope } from "../Code/scopeGitApi";
 import type { ReviewDraft } from "./reviewDraft";
+import { MapQuestionBar } from "./MapQuestionBar";
+import { currentGraphBack } from "../../shell/graphBack";
+import type { GraphOrigin } from "../../../features/code/graph/graphOrigin";
 import { useActivePane } from "../../ui/useActivePane";
 // One host per seat survives layout changes and document switches within a project.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -348,6 +351,14 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
     }
     setChatFocusTick(n => n + 1);
   });
+  // A question asked on the map brings its chat to the front, once; an answer nobody sees looks like nothing happened.
+  const orchestratorKey = s.orchestrator?.key;
+  useEffect(() => {
+    const asked = currentGraphBack();
+    if (!orchestratorKey || asked?.project !== project || !("question" in asked) || followed.has(asked)) return;
+    followed.add(asked);
+    focusOrchestratorChat();
+  }, [project, orchestratorKey, focusOrchestratorChat]);
   const focusSeat = (key: string) => {
     setSelKey(key);
     const target = seats.find(seat => seat.key === key);
@@ -541,6 +552,7 @@ function SessionNavigation(s: WorkspaceModel) {
     orchestratorLive, wake, onNavigate, tab, selectView, diff, message } = s;
   return (
     <>
+      <MapQuestionBar project={project} live={orchestratorLive !== false} visible={!s.docsShown} onNavigate={onNavigate} />
       <SeatStrip compact={dev} previews={previews} project={project} seats={seats} selectedKey={selected?.key} onSelect={focusSeat} layout={layout} onLayout={pickLayout}
         onBrowser={s.toggleBrowser} browserOpen={s.browserShown}
         liveButton={s.live.supported ? <button className="live-button" aria-label={ringItems(s.live.items).length ? `Live: ${liveLabel(ringItems(s.live.items))}` : "Live"} aria-pressed={s.liveShown} onClick={() => { if (s.liveShown) s.live.close(); else s.live.open(); }}><LiveRing items={s.live.items} size={22} pulseScope={`chat:${project}`} /> Live</button> : undefined} crew={crew} cards={data.cards} mayDo={mayDo} needs={needs} proposals={data.proposals} pendingAsks={data.pendingAsks} seenAt={s.seenAt} />
@@ -668,6 +680,9 @@ function useBrowserMotion(s: WorkspaceModel) {
     return () => motion.cancel();
   }, [s.browserFull, s.sessionCenter, s.workspaceRef]);
 }
+
+/** The questions whose chat was already brought to the front. */
+const followed = new WeakSet<GraphOrigin>();
 
 export function WorkspaceScreen(props: ScreenProps) {
   if (props.project === "trantor-duty") return <DutyWorkspace client={props.client} />;

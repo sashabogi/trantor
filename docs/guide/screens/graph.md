@@ -29,7 +29,7 @@ A project that isn't on this Mac shows the map made on the machine that has it.
 ## The parts
 
 - Click a card to see what the part is, what it uses, who uses it and what changed in it.
-- Open it to see its inner parts, or its files under plain names. A file opens in the Workspace, with a way back to the map.
+- Open it to see its inner parts, or its files under plain names. A file opens in the Workspace, with a way back to the map. A commit and a question have the same way back.
 - The buttons at the top right make the cards smaller or larger. The middle one fits the map to the window.
 - A project with many parts opens with its main ones. A click shows the rest.
 
@@ -45,7 +45,7 @@ The last days in plain words, with the touched parts marked. Click a change to s
 
 ## Find and ask
 
-**Find a part or a file** looks in names, purposes and paths. The box at the bottom of the side panel sends a question to the project's own chat, and says which part you were looking at.
+**Find a part or a file** looks in names, purposes and paths. The box at the bottom of the side panel sends a question to the project's own chat, and says which part you were looking at. If no orchestrator is running, the question waits over the chat until one does, also when you close the app. **Don't send** takes it back.
 
 ## Keys
 

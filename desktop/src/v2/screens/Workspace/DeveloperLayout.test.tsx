@@ -12,7 +12,8 @@ import { sendBottomPanel } from "../../ui/BottomPanel/state";
 import { HubClient, type Peer } from "../../../shared/api/client";
 import { LENS_SCREENS, screenOf } from "../../routes";
 import { getCommands } from "../../shell/commands";
-import { clearGraphBack, currentGraphBack } from "../../shell/graphBack";
+import { runSavedPrompt, takeSavedPrompt } from "../../shell/savedPromptIntent";
+import { clearGraphBack, currentGraphBack, setGraphBack } from "../../shell/graphBack";
 import { setOpenIntent, takeOpenIntent } from "../../shell/openIntent";
 import { MODE_CONFIG, MODE_KEY, saveMode } from "../../shell/shellMode";
 import { expandedKey } from "../../ui/useExplorerData";
@@ -574,6 +575,30 @@ describe("intents that opened Code land in the Workspace", () => {
     await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "[", metaKey: true, cancelable: true })); });
     expect(gone).toEqual(["graph"]);
     expect(currentGraphBack()).toBeNull();
+  });
+});
+
+describe("from the map (#19047)", () => {
+  const chip = () => host.querySelector<HTMLElement>('[data-testid="back-to-graph"]');
+  it("a commit offers the way back, and only that commit", async () => {
+    setOpenIntent("trantor", { kind: "commit", sha: "abc1234", fromGraph: true });
+    const gone: string[] = [];
+    await mount(s => gone.push(s));
+    expect(chip()).not.toBeNull();
+    await act(async () => { setOpenIntent("trantor", { kind: "commit", sha: "def5678" }); });
+    expect(chip()).toBeNull();
+    await act(async () => { setOpenIntent("trantor", { kind: "commit", sha: "abc1234", fromGraph: true }); });
+    await click(chip()); expect(gone).toEqual(["graph"]);
+  });
+  it("a question stands there until it is sent, can be taken back, and offers the way back", async () => {
+    runSavedPrompt("trantor", { id: "map-question", name: "Question on the map", text: "On the project map: What is slow?" });
+    setGraphBack({ project: "trantor", question: true });
+    const gone: string[] = [];
+    await mount(s => gone.push(s));
+    const bar = () => host.querySelector("[data-map-question]");
+    expect(bar()?.textContent).toContain("Not sent yet."); expect(bar()?.textContent).toContain("What is slow?");
+    await click(button("Don't send")); expect(bar()?.textContent).not.toContain("What is slow?"); expect(takeSavedPrompt("trantor")).toBeNull();
+    await click(chip()); expect(gone).toEqual(["graph"]); expect(bar()).toBeNull();
   });
 });
 

@@ -6,9 +6,8 @@ import type { HubClient } from "../../../shared/api/client";
 import { useTasks } from "../../../shared/tasks";
 import { conflictPaths } from "../../../features/code/gitApi";
 import { BackToGraph } from "../../../features/code/graph/BackToGraph";
-import { isGraphBackKey, type GraphOrigin } from "../../../features/code/graph/graphOrigin";
 import type { Navigate } from "../../routes";
-import { clearGraphBack, currentGraphBack, watchGraphBack } from "../../shell/graphBack";
+import { useGraphBack } from "../../shell/useGraphBack";
 import { useShellMode } from "../../shell/shellMode";
 import type { AskSeat } from "../Code/AskControls";
 import type { PickerActions } from "../Code/BranchPicker";
@@ -107,25 +106,6 @@ function Body({ tab, p, acts, picker, onError }: { tab: CodeTab; p: DocumentArea
   );
 }
 
-function useGraphOrigin(project: string, activePath: string | null, onNavigate: Navigate, visible: boolean) {
-  const [origin, setOrigin] = useState<GraphOrigin | null>(currentGraphBack);
-  useEffect(() => watchGraphBack(() => setOrigin(currentGraphBack())), []);
-  const back = useCallback(() => { clearGraphBack(); onNavigate("graph"); }, [onNavigate]);
-  // Cmd+[ (browser-style back) returns to the graph; a field being typed in keeps the key.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!visible || !origin || origin.project !== project) return;
-      if (!isGraphBackKey(e) || e.defaultPrevented) return;
-      if (e.target instanceof Element && e.target.closest("textarea, input, .monaco-editor")) return;
-      e.preventDefault();
-      back();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [origin, project, back, visible]);
-  return { origin: origin?.project === project && origin.path === activePath ? origin : null, back };
-}
-
 export function DocumentArea(p: DocumentAreaProps) {
   const { bench } = p;
   const { docs } = bench;
@@ -143,15 +123,15 @@ export function DocumentArea(p: DocumentAreaProps) {
     onMessage: p.onMessageSeat,
     onCopy: copy,
   };
-  const activePath = active?.kind === "file" ? active.path ?? null : null;
-  const graph = useGraphOrigin(p.project, activePath, p.onNavigate, p.visible);
+  const at = active?.kind === "file" ? { path: active.path } : active?.kind === "history" ? { sha: active.sha } : {};
+  const graph = useGraphBack(p.project, at, p.onNavigate, p.visible);
   return (
     <section aria-label="Documents" data-region="documents" className="flex min-h-0 min-w-0 flex-1 flex-col">
       {active && (
         <div data-context-row className="flex h-8 shrink-0 items-center gap-2 border-b border-[var(--v2-edge)] bg-[var(--v2-panel-2)] px-3 text-v2-body text-[var(--v2-muted)]">
           {active && <span className="v2-mono min-w-0 flex-1 truncate text-[var(--v2-text-2)]" title={active.path ?? active.label}>{active.path ?? active.label}</span>}
           {active && <span className="shrink-0 truncate" data-doc-scope>{active.kind === "remote" ? `${active.scope} on ${active.machine}, read only` : scopeName(active.scope)}</span>}
-          {graph.origin && <BackToGraph origin={graph.origin} project={p.project} activePath={activePath} onBack={graph.back} />}
+          {graph.origin && <BackToGraph origin={graph.origin} project={p.project} at={at} onBack={graph.back} />}
         </div>
       )}
       {notice && <button type="button" role="alert" onClick={() => setNotice(null)} title="Dismiss" className="border-0 border-b border-[var(--v2-edge)] bg-[var(--v2-bad-soft)] px-4 py-1.5 text-left text-v2-body text-[var(--v2-bad)]">{notice}</button>}

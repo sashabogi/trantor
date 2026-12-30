@@ -21,7 +21,7 @@ export function readTrouble(error: string | null): { plan: MapNamer | null; kind
 }
 
 /** Signing in, as the page needs it. `ended`: the plan whose sign-in was over while this page was open. */
-export type PlanSignIn = Pick<SignInHere, "of" | "open" | "cancel"> & { ended: MapNamer | null; checking: boolean };
+export type PlanSignIn = Pick<SignInHere, "of" | "signedInAt" | "open" | "cancel"> & { ended: MapNamer | null; checking: boolean };
 export type PlanChoice = ReturnType<typeof usePlan>;
 /** The plan in the field: picked here, else the saved one, else the one that failed, else one that can start. Over a map that Settings gives no agent it stays empty until somebody chooses. */
 export function usePlan(status: MapStatus, error: string, signIn: PlanSignIn) {
@@ -30,7 +30,7 @@ export function usePlan(status: MapStatus, error: string, signIn: PlanSignIn) {
   const saved = (status.saved === undefined || status.saved === "auto" ? known?.with : status.saved) ?? null, none = status.map !== null && status.saved === null;
   const plan: MapNamer | null = picked ?? (none ? null : saved ?? told?.plan ?? available?.[0] ?? "codex");
   // Signed in after the run that failed for it: that reason is gone, whatever the last run wrote down.
-  const since = (p: MapNamer) => { const row = signIn.of(p); return row?.state === "signed-in" && !(Date.parse(status.progress?.startedAt ?? "") >= (row.at ?? 0)); };
+  const since = (p: MapNamer) => { const row = signIn.of(p), at = signIn.signedInAt(p) ?? (row?.state === "signed-in" ? row.at ?? 0 : null); return at !== null && !(Date.parse(status.progress?.startedAt ?? "") >= at); };
   const trouble = told?.kind === "login" && [told.plan ?? plan].some(p => p !== null && since(p)) ? null : told;
   const missing = (p: MapNamer) => possible !== undefined && !possible.includes(p);
   const signedOut = (p: MapNamer) => !missing(p) && ((available !== undefined && !available.includes(p)) || (trouble?.kind === "login" && trouble.plan === p));

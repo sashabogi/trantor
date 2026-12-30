@@ -53,7 +53,7 @@ function SectionHeader({ status }: { status: ProviderStatus }) {
 
 /** The way to sign in: the window for the agents that have one, else a terminal in the project's Workspace. */
 function useSignInPress({ status, project, api, onBusy, onChanged, onError, signIn }: ProviderAccountSectionProps) {
-  const agent = WINDOWED.find(id => id === status.provider), waiting = agent !== undefined && signIn?.of(agent)?.state === "waiting";
+  const agent = WINDOWED.find(id => id === status.provider), state = agent && signIn?.of(agent)?.state, waiting = state === "waiting", failed = state === "failed", show = () => { if (agent) signIn?.open(agent); };
   const login = async () => {
     if (agent && signIn) { signIn.open(agent); return; }
     onBusy(true);
@@ -67,8 +67,9 @@ function useSignInPress({ status, project, api, onBusy, onChanged, onError, sign
     }
   };
   const out = status.connect === "cli-login" && status.binary.installed && (status.state === "not_logged_in" || status.state === "expired");
-  return { login, out: out && !waiting, notice: waiting && signIn && <div role="status" className="flex flex-wrap items-center gap-2 text-[12px]"><span className="flex-1">Finish signing in in the window.</span>
-    <button type="button" className="tr-input" onClick={() => signIn.open(agent)}>Show the window</button>
+  return { login, out: out && !waiting && !failed, notice: failed && signIn ? <div role="status" className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--color-tr-fail)]"><span className="flex-1">The sign-in to {status.label} didn't work.</span>
+    <button type="button" className="tr-input" onClick={show}>Try again</button></div> : waiting && agent && signIn && <div role="status" className="flex flex-wrap items-center gap-2 text-[12px]"><span className="flex-1">Finish signing in in the window.</span>
+    <button type="button" className="tr-input" onClick={show}>Show the window</button>
     <button type="button" className="tr-input" onClick={() => signIn.cancel(agent)}>Cancel</button></div> };
 }
 function SignInButton({ status, busy, press }: { status: ProviderStatus; busy: boolean; press: () => Promise<void> }) {
@@ -146,7 +147,7 @@ function KeyAccountSection(props: ProviderAccountSectionProps) {
       <div className="flex items-center justify-between gap-3">
         <div>
           <div className="text-[13px] font-medium">API key</div>
-          <p className="mt-0.5 text-[11.5px] text-[var(--color-tr-muted)]">Verified live before Trantor saves it to <code>~/.agent-bus/.env</code>.</p>
+          <p className="mt-0.5 text-[11.5px] text-[var(--color-tr-muted)]">Tried out live before Trantor saves it on this Mac.</p>
         </div>
         <span className="tr-chip shrink-0">{status.auth.present ? "Saved" : "Not saved"}</span>
       </div>

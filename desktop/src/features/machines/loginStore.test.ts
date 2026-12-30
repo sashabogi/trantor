@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { createMachineLogins, HERE, type LoginTransport } from "./loginStore";
+import { createMachineLogins, HERE, signedInHereAt, type LoginTransport } from "./loginStore";
 afterEach(() => vi.useRealTimers());
 function fixture() {
   vi.useFakeTimers();
@@ -42,10 +42,20 @@ it("hands the command's own result to the check, and says why this Mac could not
   await w.store.start(HERE, "codex"); expect(w.store.get(HERE, "codex")?.error).toContain("older than this app needs");
   await w.store.start("fixture", "codex"); expect(w.store.get("fixture", "codex")?.error).toContain("Check the machine's connection");
 });
+it("keeps when this Mac was last signed in, for after the app was closed; a failure or another machine doesn't change it", async () => {
+  const kept = new Map<string, string>(); vi.stubGlobal("localStorage", { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) });
+  const w = fixture(); vi.mocked(w.transport.check).mockImplementation(async (_machine, _agent, ended) => ended === 0);
+  const run = async (machine: string, agent: "claude" | "codex", code: number) => { await w.store.start(machine, agent); w.exit(code); await vi.advanceTimersByTimeAsync(1); };
+  await run("fixture", "claude", 0); await run(HERE, "claude", 1); expect(signedInHereAt("claude")).toBeNull();
+  await run(HERE, "claude", 0); const at = w.store.get(HERE, "claude")?.at; expect(signedInHereAt("claude")).toBe(at);
+  await vi.advanceTimersByTimeAsync(5000); await run(HERE, "claude", 1); await run(HERE, "codex", 0);
+  expect(signedInHereAt("claude")).toBe(at); expect(signedInHereAt("codex")).toBeGreaterThan(at ?? Infinity);
+  vi.unstubAllGlobals();
+});
 it("shows a failed command and supports retry", async () => {
   const w = fixture(); await w.store.start("fixture", "codex");
   w.exit(3); await vi.advanceTimersByTimeAsync(1);
-  expect(w.store.get("fixture", "codex")).toMatchObject({ state: "failed", error: expect.stringContaining("code 3") });
+  expect(w.store.get("fixture", "codex")).toMatchObject({ state: "failed", error: "It ended before you were signed in. The last lines above say why." });
   await w.store.start("fixture", "codex");
   expect(w.transport.open).toHaveBeenCalledTimes(2);
 });

@@ -23,7 +23,7 @@ const click = (el: Element | null) => {
 };
 describe("BackToGraph", () => {
   const render = (origin: { project: string; path: string } | null, project: string, activePath: string | null, onBack = () => {}) =>
-    act(() => root.render(<BackToGraph origin={origin} project={project} activePath={activePath} onBack={onBack} />));
+    act(() => root.render(<BackToGraph origin={origin} project={project} at={{ path: activePath }} onBack={onBack} />));
 
   it("shows only for the file the graph opened, in that project", () => {
     render(null, "p", "src/a.ts");

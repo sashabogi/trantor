@@ -36,8 +36,8 @@ function ClassicLensBody({ client, project, me, lens, onNavigate }: ClassicLensP
     // #14495: the file the graph opens lands in the Workspace on its own tab, with the origin recorded so
     // the document can offer the classic "back to graph" return.
     return <GraphScreen base={client.baseUrl} project={project}
-      ask={text => { runSavedPrompt(project, { id: "map-question", name: "Question on the map", text }); onNavigate("workspace"); }}
-      openCommit={sha => { setOpenIntent(project, { kind: "commit", sha }); onNavigate("workspace"); }}
+      ask={text => { runSavedPrompt(project, { id: "map-question", name: "Question on the map", text }); setGraphBack({ project, question: true }); onNavigate("workspace"); }}
+      openCommit={sha => { setOpenIntent(project, { kind: "commit", sha, fromGraph: true }); setGraphBack({ project, sha }); onNavigate("workspace"); }}
       openFile={p => { setOpenIntent(project, { kind: "file", path: p, fromGraph: true }); setGraphBack({ project, path: p }); onNavigate("workspace"); }} />;
   }
   if (lens === "feed") return <Feed client={client} project={project} lens="feed" onLens={onLens} />;
