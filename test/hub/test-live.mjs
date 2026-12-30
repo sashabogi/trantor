@@ -182,7 +182,12 @@ test('Live limits, first/newest preservation, metadata validation and partial ex
     const id = f.make(), first = f.upload(id, 'first').entry.id;
     for (let i = 0; i < 65; i++) f.upload(id, `image-${i}`);
     const row = f.live.item('alpha', id);
-    assert.equal(row.entries.length, 60); assert.equal(row.entries[0].id, first); assert.equal(row.entries.at(-1)._upload, 'image-64');
+    // #18964: nothing is dropped; 61 and more files stay, the cap is 500 with a clear 413.
+    assert.equal(row.entries.length, 66); assert.equal(row.entries[0].id, first); assert.equal(row.entries.at(-1)._upload, 'image-64');
+    for (let i = 0; i < 500 - 66; i++) f.upload(id, `fill-${i}`);
+    assert.equal(row.entries.length, 500);
+    assert.throws(() => f.upload(id, 'over-limit'), /500 file/);
+    assert.equal(row.entries.length, 500);
     assert.throws(() => f.upload(id, 'huge', { size: LIVE_LIMITS.file + 1 }), /64 MiB/);
     assert.throws(() => f.upload(id, 'large-piece', { size: LIVE_LIMITS.file, data: Buffer.alloc(LIVE_LIMITS.piece + 1).toString('base64') }), /2 MiB/);
     for (const bad of [{ place: 'x'.repeat(61) }, { step: 'x'.repeat(121) }, { costText: 'x'.repeat(61) },
@@ -194,10 +199,14 @@ test('Live limits, first/newest preservation, metadata validation and partial ex
     f.live.update('alpha', { id, log: Array(500).fill('first') }, {});
     f.live.update('alpha', { id, log: ['last'], kind: 'future-kind', unknown: true }, {});
     assert.equal(row.log.length, 500); assert.equal(row.log.at(-1), 'last'); assert.equal(row.kind, 'job');
-    for (let i = 0; i < 31; i++) f.upload(id, `partial-${i}`, { size: LIVE_LIMITS.file, data: 'iQ==' });
-    assert.throws(() => f.upload(id, 'over-project', { size: LIVE_LIMITS.file, data: 'iQ==' }), /2 GiB/);
+    // Round 2: a full item refuses a new upload in reserve, before a byte is sent.
+    assert.throws(() => f.upload(id, 'full-partial', { size: LIVE_LIMITS.file, data: 'iQ==' }), /500 file/);
+    // The project limit: 31 partial uploads of 64 MiB nearly fill the 2 GiB, the next is refused.
+    const fresh = f.make();
+    for (let i = 0; i < 31; i++) f.upload(fresh, `partial-${i}`, { size: LIVE_LIMITS.file, data: 'iQ==' });
+    assert.throws(() => f.upload(fresh, 'over-project', { size: LIVE_LIMITS.file, data: 'iQ==' }), /2 GiB/);
     f.advance(10 * 60e3); f.live.sweep(); assert.equal(f.state.liveUploads.length, 0);
-    assert.equal(f.upload(id, 'after-expiry', { size: LIVE_LIMITS.file, data: 'iQ==' }).offset, 1);
+    assert.equal(f.upload(fresh, 'after-expiry', { size: LIVE_LIMITS.file, data: 'iQ==' }).offset, 1);
     assert.deepEqual(Object.keys(f.events[0]).sort(), ['id', 'project', 'rev', 'state', 'type']);
   } finally { f.close(); }
 });

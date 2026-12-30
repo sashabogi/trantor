@@ -64,6 +64,6 @@ export function finished(core, canRead, person, query = {}) {
   }
   const rows = core.state.liveItems.filter(row => row.state !== 'running' && canRead(row.project) && (!before || order(row, before) > 0)).sort(order);
   const page = rows.slice(0, limit), last = page.at(-1);
-  return { items: page.map(row => core.view(row, false, person)),
+  return { items: page.map(row => core.view(row, false, person, false)),
     nextBefore: rows.length > limit ? Buffer.from(JSON.stringify([last.endedAt, last.project, last.id])).toString('base64url') : null };
 }

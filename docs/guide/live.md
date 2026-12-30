@@ -40,8 +40,26 @@ Agent briefs omit the Live instruction when the last observed answer from that h
 
 ## Files and access
 
-Live accepts PNG, JPEG, WebP, HEIC, GLB, USDZ, MP4, MOV, WebM, M4A, MP3 and WAV, recognized by their bytes. Files are at most 64 MiB, sent in pieces of at most 2 MiB. Repeating a piece is safe, including after a hub restart. Unfinished uploads expire after ten minutes. The project limit is 2 GiB, including reserved uploads. Each item keeps 60 entries: the first and newest stay while the oldest middle entries are removed.
+Live accepts PNG, JPEG, WebP, HEIC, GLB, USDZ, MP4, MOV, WebM, M4A, MP3 and WAV, recognized by their bytes. Files are at most 64 MiB, sent in pieces of at most 2 MiB. Repeating a piece is safe, including after a hub restart. Unfinished uploads expire after ten minutes. The project limit is 2 GiB, including reserved uploads. An item keeps up to 500 files; the 501st is refused with a clear 413, nothing is dropped.
 
 The hub stores files privately under its data directory and keeps the facts in its JSON or Postgres store. Only the maker's key, the project's orchestrator and its owner may change an item. A person with project write access may remove an item. Phone reads require a signed key with project read access; the public listener rejects item and file writes.
 
 An item becomes stopped when its maker and the item have both been silent for thirty minutes. Finished and stopped items expire according to the hub’s `keepDays`. Removing an item or project removes its Live copies; the project's original files are never touched.
+
+## The library
+
+One entry per thing; the versions of a thing stay inside its item, ordered by when they were made (`madeAt`, then arrival) — a file added late with an earlier `madeAt` takes its chronological place, and nothing is ever dropped: an item keeps up to 500 files, then the hub answers a clear 413. The hub numbers versions from 1; two files of one version (a tall and a wide) share the number when the second is added with `add FILE --version-of ENTRY` (or the same `versionKey`). Say what differs with `--changed "text"` (200 chars), pin when it was made with `--made "2026-12-28 14:00"`, and mark a shot or key picture as `--part` — parts are entries that are no version.
+
+```sh
+trantor live start "A film" --kind media --group Films
+trantor live add v1.mp4 --changed "first cut"
+trantor live add v2-tall.mp4 --changed "brighter sky" --format tall
+trantor live add v2-wide.mp4 --version-of <entry-id-of-v2-tall> --format wide
+trantor live add key.png --part
+```
+
+An item sits in a group — Films, Pictures, Sounds, Models, Pages — taken from what it holds until someone names one with `--group` (40 chars). `trantor live mark waits|old --id ID` waits or ages a thing: the maker, the project's orchestrator or a person may. "Looks good" is `POST /live/mark {mark: "approved"}` and only a person's key approves or chooses the current version (`current: entryId`) — never an agent; a new version of an approved thing waits again.
+
+`trantor live build "14" --has <item-id> [--has ...]` records what an app build carries, each item at its current version unless a version is named; the hub keeps the newest 200 per project and an item answers `inApp: {build, since, version}`. `trantor live move-file <entry-id> --to <item-id>` moves a file to another item of the same project, bytes included; the maker, orchestrator or owner of both may.
+
+`GET /live/library?project=&group=&mark=&q=&page=` answers the project's things without logs: each with its current entry, versions count, kind, group, mark, inApp and updatedAt, plus counts per group and per mark, and `now` with what runs. Paged at 100. `GET /live/item` adds the ordered versions and the parts. `relay_live` takes the same actions and flags (`group`, `versionOf`, `made`, `changed`, `format`, `part`, `has`, `to`).

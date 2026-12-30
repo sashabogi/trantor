@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { countsAsSeen, markSeen, finished, all } from './live-seen.mjs';
 import { quietSince, tellQuiet } from './live-quiet.mjs';
 
-export const LIVE_LIMITS = Object.freeze({ file: 64 * 1024 * 1024, piece: 2 * 1024 * 1024, project: 2 * 1024 ** 3, entries: 60 });
+export const LIVE_LIMITS = Object.freeze({ file: 64 * 1024 * 1024, piece: 2 * 1024 * 1024, project: 2 * 1024 ** 3, entries: 500 });
 const text = max => z.string().max(max).refine(v => !v.includes('\0'));
 const identifier = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/).refine(v => v !== '.' && v !== '..');
 const kinds = ['model', 'job', 'media', 'page'];
@@ -20,11 +20,15 @@ const patch = z.object({ title: text(200).optional(), machine: text(120).optiona
   progress: z.number().min(0).max(1).nullable().optional(), costText: text(60).optional(), leftText: text(60).optional(),
   note: text(500).optional(), problem: z.object({ title: text(200), lines: z.array(text(200)).max(5) }).nullable().optional(),
   offers: z.array(text(80)).max(2).optional(), savedIn: text(120).optional(), url: page.optional(),
+  group: text(40).nullable().optional(),
   log: z.array(text(200)).max(500).optional(), quietAfter: z.number().int().positive().max(7 * 24 * 60).optional(),
 });
 const fileInput = z.object({ upload: identifier, name: text(255).min(1).refine(v => !/[\\/\r\n]/.test(v) && v !== '.' && v !== '..'),
   title: text(80).default(''), size: z.number().int().positive(), sha256: z.string().regex(/^[a-f0-9]{64}$/),
-  offset: z.number().int().nonnegative(), data: z.string(), poster: identifier.nullable().optional() });
+  offset: z.number().int().nonnegative(), data: z.string(), poster: identifier.nullable().optional(),
+  role: z.enum(['version', 'part']).optional(), madeAt: z.union([z.number().int().positive(), z.string().max(60)]).optional(),
+  changed: text(200).optional(), format: z.enum(['tall', 'wide']).nullable().optional(),
+  versionOf: identifier.optional(), versionKey: text(80).optional() });
 const readableName = name => {
   const words = name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim() || name.trim() || 'Media';
   return (words.charAt(0).toUpperCase() + words.slice(1)).slice(0, 80);
@@ -32,6 +36,120 @@ const readableName = name => {
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const parse = (schema, value) => { const p = schema.safeParse(value); if (!p.success) fail(400, 'Some Live fields are invalid or too long.'); return p.data; };
+
+// #18964 — the library: groups, versions, marks. Groups a hub (or an agent) names; until then the
+// group comes from the kind of what the item holds. Older rows simply lack the fields: every
+// answer below derives them, so a base-version database reads right with no migration pass.
+const KIND_GROUPS = Object.freeze({ film: 'Films', image: 'Pictures', sound: 'Sounds', model: 'Models' });
+// An entry some other entry names as its poster is no version and no part (#18964 round 2): it
+// doesn't count, get a number, become current or name the group.
+const posterIds = row => {
+  const ids = new Set();
+  for (const entry of row.entries || []) if (entry.poster) ids.add(entry.poster);
+  return ids;
+};
+const derivedGroup = row => {
+  if (row.group) return row.group;
+  if (row.kind === 'page') return 'Pages';
+  const posters = posterIds(row);
+  const byArrival = [...(row.entries || [])].sort((a, b) => b.at - a.at);
+  // A part (key picture, shot) must not rename the film: the group follows the newest version.
+  const newest = byArrival.find(entry => versionOf(entry) && !posters.has(entry.id)) || byArrival.find(entry => !posters.has(entry.id));
+  if (newest && KIND_GROUPS[newest.type]) return KIND_GROUPS[newest.type];
+  if (row.kind === 'model') return 'Models';
+  return 'Other';
+};
+const madeAtMs = value => {
+  if (value === undefined) return null;
+  // The file schema already pinned the shape: a number is milliseconds, a string a date.
+  const numeric = Number.isFinite(value);
+  if (!numeric && !/(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(value.trim()))
+    fail(400, 'madeAt as text needs a time zone, for example "2026-12-28T14:00-05:00", or send milliseconds.');
+  const ms = numeric ? value : Date.parse(value);
+  if (!Number.isFinite(ms) || ms <= 0) fail(400, 'madeAt must be a real time, as milliseconds or a date the hub can parse.');
+  return Math.round(ms);
+};
+const versionOf = entry => (entry.role || 'version') === 'version';
+// Entries read in the one true order: madeAt, then arrival. Version groups share a versionKey (the
+// hub gives every version entry one; a sender may name it to pair tall and wide); the number is the
+// place of the group's madeAt, oldest first.
+function versionInfo(row) {
+  const byTime = [...(row.entries || [])].sort((a, b) => (a.madeAt ?? a.at) - (b.madeAt ?? b.at) || a.at - b.at);
+  const posters = posterIds(row);
+  const groups = new Map();
+  for (const entry of byTime) {
+    if (!versionOf(entry) || posters.has(entry.id)) continue;
+    const key = entry.versionKey || entry.id;
+    if (!groups.has(key)) groups.set(key, { key, madeAt: entry.madeAt ?? entry.at, firstAt: entry.at, entries: [] });
+    const group = groups.get(key);
+    group.entries.push(entry);
+    group.madeAt = Math.min(group.madeAt, entry.madeAt ?? entry.at);
+    group.firstAt = Math.min(group.firstAt, entry.at);
+  }
+  const ordered = [...groups.values()].sort((a, b) => a.madeAt - b.madeAt || a.firstAt - b.firstAt);
+  const versionOfEntry = new Map();
+  ordered.forEach((group, index) => { group.version = index + 1; for (const entry of group.entries) versionOfEntry.set(entry.id, index + 1); });
+  return { byTime, ordered, versionOfEntry };
+}
+const currentEntry = (row, info) => {
+  const posters = posterIds(row);
+  if (row.current) { const chosen = (row.entries || []).find(entry => entry.id === row.current); if (chosen && !posters.has(chosen.id)) return chosen; }
+  return info.ordered.at(-1)?.entries.at(-1) || null;
+};
+export const LIBRARY_PAGE = 100;
+// The way back to today's version (a9b7dde): strip every new field, keep every file, entry, log
+// and title. New-shape rows come out exactly as the base wrote them, so nothing reads wrong after.
+export function downgradeLiveState(state) {
+  const stripEntry = entry => { const { role, madeAt, changed, format, versionKey, ...rest } = entry; return rest; };
+  state.liveItems = (state.liveItems || []).map(row => {
+    const { group, mark, markAt, markBy, current, ...rest } = row;
+    return { ...rest, entries: (row.entries || []).map(stripEntry) };
+  });
+  delete state.liveBuilds;
+  return state;
+}
+// GET /live/library: the project's things without logs. Counts per group and per mark follow the
+// search words only, so the facets stay put while one of them is chosen.
+const libraryQuery = z.object({ q: z.string().optional(), group: z.string().optional(),
+  mark: z.string().optional(), app: z.string().optional() }).passthrough();
+function library(core, project, rawQuery = {}) {
+  const { state, inApp } = core;
+  parse(identifier, project);
+  const query = parse(libraryQuery, rawQuery);
+  const q = query.q?.trim() ? query.q.trim().toLowerCase() : '';
+  const group = query.group?.trim() || '';
+  const mark = ['waits', 'approved', 'old'].includes(query.mark) ? query.mark : '';
+  // ?app=in keeps only what an app already has, ?app=out what no build has yet.
+  const app = query.app === 'in' || query.app === 'out' ? query.app : '';
+  const summary = row => {
+    const info = versionInfo(row);
+    const current = currentEntry(row, info);
+    const strip = entry => { const { _upload, ...rest } = entry;
+      return { role: 'version', madeAt: entry.at, changed: '', format: null, ...rest }; };
+    // The poster as the Mac can show it: the entry itself, not another read per row.
+    const posterEntry = current?.poster ? (row.entries || []).find(entry => entry.id === current.poster) : null;
+    return { id: row.id, title: row.title, by: row.by, kind: row.kind, state: row.state, group: derivedGroup(row),
+      mark: row.mark ?? null, markAt: row.markAt ?? null, markBy: row.markBy ?? '', updatedAt: row.updatedAt,
+      versions: info.ordered.length, files: (row.entries || []).length, current: current ? strip(current) : null,
+      poster: posterEntry ? { id: posterEntry.id, size: posterEntry.size, sha256: posterEntry.sha256, mime: posterEntry.mime, type: posterEntry.type, name: posterEntry.name } : null,
+      inApp: inApp(row) };
+  };
+  const searched = state.liveItems.filter(row => row.project === project &&
+    (!q || row.title.toLowerCase().includes(q) || row.id.toLowerCase().includes(q) || (row.by || '').toLowerCase().includes(q)));
+  const counts = { groups: {}, marks: { waits: 0, approved: 0, old: 0 } };
+  for (const row of searched) {
+    const g = derivedGroup(row);
+    if (g) counts.groups[g] = (counts.groups[g] || 0) + 1;
+    if (row.mark) counts.marks[row.mark] = (counts.marks[row.mark] || 0) + 1;
+  }
+  const chosen = searched.filter(row => (!group || derivedGroup(row) === group) && (!mark || (row.mark ?? null) === mark) &&
+    (!app || (app === 'in') === Boolean(inApp(row))));
+  chosen.sort((a, b) => b.updatedAt - a.updatedAt);
+  const page = Math.max(1, Math.floor(Number(query.page)) || 1);
+  return { items: chosen.slice((page - 1) * LIBRARY_PAGE, page * LIBRARY_PAGE).map(summary), page, perPage: LIBRARY_PAGE,
+    total: chosen.length, pages: Math.max(1, Math.ceil(chosen.length / LIBRARY_PAGE)), counts,
+    now: searched.filter(row => row.state === 'running').slice(0, LIBRARY_PAGE).map(summary) };
+}
 
 export function liveFormat(bytes) {
   const ascii = (at, n) => bytes.subarray(at, at + n).toString('latin1');
@@ -68,12 +186,19 @@ function remove(core, project, id) {
   if (!row) return;
   state.liveItems = state.liveItems.filter(item => item !== row);
   state.liveUploads = state.liveUploads.filter(up => up.project !== project || up.item !== id);
+  // The item leaves its builds. What else a build has stays known, and a build left empty goes.
+  state.liveBuilds = (state.liveBuilds || []).flatMap(build => {
+    if (build.project !== project || !build.has.some(h => h.id === id)) return [build];
+    const has = build.has.filter(h => h.id !== id);
+    return has.length ? [{ ...build, has }] : [];
+  });
   rmSync(folder(row), { recursive: true, force: true }); changed(row);
 }
 
 function forget(core, project) {
   const { state, remove } = core;
   for (const item of state.liveItems.filter(item => item.project === project)) remove(project, item.id);
+  state.liveBuilds = (state.liveBuilds || []).filter(build => build.project !== project);
 }
 
 function sweep(core) {
@@ -142,6 +267,8 @@ function uploadInput(core, row, input) {
   const bytes = Buffer.from(b.data, 'base64');
   if (bytes.length > limits.piece) fail(413, 'Send at most 2 MiB in each Live piece.');
   if (!bytes.length || b.offset + bytes.length > b.size) fail(400, 'This Live piece has an invalid size or offset.');
+  b.madeAt = madeAtMs(b.madeAt);
+  if (b.versionOf && !row.entries.some(e => e.id === b.versionOf)) fail(400, 'versionOf must name an entry of this item.');
   if (b.poster && !row.entries.some(e => e.id === b.poster && e.type === 'image')) fail(400, 'The poster must be a picture in this item.');
   return { b, bytes };
 }
@@ -159,6 +286,9 @@ function reserve(core, row, b, type) {
   if (up && up.type !== type) fail(409, 'This upload already describes a different type.');
   if (!up) {
     if (b.offset !== 0) fail(409, 'Start this Live upload at offset zero.');
+    // No file is ever dropped: decide the item limit before a byte is on disk, so a refusal
+    // at 500 files can never take bytes a kept entry still uses (#18964 round 2).
+    if ((row.entries || []).length >= limits.entries) fail(413, `This item has reached its ${limits.entries} file limit. Start a new item and go on.`);
     if (usage(row.project) + b.size > limits.project) fail(413, 'This project has reached its 2 GiB Live limit. Remove an item first.');
     const { data: _data, offset: _offset, ...facts } = b;
     up = { ...facts, project: row.project, item: row.id, type, received: 0, updatedAt: now() };
@@ -167,28 +297,44 @@ function reserve(core, row, b, type) {
   return up;
 }
 
-function finish(core, row, up, path) {
+function finish(core, row, up, path, actor = {}) {
   const { state, markDirty, now, limits, disk, view, changed } = core;
   const bytes = readFileSync(path), format = liveFormat(bytes);
   if (hash(bytes) !== up.sha256 || !format || (up.type && format[0] !== up.type)) {
     rmSync(path, { force: true }); state.liveUploads = state.liveUploads.filter(v => v !== up); markDirty();
     fail(400, 'The file hash or its actual media type does not match.');
   }
-  const target = disk(row, up.sha256);
-  if (path !== target) renameSync(path, target);
-  const entry = { id: randomUUID(), type: format[0], mime: format[1], title: up.title.trim() || readableName(up.name), at: now(), name: up.name,
-    size: up.size, sha256: up.sha256, poster: up.poster || null, _upload: up.upload };
-  row.entries.push(entry);
-  if (row.entries.length > limits.entries) {
-    const [old] = row.entries.splice(1, 1);
-    for (const e of row.entries) if (e.poster === old.id) e.poster = null;
-    if (!row.entries.some(e => e.sha256 === old.sha256)) rmSync(disk(row, old.sha256), { force: true });
+  // Everything that can refuse decides here, before the rename: from this point on only the
+  // partial file is ever removed, never a path another entry may use (#18964 round 2).
+  if (row.entries.length >= limits.entries) {
+    rmSync(path, { force: true }); state.liveUploads = state.liveUploads.filter(v => v !== up); markDirty();
+    fail(413, `This item has reached its ${limits.entries} file limit. Start a new item and go on.`);
   }
+  const role = up.role || 'version';
+  let madeAt = up.madeAt ?? now(), versionKey = up.versionKey || null;
+  if (up.versionOf) {
+    // --version-of: this file joins that entry's version, it shares its key and madeAt.
+    const anchor = row.entries.find(e => e.id === up.versionOf);
+    if (!anchor) { rmSync(path, { force: true }); state.liveUploads = state.liveUploads.filter(v => v !== up); markDirty(); fail(400, 'versionOf must name an entry of this item.'); }
+    if (versionOf(anchor)) { versionKey = anchor.versionKey || (anchor.versionKey = anchor.id); madeAt = anchor.madeAt ?? anchor.at; }
+  }
+  const target = disk(row, up.sha256);
+  if (path !== target) {
+    // The same bytes under a new upload keep the kept file; the partial is the duplicate.
+    if (existsSync(target)) rmSync(path, { force: true }); else renameSync(path, target);
+  }
+  const entry = { id: randomUUID(), type: format[0], mime: format[1], title: up.title.trim() || readableName(up.name), at: now(), name: up.name,
+    size: up.size, sha256: up.sha256, poster: up.poster || null, _upload: up.upload,
+    role, madeAt, changed: up.changed?.trim() || '', format: up.format || null, versionKey: role === 'version' ? (versionKey || undefined) : undefined };
+  if (entry.versionKey === undefined) delete entry.versionKey;
+  row.entries.push(entry);
+  // A new version of an approved thing waits again: someone must look at it.
+  if (versionOf(entry) && row.mark === 'approved') { row.mark = 'waits'; row.markAt = now(); row.markBy = actor.name || row.markBy || ''; }
   state.liveUploads = state.liveUploads.filter(v => v !== up); changed(row);
-  return { entry: view(row).entries.at(-1), offset: up.size, complete: true };
+  return { entry: view(row).entries.find(e => e.id === entry.id), offset: up.size, complete: true };
 }
 
-function upload(core, row, input) {
+function upload(core, row, input, actor = {}) {
   const { markDirty, now, folder, partial, disk, view, uploadInput, matchPiece, reserve, finish } = core;
   const { b, bytes } = uploadInput(row, input);
   const completed = row.entries.find(e => e._upload === b.upload);
@@ -213,8 +359,100 @@ function upload(core, row, input) {
     up.received += bytes.length;
   }
   up.updatedAt = now(); markDirty();
-  if (up.received === up.size) return finish(row, up, path);
+  if (up.received === up.size) return finish(row, up, path, actor);
   return { offset: up.received, complete: false };
+}
+
+function build(core, project, input, actor) {
+  const { state, now, markDirty, find, emit } = core;
+  parse(identifier, project);
+  const b = parse(buildInput, input);
+  state.liveBuilds ||= [];
+  // A build has items at a version; a sender may name only the item and the hub records its
+  // current version.
+  const has = b.has.map(h => {
+    if (h.version) return h;
+    const row = find(project, h.id);
+    if (!row) fail(400, `This project has no Live item ${h.id}.`);
+    const info = versionInfo(row);
+    const current = currentEntry(row, info);
+    return { id: h.id, version: current ? info.versionOfEntry.get(current.id) || 1 : 0 };
+  });
+  state.liveBuilds.push({ project, name: b.name, app: b.app || '', has, at: now(), by: actor.name || '' });
+  // Kept per project, the newest 200.
+  const mine = state.liveBuilds.filter(v => v.project === project);
+  if (mine.length > 200) {
+    const drop = new Set(mine.slice(0, mine.length - 200));
+    state.liveBuilds = state.liveBuilds.filter(v => !drop.has(v));
+  }
+  markDirty();
+  // One word is enough: the open screens read their lists again.
+  const row = has.map(h => find(project, h.id)).find(Boolean);
+  if (row) emit({ type: 'live.updated', project, id: row.id, rev: row.rev, state: row.state });
+  return { ok: true, kept: state.liveBuilds.filter(v => v.project === project).length };
+}
+
+function mark(core, project, input, actor) {
+  const { find, now, changed } = core;
+  parse(identifier, project);
+  const row = find(project, input.id || input.item || '');
+  if (!row) fail(404, 'This Live item is no longer here.');
+  const fields = parse(z.object({ mark: z.enum(['waits', 'approved', 'old']).nullable().optional(), current: identifier.nullable().optional() }), input);
+  if ('mark' in fields) {
+    if (fields.mark === null) { row.mark = null; row.markAt = null; row.markBy = ''; }
+    else { row.mark = fields.mark; row.markAt = now(); row.markBy = actor.name || ''; }
+  }
+  if ('current' in fields) {
+    if (fields.current !== null && !row.entries.some(e => e.id === fields.current)) fail(400, 'current must name an entry of this item.');
+    row.current = fields.current;
+  }
+  changed(row);
+  return { item: core.view(row) };
+}
+
+function moveFile(core, project, input, actor, mayChange = () => true) {
+  const { state, find, folder, disk, changed, limits, markDirty, view } = core;
+  parse(identifier, project);
+  const b = parse(z.object({ from: identifier, to: identifier }), input);
+  const source = state.liveItems.find(row => row.project === project && (row.entries || []).some(e => e.id === b.from));
+  if (!source) fail(404, 'No entry with this id lives in this project.');
+  const target = find(project, b.to);
+  if (!target) fail(404, 'The target item is no longer here.');
+  if (target === source) fail(400, 'That entry already lives in this item.');
+  if (!mayChange(source) || !mayChange(target)) fail(403, 'Only the maker, project orchestrator or owner can move this file.');
+  // The film's poster goes with it: the picture itself, or a copy when another film here still uses it.
+  const film = source.entries.find(e => e.id === b.from);
+  const moving = [b.from];
+  const posterEntry = film?.poster ? source.entries.find(e => e.id === film.poster) : null;
+  const shared = posterEntry && source.entries.some(e => e.id !== b.from && e.poster === posterEntry.id);
+  if (posterEntry && !shared) moving.push(posterEntry.id);
+  if ((target.entries || []).length + moving.length + (shared ? 1 : 0) > limits.entries) fail(413, `This item has reached its ${limits.entries} file limit. Start a new item and go on.`);
+  const moved = [];
+  for (const id of moving) {
+    const at = source.entries.findIndex(e => e.id === id);
+    if (at >= 0) moved.push(source.entries.splice(at, 1)[0]);
+  }
+  if (shared) {
+    const { _upload, ...facts } = posterEntry, copy = { ...facts, id: randomUUID() };
+    film.poster = copy.id;
+    moved.push(copy);
+  }
+  for (const entry of moved) target.entries.push(entry);
+  mkdirSync(folder(target), { recursive: true, mode: 0o700 });
+  for (const entry of moved) {
+    const fromPath = disk(source, entry.sha256), toPath = disk(target, entry.sha256);
+    if (fromPath === toPath) continue;
+    // A twin left in the source still reads these bytes: copy, never take.
+    const twin = source.entries.some(e => e.sha256 === entry.sha256);
+    if (existsSync(toPath)) { if (!twin) rmSync(fromPath, { force: true }); }
+    else if (twin) copyFileSync(fromPath, toPath);
+    else renameSync(fromPath, toPath);
+  }
+  for (const e of source.entries) if (moving.includes(e.poster)) e.poster = null;
+  // The source must not point at what it no longer holds.
+  if (moving.includes(source.current)) source.current = null;
+  changed(source); changed(target); markDirty();
+  return { ok: true, from: source.id, to: target.id, entry: view(target).entries.find(e => e.id === b.from) };
 }
 
 function read(core, row, query) {
@@ -230,6 +468,7 @@ function read(core, row, query) {
 }
 
 const settingsPatch = z.object({ enabled: z.boolean().optional(), keepDays: z.union([z.literal(0), z.literal(7), z.literal(30)]).optional(), phone: z.boolean().optional() });
+const buildInput = z.object({ name: text(40).min(1), app: text(40).optional(), has: z.array(z.object({ id: identifier, version: z.number().int().positive().optional() })).max(10000).default([]) });
 function setSettings(core, input) {
   const { state, markDirty, emit, now, changed } = core;
   const next = parse(settingsPatch, input);
@@ -244,26 +483,47 @@ function setSettings(core, input) {
   return { ...state.liveSettings };
 }
 
-const operations = { changed, remove, forget, sweep, item, update, usage, uploadInput, matchPiece, reserve, finish, upload, read, setSettings };
+const operations = { changed, remove, forget, sweep, item, update, usage, uploadInput, matchPiece, reserve, finish, upload, read, mark, build, moveFile, setSettings };
 
 export function createLive({ state, dir, markDirty, stored, emit = () => {}, now = Date.now, limits = LIVE_LIMITS }) {
   state.liveItems ||= []; state.liveUploads ||= []; state.liveReaders ||= {};
   state.liveSettings ||= { enabled: true, keepDays: 30, phone: true };
   const settings = () => ({ ...state.liveSettings });
+  state.liveBuilds ||= [];
+  // The newest build of this project that has this item answers as its inApp.
+  const inApp = row => {
+    const builds = state.liveBuilds.filter(v => v.project === row.project);
+    for (let i = builds.length - 1; i >= 0; i--) {
+      const hit = builds[i].has.find(h => h.id === row.id);
+      if (hit) return { build: builds[i].name, since: builds[i].at, version: hit.version };
+    }
+    return null;
+  };
   const folder = row => join(dir, row.project, row.id || row.item);
   const partial = row => join(folder(row), `.upload-${hash(row.upload)}`);
   const disk = (row, sha) => join(folder(row), sha);
   const find = (project, id) => state.liveItems.find(row => row.project === project && row.id === id);
-  const view = (row, log = true, person = '') => {
+  const view = (row, log = true, person = '', detail = true) => {
     const { _key, _seen, ...item } = row;
-    const entries = item.entries.map(({ _upload, ...entry }) => entry);
-    const result = { ...item, entries, seen: countsAsSeen(core, row, person), quietSince: quietSince(row, now()) };
+    const info = versionInfo(row);
+    const posters = posterIds(row);
+    const clean = entry => { const { _upload, ...rest } = entry;
+      return { role: 'version', madeAt: entry.at, changed: '', format: null, ...rest }; };
+    const entries = info.byTime.map(entry => ({ ...clean(entry), version: info.versionOfEntry.get(entry.id) ?? null }));
+    const versions = info.ordered.map(group => ({ version: group.version, madeAt: group.madeAt,
+      changed: [...group.entries].reverse().find(entry => entry.changed)?.changed || '',
+      entries: group.entries.map(entry => ({ ...clean(entry), version: group.version })) }));
+    const parts = info.byTime.filter(entry => !versionOf(entry) && !posters.has(entry.id)).map(entry => ({ ...clean(entry), version: null }));
+    const result = { ...item, entries, versions, parts, group: derivedGroup(row), mark: row.mark ?? null, markAt: row.markAt ?? null, markBy: row.markBy ?? '',
+      current: row.current ?? null, inApp: inApp(row), seen: countsAsSeen(core, row, person), quietSince: quietSince(row, now()) };
+    // The lists carry each entry once; versions and parts answer only on the item itself.
+    if (!detail) { delete result.versions; delete result.parts; }
     if (!log) delete result.log;
     return structuredClone(result);
   };
-  const core = { told: new WeakMap(), state, dir, markDirty, stored, emit, now, settings, limits, folder, partial, disk, find, view };
+  const core = { told: new WeakMap(), state, dir, markDirty, stored, emit, now, settings, limits, folder, partial, disk, find, view, inApp };
   for (const [name, operation] of Object.entries(operations)) core[name] = (...args) => operation(core, ...args);
-  const { remove, forget, sweep, item, update, upload, read, setSettings } = core;
+  const { remove, forget, sweep, item, update, upload, read, mark, build, moveFile, setSettings } = core;
   const queues = new Map();
   function serial(project, fn) {
     const result = (queues.get(project) || Promise.resolve()).then(async () => {
@@ -272,10 +532,10 @@ export function createLive({ state, dir, markDirty, stored, emit = () => {}, now
     const settled = result.catch(() => {}).finally(() => { if (queues.get(project) === settled) queues.delete(project); });
     queues.set(project, settled); return result;
   }
-  return { setSettings, item, update, upload, read, remove, forget, sweep, serial, view, settings, lookup: find,
+  return { setSettings, item, update, upload, read, remove, forget, sweep, serial, view, settings, lookup: find, mark, build, moveFile, inApp, library: (project, query) => library(core, project, query),
     seen: (...args) => markSeen(core, ...args),
     finished: (...args) => finished(core, ...args),
-    list: (project, person) => state.liveItems.filter(row => row.project === project).sort((a, b) => b.startedAt - a.startedAt).map(row => view(row, false, person)),
+    list: (project, person) => state.liveItems.filter(row => row.project === project).sort((a, b) => b.startedAt - a.startedAt).map(row => view(row, false, person, false)),
     all: (...args) => all(core, ...args),
   };
 }

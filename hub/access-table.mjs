@@ -34,6 +34,10 @@ export const ACCESS = Object.freeze([
   post("/live/item", "write", "declared"),
   post("/live/file", "write", "declared"),
   post("/live/remove", "write", "declared", { person: "remove a Live item" }),
+  get("/live/library", "read", "declared"),
+  post("/live/mark", "read", "declared"), // the route decides: approved/current a person's key alone, waits/old maker, orchestrator or person
+  post("/live/build", "write", "declared"),
+  post("/live/move-file", "write", "declared"), // the route asks the maker/orchestrator/owner for both items
   get("/needs-you", "read", "declared", byRoute),
   post("/needs-you/defer", "read", "none", { ...byRoute, ...approves }),
   get("/", "public", "declared"),
