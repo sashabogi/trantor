@@ -701,7 +701,9 @@ impl Backend for MacBackend {
                 builder = builder.initialization_script(CLOSE_HOOK);
             }
             let builder = wire!(builder, shared, route);
-            let webview = window.add_child(builder, LogicalPosition::new(r.x, r.y), LogicalSize::new(r.w, r.h)).map_err(tauri_err)?;
+            // #18965: a new child is on screen at once, so one that is to stay hidden is made beside the window
+            let left = if spec.visible { r.x } else { -r.w };
+            let webview = window.add_child(builder, LogicalPosition::new(left, r.y), LogicalSize::new(r.w, r.h)).map_err(tauri_err)?;
             let failure_route = route.clone();
             let (tx, rx) = channel();
             // #17761: this webview's own delegate is checked before its first real load
@@ -720,6 +722,9 @@ impl Backend for MacBackend {
         if let Err(error) = child.set_visible(spec.visible) {
             let _ = child.close();
             return Err(error);
+        }
+        if !spec.visible {
+            place(&child.webview, child.adopted, r);
         }
         let webview = &child.webview;
         if (spec.zoom - 1.0).abs() > 1e-9 {

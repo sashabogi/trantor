@@ -152,6 +152,8 @@ fn unknown_use() -> bool { true }
 
 #[derive(Clone)]
 struct PageRec {
+    /// Its webview exists. Before that a place or a show sent to the backend reaches nothing.
+    built: bool,
     st: PageState,
     hidden_since: Option<Instant>,
     /// Listed without a webview, either from disk or after a hidden page was released.
@@ -182,6 +184,8 @@ struct Proj {
     active: String,
     prefs: Prefs,
     rect: Rect,
+    /// #18965: the panel said where `rect` is. Until then it is only a size to build with, never a place to show.
+    placed: bool,
     visible: bool,
     visibility_revision: u64,
     steps: Vec<Step>,
@@ -198,6 +202,7 @@ impl Proj {
             active: String::new(),
             prefs,
             rect: Rect::DEFAULT,
+            placed: false,
             visible: false,
             visibility_revision: 0,
             steps: Vec::new(),
@@ -299,9 +304,14 @@ impl Proj {
         device::ua_preset(device::effective_ua(chosen, self.prefs.emulation.as_ref())).unwrap_or(device::DEFAULT_UA)
     }
 
+    /// Whether the active page has a place on screen: its own window, or a panel that said where it is.
+    fn on_screen(&self) -> bool {
+        self.state.popped_out || (self.visible && self.placed)
+    }
+
     /// Whether a page should be on screen now.
     fn wants_shown(&self, rec: &PageRec) -> bool {
-        rec.st.id == self.active && rec.st.error.is_none() && !rec.restored && !rec.st.url.is_empty() && (self.visible || self.state.popped_out)
+        rec.st.id == self.active && rec.st.error.is_none() && !rec.restored && !rec.st.url.is_empty() && self.on_screen()
     }
 }
 
@@ -314,6 +324,7 @@ impl PageRec {
     fn unloaded(&mut self) {
         self.cap.unload();
         self.st.capture = None;
+        self.built = false;
         self.restored = true;
         self.st.restored = true;
         self.st.loading = false;
@@ -334,6 +345,7 @@ impl PageRec {
     fn blank(id: &str) -> Self {
         PageRec {
             st: PageState { id: id.to_string(), ..Default::default() },
+            built: false,
             hidden_since: None,
             restored: false,
             can_back: false,
@@ -964,7 +976,7 @@ impl BrowserCore {
             let (rect, zoom) = p.geometry();
             let ua = p.effective_ua();
             let popped = p.state.popped_out;
-            let visible = p.visible || popped;
+            let (visible, on_screen) = (p.visible || popped, p.on_screen());
             let active = p.active == page;
             let Some(r) = p.page_mut(page) else { return Ok(()) };
             if !r.restored {
@@ -979,7 +991,7 @@ impl BrowserCore {
             r.applied_zoom = zoom;
             r.applied_ua = ua.to_string();
             r.applied_rect = (!popped).then_some(rect);
-            r.shown = active && visible && r.st.error.is_none() && !r.st.url.is_empty();
+            r.shown = active && on_screen && r.st.error.is_none() && !r.st.url.is_empty();
             let spec = PageSpec { rect, visible: r.shown, ua: device::ua_string(ua).to_string(), popup: false, zoom };
             let url = if r.st.url.is_empty() { "about:blank".to_string() } else { r.st.url.clone() };
             (url, spec, reveal && !visible)
@@ -1000,10 +1012,20 @@ impl BrowserCore {
         self.update_quiet(project, |p| {
             if let Some(r) = p.page_mut(page) { r.hidden_since = None; }
         });
+        self.place_built(project, page);
         if needs_reveal { self.emitter.reveal(project); }
         self.apply_visibility(project);
         self.changed.notify_all();
         Ok(())
+    }
+
+    /// #18965: the state that announces a page goes out before its webview exists, so the panel can say
+    /// where it is while the webview is still being built. That place is applied here, before any show.
+    fn place_built(&self, project: &str, page: &str) {
+        self.update_quiet(project, |p| if let Some(r) = p.page_mut(page) { r.built = true; });
+        if let Err(e) = self.apply_layout(project) {
+            let _ = crate::changes::app_log(format!("browser place {project} {page}: {}", e.message));
+        }
     }
 
     /// Opens a server Trantor found, and only into an empty browser: a page that exists is never
@@ -1015,8 +1037,9 @@ impl BrowserCore {
         self.create_page(project, Some(url), false, true).map(|_| true)
     }
 
-    /// Makes a page and activates it. `user` is true for the operator's own actions (the tab is
-    /// then on screen), false for agents and sites (the tab is brought forward when it is not).
+    /// Makes a page and activates it. `user` is true for the operator's own actions, false for agents
+    /// and sites (the tab is brought forward when it is not on screen). Neither shows it: only the panel
+    /// knows whether it is there and where, and asks for it with `open` or `set_visible`.
     pub fn create_page(&self, project: &str, url: Option<&str>, popup: bool, user: bool) -> BrowserResult<String> {
         self.make_page(project, url, popup, user, None)
     }
@@ -1032,9 +1055,6 @@ impl BrowserCore {
         let (id, spec, needs_reveal) = {
             let mut g = lock(&self.projects);
             let p = self.entry(&mut g, project);
-            if user {
-                p.visible = true;
-            }
             p.next_page += 1;
             let id = format!("pg{}", p.next_page);
             let (rect, zoom) = p.geometry();
@@ -1056,7 +1076,7 @@ impl BrowserCore {
                 rec.applied_rect = Some(rect);
             }
             let needs_reveal = !user && url.is_some() && !p.visible && !p.state.popped_out;
-            let visible = url.is_some() && (p.visible || p.state.popped_out);
+            let visible = url.is_some() && p.on_screen();
             rec.shown = visible;
             p.pages.push(rec);
             p.active = id.clone();
@@ -1074,6 +1094,7 @@ impl BrowserCore {
             });
             return Err(e);
         }
+        self.place_built(project, &id);
         if needs_reveal {
             self.emitter.reveal(project);
         }
@@ -1136,7 +1157,8 @@ impl BrowserCore {
             p.pages
                 .iter_mut()
                 .zip(wants)
-                .filter(|(r, w)| r.shown != *w || (hide_all && !r.restored))
+                // one still being built gets its show or hide right after
+                .filter(|(r, w)| r.built && (r.shown != *w || (hide_all && !r.restored)))
                 .map(|(r, w)| {
                     r.shown = w;
                     (r.st.id.clone(), w)
@@ -1174,7 +1196,7 @@ impl BrowserCore {
             let popped = p.state.popped_out;
             p.pages
                 .iter_mut()
-                .filter(|r| !r.restored)
+                .filter(|r| r.built && !r.restored)
                 .filter_map(|r| {
                     let rect = (!popped && r.applied_rect != Some(frame)).then(|| {
                         r.applied_rect = Some(frame);
@@ -1188,15 +1210,20 @@ impl BrowserCore {
                 })
                 .collect()
         };
+        let mut result = Ok(());
         for (id, rect, zoom) in plan {
             if let Some(r) = rect {
-                self.backend.set_rect(project, &id, r)?;
+                if let Err(e) = self.backend.set_rect(project, &id, r) {
+                    // not applied, so the same place is sent again next time
+                    self.update_quiet(project, |p| if let Some(page) = p.page_mut(&id) { page.applied_rect = None; });
+                    result = Err(e);
+                }
             }
             if let Some(z) = zoom {
                 self.backend.set_zoom(project, &id, z)?;
             }
         }
-        Ok(())
+        result
     }
 
     /// Switches pages whose user agent is no longer the one in force, then reloads them.
@@ -1235,6 +1262,7 @@ impl BrowserCore {
         let mut revision = 0;
         self.update_quiet(project, |p| {
             p.rect = rect;
+            p.placed = true;
             revision = p.visibility_revision;
         });
         self.ensure_live(project, false)?;
@@ -1252,6 +1280,7 @@ impl BrowserCore {
             }
             self.apply_visibility(project);
         } else if let Some(url) = url {
+            self.update_quiet(project, |p| p.visible = true);
             self.create_page(project, Some(&url), false, true)?;
         } else {
             self.update(project, |p| p.visible = false);
@@ -1263,6 +1292,8 @@ impl BrowserCore {
         self.set_visible(project, false)?;
         self.backend.claim_workspace(project)?;
         self.update_quiet(project, |p| {
+            // that place was in the other window
+            p.placed = false;
             for page in &mut p.pages { page.applied_rect = None; }
         });
         Ok(())
@@ -1270,11 +1301,13 @@ impl BrowserCore {
 
     pub fn release_workspace(&self, project: &str) -> BrowserResult<()> {
         self.set_visible(project, false)?;
+        self.update_quiet(project, |p| p.placed = false);
         if self.backend.release_workspace(project)? {
             self.update(project, |p| {
                 for page in &mut p.pages {
                     page.cap.unload();
                     page.st.capture = None;
+                    page.built = false;
                     page.restored = true;
                     page.st.restored = true;
                     page.shown = false;
@@ -1287,8 +1320,14 @@ impl BrowserCore {
 
     pub fn set_rect(&self, project: &str, rect: Rect) -> BrowserResult<()> {
         let rect = rect.sane();
-        self.update_quiet(project, |p| p.rect = rect);
-        self.apply_layout(project)
+        self.update_quiet(project, |p| {
+            p.rect = rect;
+            p.placed = true;
+        });
+        self.apply_layout(project)?;
+        // the first place is what a page made before it was waiting for
+        self.apply_visibility(project);
+        Ok(())
     }
 
     pub fn set_visible(&self, project: &str, visible: bool) -> BrowserResult<()> {

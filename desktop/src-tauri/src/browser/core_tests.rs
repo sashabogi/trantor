@@ -20,7 +20,7 @@ struct Fake {
     /// When set, a page never reports its load finishing (as a hidden page did in the field).
     mute_loads: std::sync::atomic::AtomicBool,
     found: std::sync::atomic::AtomicBool,
-    /// #14549: like the real backend, refuse to show or hide a page whose webview does not exist yet.
+    /// #14549: like the real backend, refuse to show, hide or place a page whose webview does not exist yet.
     strict_visible: std::sync::atomic::AtomicBool,
     /// #14549: how long building a webview takes (the real one took ~60 ms in the field).
     open_delay_ms: std::sync::atomic::AtomicU64,
@@ -117,6 +117,9 @@ impl Backend for Fake {
         Ok(())
     }
     fn set_rect(&self, project: &str, page: &str, rect: Rect) -> BrowserResult<()> {
+        if self.strict_visible.load(std::sync::atomic::Ordering::SeqCst) && !lock(&self.pages).iter().any(|(p, g)| p == project && g == page) {
+            return Err(BrowserError::new("not_found", format!("no page {page} in this project's browser")));
+        }
         self.log(format!("rect {project} {page} {},{},{},{}", rect.x, rect.y, rect.w, rect.h));
         Ok(())
     }
@@ -1238,7 +1241,68 @@ fn a_new_page_made_while_the_tab_is_hidden_reveals_it_and_shows_when_the_tab_doe
     assert_eq!(*lock(&r.rec.reveals), vec!["p".to_string()]);
     assert!(r.fake.calls()[0].contains("visible=false"));
     r.core.set_visible("p", true).expect("tab shown");
+    assert_eq!(r.fake.last("visible p pg1"), None, "nobody said where yet");
+    r.core.set_rect("p", R).expect("tab placed");
     assert_eq!(r.fake.last("visible p pg1").as_deref(), Some("visible p pg1 true"));
+}
+
+// ---- a page is shown only where a panel said (#18965) --------------------------------------------
+
+const PLACED: &str = "rect p pg1 10,20,800,500";
+fn at_call(r: &Rig, call: &str) -> usize {
+    r.fake.calls().iter().position(|c| c == call).unwrap_or_else(|| panic!("no {call}: {:?}", r.fake.calls()))
+}
+
+/// Live's side view: the panel is there first and answers the page's announcement while its webview is
+/// still being built. That place reached no webview, was remembered as applied and never sent again, so
+/// the page stayed at 0,0 900x600 over the whole app.
+#[test]
+fn a_page_made_after_its_panel_takes_the_place_reported_while_it_was_built() {
+    let r = rig();
+    r.fake.strict_visible.store(true, std::sync::atomic::Ordering::SeqCst);
+    r.fake.open_delay_ms.store(400, std::sync::atomic::Ordering::SeqCst);
+    let core = r.core.clone();
+    let making = std::thread::spawn(move || core.create_page("p", Some("http://localhost:3000/"), false, true));
+    wait_for("the page to be announced", || !r.core.state("p").pages.is_empty());
+    let _ = r.core.set_rect("p", R);
+    assert!(!r.fake.exists("p"), "the place came while the webview was being built");
+    making.join().expect("join").expect("page");
+    r.core.open("p", None, R).expect("the panel opens it");
+    r.core.set_visible("p", true).expect("and shows it");
+    assert!(r.fake.last("open p pg1").expect("built").contains("visible=false"));
+    assert!(at_call(&r, PLACED) < at_call(&r, "visible p pg1 true"), "{:?}", r.fake.calls());
+}
+
+#[test]
+fn no_way_to_open_a_page_shows_it_before_a_panel_gave_its_place() {
+    let ways: [(&str, fn(&Rig)); 4] = [
+        ("Live or a link in chat", |r| { r.core.create_page("p", Some("http://localhost:3000/"), false, true).expect("page"); }),
+        ("an address", |r| r.core.navigate("p", "http://localhost:3000/", None).expect("navigate")),
+        ("a found server", |r| assert_eq!(r.core.open_if_empty("p", "http://localhost:3000/"), Ok(true))),
+        ("an agent", |r| assert_eq!(r.core.handle_request(&req("open", json!({ "url": "http://localhost:3000/" })))["ok"], true)),
+    ];
+    for (what, open) in ways {
+        let r = rig();
+        open(&r);
+        r.core.set_visible("p", true).expect("shown before it is placed");
+        assert!(r.fake.last("open p pg1").expect("built").contains("visible=false"), "{what}");
+        assert_eq!(r.fake.last("visible p pg1"), None, "{what}");
+        r.core.set_rect("p", R).expect("place");
+        assert!(at_call(&r, PLACED) < at_call(&r, "visible p pg1 true"), "{what}");
+    }
+}
+
+#[test]
+fn a_second_page_opens_in_the_panels_place_and_waits_while_the_panel_is_gone() {
+    let r = rig_at("http://localhost:3000/");
+    r.core.create_page("p", Some("http://localhost:4000/"), false, true).expect("second");
+    assert!(r.fake.last("open p pg2").expect("built").contains(" 800 visible=true"));
+    r.core.set_visible("p", false).expect("the panel closes");
+    r.core.create_page("p", Some("http://localhost:5000/"), false, true).expect("third");
+    assert!(r.fake.last("open p pg3").expect("built").contains("visible=false"));
+    assert_eq!(r.fake.last("visible p pg3"), None, "the old place may be under something else now");
+    r.core.open("p", None, Rect { w: 640.0, ..R }).expect("the panel comes back");
+    assert!(at_call(&r, "rect p pg3 10,20,640,500") < at_call(&r, "visible p pg3 true"));
 }
 
 // ---- pages survive a relaunch (#14522) ---------------------------------------------------------
@@ -1486,6 +1550,7 @@ fn a_popup_is_shown_active_and_closing_it_returns_to_its_opener() {
     let r = rig_on(&dir);
     r.core.create_page("p", Some("http://localhost:3000/a"), false, true).expect("a");
     r.core.create_page("p", Some("http://localhost:3000/b"), false, true).expect("b");
+    r.core.open("p", None, R).expect("the panel shows them");
     r.core.select_page("p", "pg1").expect("select opener");
     r.core.apply_page_event("p", "pg1", BackendEvent::NewWindow("https://accounts.example/o/oauth".into()));
     wait_for("popup page", || r.core.state("p").pages.len() == 3);

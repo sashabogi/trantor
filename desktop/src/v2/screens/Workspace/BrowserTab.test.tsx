@@ -119,6 +119,20 @@ describe("the placeholder the native page covers", () => {
     expect(sent("browser_new_page")).toHaveLength(2);
   });
 
+  it("says where it is again for every page that appears after it did (#18965)", async () => {
+    await mount();
+    setRect(host.querySelector('[data-testid="browser-region"]')!, 8, 44, 700, 480);
+    fireResize();
+    const page = (id: string) => ({ id, url: `http://localhost:4000/${id}`, title: "", loading: false, driver: null }), place = { project: "trantor", rect: { x: 8, y: 44, w: 700, h: 480 } };
+    for (const pages of [[page("pg1")], [page("pg1"), page("pg2")]]) {
+      const before = sent("browser_set_rect").length;
+      await sendState(state({ url: pages[pages.length - 1].url, pages, active_page: pages[pages.length - 1].id }));
+      expect(sent("browser_set_rect")).toHaveLength(before + 1);
+      expect(last("browser_set_rect")).toMatchObject(place);
+    }
+    expect(sent("browser_open")).toHaveLength(1);
+  });
+
   it("opens the browser into it once and follows every resize with browser_set_rect", async () => {
     await mount();
     const region = host.querySelector('[data-testid="browser-region"]');

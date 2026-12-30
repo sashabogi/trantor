@@ -82,7 +82,8 @@ export function BrowserTab({ client, project, maximized = false, onMaximize, pre
 
   // The region is where the native page sits: once the state is known, open the browser into it
   // once, then follow every resize (a column drag, a maximize) with the fresh rect. Moves that
-  // resize nothing re-run this when the pop-out returns the page or the column maximizes.
+  // resize nothing re-run this when the pop-out returns the page, the column maximizes, or a page
+  // appears after the tab did: that page was made without knowing where it goes (#18965).
   useEffect(() => {
     const el = regionRef.current;
     if (!read || !el || state.popped_out || emptyPreview || serverDown) return;
@@ -123,7 +124,7 @@ export function BrowserTab({ client, project, maximized = false, onMaximize, pre
     ro.observe(el);
     const watch = setInterval(check, MOVE_CHECK_MS);
     return () => { alive = false; ro.disconnect(); clearInterval(watch); if (frame) cancelAnimationFrame(frame); };
-  }, [commands, project, read, state.popped_out, maximized, emptyPreview, serverDown]);
+  }, [commands, project, read, state.popped_out, maximized, emptyPreview, serverDown, state.pages.length]);
 
   // App dialogs, palettes and menus are portals elsewhere in the document, so look for them.
   const [covered, setCovered] = useState(false);

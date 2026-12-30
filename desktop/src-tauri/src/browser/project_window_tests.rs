@@ -11,6 +11,8 @@ fn moving_a_workspace_hides_its_pages_and_reapplies_an_unchanged_rect() {
     let moved = calls.iter().position(|c| c == "claim p").expect("moved");
     assert!(hide < moved);
     assert!(!calls.iter().any(|c| c.starts_with("visible other ") && c.ends_with(" false")));
+    r.core.set_visible("p", true).expect("shown before the new window placed it");
+    assert!(!r.fake.calls().iter().any(|c| c == "visible p pg1 true"), "its place was in the other window");
     r.core.open("p", None, R).expect("reopen same geometry");
     assert!(r.fake.calls().iter().any(|c| c == "rect p pg1 10,20,800,500"));
     assert_eq!(r.core.state("p").pages.len(), 1);

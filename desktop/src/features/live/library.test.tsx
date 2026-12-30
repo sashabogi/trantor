@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createLiveApi } from "./api";
 import { LiveFiles } from "./files";
@@ -170,6 +172,16 @@ it("a page keeps its place and what stands below it scrolls alone", async () => 
   const below = host.querySelector("[data-page] .live-below")!;
   expect(host.querySelector(".live-stage")!.textContent).toContain("The page"); expect(below.querySelectorAll(".live-versions li")).toHaveLength(3);
   expect(below.contains(host.querySelector(".live-stage"))).toBe(false); expect(below.contains(button("Looks good"))).toBe(true);
+});
+it("in a low window a page asks for no more height than its stage has, because nothing cuts a page the system draws", async () => {
+  const style = document.createElement("style"); style.textContent = ["live.css", "library.css"].map(file => readFileSync(join(import.meta.dirname, file), "utf8")).join("\n"); document.head.append(style);
+  try {
+    await act(async () => root.render(<LiveThing item={{ ...items()[0], kind: "page", url: "https://remote.example" }} api={api} project="alpha" library reload={() => {}} widen={() => {}} actions={actions} browser={<p>The page</p>} />));
+    const least = (query: string) => parseFloat(getComputedStyle(host.querySelector(query)!).minHeight) || 0;
+    expect(least(".live-page")).toBeLessThanOrEqual(least(".live-stage"));
+    // The stage gives way first: what stands below it has at most 45% and keeps the rest of the room for the page.
+    expect(least(".live-stage")).toBe(0); expect(getComputedStyle(host.querySelector(".live-below")!).maxHeight).toBe("45%");
+  } finally { style.remove(); }
 });
 it("a thing that is gone leads back to the library with a word about it", async () => {
   await show({ selected: "lost" }); await draw();
