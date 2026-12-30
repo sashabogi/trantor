@@ -1,22 +1,32 @@
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
-let ownMachineCache: string | undefined;
-let pending: Promise<string | undefined> | undefined;
+/** On a new installation the command line writes the name a moment after the app has started. */
+export const ASK_AGAIN_MS = 5_000;
+let ownMachine: string | undefined;
+let asking = false;
+let again: ReturnType<typeof setTimeout> | undefined;
+const users = new Set<() => void>();
+const known = () => ownMachine;
 
-/** This machine's label (~/.agent-bus/machine-id via the machine_id command), cached per run. */
+async function ask() {
+  again = undefined; asking = true;
+  // No answer and an empty one both mean "not yet"; neither is kept.
+  const id = await invoke<string>("machine_id").then(name => name?.trim()).catch(() => "");
+  asking = false;
+  if (id) { ownMachine = id; for (const tell of users) tell(); }
+  else if (users.size) again = setTimeout(() => void ask(), ASK_AGAIN_MS);
+}
+function use(tell: () => void) {
+  users.add(tell);
+  if (!ownMachine && !asking && again === undefined) void ask();
+  return () => {
+    users.delete(tell);
+    if (!users.size) { clearTimeout(again); again = undefined; }
+  };
+}
+
+/** This machine's label (~/.agent-bus/machine-id via the machine_id command), kept for the run once it is known. */
 export function useOwnMachineId(): string | undefined {
-  const [own, setOwn] = useState<string | undefined>(ownMachineCache);
-  useEffect(() => {
-    if (ownMachineCache !== undefined) { setOwn(ownMachineCache); return; }
-    let alive = true;
-    pending ??= invoke<string>("machine_id").then(id => {
-      ownMachineCache = id?.trim() || undefined;
-      return ownMachineCache;
-    }).catch(() => { pending = undefined; return undefined; });
-    pending.then(id => { if (alive) setOwn(id); })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, []);
-  return own;
+  return useSyncExternalStore(use, known, known);
 }
