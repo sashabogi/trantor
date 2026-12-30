@@ -3,6 +3,7 @@
 .live-ring g { color: var(--v2-accent, #56c9dc); }
 .live-ring g[data-state="done"], .live-ring-result[data-state="done"] { color: var(--v2-success, #7bc39c); }
 .live-ring g[data-state="stopped"], .live-ring-result[data-state="stopped"] { color: var(--v2-danger, #eb8d92); }
+.live-ring g[data-quiet="true"] { color: var(--v2-muted, #aaaab5); }
 .live-ring-track { stroke: currentColor; opacity: .22; }
 .live-ring-fill, .live-ring-unknown, .live-ring-light { stroke: currentColor; }
 .live-ring g[data-unknown="true"] .live-ring-track { opacity: 0; }

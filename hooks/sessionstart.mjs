@@ -23,6 +23,7 @@ import { getJSON, signedGet, signedPost, loadIdentity } from "./lib/api.mjs";
 import { ledgerPaths, ensureStart, anchorCursor, readCursor, writeCursor } from "./lib/inbox-ledger.mjs";
 import { enrollSocket, ensureEnrolled } from "../lib/enroll.mjs";
 import { HUB_DOWN_LINE, loopbackUrl, shouldWarnUnpinned, wantsBuildDoctrine } from "./lib/start-gates.mjs";
+import { openLiveBlock } from "./lib/live-open.mjs";
 import { memoryStartLine } from "./lib/memory-start.mjs";
 import { staleResumeLine } from "./lib/cc-signals.mjs";
 import { machineLabel } from "../lib/machine-label.mjs";
@@ -262,6 +263,12 @@ try {
       for (const g of grants.slice(-10)) additionalContext += `- [#${g.id}${g.key ? ` ${sanitize(g.key)}` : ""}] ${sanitize(g.scope)} — WHEN: ${sanitize(g.condition)} — NOT covered: ${sanitize(g.exclusions)}\n`;
       additionalContext += `</trantor-grants>\n`;
     }
+  } catch {}
+
+  // #18942: a handoff used to leave Live items running that nobody knew of. A resumed session still knows its own.
+  if (source !== "resume") try {
+    const { items = [] } = await jget(`${url}/live?project=${encodeURIComponent(project)}`, session);
+    additionalContext += sanitize(openLiveBlock(items, { session, orchestrator: isOrchSession }));
   } catch {}
 
   // ── ADOPT live crews (intersession-ops S1+S2, contract #4215): steer the session toward adopting a

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { quietSince } from './live-quiet.mjs';
 
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 export const wasSeen = (row, person) => !!person && row._seen?.some(v => v.person === person && v.rev === row.rev) === true;
@@ -26,7 +27,7 @@ export function all(core, canRead, person, includeUnseen = false) {
   return state.liveItems.filter(row => canRead(row.project) && (row.state === 'running' || (row.state === 'done' && now() - row.endedAt < 3600e3) ||
     (includeUnseen && now() - row.endedAt < DAY && !countsAsSeen(core, row, person))))
     .map(row => ({ project: row.project, id: row.id, title: row.title, state: row.state, step: row.step, progress: row.progress,
-      kind: row.kind, rev: row.rev, endedAt: row.endedAt, seen: countsAsSeen(core, row, person),
+      kind: row.kind, rev: row.rev, endedAt: row.endedAt, seen: countsAsSeen(core, row, person), quietSince: quietSince(row, now()),
       ...includeUnseen && { startedAt: row.startedAt },
       entries: row.entries.filter(e => e.type === 'image').slice(-1).map(({ _upload, ...entry }) => entry),
       poster: row.entries.findLast(e => e.type === 'image')?.id || null }));

@@ -38,7 +38,7 @@ const WRITERS = {
   review: "trantor review publish [--json]",
   harvest: "trantor harvest <seat-sha> <main-sha> [--card N] [--seat <agent>] [--project P] [--no-note]",
   sync: "trantor sync [<seat>] [--project P] [--dry-run] [--no-fetch]",
-  live: "trantor live start|step|progress|log|add|note|cost|done|stop|show [--id ID] [--quiet]",
+  live: "trantor live start|step|progress|log|add|note|cost|done|stop|show [--id ID] [--quiet-after MINUTES] [--quiet]",
   unmerged: "trantor unmerged [--project P] [--json]",
   carry: "trantor carry save [<project> | --all] [--card N] | restore [<project>] [--from <machine>] [--quiet] | backups [<project>] [--restore <id> | --remove <id>] | recover [<project>] | status [<project>]  [--json]",
   release: "trantor release",

@@ -10,6 +10,8 @@ export type LiveItem = {
   startedAt: number; updatedAt: number; endedAt: number | null; costText: string; leftText: string;
   note: string; problem: { title: string; lines: string[] } | null; offers: string[]; savedIn: string;
   url: string; log: string[]; entries: LiveEntry[]; rev: number; seen?: boolean;
+  /** When the last news came, if the hub calls the item quiet. It is still running. */
+  quietSince?: number | null;
 };
 export const record = (v: JsonValue): JsonRecord => v !== null && typeof v === "object" && !Array.isArray(v) ? v : {};
 const str = (v: JsonValue | undefined) => typeof v === "string" ? v : "";
@@ -40,7 +42,7 @@ export function parseItems(values: JsonValue | undefined): LiveItem[] {
       step: str(v.step), stepNumber: num(v.stepNumber), stepTotal: num(v.stepTotal), progress: typeof v.progress === "number" ? Math.max(0, Math.min(1, v.progress)) : null,
       startedAt: num(v.startedAt), updatedAt: num(v.updatedAt), endedAt: num(v.endedAt) || null, costText: str(v.costText), leftText: str(v.leftText), note: str(v.note),
       problem: str(p.title) ? { title: str(p.title), lines: strings(p.lines).slice(0, 5) } : null, offers: strings(v.offers).slice(0, 2), savedIn: str(v.savedIn), url: str(v.url), log: strings(v.log).slice(-500),
-      entries, rev: num(v.rev), seen: v.seen === true }];
+      entries, rev: num(v.rev), seen: v.seen === true, quietSince: v.state === "running" && num(v.quietSince) || null }];
   });
 }
 export function posterOf(item: LiveItem, entry?: LiveEntry) {
@@ -51,6 +53,14 @@ export function displayEntries(item: LiveItem) {
   return item.entries.filter(e => !posters.has(e.id));
 }
 export const timeOf = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+type Quietable = { state: LiveItem["state"]; quietSince?: number | null };
+export const isActive = (item: Quietable) => item.state === "running" && !item.quietSince;
+/** "No news since 2:00 PM", with the day once it is another one. */
+export function quietText(item: Quietable, now = Date.now()) {
+  if (item.state !== "running" || !item.quietSince) return "";
+  const at = new Date(item.quietSince), today = at.toDateString() === new Date(now).toDateString();
+  return `No news since ${at.toLocaleString([], today ? { hour: "numeric", minute: "2-digit" } : { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`;
+}
 /** A seat goes by its name. Any other session of the project is its orchestrator. */
 export function makerOf(by: string) {
   const name = by.split(":")[0];
@@ -65,7 +75,7 @@ export function duration(item: LiveItem) {
 /** What the chat shows above the message box. A closed card stays closed, and never makes room for an older one. */
 export function chatItem(items: LiveItem[], dismissed: string[]) {
   const open = (i?: LiveItem) => i && !dismissed.includes(i.id) && (i.state === "running" || !i.seen) ? i : undefined;
-  return items.find(i => i.state === "running" && open(i)) ?? open(items[0]);
+  return items.find(i => isActive(i) && open(i)) ?? open(items[0]) ?? items.find(i => i.state === "running" && open(i));
 }
 export type LiveSigns = Record<string, "running" | "done" | "stopped">;
 export function parseSigns(value: JsonValue) {

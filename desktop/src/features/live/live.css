@@ -82,3 +82,9 @@
 .live-compare .live-pair figcaption{flex-wrap:nowrap;min-height:40px}
 .live-compare .live-pair figcaption strong{flex:1;min-width:0}
 .live-panel .live-compare figcaption button{flex-shrink:0}
+/* The question stands where the button was, on a line of its own when the panel is narrow. */
+.live-ask{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.live-ask>span{min-width:0;font-size:13px;overflow-wrap:anywhere}
+/* Quiet: no news for a while. Nothing turns, and the colour of work in progress is gone. */
+.live-step [data-quiet]{color:var(--live-muted)}
+.live-progress[data-quiet] progress::-webkit-progress-value{background:#757d8a}.live-progress[data-quiet] progress::-moz-progress-bar{background:#757d8a}

@@ -1,13 +1,14 @@
 import { Icon } from "../../v2/ui/Icon";
 import { LivePage } from "./LivePage";
 import { useEffect, useState, type ReactNode } from "react";
-import { Eye, Globe, X, Check, CircleAlert, LoaderCircle, ChevronLeft } from "lucide-react";
+import { Eye, Globe, X, Check, CircleAlert, LoaderCircle, ChevronLeft, Clock } from "lucide-react";
 import type { LiveApi } from "./api";
 import { LiveFiles } from "./files";
 import { LiveOpenable, OpenFilm, useLarge } from "./LiveLarge";
 import { LiveFilesContext, LivePicture } from "./LiveAsset";
-import { displayEntries, duration, makerOf, timeOf, type LiveEntry, type LiveItem } from "./model";
+import { displayEntries, duration, isActive, makerOf, quietText, timeOf, type LiveEntry, type LiveItem } from "./model";
 import { LiveMedia } from "./LiveMedia";
+import { LiveStop } from "./LiveStop";
 import { newestFirst } from "./railGroups";
 import type { SideArea } from "./useLiveWorkspace";
 import { useDocumentVisible } from "./useLiveWorkspace";
@@ -43,22 +44,25 @@ export function LivePanel({ items, api, area, change, close, browser, actions }:
 }
 function LiveOverview({ items, choose }: { items: LiveItem[]; choose: (id: string) => void }) {
   const { running, finished: ended } = newestFirst(items);
-  return <div className="live-overview"><header className="live-heading"><h2>{running.length ? `${running.length} things being made` : "Live"}</h2><p>See what agents are making while they make it.</p></header>
+  const active = running.filter(isActive), quiet = running.filter(i => !isActive(i));
+  const cards = (rows: LiveItem[]) => <div className="live-grid">{rows.map(item => <button className="live-card" key={item.id} onClick={() => choose(item.id)}><LivePicture item={item} entry={displayEntries(item).slice(-1)[0]} /><div><strong>{item.title}</strong><p><Icon icon={isActive(item) ? LoaderCircle : Clock} size={12} /> {quietText(item) || item.step}</p><Progress item={item} /><small>{makerOf(item.by)} · {item.place}<span>{item.costText || item.leftText}</span></small></div></button>)}</div>;
+  return <div className="live-overview"><header className="live-heading"><h2>{active.length ? `${active.length} ${active.length === 1 ? "thing" : "things"} being made` : "Live"}</h2><p>See what agents are making while they make it.</p></header>
     {!items.length && <p className="live-empty">Nothing being made here yet. What agents share will appear here.</p>}
-    <div className="live-grid">{running.map(item => <button className="live-card" key={item.id} onClick={() => choose(item.id)}><LivePicture item={item} entry={displayEntries(item).slice(-1)[0]} /><div><strong>{item.title}</strong><p><Icon icon={LoaderCircle} size={12} /> {item.step}</p><Progress item={item} /><small>{makerOf(item.by)} · {item.place}<span>{item.costText || item.leftText}</span></small></div></button>)}</div>
+    {cards(active)}
+    {!!quiet.length && <><h3>Quiet</h3>{cards(quiet)}</>}
     {!!ended.length && <><h3>Finished</h3><div className="live-finished">{ended.map(item => <button key={item.id} onClick={() => choose(item.id)}><LivePicture item={item} entry={displayEntries(item).slice(-1)[0]} /><span>{item.title}<small><Icon icon={item.state === "done" ? Check : CircleAlert} size={12} /> {timeOf(item.endedAt || item.updatedAt)}</small></span></button>)}</div></>}
   </div>;
 }
 export function Progress({ item }: { item: LiveItem }) {
-  return item.progress !== null && item.state === "running" ? <div className="live-progress"><progress value={item.progress} max="1" aria-label="Progress" /><span>{Math.round(item.progress * 100)}%</span></div> : null;
+  return item.progress !== null && item.state === "running" ? <div className="live-progress" data-quiet={!isActive(item) || undefined}><progress value={item.progress} max="1" aria-label="Progress" /><span>{Math.round(item.progress * 100)}%</span></div> : null;
 }
 export function LiveHeading({ item, back }: { item: LiveItem; back?: () => void }) {
   return <header className="live-heading">{back && <button className="live-quiet" onClick={back}><Icon icon={ChevronLeft} size={12} /> Everything being made</button>}<div className="live-title"><h2>{item.title}</h2><small>{makerOf(item.by)} <span>{item.place}</span></small></div>
-    <div className="live-step"><span data-state={item.state}><Icon icon={item.state === "done" ? Check : item.state === "stopped" ? CircleAlert : LoaderCircle} size={14} /></span>{item.state === "done" ? `Finished at ${timeOf(item.endedAt || item.updatedAt)}` : item.state === "stopped" ? `Stopped at ${timeOf(item.endedAt || item.updatedAt)}` : item.step}{!!item.stepTotal && item.stepNumber > 0 && item.state !== "done" && <small>Step {item.stepNumber} of {item.stepTotal}</small>}</div></header>;
+    <div className="live-step"><span data-state={item.state} data-quiet={!!quietText(item) || undefined}><Icon icon={item.state === "done" ? Check : item.state === "stopped" ? CircleAlert : isActive(item) ? LoaderCircle : Clock} size={14} /></span>{item.state === "done" ? `Finished at ${timeOf(item.endedAt || item.updatedAt)}` : item.state === "stopped" ? `Stopped at ${timeOf(item.endedAt || item.updatedAt)}` : quietText(item) || item.step}{!!item.stepTotal && item.stepNumber > 0 && item.state !== "done" && !quietText(item) && <small>Step {item.stepNumber} of {item.stepTotal}</small>}</div></header>;
 }
 export function LiveHistory({ item, selected, choose }: { item: LiveItem; selected?: LiveEntry; choose: (id: string | null) => void }) {
   const entries = displayEntries(item);
-  return <div className="live-history" role="group" aria-label="Earlier states">{entries.map((entry, index) => <button key={entry.id} aria-pressed={entry.id === selected?.id} onClick={() => choose(index === entries.length - 1 ? null : entry.id)}><span className="live-thumb"><LivePicture item={item} entry={entry} /></span><span>{entry.title}</span><small>{index === entries.length - 1 && item.state === "running" ? "now" : timeOf(entry.at)}</small></button>)}{item.kind === "model" && item.state === "running" && item.stepNumber < item.stepTotal && <div className="live-next"><span className="live-thumb">Next</span><span>Next step</span><small>Not shared yet</small></div>}</div>;
+  return <div className="live-history" role="group" aria-label="Earlier states">{entries.map((entry, index) => <button key={entry.id} aria-pressed={entry.id === selected?.id} onClick={() => choose(index === entries.length - 1 ? null : entry.id)}><span className="live-thumb"><LivePicture item={item} entry={entry} /></span><span>{entry.title}</span><small>{index === entries.length - 1 && isActive(item) ? "now" : timeOf(entry.at)}</small></button>)}{item.kind === "model" && item.state === "running" && item.stepNumber < item.stepTotal && <div className="live-next"><span className="live-thumb">Next</span><span>Next step</span><small>Not shared yet</small></div>}</div>;
 }
 function Facts({ item }: { item: LiveItem }) {
   const facts = [[item.state === "running" ? "Time so far" : "Total time", duration(item)], [item.state === "running" ? "Cost so far" : "Total cost", item.costText]];
@@ -85,7 +89,7 @@ function LiveDetail({ item, api, actions, browser, back, onCompare }: { onCompar
   const look = () => { if (item.state !== "running" && !item.seen) void api.seen(item.project, item.id, item.rev).catch(() => {}); };
   const run = async (action: () => Promise<void>) => { setBusy(true); setError(""); try { await action(); } catch (e) { setError(String(e instanceof Error ? e.message : e)); } finally { setBusy(false); } };
   const footer = (extra: ReactNode) => <footer className="live-footer"><span className="live-grow">{item.state === "running" ? "Not going the right way?" : item.state === "stopped" ? "Your saved work stays here." : "Finished work stays here."}</span>
-      {item.kind === "job" && item.state === "running" && <button disabled={busy} onClick={() => void run(() => actions.send(`Please stop: ${item.title}`))}>Stop it</button>}
+      {item.kind === "job" && item.state === "running" && <LiveStop project={item.project} disabled={busy} stop={() => void run(() => actions.send(`Please stop: ${item.title}`))} />}
       <button disabled={busy} onClick={() => void run(async () => { await actions.draft(item, selected); look(); })}>Say what to change</button>
       {item.state === "done" && <button className="live-primary" disabled={busy} onClick={() => void run(async () => { await actions.send(`Looks good: ${item.title}`); look(); })}><Icon icon={Check} size={14} /> Looks good</button>}
       {item.state === "stopped" && item.offers.map(offer => <button className="live-primary" key={offer} disabled={busy} onClick={() => void run(() => actions.send(offer))}>{offer}</button>)}

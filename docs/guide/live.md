@@ -20,6 +20,10 @@ trantor live show
 
 For a web page, use `start "A page" --kind page --url http://localhost:3000`. Page URLs must use HTTP or HTTPS on loopback. The URL refers to the machine serving the page; Live does not publish a local server to the Internet.
 
+An item without news for 20 minutes is quiet: it says since when, stands still, and moves under the active ones. Quiet is not dead. The item stays running, and the next step, note, log line or file wakes it up. If your work reports less often, say so with `--quiet-after 180` (minutes, up to a week) on `start` or any later call; `relay_live` takes it as `quietAfter`. The hub decides and sends `quietSince`, the time of the last news, or `null`.
+
+A new session is told at its start which items are still open, with the command that finishes each: an orchestrator hears of all items in its project, everyone else of their own. Nothing is closed for you.
+
 Agents without a shell can use `relay_live` with the same action names. The tool accepts `file` for an accessible local path, or `data` (base64) and `name` for media. `value` carries an action's text or progress fraction; `lines` and `offers` carry lists. An add can also supply a local `poster` image.
 
 Every request has a five second deadline. An error is a single line. `--quiet` still reports the error but exits successfully, so a preview failure does not stop the work. An older hub reports that Live is unavailable.

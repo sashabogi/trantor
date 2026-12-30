@@ -7,7 +7,7 @@ import { hostId } from '../lib/project.mjs';
 
 export function parseLiveArgs(argv) {
   const [action, ...rest] = argv, args = { action };
-  const flags = new Set(['id', 'kind', 'steps', 'place', 'url', 'n', 'left', 'title', 'poster', 'saved', 'line', 'offer']);
+  const flags = new Set(['id', 'kind', 'steps', 'place', 'url', 'n', 'left', 'title', 'poster', 'saved', 'line', 'offer', 'quiet-after']);
   for (let i = 0; i < rest.length; i++) {
     const word = rest[i];
     if (word === '--quiet' || word === '--json') continue;
@@ -16,6 +16,7 @@ export function parseLiveArgs(argv) {
     if (!flags.has(key) || rest[i + 1] === undefined) throw new Error(`Unknown or incomplete Live option: ${word}`);
     const value = rest[++i];
     if (key === 'line' || key === 'offer') (args[key === 'line' ? 'lines' : 'offers'] ||= []).push(value);
+    else if (key === 'quiet-after') args.quietAfter = Number(value);
     else args[key] = ['n', 'steps'].includes(key) ? Number(value) : value;
   }
   return args;

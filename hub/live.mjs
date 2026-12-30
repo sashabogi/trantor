@@ -3,6 +3,7 @@ import { mkdirSync, existsSync, openSync, closeSync, readSync, writeSync, fsyncS
 import { join } from 'node:path';
 import { z } from 'zod';
 import { countsAsSeen, markSeen, finished, all } from './live-seen.mjs';
+import { quietSince, tellQuiet } from './live-quiet.mjs';
 
 export const LIVE_LIMITS = Object.freeze({ file: 64 * 1024 * 1024, piece: 2 * 1024 * 1024, project: 2 * 1024 ** 3, entries: 60 });
 const text = max => z.string().max(max).refine(v => !v.includes('\0'));
@@ -19,7 +20,7 @@ const patch = z.object({ title: text(200).optional(), machine: text(120).optiona
   progress: z.number().min(0).max(1).nullable().optional(), costText: text(60).optional(), leftText: text(60).optional(),
   note: text(500).optional(), problem: z.object({ title: text(200), lines: z.array(text(200)).max(5) }).nullable().optional(),
   offers: z.array(text(80)).max(2).optional(), savedIn: text(120).optional(), url: page.optional(),
-  log: z.array(text(200)).max(500).optional(),
+  log: z.array(text(200)).max(500).optional(), quietAfter: z.number().int().positive().max(7 * 24 * 60).optional(),
 });
 const fileInput = z.object({ upload: identifier, name: text(255).min(1).refine(v => !/[\\/\r\n]/.test(v) && v !== '.' && v !== '..'),
   title: text(80).default(''), size: z.number().int().positive(), sha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -89,6 +90,7 @@ function sweep(core) {
     if (row.state === 'running' && now() - Math.max(row.updatedAt, peer?.lastSeen || 0) >= 30 * 60e3) {
       row.state = 'stopped'; row.endedAt = now(); row.step = 'The agent stopped without saying how it ended.'; changed(row);
     }
+    tellQuiet(core, row);
     if (days && row.endedAt !== null && now() - row.endedAt >= days * 86400e3) remove(row.project, row.id);
   }
 }
@@ -255,11 +257,11 @@ export function createLive({ state, dir, markDirty, stored, emit = () => {}, now
   const view = (row, log = true, person = '') => {
     const { _key, _seen, ...item } = row;
     const entries = item.entries.map(({ _upload, ...entry }) => entry);
-    const result = { ...item, entries, seen: countsAsSeen(core, row, person) };
+    const result = { ...item, entries, seen: countsAsSeen(core, row, person), quietSince: quietSince(row, now()) };
     if (!log) delete result.log;
     return structuredClone(result);
   };
-  const core = { state, dir, markDirty, stored, emit, now, settings, limits, folder, partial, disk, find, view };
+  const core = { told: new WeakMap(), state, dir, markDirty, stored, emit, now, settings, limits, folder, partial, disk, find, view };
   for (const [name, operation] of Object.entries(operations)) core[name] = (...args) => operation(core, ...args);
   const { remove, forget, sweep, item, update, upload, read, setSettings } = core;
   const queues = new Map();

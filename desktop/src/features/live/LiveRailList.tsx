@@ -3,12 +3,14 @@ import { ChevronRight, X } from 'lucide-react';
 import { Icon } from '../../v2/ui/Icon';
 import { ProjectTile } from '../../v2/ui/ProjectTile';
 import { liveLabel, LiveRing, type RingItem } from './LiveRing';
+import { isActive, quietText } from './model';
 import { iconOf, LiveRailPreview } from './LiveRailPreview';
 import { age, endOf, MOST_FINISHED, type RailGroup } from './railGroups';
 
 export type LiveRailActions = { open: (item: RingItem) => void; project: (project: string) => void; seen: (items: RingItem[]) => Promise<void> };
 function stateOf(item: RingItem) {
   if (item.state !== 'running') return `${item.state === 'done' ? 'Finished' : 'Stopped'} · ${age(endOf(item))}`;
+  if (quietText(item)) return quietText(item);
   const parts = [item.progress === null ? '' : `${Math.round(item.progress * 100)}%`, item.step ?? ''].filter(Boolean);
   return [parts.length ? parts.join(' · ') : 'Being made', item.startedAt ? age(item.startedAt) : ''].filter(Boolean).join(' · ');
 }
@@ -29,9 +31,9 @@ export function LiveRailList({ groups, base, actions }: { groups: RailGroup[]; b
     setBusy(true); setError('');
     try { await actions.seen(items); } catch { setError(items.length > 1 ? 'Not all could be marked. Try again.' : 'This could not be marked. Try again.'); } finally { setBusy(false); }
   };
-  const finished = groups.flatMap(g => g.finished), running = groups.reduce((n, g) => n + g.running.length, 0);
+  const finished = groups.flatMap(g => g.finished), running = groups.flatMap(g => g.running), active = running.filter(isActive).length, quiet = running.length - active;
   return <>
-    <header className="live-rail-head"><h2>{[running && `${running} being made`, finished.length && `${finished.length} unseen`].filter(Boolean).join(' · ')}</h2>
+    <header className="live-rail-head"><h2>{[active && `${active} being made`, quiet && `${quiet} quiet`, finished.length && `${finished.length} unseen`].filter(Boolean).join(' · ')}</h2>
       {groups.length > 1 && finished.length > 0 && <button className="live-rail-mark" disabled={busy} onClick={() => void mark(finished)}>Mark everything as seen</button>}</header>
     {error && <p role="alert" className="live-rail-error">{error}</p>}
     {groups.map(group => <section key={group.project} aria-label={group.project}>
