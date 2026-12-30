@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync, spawn } from "node:child_process";
@@ -269,6 +269,161 @@ test("supervisor starts only account children, backs off failures, and stops its
   assert.equal(children.length, 4, "removed projects never restart a heartbeat");
   await stop();
   for (const child of children) assert.throws(() => process.kill(child.pid, 0), /ESRCH/);
+});
+
+// #18985: a supervisor that died without stop() left detached children (reparented to 1), and
+// the next supervisor started a second set next to them. A starting supervisor ends what its
+// dead predecessor left — pids from the status file, validated by command line and uid, plus
+// older generations found by sweeping for our child commands with parent 1 under our account.
+test("a starting supervisor ends only its dead predecessor's children", ordinary, async t => {
+  const w = fixture(t);
+  mkdirSync(join(w.home, ".local/share/trantor-machine"), { recursive: true });
+  writeFileSync(join(w.home, ".local/share/trantor-machine/projects.json"), '["sample"]');
+  const uid = process.getuid(), signals = [];
+  // Linux and macOS homes, one per row: matching is on the command shape, not the path.
+  const psText = [
+    [4444, 1, uid, "node /Users/alice/.local/lib/node_modules/trantor/bin/machine.mjs heartbeat run sample"],
+    [5555, 1, uid, "node /Users/alice/.local/lib/node_modules/trantor/bin/resource-guardian.mjs run"],
+    [6666, 1, uid, "node /home/agents/.local/lib/node_modules/trantor/bin/machine.mjs heartbeat run sample"],
+    [7777, 1, uid, "node /x/machine.mjs heartbeat run other"],
+    [8888, 1, 0, "node /x/machine.mjs heartbeat run sample"],
+    [9999, 1, uid, "node /x/herdr server"],
+  ].map(([pid, ppid, rowUid, command]) => `${pid} ${ppid} ${rowUid} ${command}`).join("\n") + "\n";
+  writeFileSync(join(w.home, ".agent-bus/machine-supervisor.json"), JSON.stringify({
+    pid: 4242, updatedAt: 1,
+    children: { "heartbeat:sample": { pid: 4444 }, guardian: { pid: 5555 }, "heartbeat:legacy": { pid: 8888 } },
+  }));
+  let nextPid = 100;
+  const stop = startSupervisor({ home: w.home, graceMs: 30, stopGraceMs: 30, now: () => 10_000,
+    schedule: fn => fn, cancel: () => {},
+    probe: (command) => command === "ps" ? { status: 0, stdout: psText } : { status: 1, stdout: "" },
+    signal: (pid, sig) => { signals.push([pid, sig]); },
+    spawnChild: () => { const child = { pid: nextPid++, once: () => {} }; return child; },
+  });
+  t.after(stop);
+  const termed = new Set(signals.filter(([, sig]) => sig === "SIGTERM").map(([pid]) => pid));
+  assert(termed.has(-4444) && termed.has(-5555) && termed.has(-6666), JSON.stringify(signals));
+  assert(!signals.some(([pid]) => [7777, 8888, 9999].some(other => Math.abs(pid) === other)), JSON.stringify(signals));
+  await new Promise(resolve => setTimeout(resolve, 120));
+  const killed = new Set(signals.filter(([, sig]) => sig === "SIGKILL").map(([pid]) => pid));
+  assert(killed.has(-4444) && killed.has(-5555) && killed.has(-6666), JSON.stringify(signals));
+});
+
+// #18985: after the installed CLI changes version, the supervisor waits for the package to hold
+// still for 30 s, then restarts guardian and heartbeats one after the other — never herdr — so
+// the children run the new version.
+test("the supervisor rolls guardian and heartbeats onto a new CLI version, not herdr", ordinary, async t => {
+  const w = fixture(t);
+  mkdirSync(join(w.home, ".local/share/trantor-machine"), { recursive: true });
+  writeFileSync(join(w.home, ".local/share/trantor-machine/projects.json"), '["sample"]');
+  const cliPkg = join(w.home, ".local/lib/node_modules/trantor/package.json");
+  mkdirSync(join(w.home, ".local/lib/node_modules/trantor"), { recursive: true });
+  const setVersion = (version, mtimeSeconds) => {
+    writeFileSync(cliPkg, JSON.stringify({ version }) + "\n");
+    const when = new Date(mtimeSeconds * 1000);
+    utimesSync(cliPkg, when, when);
+  };
+  setVersion("0.18.294", 1_800_000);
+  let clock = 1_800_000_000, tick;
+  const events = [], signals = [];
+  let nextPid = 100;
+  const child = () => { const fake = { pid: nextPid++, once: () => {} }; return fake; };
+  const stop = startSupervisor({ home: w.home, graceMs: 30, stopGraceMs: 30, now: () => clock,
+    schedule: fn => { tick = fn; return 1; }, cancel: () => {},
+    probe: () => ({ status: 1, stdout: "" }),
+    signal: (pid, sig) => { signals.push([pid, sig]); if (sig === "SIGTERM") setImmediate(() => process.emit("exit-check")); },
+    spawnChild: (command, args) => { events.push(["launch", args.join(" ")]); return child(); },
+  });
+  t.after(stop);
+  tick();
+  const launches = () => events.filter(([kind]) => kind === "launch").length;
+  assert.equal(launches(), 3, "herdr, guardian and one heartbeat start");
+  // A new version: seen, then ignored while the file keeps changing, then rolled after 30 s still.
+  setVersion("0.18.295", 1_800_100);
+  tick();
+  clock += 31_000;
+  setVersion("0.18.295", 1_800_200);
+  tick();
+  assert.equal(launches(), 3, "an unsettled package restarts nothing");
+  clock += 31_000;
+  tick();
+  const deadline = Date.now() + 5000;
+  while (launches() < 5 && Date.now() < deadline) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(launches(), 5, "guardian and heartbeat restart, herdr does not");
+  const guardian = events.filter(([, what]) => what.includes("resource-guardian")).length;
+  const heartbeat = events.filter(([, what]) => what.includes("machine.mjs heartbeat")).length;
+  const herdr = events.filter(([, what]) => !what.includes("resource-guardian") && !what.includes("machine.mjs")).length;
+  assert.equal(guardian, 2); assert.equal(heartbeat, 2); assert.equal(herdr, 1);
+  // Guardian stops and relaunches before the heartbeat is touched, one after the other.
+  const order = events.map(([, what]) => what.includes("resource-guardian") ? "guardian" : what.includes("machine.mjs") ? "heartbeat" : "herdr");
+  assert.deepEqual(order, ["herdr", "guardian", "heartbeat", "guardian", "heartbeat"]);
+  // The new version is the baseline now: a stable file on the same version restarts nothing.
+  setVersion("0.18.295", 1_800_300);
+  clock += 120_000;
+  tick();
+  assert.equal(launches(), 5);
+});
+
+// #18985: the drill, for real — kill -9 a live supervisor twice. After each restart exactly one
+// heartbeat per project is alive (the orphans were reaped), and after the installed CLI's version
+// changes the children come up on the new version. Every process lives under the fixture home.
+test("a SIGKILLed supervisor leaves one heartbeat per project and children follow an update", ordinary, { timeout: 240_000 }, async t => {
+  const w = fixture(t);
+  const cli = join(w.home, ".local/lib/node_modules/trantor"), machineDir = join(w.home, ".local/share/trantor-machine");
+  mkdirSync(join(cli, "bin"), { recursive: true });
+  mkdirSync(machineDir, { recursive: true });
+  writeFileSync(join(cli, "package.json"), JSON.stringify({ version: "0.18.294" }) + "\n");
+  // Child stand-ins: report the CLI version they started with, then stay alive like a heartbeat.
+  const stub = `#!/usr/bin/env node
+const fs = require("node:fs"), path = require("node:path");
+const home = process.env.HOME;
+const project = process.argv.at(-1) === "run" ? "guardian" : process.argv.at(-1);
+const version = JSON.parse(fs.readFileSync(path.join(home, ".local/lib/node_modules/trantor/package.json"), "utf8")).version;
+fs.writeFileSync(path.join(home, ".agent-bus", "child-" + project + ".version"), version + "\\n");
+setInterval(() => {}, 3600000);
+`;
+  writeFileSync(join(cli, "bin", "machine.mjs"), stub, { mode: 0o755 });
+  writeFileSync(join(cli, "bin", "resource-guardian.mjs"), stub, { mode: 0o755 });
+  writeFileSync(join(machineDir, "projects.json"), '["alpha","beta"]');
+  const supervisorPids = [];
+  t.after(() => { for (const pid of supervisorPids) try { process.kill(pid, "SIGKILL"); } catch {} });
+  const start = () => {
+    const child = spawn(process.execPath, [join(root, "lib/machine-setup/supervisor.mjs")], { env: { ...w.env, HOME: w.home }, stdio: "ignore" });
+    supervisorPids.push(child.pid);
+    return child;
+  };
+  const status = () => JSON.parse(readFileSync(join(w.home, ".agent-bus/machine-supervisor.json"), "utf8"));
+  const waitFor = async (what, timeoutMs) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) { try { const value = what(); if (value) return value; } catch {} await new Promise(resolve => setTimeout(resolve, 250)); }
+    throw new Error("timed out");
+  };
+  const heartbeats = project => {
+    const r = spawnSync("ps", ["-axo", "command="], { encoding: "utf8" });
+    return r.stdout.split("\n").filter(line => line.includes(join(cli, "bin/machine.mjs heartbeat run " + project))).length;
+  };
+  start();
+  await waitFor(() => { const s = status(); return s.children["heartbeat:alpha"]?.pid > 0 && s.children["heartbeat:beta"]?.pid > 0 && s.children.guardian?.pid > 0 && s; }, 20_000);
+  for (const project of ["alpha", "beta"]) assert.equal(heartbeats(project), 1, `one ${project} heartbeat under the fixture home`);
+  for (let round = 0; round < 2; round += 1) {
+    process.kill(supervisorPids.at(-1), "SIGKILL");
+    await waitFor(() => { const s = status(); return s.pid !== supervisorPids.at(-1) && s.pid > 0 && s; }, 60_000).catch(() => null);
+    start();
+    await waitFor(() => { const s = status(); return s.pid === supervisorPids.at(-1) && s.children["heartbeat:alpha"]?.pid > 0 && s.children["heartbeat:beta"]?.pid > 0 && Date.now() - s.updatedAt < 5000 && s; }, 30_000);
+    for (const project of ["alpha", "beta"]) assert.equal(heartbeats(project), 1, `round ${round + 1}: exactly one ${project} heartbeat, the orphan was reaped`);
+  }
+  writeFileSync(join(cli, "package.json"), JSON.stringify({ version: "0.18.295" }) + "\n");
+  await waitFor(() => {
+    for (const who of ["guardian", "alpha", "beta"]) {
+      try { if (readFileSync(join(w.home, `.agent-bus/child-${who}.version`), "utf8").trim() !== "0.18.295") return null; }
+      catch { return null; }
+    }
+    return true;
+  }, 120_000);
+  await waitFor(() => { try { process.kill(supervisorPids.at(-1), 0); return true; } catch { return null; } }, 5000);
+  process.kill(supervisorPids.at(-1), "SIGTERM");
+  await waitFor(() => { try { process.kill(supervisorPids.at(-1), 0); return null; } catch { return true; } }, 10_000);
+  for (const project of ["alpha", "beta"]) assert.equal(heartbeats(project), 0, `no ${project} heartbeat survives a clean stop`);
 });
 
 test("project copies use a real managed push, repeat unchanged, and preserve dirty remote work", ordinary, async t => {

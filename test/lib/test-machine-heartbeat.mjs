@@ -83,6 +83,39 @@ test("immediate beat and 30s retries keep capacity fresh over ten simulated idle
   assert.equal(machineHealthRows(690001)[0].stale, true);
 });
 
+// #18985: a heartbeat whose supervisor died without stop() is reparented to 1 and ends itself,
+// so a killed supervisor leaves nothing behind. One started by a person or launchd has parent 1
+// from the start — that is not an orphan and keeps beating.
+test("a heartbeat ends itself when orphaned; a launchd-started one beats on", async t => {
+  const { bus } = fixture(t);
+  mkdirSync(bus, { recursive: true });
+  let parent = 4242, beats = 0;
+  const exits = [];
+  const start = born => {
+    parent = born;
+    let tickFn;
+    runHeartbeat("demo", {
+      bus, schedule: fn => { tickFn = fn; return 1; }, janitor: () => {},
+      send: async () => { beats += 1; return true; },
+      ppid: () => parent, exit: code => exits.push(code),
+    });
+    return tickFn;
+  };
+  const supervisorBorn = start(4242);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(beats, 1);
+  assert.deepEqual(exits, []);
+  parent = 1;
+  await supervisorBorn();
+  assert.deepEqual(exits, [0], "the orphaned heartbeat ends itself");
+  assert.equal(beats, 1, "no beat fires after the orphan check");
+  const launchdBorn = start(1);
+  await new Promise(resolve => setImmediate(resolve));
+  await launchdBorn();
+  assert.equal(beats, 3, "parent 1 from the start is not an orphan; it keeps beating");
+  assert.deepEqual(exits, [0]);
+});
+
 for (const [platform, uid] of [["darwin", 501], ["linux", 1000], ["linux", 0]]) {
   test(`${platform} uid ${uid} service lifecycle and doctor states`, async t => {
     const paths = fixture(t);
