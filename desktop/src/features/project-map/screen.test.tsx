@@ -106,6 +106,47 @@ describe("before there is a map, and when it is old", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(MAKING_MS); });
     expect(host.querySelector('[data-part="server"]')).not.toBeNull();
   });
+  it("says how many files there are at once, and the rest when it is worked out, without a press", async () => {
+    vi.useFakeTimers();
+    let answer: MapStatus = { ...NONE, estimate: null, counting: { files: 3149, with: "claude", plan: null, available: ["claude"], possible: ["claude", "codex"] }, saved: "auto" };
+    await show(fake(async () => answer));
+    expect(host.textContent).toContain("This project has 3,149 files. How much of your Claude plan (Claude Code) the map takes is being worked out.");
+    expect(host.textContent).not.toContain("could not be worked out");
+    answer = { ...NONE, estimate: { files: 3149, tokens: 400_000, with: "claude", plan: null, available: ["claude"], possible: ["claude", "codex"] }, saved: "auto" };
+    await act(async () => { await vi.advanceTimersByTimeAsync(MAKING_MS); });
+    expect(host.textContent).toContain("about 400 thousand tokens"); expect(host.textContent).not.toContain("being worked out");
+    // "Most left" stays saved: the plan it found is not named to the engine.
+    await click("Make the map"); expect(said).toEqual(["make example-shop"]);
+  });
+  it("asks for the quick answer, and an older command line for the full one", async () => {
+    const asked: string[] = []; let old = false;
+    mockIPC((command, args) => {
+      if (command !== "workspace_cli") return { value: "auto" };
+      // SAFETY: the bridge command always carries its argument list.
+      const line = (args as { args: string[] }).args.join(" "); asked.push(line);
+      if (old && line.includes("--quick")) throw "trantor map: unknown argument --quick";
+      return JSON.stringify({ state: "none", map: null, estimate: null, counting: line.includes("--quick") ? { files: 7, with: null, plan: null } : null });
+    });
+    expect((await createMapApi("http://hub").show("example-shop")).counting?.files).toBe(7); expect(asked).toEqual(["map show --quick --json"]);
+    old = true; expect((await createMapApi("http://hub").show("example-shop")).state).toBe("none"); expect(asked.slice(1)).toEqual(["map show --quick --json", "map show --json"]);
+  });
+  it("says when no signed-in plan has enough left, until one is picked by hand", async () => {
+    const low = "No signed-in plan has enough left to start now.", estimate = { files: 9, tokens: 9000, with: null, plan: null, available: ["claude" as const], possible: ["claude" as const, "kimi" as const], reason: low };
+    await show(fake(async () => ({ ...NONE, estimate, saved: "auto" })));
+    expect(host.textContent).toContain(low); expect(host.textContent).not.toContain("could not be checked");
+    const select = host.querySelector("select");
+    await act(async () => { if (select) { select.value = "kimi"; select.dispatchEvent(new Event("change", { bubbles: true })); } });
+    expect(host.textContent).not.toContain(low);
+  });
+  it("says so after a press too, and offers another plan", async () => {
+    await show(fake(async () => ({ ...NONE, error: "No signed-in plan has enough left to start now.", saved: "auto" })));
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("enough left"); expect(host.textContent).toContain("Pick another plan, or try again later.");
+  });
+  it("says it is saving in the last seconds of a first run, not that it updates", async () => {
+    const run = { done: 9, total: 9, startedAt: "2026-01-01T00:00:00Z", phase: "saving" };
+    await show(fake(async () => ({ ...READY, state: "making", progress: run, map: { ...map, madeAt: "2026-01-01T00:05:00Z" } })));
+    expect(host.textContent).toContain("Saving the map…"); expect(host.textContent).not.toContain("Updating the map");
+  });
   it("lets a person name the plan when none is set, and starts with that one", async () => {
     await show(fake(async () => ({ ...NONE, estimate: { files: 3, tokens: 0, with: null, plan: null } })));
     expect(host.textContent).toContain("3 files once. That takes less than a thousand tokens of your ChatGPT plan (Codex)");
@@ -315,7 +356,7 @@ describe("a big project, and a map that is there before its run is through", () 
   it("says before the click how many files get a text, and what is sent to which plan", async () => {
     await show(fake(async () => big(380)));
     expect(host.textContent).toContain("An agent describes the 380 most used of 3,149 files. The others are shown with their name. That takes about 390 thousand tokens");
-    expect(host.textContent).toContain("Your Claude plan (Claude Code) reads the code and the notes; of data files it gets only their structure.");
+    expect(host.textContent).toContain("Your Claude plan (Claude Code) reads the code, the README and the docs folder. Of data files it gets only their structure, of other notes only their length.");
     expect(button("Make the map")).toBeDefined();
   });
   it("counts the described files for the plan in the field, not for another one", async () => {
@@ -374,7 +415,7 @@ describe("the way to the engine", () => {
     const api = createMapApi("http://hub");
     expect((await api.show("example-shop")).map?.parts).toHaveLength(map.parts.length);
     await api.make("example-shop"); await api.update("example-shop");
-    expect(calls.map(c => c.args.join(" "))).toEqual(["map show --json", "map make --yes --background --json", "map update --yes --background --json"]);
+    expect(calls.map(c => c.args.join(" "))).toEqual(["map show --quick --json", "map make --yes --background --json", "map update --yes --background --json"]);
     expect(calls.every(c => c.project === "example-shop")).toBe(true);
   });
   it("reads a map whose files came without any text", async () => {

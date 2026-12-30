@@ -8,12 +8,16 @@ import type { ProjectMap } from "./model";
 export type MapNamer = "codex" | "claude" | "kimi";
 /** The plans in the engine's own words. */
 export const PLANS: readonly { value: MapNamer; label: string }[] = [{ value: "codex", label: "ChatGPT plan (Codex)" }, { value: "claude", label: "Claude plan (Claude Code)" }, { value: "kimi", label: "Kimi Code plan" }];
+/** Who would write the map. `available`: signed in here; `possible`: installed here; `reason`: why no plan was found, in words. */
+type Ready = { with: MapNamer | null; plan: string | null; available?: MapNamer[]; possible?: MapNamer[]; reason?: string };
 export type MapStatus = {
   state: "none" | "making" | "ready";
   map: ProjectMap | null;
-  /** `describes`: how many of `files` get a text, when not all do; `describesByPlan`: with each plan. `byPlan`: what each plan would take. `available`: signed in here; `possible`: installed here. */
-  estimate: { files: number; describes?: number | null; tokens: number; with: MapNamer | null; plan: string | null; byPlan?: Partial<Record<MapNamer, number>>; describesByPlan?: Partial<Record<MapNamer, number>>; available?: MapNamer[]; possible?: MapNamer[] } | null;
-  /** `phase`: files, parts, summary, flows, finished. `pause` stands while the plan refuses calls. */
+  /** The numbers are still being worked out: what is known until then, for a project without a map. */
+  counting?: (Ready & { files: number }) | null;
+  /** `describes`: how many of `files` get a text, when not all do; `describesByPlan`: with each plan. `byPlan`: what each plan would take. */
+  estimate: (Ready & { files: number; describes?: number | null; tokens: number; byPlan?: Partial<Record<MapNamer, number>>; describesByPlan?: Partial<Record<MapNamer, number>> }) | null;
+  /** `phase`: files, parts, summary, flows, saving, finished. `pause` stands while the plan refuses calls. */
   progress: { done: number; total: number; startedAt: string; phase?: string; pause?: { reason: string; retryAt: string | null } | null } | null;
   behind: { commits: number; files: number } | null;
   error: string | null;
@@ -68,6 +72,11 @@ export function createMapApi(base: string): MapApi {
       return value === "auto" ? value : PLANS.find(p => p.value === value)?.value ?? null;
     } catch { return undefined; }
   };
+  // An older command line on this Mac doesn't know the quick answer: then the page waits as it did before.
+  const look = (project: string) => run(project, ["show", "--quick"]).catch((error: Error | string) => {
+    if (/unknown argument --quick|Unsupported Workspace command/.test(String(error))) return run(project, ["show"]);
+    throw error;
+  });
   const copy = async (project: string): Promise<MapStatus> => {
     const answer = await invoke<{ status: number; body: string }>("hub_request", { base, method: "GET", path: `/project-map?${new URLSearchParams({ project })}`, body: null });
     if (answer.status === 404) return { ...EMPTY, here: false };
@@ -78,7 +87,7 @@ export function createMapApi(base: string): MapApi {
   return {
     show: async project => {
       const saved = setting(project);
-      try { return { ...readStatus(await run(project, ["show"])), saved: await saved }; }
+      try { return { ...readStatus(await look(project)), saved: await saved }; }
       catch (error) {
         if (/No local checkout/.test(String(error))) return copy(project);
         throw error;

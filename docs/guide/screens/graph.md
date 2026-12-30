@@ -8,7 +8,7 @@ A project starts without a map. The page says how many files an agent reads to m
 
 In a big project only the most used files are described. The page says how many before you start. The others are on the map with their name and say **Not described yet**. If some files or parts could not be described, **Try the missing ones again** stands beside the map.
 
-The plan you pick reads the code and the notes. Of data files it gets only their structure.
+The plan you pick reads the code, the README and the `docs` folder. Of data files it gets only their structure, of other notes only their length.
 
 The map opens as soon as its parts are described. The stories under **What happens when** can take longer, and that place says so until they are ready.
 

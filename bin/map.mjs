@@ -3,11 +3,16 @@
 // agent the operator allowed, or with fallback names); show prints the map and its state.
 // Data agreement with the screen: .agent-bus-out/contract files on the crew bus (#19034).
 import { createInterface } from "node:readline/promises";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawn } from "node:child_process";
-import { makeMap, acquireLock, mapSettings, statusInfo, recordError, estimateMap, loadState, refreshEstimate } from "../lib/project-map/engine.mjs";
+import { makeMap, acquireLock, mapSettings, statusInfo, recordError, estimateMap, quickEstimate, countQuoteOnce, endSaving, loadState, refreshEstimate } from "../lib/project-map/engine.mjs";
 import { resolveProject } from "../lib/project.mjs";
 import { pushMapToHub } from "../lib/project-map/hub-push.mjs";
+
+/** This same command again, on its own beside this one. */
+function aside(argv) {
+  spawn(process.execPath, [fileURLToPath(import.meta.url), ...argv], { stdio: "ignore", detached: true }).unref();
+}
 
 export async function runMap(argv) {
   const [sub, ...rest] = argv;
@@ -16,6 +21,7 @@ export async function runMap(argv) {
     const a = rest[i];
     if (a === "--json") args.json = true;
     else if (a === "--yes") args.yes = true;
+    else if (a === "--quick") args.quick = true;
     else if (a === "--background") args.background = true;
     else if (a === "--project") args.project = rest[++i];
     else if (a === "--with") args.withAgent = rest[++i];
@@ -30,6 +36,8 @@ export async function runMap(argv) {
     process.exitCode = 2;
     return;
   }
+  // Only started by "show --quick": the numbers for the page, worked out while it is already open.
+  if (sub === "quote") { countQuoteOnce({ root: process.cwd(), project }); return; }
   if (sub === "show") {
     const info = statusInfo(project, { root: process.cwd() });
     if (!args.json) {
@@ -44,12 +52,16 @@ export async function runMap(argv) {
         // what a make would read, without a model call: the stored quote for a finished
         // map; a fresh quote only when no map exists at all (a full scan per poll while a
         // first map runs would be waste)
-        let estimateOut = null;
+        let estimateOut = null, counting = null;
         try {
           estimateOut = await refreshEstimate(loadState(project)?.estimate || null);
-          if (!estimateOut && info.state === "none") estimateOut = await estimateMap({ root: process.cwd(), project, withAgent: args.withAgent });
+          if (!estimateOut && info.state === "none" && args.quick) {
+            ({ estimate: estimateOut, counting } = await quickEstimate({ root: process.cwd(), project, withAgent: args.withAgent }));
+            if (counting) aside(["quote", "--project", project]);
+          } else if (!estimateOut && info.state === "none") estimateOut = await estimateMap({ root: process.cwd(), project, withAgent: args.withAgent });
         } catch {}
         answer = { state: info.state, map: info.map, estimate: estimateOut, progress: info.progress, behind: info.behind, error: info.error };
+        if (counting) answer.counting = counting;
       } else answer = info.map;
       if (answer) console.log(JSON.stringify(answer, null, 2));
     }
@@ -57,8 +69,7 @@ export async function runMap(argv) {
     return;
   }
   if ((sub === "update" || sub === "make") && args.background) {
-    const child = spawn(process.execPath, [pathToFileURL(process.argv[1]).pathname, sub, "--project", project, ...(args.withAgent ? ["--with", args.withAgent] : []), "--yes"], { stdio: "ignore", detached: true });
-    child.unref();
+    aside([sub, "--project", project, ...(args.withAgent ? ["--with", args.withAgent] : []), "--yes"]);
     if (args.json) console.log(JSON.stringify({ started: true }));
     else console.log(`${sub} of the ${project} map started in the background`);
     return;
@@ -80,7 +91,7 @@ export async function runMap(argv) {
     } : null;
     let result;
     try {
-      result = await makeMap({ root: process.cwd(), project, yes: args.yes, withAgent: args.withAgent, ask });
+      result = await makeMap({ root: process.cwd(), project, yes: args.yes, withAgent: args.withAgent, ask, lastPhase: "saving" });
     } catch (e) {
       recordError(project, e?.message || e);
       throw e;
@@ -102,6 +113,7 @@ export async function runMap(argv) {
     const pushed = await pushMapToHub(project).catch((e) => ({ ok: false, error: String(e.message || e) }));
     if (!pushed?.ok) console.error(`hub copy: ${pushed?.error || "could not reach the hub"} (the map itself is saved)`);
   } finally {
+    try { endSaving(project); } catch {}
     release();
   }
 }

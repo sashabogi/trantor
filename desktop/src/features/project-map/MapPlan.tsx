@@ -13,6 +13,7 @@ const agents: readonly MapNamer[] = ["claude", "codex", "kimi"];
 export function readTrouble(error: string | null): { plan: MapNamer | null; kind: "login" | "limit" | "other"; text: string } | null {
   if (!error) return null;
   if (error.startsWith("Sign in first")) return { plan: null, kind: "login", text: error };
+  if (error.startsWith("No signed-in plan has enough left")) return { plan: null, kind: "limit", text: error };
   const plan = agents.find(a => error.startsWith(`${NAME[a]} `)) ?? null;
   if (plan && /^\w+ is not logged in/.test(error)) return { plan, kind: "login", text: `${NAME[plan]} isn't signed in on this Mac.` };
   if (plan && /^\w+ cannot take more/.test(error)) return { plan, kind: "limit", text: `${NAME[plan]} takes no more questions for now. What was read is kept.` };
@@ -24,9 +25,9 @@ export type PlanSignIn = Pick<SignInHere, "of" | "open" | "cancel"> & { ended: M
 export type PlanChoice = ReturnType<typeof usePlan>;
 /** The plan in the field: picked here, else the saved one, else the one that failed, else one that can start. Over a map that Settings gives no agent it stays empty until somebody chooses. */
 export function usePlan(status: MapStatus, error: string, signIn: PlanSignIn) {
-  const [picked, pick] = useState<MapNamer | null>(null), { estimate } = status, told = readTrouble(error || status.error);
-  const { available, possible } = estimate ?? {};
-  const saved = (status.saved === undefined || status.saved === "auto" ? estimate?.with : status.saved) ?? null, none = status.map !== null && status.saved === null;
+  const [picked, pick] = useState<MapNamer | null>(null), { estimate } = status, known = estimate ?? status.counting, told = readTrouble(error || status.error);
+  const { available, possible } = known ?? {};
+  const saved = (status.saved === undefined || status.saved === "auto" ? known?.with : status.saved) ?? null, none = status.map !== null && status.saved === null;
   const plan: MapNamer | null = picked ?? (none ? null : saved ?? told?.plan ?? available?.[0] ?? "codex");
   // Signed in after the run that failed for it: that reason is gone, whatever the last run wrote down.
   const since = (p: MapNamer) => { const row = signIn.of(p); return row?.state === "signed-in" && !(Date.parse(status.progress?.startedAt ?? "") >= (row.at ?? 0)); };
@@ -35,8 +36,10 @@ export function usePlan(status: MapStatus, error: string, signIn: PlanSignIn) {
   const signedOut = (p: MapNamer) => !missing(p) && ((available !== undefined && !available.includes(p)) || (trouble?.kind === "login" && trouble.plan === p));
   // With no plan saved the engine's own total is counted for Codex.
   const tokens = (plan && estimate?.byPlan?.[plan]) ?? (estimate && (estimate.with === plan || (!estimate.with && (plan === "codex" || !estimate.byPlan))) ? estimate.tokens : null);
+  // "The plan with the most left" found none, though one is signed in: that is said until somebody picks one.
+  const why = status.saved === "auto" && picked === null && !known?.with && available?.length ? known?.reason ?? null : null;
   // The saved plan is not saved again: "the plan with the most left" would turn into the one it chose today.
-  return { plan, pick, trouble, told, tokens, missing, signedOut, signIn, given: plan === saved ? undefined : plan ?? undefined, name: plan ? NAME[plan] : "", label: PLANS.find(p => p.value === plan)?.label ?? "" };
+  return { plan, pick, trouble, told, why, tokens, missing, signedOut, signIn, given: plan === saved ? undefined : plan ?? undefined, name: plan ? NAME[plan] : "", label: PLANS.find(p => p.value === plan)?.label ?? "" };
 }
 
 export function PlanField({ choice }: { choice: PlanChoice }) {

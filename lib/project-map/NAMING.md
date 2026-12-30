@@ -6,7 +6,7 @@ a project summary, validated flows, missing explanations, and usage totals when 
 The engine owns scanning, links, storage and approval. It must pass the scan's
 links and the previous scan's hashes, use the returned summary and flows, and append missing.
 
-Files are read inside the project root. Code, README and docs are masked before selecting source lines; data/configuration sends only types, counts and recognised structural names. Unknown keys are omitted because they may identify people or records. Other text sends filename/length only, malformed data filename only. This applies to flow evidence too; an input-policy revision invalidates older derived descriptions before any prompt. Only package.json name and description are allowed as product identity alongside README; other package values stay private.
+Files are read inside the project root. Code, README and docs are masked before selecting source lines; data/configuration sends only types, counts and recognised structural names. Unknown keys are omitted because they may identify people or records. Of a SKILL.md only the name and description from its head are sent, nothing below. Other text sends filename/length only; a part of nothing but such notes says so itself ("24 notes. Their contents aren't sent.") and no agent is asked, malformed data filename only. This applies to flow evidence too; an input-policy revision invalidates older derived descriptions before any prompt. Only package.json name and description are allowed as product identity alongside README; other package values stay private.
 Each worksheet includes the head, exports and comments, then as much remaining
 body as fits in 6,000 characters. For projects below 40 mapped files, batches may cross functional parts; larger projects keep batches within a part. Every batch has at most 10
 files and 40,000 characters (about 25,000 input tokens including CLI context). Parts are described in a second pass from
@@ -35,7 +35,7 @@ failure stops further calls in that run. Temporary homes are removed afterwards.
 `chooseNamer({ settings, withAgent, project, env })` reads the same `/capacity`
 ledger and budget classification as `trantor capacity`. Auto chooses the greatest
 remaining percentage among usable, non-low plans with fresh readings. Unknown,
-stale or local-only readings produce no automatic choice. The quote names an explicit plan only when its command and local sign-in are present.
+stale or local-only readings produce no automatic choice. `why` then says whether every signed-in plan is nearly empty (`low`), a reading is missing (`unknown`) or none was asked for (`none`). The quote names an explicit plan only when its command and local sign-in are present.
 Automatic selection also requires that local evidence. Explicit make calls still report any
 sign-in refusal from the actual CLI. The engine must still obtain the operator's approval.
 
@@ -59,7 +59,7 @@ Kimi's print response does not report it, so its usage totals remain null when u
 
 The estimate includes all readable project code, configuration, documentation and editable data,
 excluding generated output, lock files, hidden project-tool settings and files over 2 MiB.
-All mapped files determine stats.files; progress.total counts the files selected for description in this run. Progress.phase separates file naming
+All mapped files determine stats.files; progress.total counts the files selected for description in this run. Progress.phase is `saving` until the map is saved and sent, then `finished`. It separates file naming
 from part descriptions, the project summary and flows, so those phases do not add fake files.
 
 Current complete small-map measurements (including the project summary):
@@ -83,3 +83,6 @@ Story worksheets carry only part IDs, names and short descriptions, with product
 Failed updates with no completed file or part descriptions leave the map bytes unchanged and record only the error in engine state. Progress identifies the new attempt so the screen can distinguish it from the old completed map. Partial updates may save newly completed descriptions, but keep the previous commit until the run finishes. Visible missing notices group files and parts and use plain guidance; model diagnostics stay in the naming checkpoint.
 
 Flow steps retain the actual direction of a reply. A reversed dependency is allowed only after a forward step between those parts in the same story and with explicit return/reply wording. Invalid steps reject the whole story rather than silently removing a step. Internal .trantor/.git metadata and recognised generated Graft notes do not contribute to the omitted-file notice.
+
+`trantor map show --quick --json` never waits for the quote of a project without a map: it answers `counting` with the
+number of files and has the quote worked out beside it. The quote is kept in `quote.json` until a file changes.

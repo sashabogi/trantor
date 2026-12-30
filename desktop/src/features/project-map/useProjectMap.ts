@@ -19,7 +19,8 @@ export function useProjectMap(api: MapApi, project: string) {
   const [state, setState] = useState<Known>({ project, status: null, error: "", waits: 0, answered: -1 });
   const [run, setRun] = useState(0), again = useCallback(() => setRun(n => n + 1), []), asking = useRef(false);
   const mine = state.project === project, starting = mine && state.waits > 0;
-  const making = mine && state.status?.state === "making";
+  // While it runs, and while the numbers for the start page are being worked out.
+  const making = mine && (state.status?.state === "making" || !!state.status?.counting);
   useEffect(() => {
     let alive = true;
     asking.current = true;
