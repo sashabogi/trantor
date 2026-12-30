@@ -91,7 +91,8 @@ it('real rail is under Inbox, keeps project work rings, opens the exact item, an
   let rows = [item('finished', { state: 'done' })];
   const paths: string[] = [];
   mockIPC((command, input) => {
-    if (command === 'config_command') return JSON.stringify({ value: true });
+    // The room's trial stays off: its ball would stand under Live.
+    if (command === 'config_command') return JSON.stringify({ value: !JSON.stringify(input).includes('voice.trial') });
     // SAFETY: this fixture receives the documented hub_request IPC arguments.
     const args = input as { path?: string };
     if (args.path) paths.push(args.path);
