@@ -37,6 +37,8 @@ import { Rail } from "./shell/Rail";
 import { HubClient, hubForProject } from "../shared/api/client";
 import { BottomBar } from "./shell/BottomBar";
 import { CardSheet } from "./shell/CardSheet";
+import { revealLive } from "../features/live/LiveSigns";
+import { VoiceRoomHost } from "../features/voice-room/VoiceRoomHost";
 import { JumpPalette } from "./shell/JumpPalette";
 import { runSavedPrompt } from "./shell/savedPromptIntent";
 import { ProjectFrame, shellProjectStyle } from "./shell/ProjectFrame";
@@ -329,6 +331,8 @@ export function ShellV2({ startDeps, recovery }: {
         />
       )}
       <CardSheet client={data.client} />
+      <VoiceRoomHost client={data.client} states={data.states} needsYou={data.needsYouKnown ? data.needsYou : null}
+        onOpen={(project, thing) => { if (thing) revealLive(project, thing); onNavigate("workspace", project); }} />
       <ShortcutLayer project={data.active} screen={screen} mode={mode} onMode={onMode} onNavigate={onNavigate} onSearch={togglePalette} onJump={toggleJump} />
     </div>
     </ShellModeContext.Provider>

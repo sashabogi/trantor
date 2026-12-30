@@ -35,6 +35,11 @@ export function createLiveApi(base: string, transport: LiveTransport = args => i
       return parseItems([record(value).item ?? null]).find(item => item.project === project && item.id === id) ?? null;
     },
     async all({ unseen = false }: { unseen?: boolean } = {}) { return request(unseen ? "/live/all?unseen=1" : "/live/all"); },
+    /** What is over, newest end first, with its times and marks. Null when this hub is too old to say. */
+    async finished(limit: number) {
+      const value = await request(`/live/finished?limit=${limit}`);
+      return value === null ? null : parseItems(record(value).items);
+    },
     async seen(project: string, id: string, rev?: number) {
       const result = await request("/live/seen", { project, id, rev });
       if (record(result).ok === true && record(result).seen !== false) publishLiveSeen({ base, project, id, rev });

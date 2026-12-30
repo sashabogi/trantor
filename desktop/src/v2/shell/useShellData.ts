@@ -149,11 +149,11 @@ export function useShellData(pinnedProject: string | null = null) {
   }, [select, setHub]);
   const activeAt = useProjectActivity(client, poll);
   const me = useIdentity(hub);
-  const { needsYou, decisionsFor } = useShellDecisions(client);
+  const { needsYou, needsYouKnown, decisionsFor } = useShellDecisions(client);
   const { live, states: orchestratorStateMap, retries } = useLiveProjects();
   const update = useAppUpdate();
   // #14680: pacing is read for the active project; none chosen yet means nothing polls.
   const pacing = useMemo(() => (active ? hubPacingSource(client, active) : undefined), [client, active]);
   useNotifications(client, me, pacing);
-  return { projects, active, setActive, addProject, hub, me, client, needsYou, decisionsFor, live, activeAt, states: orchestratorStateMap, retries, update };
+  return { projects, active, setActive, addProject, hub, me, client, needsYou, needsYouKnown, decisionsFor, live, activeAt, states: orchestratorStateMap, retries, update };
 }

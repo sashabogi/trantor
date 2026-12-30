@@ -1,0 +1,111 @@
+/* --u is a hundredth of the drawing's width by 6.25: the ball's radius. The stage is 16 by 10 of them. */
+.voice-room{--u:min(10vh,6.25vw);--wide:max(10vh,6.25vw);--line:rgb(170 165 215/.34);--soft:#c9c6da;position:fixed;inset:0;width:100vw;height:100vh;max-width:none;max-height:none;margin:0;padding:0;border:0;overflow:hidden;background:#05040a;color:#fff;font-family:inherit}
+.voice-room::backdrop{background:#05040a}
+.voice-room :where(p,h2,h3,ul,figure){margin:0;padding:0;list-style:none}
+.voice-room :is(h2,h3){font-size:inherit;font-weight:600;letter-spacing:-.01em}
+.voice-heard{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.voice-drag{position:absolute;inset:0 0 auto;height:52px}
+/* The picture covers the window and keeps the place of the ball. */
+.voice-back img{position:absolute;left:calc(50vw - var(--wide)*8);top:0;width:calc(var(--wide)*16);height:calc(var(--wide)*10);max-width:none;margin-top:min(0px,calc((var(--u) - var(--wide))*3.5 + max(0px,calc((10vh - 6.25vw)*3.5))))}
+.voice-louder{opacity:0;transition:opacity .5s}
+.voice-room[data-state=speaking] .voice-louder{opacity:1}
+.voice-stage{position:absolute;left:calc(50vw - var(--u)*8);top:max(0px,calc((10vh - 6.25vw)*3.5));width:calc(var(--u)*16);height:calc(var(--u)*10);font-size:max(12px,calc(var(--u)*.135))}
+.voice-ball,.voice-names{position:absolute;left:50%;top:35%;width:calc(var(--u)*4.72);height:calc(var(--u)*4.72);transform:translate(-50%,-50%);pointer-events:none}
+.voice-names{font-size:.15px;fill:#e4e1f0;overflow:visible}
+/* The canvas under and beside these is new 60 times a second. Each has a layer of its own, and none has a filter: a filter would be worked out again for every picture of the ball. */
+.voice-ball,.voice-names,.voice-words{will-change:transform}
+/* A dark edge keeps the letters readable where the light strip runs behind them. It is a text of its own under them: an edge on the letters themselves would lie over the letter before. */
+.voice-names .voice-edge{fill:none;stroke:rgb(6 4 12/.6);stroke-width:.05px;stroke-linejoin:round}
+.voice-names g{pointer-events:auto;cursor:pointer}
+.voice-names g:hover text:not(.voice-edge){fill:#fff;text-decoration:underline}
+.voice-names g:focus-visible{outline:none}
+.voice-names g:focus-visible text:not(.voice-edge){fill:#cfcbff;text-decoration:underline}
+.voice-name{font-weight:650}
+.voice-names text:not(.voice-edge) .voice-name{fill:#fff}
+.voice-names g:focus-visible text:not(.voice-edge) .voice-name{fill:#cfcbff}
+.voice-words{position:absolute;left:28%;right:28%;top:60.5%;display:flex;flex-direction:column;align-items:center;gap:calc(var(--u)*.1);text-align:center}
+.voice-sentence{font-size:max(22px,calc(var(--u)*.4));line-height:1.25;font-weight:500;letter-spacing:-.03em;text-shadow:0 0 22px rgb(170 165 255/.45);animation:voice-in .35s}
+.voice-sentence[data-rest=true]{font-size:max(17px,calc(var(--u)*.2));letter-spacing:-.015em}
+@keyframes voice-in{from{opacity:0}}
+.voice-note{min-height:1.4em;color:#b9b7cc}
+.voice-buttons{display:flex;gap:12px;margin-top:4px}
+.voice-room button:not(.voice-open){min-height:36px;padding:0 20px;border:1px solid rgb(255 255 255/.5);border-radius:999px;background:rgb(20 19 30/.7);color:#fff;font:inherit;font-size:14px}
+.voice-room button:not(.voice-open):hover:not([aria-disabled=true]){background:rgb(60 58 84/.8)}
+.voice-room button[aria-disabled=true]{color:#a3a1b8;border-color:rgb(255 255 255/.2)}
+.voice-room button:focus-visible{outline:2px solid #cfcbff;outline-offset:3px}
+.voice-close{position:absolute;top:12px;right:16px}
+.voice-speed{position:absolute;left:16px;bottom:16px;display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:10px 12px;border-radius:10px;background:rgb(8 7 14/.85);font-size:13px;color:#d9d7e6;font-variant-numeric:tabular-nums}
+
+.voice-panels{position:absolute;inset:0;perspective:calc(var(--u)*22);perspective-origin:50% 35%;color:var(--soft)}
+.voice-panels h3,.voice-panels h2{overflow:hidden;color:#fff;text-overflow:ellipsis;white-space:nowrap}
+.voice-panel{border:1px solid var(--line);border-radius:calc(var(--u)*.07);background:linear-gradient(160deg,rgb(44 38 60/.5),rgb(12 10 20/.62))}
+.voice-none{padding:.6em 0;color:var(--soft)}
+.voice-clock{position:absolute;left:6.7%;top:13.6%;color:#fff}
+.voice-since{max-width:calc(var(--u)*4.4);margin-top:.35em;color:#ffc96f}
+/* The heading's button covers its whole panel. */
+.voice-open{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0;border:0;background:none;color:inherit;font:inherit;letter-spacing:inherit;text-align:left;cursor:pointer}
+.voice-open:after{content:"";position:absolute;inset:0;border-radius:calc(var(--u)*.07)}
+.voice-open:hover:after{box-shadow:inset 0 0 0 1px rgb(207 203 255/.55)}
+.voice-open:focus-visible{outline:none}
+.voice-open:focus-visible:after{outline:2px solid #cfcbff;outline-offset:2px}
+.voice-clock b{margin-right:.3em;font-size:1.35em;font-weight:500;letter-spacing:-.02em}
+.voice-project{position:absolute;top:25%;display:flex;gap:calc(var(--u)*.13);width:13%;height:10.6%;padding:calc(var(--u)*.12);box-sizing:border-box;transition:opacity .5s}
+.voice-project>div{min-width:0;flex:1}
+.voice-project[data-place="0"]{left:6.4%;transform:rotateY(9deg)}
+.voice-project[data-place="1"]{left:20.3%;transform:rotateY(6deg)}
+.voice-project[data-place="2"]{right:20.3%;transform:rotateY(-6deg)}
+.voice-project[data-place="3"]{right:6.4%;transform:rotateY(-9deg)}
+.voice-task{display:-webkit-box;overflow:hidden;font-size:.9em;line-height:1.3;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+/* A name that has no room goes to the hidden second line as a whole. */
+.voice-agents{display:flex;flex-wrap:wrap;column-gap:.6em;height:1.4em;overflow:hidden;font-size:.9em;line-height:1.4;color:#a9a6bd}
+.voice-agents>span:not(.voice-heard){max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.voice-projects>.voice-none{position:absolute;left:6.6%;top:26%}
+.voice-more{position:absolute;right:6.6%;top:36.2%;font-size:.9em}
+/* While it speaks, what it doesn't speak about steps back a little. */
+.voice-room[data-state=speaking] .voice-project{opacity:.6}
+.voice-dial{display:grid;flex-shrink:0;place-items:center;width:max(42px,calc(var(--u)*.5));height:max(42px,calc(var(--u)*.5));border-radius:50%;background:radial-gradient(closest-side,rgb(20 17 30) 84%,transparent 86%),conic-gradient(var(--hue) calc(var(--part)*1turn),rgb(255 255 255/.2) 0)}
+.voice-dial b{display:flex;flex-direction:column;align-items:center;color:#fff;font-size:.95em;font-weight:600;line-height:1.05;font-variant-numeric:tabular-nums}
+.voice-dial small{color:var(--soft);font-size:max(9px,.72em);font-weight:500}
+.voice-panels .live-still{flex-shrink:0;overflow:hidden;display:flex;align-items:center;justify-content:center;border-radius:calc(var(--u)*.05);background:rgb(16 14 26/.85);color:#8e8ba6}
+.voice-panels .live-still>:is(img,video){width:100%;height:100%;object-fit:cover}
+.voice-left{position:absolute;left:5.6%;top:38.5%;width:27%;transform:rotateY(22deg) translateZ(calc(var(--u)*.3))}
+.voice-newest{position:relative}
+.voice-newest :is(.live-still,.voice-making){width:100%;box-sizing:border-box;aspect-ratio:16/9;border:1px solid var(--line)}
+.voice-making{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:calc(var(--u)*.15);padding:calc(var(--u)*.2);color:#fff;font-size:1.15em;text-align:center}
+.voice-making .voice-dial{width:calc(var(--u)*1.1);height:calc(var(--u)*1.1);font-size:max(20px,calc(var(--u)*.26))}
+.voice-newest figcaption{margin-top:calc(var(--u)*.13);padding-left:calc(var(--u)*.13);border-left:3px solid #f0b03e}
+.voice-newest h3{font-size:1.4em}
+.voice-panels b{font-weight:500}
+.voice-panels :is(figcaption,li) p>b{color:#ffc96f}
+.voice-right{position:absolute;right:6%;top:38.5%;width:22.5%;box-sizing:border-box;padding:calc(var(--u)*.17);transform:rotateY(-22deg) translateZ(calc(var(--u)*.3))}
+.voice-right h2{margin-bottom:.5em;font-size:1.15em}
+.voice-right li{position:relative;display:flex;align-items:center;gap:calc(var(--u)*.13);padding:calc(var(--u)*.09) 0;border-top:1px solid rgb(255 255 255/.18)}
+.voice-right li>div{min-width:0;flex:1}
+.voice-right li .live-still{width:calc(var(--u)*.86);height:calc(var(--u)*.5)}
+.voice-right li p{font-size:.9em}
+.voice-right .voice-dial{width:max(38px,calc(var(--u)*.42));height:max(38px,calc(var(--u)*.42));font-size:.9em}
+.voice-desk{position:absolute;left:14%;top:80.2%;display:flex;justify-content:center;gap:calc(var(--u)*.4);width:72%;min-height:7.6%;box-sizing:border-box;padding:calc(var(--u)*.14) calc(var(--u)*.3);transform:rotateX(24deg);border-color:rgb(170 165 215/.16)}
+.voice-desk ul{display:flex;gap:calc(var(--u)*.3)}
+.voice-plans{flex:1}
+.voice-plans li{display:grid;flex:1;grid-template-columns:1fr auto;gap:.15em .6em;max-width:calc(var(--u)*2.4)}
+.voice-plans :is(i,li p){grid-column:1/-1}
+.voice-plans li p{min-height:1.3em;font-size:.9em}
+.voice-plans b{color:#fff;font-weight:600}
+.voice-plans i{height:calc(var(--u)*.07);background:linear-gradient(90deg,currentColor calc(var(--part)*100%),rgb(255 255 255/.25) 0);color:#fff;-webkit-mask:repeating-linear-gradient(90deg,#000 0 2px,transparent 2px 4px);mask:repeating-linear-gradient(90deg,#000 0 2px,transparent 2px 4px)}
+.voice-plans li[data-full=true] :is(b,i){color:#f7b548}
+.voice-machines{padding-left:calc(var(--u)*.3);border-left:1px solid rgb(255 255 255/.3)}
+.voice-machines h3{max-width:calc(var(--u)*1.2)}
+.voice-machines p:before{content:"";display:inline-block;width:.5em;height:.5em;margin-right:.4em;border-radius:50%;background:#7ee2a0}
+.voice-machines [data-busy=true] p:before{background:#f7b548}
+.voice-mirror{top:89.5%;opacity:.2;transform:rotateX(24deg) scaleY(-1);border:0;background:none;pointer-events:none}
+/* Out of focus by its shadows alone: they are drawn once with the letters, a filter is not. */
+.voice-mirror :is(h3,b,p){color:transparent!important;text-shadow:0 0 5px rgb(235 232 250/.95)}
+.voice-mirror i{opacity:.45;-webkit-mask:none;mask:none}
+.voice-mirror li[data-full=true] b{text-shadow:0 0 5px #f7b548}
+/* A small window has fewer things, not smaller ones. */
+.voice-room[data-small=true] .voice-project{width:24%;height:auto;min-height:10.6%}
+.voice-room[data-small=true] .voice-right{right:4%;width:27%}
+/* Its cards are taller for their width, so the line under them and the two panels start lower. */
+.voice-room[data-small=true] .voice-more{top:max(38.3%,calc(25% + 84px))}
+.voice-room[data-small=true] :is(.voice-left,.voice-right){top:max(41.6%,calc(25% + 105px))}
+@media (prefers-reduced-motion:reduce){.voice-room *{transition:none!important;animation:none!important}}

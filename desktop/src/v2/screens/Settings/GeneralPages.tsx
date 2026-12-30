@@ -21,6 +21,7 @@ import { WorkspaceLayoutSettings } from "./WorkspaceLayoutSettings";
 import { CrewSettings, CREW_SETTINGS_WORDS } from "./CrewSettings";
 import { FleetSettings, FLEET_SETTINGS_WORDS } from "./FleetSettings";
 import { OmniboxSettings } from "./OmniboxSettings";
+import { VoiceTrialSetting } from "../../../features/voice-room/VoiceTrialSetting";
 import { WhatsNewButton } from "../../shell/WhatsNew";
 import { setLearningRail, useLearningRail } from "../../shell/learningPreference";
 
@@ -178,7 +179,8 @@ const GENERAL_WORDS = {
   appearance: "appearance vitality calm standard lively density compact comfortable reduce motion animations contrast transparency",
   projects: "projects folder root directory checkout development TRANTOR_DEV_ROOT",
   editor: "open code in editor app vs code cursor zed finder repos",
-  update: `updates check now release version install notifications ${settingText(...settingsIn("general"))}`,
+  update: `updates check now release version install notifications ${settingText(...settingsIn("general").filter(key => key !== "voice.trial"))}`,
+  room: `${settingText("voice.trial")} voice assistant`,
   onboarding: "onboarding show again walk through providers identity",
 } as const;
 
@@ -198,6 +200,7 @@ export function GeneralPage({ query = "" }: { query?: string }) {
       {keep.has("omnibox") && <OmniboxSettings />}
       {keep.has("hang") && <HangTimeoutRow />}
       {keep.has("update") && <><UpdateRow /><CliUpdateSettings query={query} /></>}
+      {keep.has("room") && <VoiceTrialSetting />}
       {keep.has("onboarding") && <OnboardingRow />}
     </Section>
   );

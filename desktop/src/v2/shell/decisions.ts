@@ -19,16 +19,17 @@ export function decisionsByProject(items: InboxItem[]) {
   return counts;
 }
 
-export function useDecisionItems(client: HubClient): InboxItem[] {
+function useDecisionReading(client: HubClient): { known: boolean; items: InboxItem[] } {
   const data = useInboxData(client, false);
   const cards = useTasks(client);
   // An answer recorded anywhere drops the question from every count at once.
   const [answers, bump] = useState(0);
   useEffect(() => onSeenChange(() => bump(n => n + 1)), []);
-  return useMemo(() => data.loaded ? inboxFromReading(data.view, {
+  return useMemo(() => ({ known: data.loaded, items: data.loaded ? inboxFromReading(data.view, {
     intake: data.intake, filings: data.filings, messages: data.messages, proposals: data.proposals, holds: data.holds, peers: data.peers, cards,
-  }).filter(item => waitsOnYou(item)) : [], [data.loaded, data.view, data.intake, data.filings, data.messages, data.proposals, data.holds, data.peers, cards, answers]);
+  }).filter(item => waitsOnYou(item)) : [] }), [data.loaded, data.view, data.intake, data.filings, data.messages, data.proposals, data.holds, data.peers, cards, answers]);
 }
+export const useDecisionItems = (client: HubClient): InboxItem[] => useDecisionReading(client).items;
 
 /** Decisions for many projects at once (the rail). Pass `projects` to get a zero for each name. */
 export function useDecisionCounts(client: HubClient, projects?: readonly string[]): Record<string, number> {
@@ -51,9 +52,10 @@ export function useProjectDecisions(client: HubClient, project: string): { count
 
 /** Share one inbox subscription. Unassigned decisions still contribute to the bell. */
 export function useShellDecisions(client: HubClient) {
-  const items = useDecisionItems(client);
+  const { known, items } = useDecisionReading(client);
   return useMemo(() => {
     const counts = decisionsByProject(items);
-    return { needsYou: items.length, decisionsFor: (project: string) => counts[project] ?? 0 };
-  }, [items]);
+    // Zero is an answer only once the hub has given one.
+    return { needsYou: items.length, needsYouKnown: known, decisionsFor: (project: string) => counts[project] ?? 0 };
+  }, [known, items]);
 }
