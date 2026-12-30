@@ -59,6 +59,7 @@ pub(super) fn requested(base: &str, event: &Value) {
                 enabled(),
                 crate::trantor_cli::async_command,
                 CLI_TIMEOUT,
+                &READS,
             )
             .await;
         }
@@ -241,6 +242,7 @@ async fn answer(
     on: &AtomicBool,
     mut command: impl FnMut() -> Command,
     timeout: Duration,
+    reads: &Semaphore,
 ) {
     if !on.load(Ordering::SeqCst) {
         return;
@@ -258,7 +260,7 @@ async fn answer(
         }
         let args = argv(project, request)?;
         let deadline = tokio::time::Instant::now() + timeout;
-        let _slot = tokio::time::timeout_at(deadline, READS.acquire())
+        let _slot = tokio::time::timeout_at(deadline, reads.acquire())
             .await
             .ok()?
             .ok()?;
@@ -305,7 +307,7 @@ pub(crate) async fn history_search(
     query: String,
     limit: Option<u64>,
 ) -> Result<String, String> {
-    search(&project, &query, limit, crate::trantor_cli::async_command, CLI_TIMEOUT).await
+    search(&project, &query, limit, crate::trantor_cli::async_command, CLI_TIMEOUT, &READS).await
 }
 
 async fn search(
@@ -314,6 +316,7 @@ async fn search(
     limit: Option<u64>,
     command: impl FnOnce() -> Command,
     timeout: Duration,
+    reads: &Semaphore,
 ) -> Result<String, String> {
     let failure = "The conversations could not be searched.";
     if !valid_project(project) {
@@ -322,7 +325,7 @@ async fn search(
     let request = json!({"op":"search", "query":query, "limit":limit.unwrap_or(50)});
     let args = argv(project, &request).ok_or(failure)?;
     let deadline = tokio::time::Instant::now() + timeout;
-    let _slot = tokio::time::timeout_at(deadline, READS.acquire())
+    let _slot = tokio::time::timeout_at(deadline, reads.acquire())
         .await.map_err(|_| failure)?.map_err(|_| failure)?;
     // Local reads do not depend on the phone's permission switch or a hub claim.
     let value = read_cli(command(), &args, ANSWER_BYTES, deadline).await.map_err(|_| failure)?;

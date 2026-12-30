@@ -36,7 +36,17 @@ fn cli(script: &str) -> Command {
     cmd
 }
 
-async fn ask(mut request: Value, command: impl FnMut() -> Command, timeout: Duration) -> Value {
+async fn ask(request: Value, command: impl FnMut() -> Command, timeout: Duration) -> Value {
+    // Independent tests must not spend their CLI deadline waiting on another test.
+    ask_with_reads(request, command, timeout, &Semaphore::new(2)).await
+}
+
+async fn ask_with_reads(
+    mut request: Value,
+    command: impl FnMut() -> Command,
+    timeout: Duration,
+    reads: &Semaphore,
+) -> Value {
     request["id"] = json!("q");
     request["project"] = json!("closed");
     let hub = FakeHub {
@@ -50,6 +60,7 @@ async fn ask(mut request: Value, command: impl FnMut() -> Command, timeout: Dura
         &AtomicBool::new(true),
         command,
         timeout,
+        reads,
     )
     .await;
     let mut calls = hub.calls.into_inner().unwrap();
@@ -75,6 +86,7 @@ async fn lost_claim_and_old_hub_never_run_a_command_or_post() {
             &AtomicBool::new(true),
             || panic!("no claim"),
             CLI_TIMEOUT,
+            &Semaphore::new(2),
         )
         .await;
         assert_eq!(hub.calls.into_inner().unwrap().len(), 1);
@@ -99,6 +111,7 @@ async fn only_matching_read_claims_can_launch_the_cli() {
             &AtomicBool::new(true),
             || panic!("invalid claim"),
             CLI_TIMEOUT,
+            &Semaphore::new(2),
         )
         .await;
         assert_eq!(
@@ -209,12 +222,13 @@ fn rejects_bad_project_names_and_flag_injection() {
 async fn simultaneous_questions_run_at_most_two_commands() {
     use std::cell::Cell;
     let running = Cell::new(0);
+    let reads = Semaphore::new(2);
     let read = || async {
-        let body = ask(json!({"op":"list"}), || {
+        let body = ask_with_reads(json!({"op":"list"}), || {
             running.set(running.get() + 1);
             assert!(running.get() <= 2);
             cli(r#"setTimeout(() => console.log(JSON.stringify({chats:[],total:0,next:null,indexing:false,done:1,of:1})), 80)"#)
-        }, CLI_TIMEOUT).await;
+        }, CLI_TIMEOUT, &reads).await;
         running.set(running.get() - 1);
         assert_eq!(body["answer"]["chats"], json!([]));
     };
@@ -238,7 +252,7 @@ async fn local_search_uses_the_shared_literal_args_and_preserves_progress() {
         const expected = ["history","search","--project","alpha","--limit","9","--json","--query=--help $(false) '"];
         if (JSON.stringify(process.argv.slice(1)) !== JSON.stringify(expected)) process.exit(1);
         console.log(JSON.stringify({hits:[],total:0,chats:0,indexing:true,done:3,of:7}));
-    "#), CLI_TIMEOUT).await.unwrap();
+    "#), CLI_TIMEOUT, &Semaphore::new(2)).await.unwrap();
     assert_eq!(serde_json::from_str::<Value>(&result).unwrap(),
         json!({"hits":[],"total":0,"chats":0,"indexing":true,"done":3,"of":7}));
 }
@@ -247,10 +261,10 @@ async fn local_search_uses_the_shared_literal_args_and_preserves_progress() {
 async fn local_search_has_no_phone_permission_gate() {
     let on = AtomicBool::new(false);
     answer(&FakeHub { claim: (200, json!({})), calls: Mutex::default() },
-        "alpha", "q", &on, || panic!("phone is off"), CLI_TIMEOUT).await;
+        "alpha", "q", &on, || panic!("phone is off"), CLI_TIMEOUT, &Semaphore::new(2)).await;
     let result = search("alpha", "words", None, || cli(r#"
         console.log(JSON.stringify({hits:[],total:0,chats:0,indexing:false,done:1,of:1}));
-    "#), CLI_TIMEOUT).await;
+    "#), CLI_TIMEOUT, &Semaphore::new(2)).await;
     assert!(result.is_ok());
 }
 
@@ -258,7 +272,7 @@ async fn local_search_has_no_phone_permission_gate() {
 async fn local_search_rejects_invalid_inputs_without_starting_a_process() {
     for (project, query, limit) in [("--help", "words", 10), ("alpha", " ", 10),
         ("alpha", "words", 0), ("alpha", "words", 51)] {
-        assert!(search(project, query, Some(limit), || panic!("invalid input"), CLI_TIMEOUT).await.is_err());
+        assert!(search(project, query, Some(limit), || panic!("invalid input"), CLI_TIMEOUT, &Semaphore::new(2)).await.is_err());
     }
 }
 
@@ -267,7 +281,7 @@ async fn local_search_bounds_output_and_time_and_hides_cli_failures() {
     for script in ["console.log('x'.repeat(300000))", "console.log('usage')",
         "console.error('private'); process.exit(1)", "console.log('{}')",
         "setTimeout(() => {}, 10000)"] {
-        let result = search("alpha", "words", None, || cli(script), Duration::from_millis(300)).await;
+        let result = search("alpha", "words", None, || cli(script), Duration::from_millis(300), &Semaphore::new(2)).await;
         assert_eq!(result.unwrap_err(), "The conversations could not be searched.");
     }
 }
@@ -354,8 +368,8 @@ async fn cli_failures_and_timeouts_never_retry_the_filter() {
             attempts.set(attempts.get() + 1);
             cli(&script)
         }, Duration::from_millis(500)).await;
-        assert_eq!(attempts.get(), 1);
-        assert_eq!(body, json!({"id":"q","status":"no-answer"}));
+        assert_eq!(attempts.get(), 1, "script: {script}");
+        assert_eq!(body, json!({"id":"q","status":"no-answer"}), "script: {script}");
     }
 }
 
