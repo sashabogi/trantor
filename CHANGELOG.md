@@ -4,6 +4,24 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.179 (2026-12-30)
+
+- Live is a library now. Every film, picture, sound, model and page a project made has one place, with its newest version in front and the older ones behind it.
+- Compare two versions side by side. Films play together, with sound from one of them.
+- "Looks good" marks a version as approved. "Go back to this one" asks first, then tells the agent that made it.
+- Groups, search and a list of what waits for you. If the hub knows which app build has a thing, it says so.
+- Messages between agents show the other agent's face and color, so you can tell them from your own chat.
+- A web page in Live opens inside its panel and no longer lies over the rest of the window.
+- This needs CLI 0.18.295 on the hub.
+
+## CLI 0.18.295 (2026-12-30)
+
+- Live keeps every version of a thing, up to 500 files each. `trantor live add` takes `--changed`, `--made`, `--version-of`, `--format` and `--part`, and `trantor live start` takes `--group`.
+- `trantor live build "14" --has <id>` records what an app build has in it. `trantor live move-file` moves a file to another item.
+- The hub does its one-minute jobs in small pieces, so the board doesn't wait for them. If the planning lock is held for long, the log names who has it.
+- An added machine no longer collects old heartbeats. After an update they restart on the new version by themselves.
+- The disk job looks for running agents in the right home folder.
+
 ## Trantor 2.1.178 (2026-12-29)
 
 - "Stop it" in Live asks first. Nothing is sent until you say yes, and Esc or a click elsewhere keeps the work going.
