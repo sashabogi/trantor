@@ -1,3 +1,4 @@
+import { drainMaintenance } from "./maintenance.mjs";
 import { nextMessageId } from "./message-ids.mjs";
 import { readConfig } from "../lib/project.mjs";
 import { machinesSeen, startMachine } from "./capture-machine.mjs";
@@ -5,7 +6,7 @@ import { recordPersonQuestion } from "./people.mjs";
 import { closeRequestCard } from "./request-cards.mjs";
 import { trackProposal } from "./requests.mjs";
 import { projectOrchestrator } from "./project-lead.mjs";
-import { rememberCaptureWaiting } from "./capture-waiting.mjs";
+import { rememberCaptureWaitingSteps } from "./capture-waiting.mjs";
 import { wakeApprovedCapture } from "./capture-handoff.mjs";
 
 const BY = "hub:capture";
@@ -193,7 +194,9 @@ function pausedOnPurpose(project, meta) {
 
 // #17663: runs after mutations and on a timer, because an expired start and a Mac coming back are
 // not mutations. A reconcile that changes nothing says nothing.
-export function reconcileCaptureAvailability(ctx) {
+export function reconcileCaptureAvailability(ctx) { return drainMaintenance(reconcileCaptureAvailabilitySteps(ctx)); }
+
+export function* reconcileCaptureAvailabilitySteps(ctx) {
   const { state } = ctx;
   const projects = new Set(state.tasks.filter(task => task.source === "capture").map(task => task.project));
   for (const project of Object.keys(state.projectMeta)) {
@@ -201,6 +204,7 @@ export function reconcileCaptureAvailability(ctx) {
   }
   const machines = machinesSeen(ctx);
   for (const project of projects) {
+    yield;
     const ids = state.tasks.filter(task => task.project === project && task.source === "capture" &&
       (task.recorded_by || task.approvedBy) && !task.needsApproval && OPEN.has(task.status)).map(task => task.id);
     const meta = state.projectMeta[project] ||= {};
@@ -223,5 +227,5 @@ export function reconcileCaptureAvailability(ctx) {
     advance(ctx, project, episode, machines);
   }
   withdrawLeftovers(ctx);
-  rememberCaptureWaiting(ctx);
+  yield* rememberCaptureWaitingSteps(ctx);
 }

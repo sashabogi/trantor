@@ -1,8 +1,9 @@
+import { drainMaintenance, maintenanceJob } from "./maintenance.mjs";
 import { nextMessageId } from "./message-ids.mjs";
 import { isContractDelivery } from "../lib/contract-delivery.mjs";
 import { trimMessages } from "./requests.mjs";
 
-export function createDuty({ state, now, appendEvent, appendTaskLog, copyTask, canon, markDirty, pushToStreams, OVERSEER_TICK_MS,
+export function createDuty({ diagnostics, state, now, appendEvent, appendTaskLog, copyTask, canon, markDirty, pushToStreams, OVERSEER_TICK_MS,
   ONLINE_MS = Number(process.env.RELAY_ONLINE_MS || 5 * 60 * 1000) }) {
 let DUTY_SESSION = String(process.env.RELAY_DUTY_SESSION || state.dutySession || "");
 // Escalate after two minutes so idle recipients can be woken before collaboration stalls.
@@ -155,9 +156,10 @@ function isAnswer(m) {
   return ask?.kind === "ask" && ask.from === m.to && ask.from !== m.from && /^(owner$|person:)/.test(ask.to || "");
 }
 function wakeForAnswer(m) {
-  if (isAnswer(m)) setTimeout(dutyTick, ANSWER_WAKE_MS).unref?.();
+  if (isAnswer(m)) setTimeout(maintenance.dutyTick, ANSWER_WAKE_MS).unref?.();
 }
-function dutyTick() {
+function dutyTick() { return drainMaintenance(dutySteps()); }
+function* dutySteps() {
   settleDutyFailures();
   // #5686: track the dark episode BEFORE escalating, so this tick already routes around a corpse.
   const live = dutyLiveness();
@@ -175,7 +177,15 @@ function dutyTick() {
   }
   const cutoff = now() - DUTY_UNDELIVERED_MS;
   const floor = now() - 24 * 3600 * 1000;                 // never escalate ancient history
-  for (const m of state.messages) {
+  // Delivered or ineligible mail cannot wake anyone. Avoid deriving its contract
+  // (which can scan the ledger) on every tick for the lifetime of the message.
+  const messages = state.messages.slice();
+  for (const m of messages) {
+    yield;
+    if (m.ts < floor || !m.to || m.to === "all" || m.to === DUTY_SESSION || m.from === "hub:duty" || m.to.startsWith("hub:")) continue;
+    if (m.to.startsWith("person:") || m.wake === false || m.kind === "status") continue;
+    if (dutyEscalated.has(m.id) || (!DUTY_SESSION && wakeEmitted.has(m.id))) continue;
+    if ((state.peers[m.to]?.deliveredUpTo || 0) >= m.id) continue;
     const outcome = isContractDelivery(m, state.messages);
     // A completed contract needs its assigner's next turn, on the next tick (at most 30s).
     if (m.ts < floor || (!outcome && m.ts > cutoff && !isAnswer(m))) continue;
@@ -217,7 +227,8 @@ function dutyTick() {
   }
   if (dutyEscalated.size > 5000) { let n = dutyEscalated.size - 4000; for (const k of dutyEscalated) { dutyEscalated.delete(k); if (--n <= 0) break; } }
 }
-setInterval(dutyTick, OVERSEER_TICK_MS).unref?.();
+const maintenance = { dutyTick: maintenanceJob("dutyTick", diagnostics, dutySteps) };
+const timer = setInterval(maintenance.dutyTick, OVERSEER_TICK_MS); timer.unref?.();
 
 function darkSince() {
   const live = dutyLiveness();
@@ -226,6 +237,7 @@ function darkSince() {
 }
 
   return {
+    maintenance, stop: () => clearInterval(timer),
     hubSend, dutyTick, wakeForAnswer, dutyLiveness, dutyQueuedEscalations, recordFailure, dutyFailures,
     get session() { return DUTY_SESSION; },
     get darkSince() { return darkSince(); },

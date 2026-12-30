@@ -1,3 +1,4 @@
+import { measureSync } from "../lib/hub-diagnostics.mjs";
 import { createNeedsYouBadges } from "./needs-you-badges.mjs";
 import http2 from "node:http2";
 import { notificationReference } from "./routes/notifications.mjs";
@@ -135,7 +136,7 @@ function alertFor(event, state) {
   return null;
 }
 
-export function createNotifier({ state, markDirty, canRead, transport = apnsTransport,
+export function createNotifier({ diagnostics, state, markDirty, canRead, transport = apnsTransport,
   badgeCount = null, timers = {}, env = process.env, now = Date.now, log = line => process.stderr.write(`[trantor] ${line}\n`) }) {
   const keyId = String(env.APNS_KEY_ID || "");
   const teamId = String(env.APNS_TEAM_ID || "");
@@ -231,7 +232,7 @@ export function createNotifier({ state, markDirty, canRead, transport = apnsTran
   const refreshBadges = () => privateKey ? badges.refresh() : Promise.resolve();
 
   function notifyActivities(event) {
-    return Promise.resolve().then(() => activityObserver?.(event))
+    return Promise.resolve().then(() => measureSync(diagnostics, "maintenance.notifyActivities", () => activityObserver?.(event)))
       .catch(() => { log("activity push failed: state update error"); });
   }
 

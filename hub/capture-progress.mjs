@@ -1,3 +1,4 @@
+import { measureSync } from "../lib/hub-diagnostics.mjs";
 import { activeCapture } from "./orchestrator-work.mjs";
 
 const stuck = new Set(["failed", "blocked", "stale"]);
@@ -57,12 +58,12 @@ async function latestAttempt(ctx, task) {
 
 export async function checkCaptureDeadlines(ctx) {
   for (const project of ctx.leases.policies.keys()) {
-    const task = activeCapture(ctx.state, project);
+    const task = measureSync(ctx.diagnostics, "maintenance.captureDeadlines.select", () => activeCapture(ctx.state, project));
     if (!task || !["todo", "doing", "testing"].includes(task.status)) continue;
     let since = task.status === "todo" ? task.approvedAt : task.updated;
     if (ctx.dispatcher && task.dispatcherRevision !== undefined) {
       const attempt = await latestAttempt(ctx, task);
-      if (activeCapture(ctx.state, project) !== task) continue;
+      if (measureSync(ctx.diagnostics, "maintenance.captureDeadlines.recheck", () => activeCapture(ctx.state, project)) !== task) continue;
       if (["failed", "cancelled", "expired"].includes(attempt?.state)) {
         captureProgress(ctx, task, task.status, "failed");
         continue;

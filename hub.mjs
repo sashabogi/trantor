@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { CAPTURE_STATE_WRITES, reconcileCaptureAvailability } from "./hub/capture-availability.mjs";
+import { maintenanceJob, measuredJob } from "./hub/maintenance.mjs";
+import { CAPTURE_STATE_WRITES, reconcileCaptureAvailability, reconcileCaptureAvailabilitySteps } from "./hub/capture-availability.mjs";
 import "./hub/startup-config.mjs";
 import http from "node:http";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -117,9 +118,9 @@ const authRuntime = createAuthRuntime({
   LOOPBACK_BIND, ENROLL_MODE, seenNonces, diagnostics, stored: store.stored, saving: () => store.persistHealth.view().ok,
 });
 let needsYou;
-const notifier = createNotifier({ state: store.state, markDirty: store.markDirty, canRead: authRuntime.canRead,
+const notifier = createNotifier({ diagnostics, state: store.state, markDirty: store.markDirty, canRead: authRuntime.canRead,
   badgeCount: (identity, muted) => needsYou?.badgeCount(identity, muted) ?? 0 });
-const events = createEventRuntime({ state: store.state, markDirty: store.markDirty, AUTH_MODE, ONLINE_MS, canon: authRuntime.canon, scopeAllows: authRuntime.scopeAllows, notifier, leases });
+const events = createEventRuntime({ diagnostics, state: store.state, markDirty: store.markDirty, AUTH_MODE, ONLINE_MS, canon: authRuntime.canon, scopeAllows: authRuntime.scopeAllows, notifier, leases });
 const relayMeter = createRelayMeter({ appendEvent: events.appendEvent, now: events.now });
 if (SMOKE) {
   // The smoke exists to refuse a restart that would boot into a broken store: a configured pg
@@ -139,19 +140,19 @@ mergeSubagentCards();
 setInterval(mergeSubagentCards, Number(process.env.RELAY_SUBAGENT_MERGE_MS || 3_600_000)).unref();
 await store.persist();
 const duty = createDuty({
-  state: store.state, now: events.now, appendEvent: events.appendEvent,
+  diagnostics, state: store.state, now: events.now, appendEvent: events.appendEvent,
   appendTaskLog: store.appendTaskLog, copyTask: store.copyTask, canon: authRuntime.canon,
   markDirty: store.markDirty, pushToStreams: events.pushToStreams, OVERSEER_TICK_MS, ONLINE_MS,
 });
 const reaper = createReaper({
-  leases, hubSend: duty.hubSend, state: store.state, markDirty: store.markDirty, canon: authRuntime.canon,
+  diagnostics, leases, hubSend: duty.hubSend, state: store.state, markDirty: store.markDirty, canon: authRuntime.canon,
   now: events.now, appendCardEvent: events.appendCardEvent, appendEvent: events.appendEvent,
   appendTaskLog: store.appendTaskLog, copyTask: store.copyTask, sweepPresence: events.sweepPresence, ONLINE_MS, PEER_TTL_MS, PEER_FORGET_MS,
   FOCUS_OFFLINE_MS, FOCUS_IDLE_MS, REAP_GRACE_MS, TODO_STALE_MS, REAP_INTERVAL_MS,
   CONTRACT_ABANDON_MS, CONTRACT_WINDOW_MS,
 });
 const overseer = createOverseer({
-  state: store.state, fileClaims: events.fileClaims, now: events.now,
+  diagnostics, state: store.state, fileClaims: events.fileClaims, now: events.now,
   appendEvent: events.appendEvent, markDirty: store.markDirty, duty,
 });
 store.startChangeSubscription(() => {
@@ -163,10 +164,10 @@ store.startChangeSubscription(() => {
 // committed / rejected / unknown, so a client timeout never has to guess whether the write landed.
 const opOutcomes = new Map();
 const OP_OUTCOME_WINDOW_MS = 3600000;
-setInterval(() => {
+setInterval(measuredJob(diagnostics, "opOutcomes", () => {
   const cutoff = Date.now() - OP_OUTCOME_WINDOW_MS;
   for (const [id, o] of opOutcomes) { if (o.ts < cutoff) opOutcomes.delete(id); }
-}, 60000).unref?.();
+}), 60000).unref?.();
 // An id names one write of one key: that key can send it again and gets the stored reply. The same id from another
 // key is another write and is carried out, so an id two keys may both send does not make their work happen once.
 // The fixed ids in use don't need that: a quota swap (bin/crew/continue.mjs) finds nothing left to move the second
@@ -186,13 +187,13 @@ function recordOpOutcome(res, op) {
 }
 
 const context = {
-  ...store, ...authRuntime, ...events, ...reaper, duty, overseer, derivePhases, leases, leaseOrg: ORG_ID,
+  diagnostics, ...store, ...authRuntime, ...events, ...reaper, duty, overseer, derivePhases, leases, leaseOrg: ORG_ID,
   hubSend: duty.hubSend, assertNoSecrets, AUTH_MODE, ONLINE_MS, PEER_TTL_MS,
   REAP_GRACE_MS, CONTRACT_WINDOW_MS, CONTRACT_ABANDON_MS, PUBLIC_URL, relayMeter,
 };
-if (leases) setInterval(() => checkCaptureDeadlines(context).catch(() => {
+if (leases) setInterval(measuredJob(diagnostics, "captureDeadlines", () => checkCaptureDeadlines(context).catch(() => {
   console.error("[trantor] Capture progress check failed, retrying next minute");
-}), 60_000).unref();
+})), 60_000).unref();
 if (store.dispatcher && AUTH_MODE !== 'off') {
   setInterval(createDispatcherTick({ dispatcher: store.dispatcher }), 1000).unref();
   setInterval(() => store.dispatcher.tickShadow(), 1000).unref();
@@ -219,12 +220,9 @@ context.queueProjectStart = sessionChat.queueProjectStart;
 context.cancelPrompt = sessionChat.cancelPrompt;
 context.forgetChat = sessionChat.forgetChat;
 context.machineReports = sessionChat.machineReports;
-const captureTick = () => {
-  try { reconcileCaptureAvailability(context); }
-  catch (error) { console.error(`[trantor] Capture session check failed, retrying: ${error.message}`); }
-};
+const captureTick = maintenanceJob("captureTick", diagnostics, () => reconcileCaptureAvailabilitySteps(context));
 setInterval(captureTick, Number(process.env.RELAY_CAPTURE_TICK_MS || 30_000)).unref();
-const liveActivities = createLiveActivities({ state: store.state, markDirty: store.markDirty,
+const liveActivities = createLiveActivities({ diagnostics, state: store.state, markDirty: store.markDirty,
   canRead: authRuntime.canRead, notifier,
   needsYou: (identity, muted) => needsYou.activitySummary(identity, muted) });
 notifier.observeActivities(liveActivities.notify);
@@ -236,9 +234,9 @@ needsYou.refresh();
 const phonePreview = createPhonePreviewRuntime();
 context.live = createLive({ state: store.state, dir: join(DATA_DIR, 'live'), markDirty: store.markDirty, stored: store.stored,
   emit: events.pushEventToStreams });
-setInterval(() => {
+setInterval(measuredJob(diagnostics, "liveSweep", () => {
   try { context.live.sweep(); } catch (error) { console.error(`[trantor] Live upkeep: ${error.message}`); }
-}, 60_000).unref();
+}), 60_000).unref();
 const routes = [routeLive, needsYou.route, phonePreview.route, routeLease, routeLiveActivities, routeNotifications, routeGitPolicy, routeSeatChecks, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeUnmerged, routeDevices, routeAdmin, routePeople, routeIntake, routeTryAnswer, routeRequests, routeProposals, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
 
 const publicAuth = createAuthRuntime({
@@ -345,7 +343,7 @@ server.listen(PORT, HOST, () => console.error(`[trantor] hub on http://${HOST}:$
 
 if (process.env.RELAY_PUBLIC_PORT) {
   const publicPort = Number(process.env.RELAY_PUBLIC_PORT);
-  const publicGate = createPublicGate({ canUpload: pubkey => {
+  const publicGate = createPublicGate({ diagnostics, canUpload: pubkey => {
     const identity = publicAuth.findIdentity(pubkey);
     return identity?.scopes.some(s => publicAuth.scopeAllows(identity, s.project, "write"));
   } });

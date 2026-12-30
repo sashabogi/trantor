@@ -1,3 +1,4 @@
+import { measureSync } from "../lib/hub-diagnostics.mjs";
 import { stableNeedsYouTitle } from './needs-you.mjs';
 import { notificationReference } from './routes/notifications.mjs';
 
@@ -16,7 +17,7 @@ function entryTarget(row) {
 }
 const phaseKey = peer => JSON.stringify(peer ? [peer.project, peer.kind, peer.phase, peer.phaseSince, peer.status, peer._on, peer.llm] : null);
 
-export function createLiveActivities({ state, markDirty, canRead, notifier,
+export function createLiveActivities({ diagnostics, state, markDirty, canRead, notifier,
   needsYou = () => ({ count: 0, first: null }), now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout }) {
   state.liveActivities ||= [];
   const freshPeers = new Map();
@@ -117,7 +118,7 @@ export function createLiveActivities({ state, markDirty, canRead, notifier,
   function enqueue(row, final = false) {
     const key = `${row.pubkey}:${row.activityId}`;
     const previous = queues.get(key) || Promise.resolve();
-    const next = previous.catch(() => {}).then(() => deliver(row, final));
+    const next = previous.catch(() => {}).then(() => measureSync(diagnostics, "maintenance.liveActivity.prepare", () => deliver(row, final)));
     queues.set(key, next);
     return next.finally(() => { if (queues.get(key) === next) queues.delete(key); });
   }

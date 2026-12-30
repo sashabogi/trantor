@@ -1,14 +1,22 @@
+import { drainMaintenance, maintenanceJob, measuredJob } from "./maintenance.mjs";
 import { remindStaleTesting } from "./testing-reminder.mjs";
 import { remindUnmerged } from "./unmerged-reminder.mjs";
 import { watchHandoffs } from "./handoff-watch.mjs";
 import { hasContractText } from "../lib/turn-policy.mjs";
 
 export function createReaper({
-  state, now, canon, leases, hubSend, appendCardEvent, appendEvent, appendTaskLog, copyTask, markDirty, sweepPresence,
+  diagnostics, state, now, canon, leases, hubSend, appendCardEvent, appendEvent, appendTaskLog, copyTask, markDirty, sweepPresence,
   ONLINE_MS, PEER_TTL_MS, PEER_FORGET_MS, FOCUS_OFFLINE_MS, FOCUS_IDLE_MS,
   REAP_GRACE_MS, TODO_STALE_MS, REAP_INTERVAL_MS,
   CONTRACT_ABANDON_MS, CONTRACT_WINDOW_MS,
 }) {
+const timers = [];
+const maintenance = {};
+function schedule(name, operation, ms, steps) {
+  const job = steps ? maintenanceJob(name, diagnostics, steps) : measuredJob(diagnostics, name, operation);
+  maintenance[name] = job;
+  const timer = setInterval(job, ms); timer.unref?.(); timers.push(timer);
+}
 function closeFocusCard(t, by) {
   if (!t || t.status === "done") return false;
   t = copyTask(t);
@@ -77,8 +85,8 @@ function prunePeers() {
   }
   if (changed) markDirty();
 }
-setInterval(prunePeers, 60000).unref?.();
-setInterval(sweepPresence, 60000).unref?.();
+schedule("prunePeers", prunePeers, 60000);
+schedule("sweepPresence", sweepPresence, 60000);
 
 // Is ANY session associated with this card currently online? For a crew card the assignee IS a peer key
 // (codex:project); for a cc-subagent/fork/cc-bg-agent card the live owner is the PARENT session (parent/by);
@@ -126,13 +134,16 @@ function restoreOnlineCard(task, onCut) {
 // session is OFFLINE past FOCUS_OFFLINE_MS; (b) stale an offline-owner doing card past REAP_GRACE_MS.
 // Testing (the operator's verdict) and online doing cards are NEVER reaped — the owner-alive-but-idle
 // case belongs to the explicit /sweep path (preview + confirm).
-function reapStaleCards() {
+function reapStaleCards() { return drainMaintenance(reapStaleCardsSteps()); }
+function* reapStaleCardsSteps() {
   const onCut = now() - ONLINE_MS;
   const focusCut = now() - FOCUS_OFFLINE_MS;
   const idleCut = now() - FOCUS_IDLE_MS;
   const graceCut = now() - REAP_GRACE_MS;
   let changed = false;
-  for (const original of state.tasks) {
+  for (let index = 0; index < state.tasks.length; index++) {
+    yield;
+    const original = state.tasks[index];
     let t = original;
     if (t.status === "stale") {
       if (restoreOnlineCard(t, onCut)) changed = true;
@@ -178,9 +189,9 @@ function reapStaleCards() {
   if (remindUnmerged({ state, now, ONLINE_MS, leases, hubSend })) changed = true;
   if (changed) markDirty();
 }
-setInterval(reapStaleCards, REAP_INTERVAL_MS).unref?.();
+schedule("reapStaleCards", reapStaleCards, REAP_INTERVAL_MS, reapStaleCardsSteps);
 function handoffTick() { if (watchHandoffs({ state, now, ONLINE_MS, appendEvent })) markDirty(); }
-setInterval(handoffTick, 60000).unref?.();
+schedule("handoffTick", handoffTick, 60000);
 
 // ---- the contract ledger: ONE derivation shared by GET /contracts and the reaper below ---------
 // A contract is a DIRECT message from `session` to one peer, closed when that peer answers:
@@ -329,9 +340,11 @@ function contractDispatchers(windowMs = CONTRACT_WINDOW_MS) {
 // The contract reaper. Records — never invents an answer for — a contract whose assignee has been
 // quiet past CONTRACT_ABANDON_MS, persisted so the abandonment survives a hub restart and shows once
 // in the FEED. It stops counting as open but stays listed with its evidence for `relay_contracts`.
-function reapAbandonedContracts() {
+function reapAbandonedContracts() { return drainMaintenance(reapAbandonedContractsSteps()); }
+function* reapAbandonedContractsSteps() {
   let changed = false;
   for (const session of contractDispatchers()) {
+    yield;
     for (const c of contractsFor(session)) {
       if (c.disposition !== "abandoned") continue;
       const key = String(c.id);
@@ -356,11 +369,11 @@ function reapAbandonedContracts() {
   }
   if (changed) markDirty();
 }
-setInterval(reapAbandonedContracts, REAP_INTERVAL_MS).unref?.();
+schedule("reapAbandonedContracts", reapAbandonedContracts, REAP_INTERVAL_MS, reapAbandonedContractsSteps);
 
   return {
     closeFocusCard, closeFocus, linkCommitToFocus, prunePeers, cardOwnerOnline,
     cardOwnerLastSeen, reapStaleCards, contractsFor, contractDispatchers, seatHasOpenContract,
-    reapAbandonedContracts,
+    reapAbandonedContracts, handoffTick, maintenance, stop: () => timers.forEach(clearInterval),
   };
 }

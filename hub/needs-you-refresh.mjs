@@ -1,3 +1,4 @@
+import { measureSync } from "../lib/hub-diagnostics.mjs";
 import { prepareNeedsYou, selectNeedsYou, needsYouOrder } from './needs-you.mjs';
 
 const EVENTS = /^(?:chat\.|ask\.|hold\.|proposal\.|capture\.|intake\.|request\.|identity\.|device\.|hub\.reload$|message$|created$|updated$|moved$|deleted$)/;
@@ -25,7 +26,8 @@ export function createNeedsYouRefresh(ctx, { setTimer = setTimeout, clearTimer =
     }
     if (Number.isFinite(next)) { morning = setTimer(refresh, next - ctx.now()); morning.unref(); }
   }
-  function run() {
+  function run() { return measureSync(ctx.diagnostics, "maintenance.needsYou.refresh", runWork); }
+  function runWork() {
     trailing = null;
     last = ctx.now();
     const prepared = prepareNeedsYou(ctx);

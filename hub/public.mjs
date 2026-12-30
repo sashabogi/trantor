@@ -1,3 +1,4 @@
+import { measuredJob } from "./maintenance.mjs";
 import { isIP } from "node:net";
 import { HDR } from "../lib/identity.mjs";
 
@@ -37,7 +38,7 @@ export function publicClientIP(req) {
   return normalizedIP(forwarded) || socket;
 }
 
-export function createPublicGate({ now = Date.now, log = line => process.stderr.write(`${line}\n`), canUpload = () => false } = {}) {
+export function createPublicGate({ diagnostics, now = Date.now, log = line => process.stderr.write(`${line}\n`), canUpload = () => false } = {}) {
   const clients = new Map();
   const admissions = new WeakMap();
   const refusals = new Map();
@@ -53,7 +54,7 @@ export function createPublicGate({ now = Date.now, log = line => process.stderr.
     for (const [kind, total] of refusals) log(`[trantor] public refusal ${kind}: count=${total}`);
     refusals.clear();
   }
-  const timer = setInterval(report, WINDOW_MS);
+  const timer = setInterval(measuredJob(diagnostics, "publicReport", report), WINDOW_MS);
   timer.unref();
 
   function refuse(res, code, kind, retry = 0) {

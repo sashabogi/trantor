@@ -1,3 +1,4 @@
+import { drainMaintenance } from "./maintenance.mjs";
 import { captureThread, openQuestion } from "./capture-thread.mjs";
 import { isOrchestrator, projectOrchestrator } from "./project-lead.mjs";
 import { waitsForTry } from "./card-try.mjs";
@@ -6,6 +7,7 @@ import { waitsForTry } from "./card-try.mjs";
 const asks = row => row.kind === "request" && row.status !== "done" && (!["failed", "stale"].includes(row.status) || !!row.open_question);
 
 export function captureWaiting(ctx, task) {
+  if (task.status === "done") return { key: "null:null::", waiting_on: null, waiting_since: null, waiting_request: null };
   const { state } = ctx;
   const episode = state.projectMeta[task.project]?.captureSession;
   const request = state.tasks.find(row => asks(row) &&
@@ -30,8 +32,13 @@ export function captureWaiting(ctx, task) {
     waiting_request: requestId };
 }
 
-export function rememberCaptureWaiting(ctx) {
-  for (const task of ctx.state.tasks.filter(row => row.source === "capture")) {
+export function rememberCaptureWaiting(ctx) { return drainMaintenance(rememberCaptureWaitingSteps(ctx)); }
+
+export function* rememberCaptureWaitingSteps(ctx) {
+  for (let index = 0; index < ctx.state.tasks.length; index++) {
+    yield;
+    const task = ctx.state.tasks[index];
+    if (task.source !== "capture") continue;
     const meta = ctx.state.projectMeta[task.project] ||= {};
     const rows = meta.captureWaiting ||= {};
     const waiting = captureWaiting(ctx, task);

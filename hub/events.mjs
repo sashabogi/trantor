@@ -1,3 +1,4 @@
+import { measureSync } from "../lib/hub-diagnostics.mjs";
 import { isActivityEvent, activityEvent } from "../lib/activity-feed.mjs";
 import { isPersonPeer, personMessageVisible } from "../lib/person-peer.mjs";
 /* oxlint-disable anti-slop/no-runtime-typeof -- SAFETY: Event payloads preserve the established card wire contract, including numeric cost fields from legacy durable rows. */
@@ -6,7 +7,7 @@ import { isOperatorQuestion, questionRefs } from "../lib/inbox-question.mjs";
 import { questionText, questionView } from "./requests.mjs";
 import { publicView } from "../lib/identity.mjs";
 
-export function createEventRuntime({ state, markDirty, AUTH_MODE, ONLINE_MS, canon, scopeAllows, notifier = null, leases }) {
+export function createEventRuntime({ diagnostics, state, markDirty, AUTH_MODE, ONLINE_MS, canon, scopeAllows, notifier = null, leases }) {
 const streams = [];
 let changeObserver = null;
 // live file claims: "project file session" -> { project, file, session, ts }. Ephemeral like
@@ -145,6 +146,9 @@ const CARD_TYPES = new Set(["created", "moved", "updated"]);
 const isCardEvent = e => CARD_TYPES.has(e?.type);
 
 function appendEvent(type, project, by, extra = {}) {
+  return measureSync(diagnostics, "maintenance.event.append", () => appendEventWork(type, project, by, extra));
+}
+function appendEventWork(type, project, by, extra) {
   // The id comes from a monotonic high-water mark, NOT from the tail of the array. Trusting the tail
   // meant one bad id anywhere in the log made every future append collide, and ON CONFLICT DO NOTHING
   // then dropped them all without a word. `extra` is spread FIRST so a stray id in a payload can

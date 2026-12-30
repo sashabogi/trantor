@@ -1,10 +1,11 @@
+import { measuredJob } from "./maintenance.mjs";
 import { isPersonPeer } from "../lib/person-peer.mjs";
 import * as collisionRules from "../lib/overseer.mjs";
 import * as sameProjectRules from "../lib/same-project.mjs";
 import { openHold, requestFor, settleRequest } from "./requests.mjs";
 const { levelFor, checkoutKey, collisionIdentity } = collisionRules;
 /* oxlint-disable anti-slop/no-runtime-typeof -- SAFETY: orgPolicy is loaded from legacy durable state and this structural split preserves its existing compatibility guard. */
-export function createOverseer({ state, fileClaims, now, appendEvent, markDirty, duty }) {
+export function createOverseer({ diagnostics, state, fileClaims, now, appendEvent, markDirty, duty }) {
 const _overseer = collisionRules;
 const _sameProject = sameProjectRules;
 const saved = state.overseerState || {};
@@ -267,10 +268,12 @@ function overseerTick() {
   overseerLastCollisions = kept;
   persistEpisodes();
 }
-setInterval(overseerTick, OVERSEER_TICK_MS).unref?.();
-setTimeout(overseerTick, 2000).unref?.();
+const measuredTick = measuredJob(diagnostics, "overseerTick", overseerTick);
+const timer = setInterval(measuredTick, OVERSEER_TICK_MS); timer.unref?.();
+const initial = setTimeout(measuredTick, 2000); initial.unref?.();
 
   return {
+    stop: () => { clearInterval(timer); clearTimeout(initial); },
     syncHolds, holdFor, listHolds, decideHold,
     overseerTick, overseerPolicy, overseerInputs, declaredCrewFor, peerKindOf,
     active: overseerActive,
