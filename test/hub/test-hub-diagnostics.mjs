@@ -104,3 +104,35 @@ assert.equal(measureSync(recorder, 'result', () => 42), 42);
 assert.throws(() => measureSync(recorder, 'failure', () => { throw new Error('test'); }), /test/);
 assert.deepEqual(measured.map(row => row[0]), ['result', 'failure']);
 assert.ok(measured.every(row => row[1] >= 0));
+
+// An observer delivery may still be queued when the stall sample runs.
+let gcCallback;
+let gcQueue = [];
+let disconnected = 0;
+const gcLines = [];
+const gcHistogram = { ...histogram };
+const gcDiagnostics = createHubDiagnostics({ histogram: gcHistogram, logIntervalMs: 0,
+  log: line => gcLines.push(line), observerFactory: callback => {
+    gcCallback = callback;
+    return { observe(options) { assert.deepEqual(options, { entryTypes: ['gc'] }); },
+      takeRecords() { const entries = gcQueue; gcQueue = []; return entries; },
+      disconnect() { disconnected++; } };
+  } });
+gcDiagnostics.start();
+try {
+  gcQueue.push({ detail: { kind: 4 }, duration: 650 });
+  gcDiagnostics.recordDuration('response.serialize', 0.01, 14);
+  gcHistogram.max = 700e6;
+  gcDiagnostics.checkLag();
+  assert.match(gcLines[0], /slowestSync=gc.major 650ms/);
+  gcCallback({ getEntries: () => [{ detail: { kind: 1 }, duration: 25 }] });
+  gcDiagnostics.recordDuration('snapshot.prepare', 600);
+  gcHistogram.max = 700e6;
+  gcDiagnostics.checkLag();
+  assert.match(gcLines[1], /slowestSync=snapshot.prepare 600ms/);
+  gcHistogram.max = 700e6;
+  gcDiagnostics.checkLag();
+  assert.match(gcLines[2], /slowestSync=none/, 'old GC cannot explain a new stall');
+} finally { gcDiagnostics.stop(); }
+assert.equal(disconnected, 1);
+console.log('GC attribution: queued major, delivered minor, larger synchronous work, reset and disconnect pass');

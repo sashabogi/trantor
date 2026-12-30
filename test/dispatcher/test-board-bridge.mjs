@@ -178,3 +178,70 @@ test('a selected card-only grant does not invoke unrelated evidence sources', as
   await f.service.tick();
   assert.equal((await f.snapshot()).readyQueue[0].card, 1);
 });
+
+test('pre-lock projection discards a concurrent task edit and retries on the next tick', async t => {
+  const f = await fixture(t);
+  await f.put(1);
+  const lock = f.service.store.locked;
+  let raced = false;
+  f.service.store.locked = async (...args) => {
+    if (!raced) { raced = true; await f.put(1, { status: 'blocked' }); }
+    return lock(...args);
+  };
+  await f.service.tick();
+  assert.deepEqual(await f.rows(), [], 'stale todo never becomes a projected card');
+  await f.service.tick();
+  assert.deepEqual(await f.rows(), []);
+  await f.put(1, { drill: 'Newest drill' });
+  await f.service.tick();
+  assert.equal((await f.rows())[0].row.drill, 'Newest drill');
+});
+
+test('unchanged ticks skip task reads; policy, dependency edits and deletion invalidate the cache', async t => {
+  const f = await fixture(t);
+  await f.put(1, { status: 'done', history: [{ to: 'done', ts: 123 }] });
+  await f.put(2, { deps: [1] });
+  let reads = 0;
+  const query = f.pool.query.bind(f.pool);
+  f.pool.query = (...args) => { if (/FROM tasks WHERE/.test(args[0])) reads++; return query(...args); };
+  await f.service.tick();
+  assert.ok(reads > 0);
+  reads = 0;
+  await f.service.tick();
+  assert.equal(reads, 0);
+  await f.put(1, { status: 'done', history: [{ to: 'done', ts: 456 }] });
+  await f.service.tick();
+  assert.equal((await f.rows())[0].row.readySinceMs, 456);
+  const { hash: _hash, ...raw } = f.policy;
+  const policy = createPolicy({ ...raw, version: 'next', modeByProject: { p: 'admit' } });
+  await f.pool.query('UPDATE dispatcher_policies SET row=$1 WHERE version=$2', [policy, f.policy.version]);
+  await f.service.tick();
+  assert.deepEqual((await f.rows())[0].row.resources, []);
+  await f.pool.query('DELETE FROM tasks WHERE id=1');
+  await f.service.tick();
+  assert.deepEqual(await f.rows(), []);
+});
+
+test('change token is transactional, follows org moves and catches dispatcher row changes', async t => {
+  const f = await fixture(t);
+  const version = async org => (await f.pool.query('SELECT revision FROM dispatcher_board_changes WHERE org_id=$1', [org])).rows[0]?.revision;
+  await f.put(1);
+  await f.service.tick();
+  const before = await version('local');
+  const client = await f.pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query("UPDATE tasks SET title='rolled back'");
+    await client.query('ROLLBACK');
+  } finally { client.release(); }
+  assert.equal(await version('local'), before);
+  await f.pool.query("UPDATE dispatcher_cards SET row=row-'depsBasis'");
+  assert.notEqual(await version('local'), before);
+  await f.service.tick();
+  assert.equal((await f.rows())[0].row.depsBasis, undefined, 'managed row remains untouched after cache invalidation');
+  await f.pool.query('DELETE FROM dispatcher_cards');
+  await f.pool.query("UPDATE tasks SET org_id='other' WHERE id=1");
+  assert.ok(await version('other'));
+  await f.service.tick();
+  assert.deepEqual(await f.rows(), []);
+});
