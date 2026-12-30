@@ -4,6 +4,10 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.301 (2026-12-30)
+
+- If you use Gemini through Antigravity, checking its plan no longer leaves helper programs running. Before, they piled up by the hundred and could fill your Mac's memory. The ones already there go away when you restart the Mac.
+
 ## Trantor 2.1.183 (2026-12-30)
 
 - The room has a door. While its trial is on, a small glass ball stands in the bar on the left, and "Open the room" stands beside the switch in Settings.
