@@ -46,6 +46,8 @@ fi
 # Installed here so connect (next) wires it into each CLI; the graph self-refreshes per query and
 # is a no-op where a project has no index. Probed by BUILDING, not `command -v graft`: a bin link
 # proves nothing about whether graft can parse (native bindings npm v12 no longer builds).
+GRAFT_WAS_PRESENT=0
+[ ! -e "$HOME/.graft" ] && [ ! -L "$HOME/.graft" ] || GRAFT_WAS_PRESENT=1
 graft_works() {
   rc=0
   command -v graft >/dev/null 2>&1 || return 1
@@ -69,6 +71,11 @@ elif command -v graft >/dev/null 2>&1; then
   echo "   Seats keep working without graft_* tools until then.)"
 else
   echo "  (Graft install failed — seats keep working without graft_* tools; retry: npm install -g @nanonets/graft)"
+fi
+
+# A pre-existing Graft home belongs to its user. Record only state created by this setup.
+if [ "$GRAFT_WAS_PRESENT" -eq 0 ] && [ -d "$HOME/.graft" ] && [ ! -L "$HOME/.graft" ]; then
+  "$NODE" --input-type=module -e 'import {writeFileSync} from "node:fs"; import {join} from "node:path"; const home=process.env.HOME; writeFileSync(join(home,".agent-bus/setup-graft.json"),JSON.stringify({version:1,path:join(home,".graft"),createdBy:"trantor setup"}),{mode:0o600});'
 fi
 
 "$NODE" "$REPO/bin/connect.mjs"

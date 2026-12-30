@@ -197,6 +197,8 @@ for (const denied of ['stop', 'remove']) test(`a denied system service ${denied}
   writeFileSync(user, '/fixture/.agent-bus/launchers/trantor-duty\n');
   mkdirSync(join(f.home, '.codex'));
   writeFileSync(join(f.home, '.codex/AGENTS.md'), '<!-- trantor:orchestrator-brief:start -->managed<!-- trantor:orchestrator-brief:end -->personal');
+  mkdirSync(join(f.home, '.claude'), { recursive: true });
+  writeFileSync(join(f.home, '.claude/settings.json'), '{"permissions":{"allow":["mcp__plugin_trantor_relay__*","Read"]}}');
   const error = Object.assign(new Error('permission denied'), { code: 'EACCES' });
   f.options.execute = (cmd, args) => {
     f.calls.push([cmd, args]);
@@ -212,6 +214,6 @@ for (const denied of ['stop', 'remove']) test(`a denied system service ${denied}
   assert.ok(existsSync(machine));
   assert.equal(existsSync(user), false);
   assert.equal(readFileSync(join(f.home, '.codex/AGENTS.md'), 'utf8'), 'personal');
-  assert.ok(f.calls.some(([cmd]) => cmd === 'claude'));
+  assert.deepEqual(JSON.parse(readFileSync(join(f.home, '.claude/settings.json'))).permissions.allow, ['Read']);
   assert.ok(!f.calls.some(([cmd]) => cmd === 'npm'));
 });
