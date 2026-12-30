@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { configGet, configSet } from "../../shared/api/config";
 import type { HubClient } from "../../shared/api/client";
 import { createLiveApi, type LiveApi, type HubLiveSettings } from "./api";
+import { stringsOf } from "./model";
 import { DEFAULT_LIVE_PREFERENCES, type LivePreferences } from "./LiveSettings";
 const changed = "trantor:live-settings";
 export const RETRY_MS = 5_000;
@@ -45,4 +46,19 @@ export function useLivePreferences(client?: HubClient, supplied?: LiveApi) {
     } finally { window.dispatchEvent(new Event(changed)); }
   };
   return { ...state, loaded: state.api === api && state.loaded, supported: state.api === api && state.supported, save };
+}
+
+const FOLDED_KEY = "trantor.live.folded", foldedChanged = "trantor:live-folded";
+function storedFolds() { try { return localStorage.getItem(FOLDED_KEY) ?? "[]"; } catch { return "[]"; } }
+function parseFolds(value: string) { try { return stringsOf(JSON.parse(value)); } catch { return []; } }
+function watchFolds(notify: () => void) {
+  window.addEventListener(foldedChanged, notify); window.addEventListener("storage", notify);
+  return () => { window.removeEventListener(foldedChanged, notify); window.removeEventListener("storage", notify); };
+}
+/** The projects this machine keeps folded in the eye's list. */
+export const useFoldedProjects = () => parseFolds(useSyncExternalStore(watchFolds, storedFolds, () => "[]"));
+export function foldProject(project: string, folded: boolean) {
+  const others = parseFolds(storedFolds()).filter(name => name !== project);
+  try { localStorage.setItem(FOLDED_KEY, JSON.stringify(folded ? [...others, project] : others)); } catch { /* Without storage the list stays as it is. */ }
+  window.dispatchEvent(new Event(foldedChanged));
 }

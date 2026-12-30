@@ -61,7 +61,7 @@ it('no dead rail button; single click selects its item, multiple shows an access
   await act(async () => host.querySelector('button')!.click());
   const list = document.querySelector('[aria-label="Live items"]'); expect(list).not.toBeNull();
   expect(list?.textContent).toContain('beta');
-  await act(async () => list!.querySelector('button')!.click()); expect(open).toHaveBeenCalledTimes(2);
+  await act(async () => list!.querySelector<HTMLButtonElement>('.live-rail-open')!.click()); expect(open).toHaveBeenCalledTimes(2);
 });
 /** A hub without a library. Only what it is told counts here, not what is read from it. */
 function oldHub() {
@@ -136,7 +136,7 @@ it('loads small signed previews only while the list is open and releases their U
   const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
   mockIPC((_command, input) => {
     // SAFETY: this fixture receives the documented hub_request IPC arguments.
-    const args = input as { path: string }; requests.push(args.path);
+    const args = input as { path: string }; if (args.path.startsWith('/live/file?')) requests.push(args.path);
     return { status: 200, body: JSON.stringify({ data: 'YWJj', size: 3, offset: 0, sha256: 'preview' }) };
   });
   const picture = { id: 'picture', type: 'image', title: 'Preview', name: 'preview.png', mime: 'image/png', size: 3, sha256: 'preview', at: 1 };

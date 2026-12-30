@@ -25,12 +25,13 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); clearMocks(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 /** A hub that answers every request and keeps what was marked. */
-function hub(refuse: (id: string) => boolean = () => false) {
+function hub(refuse: (id: string) => boolean = () => false, finished: RingItem[] = []) {
   const marked: string[] = [], paths: string[] = [];
   mockIPC((_command, input) => {
     // SAFETY: this fixture receives the documented hub_request IPC arguments.
     const args = input as { path: string; body: string | null };
     paths.push(args.path);
+    if (args.path.startsWith('/live/finished')) return { status: 200, body: JSON.stringify({ items: finished }) };
     if (args.path !== '/live/seen') return { status: 200, body: '{"item":null}' };
     const { id } = JSON.parse(args.body!);
     if (refuse(id)) return { status: 503, body: '{}' };
@@ -65,7 +66,7 @@ it('shows four finished things of a project and opens its Live for the others', 
   const project = vi.fn(), open = vi.fn();
   await openList([...many('beta', 6, 1), ...many('alpha', 16, 5)], { project: 'alpha', onProject: project, onOpen: open });
   const groups = [...list().querySelectorAll('section')];
-  expect(groups.map(g => g.querySelector('h3')!.textContent)).toEqual(['alpha', 'beta']);
+  expect(groups.map(g => g.querySelector('.live-rail-name')!.textContent)).toEqual(['alpha', 'beta']);
   expect(groups.map(g => g.querySelectorAll('.live-rail-row').length)).toEqual([4, 4]);
   expect(groups[0].querySelector('.live-rail-row')!.textContent).toBe('alpha-0Finished · 5 min');
   expect(list().querySelector('h2')!.textContent).toBe('22 unseen');
@@ -73,6 +74,58 @@ it('shows four finished things of a project and opens its Live for the others', 
   expect(document.activeElement?.className).toBe('live-rail-open');
   await act(async () => button('12 more in alpha').click());
   expect(project).toHaveBeenCalledWith('alpha'); expect(open).not.toHaveBeenCalled(); expect(list()).toBeNull();
+});
+const header = (project: string) => list().querySelector<HTMLButtonElement>(`section[aria-label="${project}"] h3 button`)!;
+const shown = (project: string) => [...header(project).querySelectorAll('.live-rail-name, .live-rail-number')].map(n => n.textContent).join(' ');
+const rowsOf = (project: string) => list().querySelectorAll(`section[aria-label="${project}"] .live-rail-row`).length;
+const making = (id: string, project: string) => item(id, project, { state: 'running', endedAt: null });
+it('folds a project to its name, its number and the ring of what is being made, and unfolds it again', async () => {
+  hub();
+  await openList([...many('alpha', 6), making('film', 'alpha'), ...many('beta', 2)]);
+  expect(header('alpha').getAttribute('aria-expanded')).toBe('true'); expect(shown('alpha')).toBe('alpha');
+  await act(async () => header('alpha').click());
+  expect(header('alpha').getAttribute('aria-expanded')).toBe('false'); expect(shown('alpha')).toBe('alpha 7');
+  expect(header('alpha').getAttribute('aria-label')).toBe('alpha, 1 being made, 6 unseen');
+  expect(header('alpha').querySelector('[data-ring-piece][data-state="running"]')).not.toBeNull();
+  expect([rowsOf('alpha'), rowsOf('beta')]).toEqual([0, 2]);
+  expect(button('Mark all of alpha as seen')).toBeDefined(); expect(button('Seen before in alpha')).toBeUndefined();
+  await act(async () => header('beta').click());
+  expect(header('beta').querySelector('.live-ring')).toBeNull();
+  await act(async () => header('alpha').click());
+  expect(rowsOf('alpha')).toBe(5);
+});
+it('keeps a project folded after a restart, and a new thing only changes its number', async () => {
+  hub();
+  await openList([...many('alpha', 2), ...many('beta', 1)]);
+  await act(async () => header('alpha').click());
+  await act(async () => root.unmount()); root = createRoot(host);
+  await openList([...many('alpha', 3), ...many('beta', 1)]);
+  expect(shown('alpha')).toBe('alpha 3'); expect([rowsOf('alpha'), rowsOf('beta')]).toEqual([0, 1]);
+});
+it('arrow down lands on a header when every project is folded', async () => {
+  hub(); localStorage.setItem('trantor.live.folded', '["alpha"]');
+  await openList(many('alpha', 2));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 5)); });
+  expect(document.activeElement).toBe(header('alpha'));
+});
+it('keeps a project where all was seen for a day, folded and last, with a way to its library', async () => {
+  const day = 24 * 60 * MINUTE, seen = (id: string, project: string, ago: number) => item(id, project, { seen: true, endedAt: NOW - ago });
+  const { paths } = hub(undefined, [seen('a', 'alpha', MINUTE), seen('b', 'beta', 2 * MINUTE), seen('c', 'gamma', day - MINUTE), seen('d', 'delta', day + MINUTE)]);
+  const project = vi.fn();
+  await openList(many('beta', 1, 60), { project: 'alpha', onProject: project });
+  expect(paths).toContain('/live/finished?limit=100');
+  expect([...list().querySelectorAll('.live-rail-name')].map(h => h.textContent)).toEqual(['beta', 'alpha', 'gamma']);
+  expect(header('alpha').getAttribute('aria-expanded')).toBe('false');
+  await act(async () => header('alpha').click());
+  await act(async () => button('Seen before in alpha').click());
+  expect(project).toHaveBeenCalledWith('alpha');
+});
+it('the eye stays while the only thing was seen today, and opens the list', async () => {
+  hub(undefined, [item('film', 'alpha', { seen: true })]);
+  await act(async () => root.render(<LiveRailButton base="http://hub.test" items={[]} expanded onOpen={() => {}} />));
+  expect(host.querySelector('button')!.getAttribute('aria-label')).toBe('Live: nothing new');
+  await act(async () => host.querySelector('button')!.click());
+  expect(list().querySelector('h2')!.textContent).toBe('Nothing new'); expect(shown('alpha')).toBe('alpha');
 });
 it('marks one, a project with its hidden ones, or everything, and leaves what is being made', async () => {
   const { marked } = hub();
@@ -103,6 +156,7 @@ it('shows the poster or first frame of a film, and an icon when there is neither
     // SAFETY: this fixture receives the documented hub_request IPC arguments.
     const url = new URL((input as { path: string }).path, 'http://hub.test'), id = url.searchParams.get('id') ?? '';
     if (url.pathname === '/live/item') return { status: 200, body: JSON.stringify({ item: { id, project: 'alpha', title: id, kind: 'media', state: 'done', entries: entries.get(id) } }) };
+    if (url.pathname !== '/live/file') return { status: 200, body: '{}' };
     files.push(`${url.searchParams.get('item')}/${url.searchParams.get('entry')}`);
     return { status: 200, body: JSON.stringify({ data: 'YWJj', size: 3, offset: 0, sha256: url.searchParams.get('entry') }) };
   });

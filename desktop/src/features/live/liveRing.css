@@ -25,9 +25,13 @@
 .live-rail-list button:disabled { opacity: .5; cursor: default; }
 .live-rail-list h2, .live-rail-list h3 { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
 .live-rail-list h3 { font-size: 12px; }
+.live-rail-list .live-rail-fold { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 0 6px; text-align: left; }
+.live-rail-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.live-rail-number { flex-shrink: 0; color: var(--v2-muted, #aaaab5); font-weight: 400; }
 .live-rail-list ul { margin: 0; padding: 0; list-style: none; }
 .live-rail-list section + section { margin-top: 6px; border-top: 1px solid var(--v2-edge, #33343d); padding-top: 6px; }
-.live-rail-head, .live-rail-group { display: flex; align-items: center; gap: 8px; min-height: 28px; padding-left: 6px; }
+.live-rail-head, .live-rail-group { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.live-rail-head { padding-left: 6px; }
 .live-rail-list .live-rail-mark { flex-shrink: 0; padding: 4px 8px; color: var(--v2-muted, #aaaab5); font-size: 12px; }
 .live-rail-list .live-rail-mark:hover, .live-rail-list .live-rail-cross:hover { color: var(--v2-text, #eeeef3); }
 .live-rail-error { margin: 0 6px 6px; color: var(--v2-danger, #eb8d92); font-size: 12px; }
