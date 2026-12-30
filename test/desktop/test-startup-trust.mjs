@@ -28,6 +28,8 @@ const trust = read('desktop/src-tauri/src/startup_trust.rs')
   .replaceAll('#[tauri::command]', '')
   .replaceAll('tauri::', 'crate::tauri::');
 const bounded = read('desktop/src-tauri/src/bounded.rs').replace(/^\/\/!.*\n/gm, '').replace(/\n#\[cfg\(test\)\][\s\S]*$/, '\n');
+// The bases from before the file existed never call it, so today's text serves them too.
+const paneAccess = readFileSync(resolve(root, 'desktop/src-tauri/src/pane_access.rs'), 'utf8').replace(/\n#\[cfg\(test\)\][\s\S]*$/, '\n');
 const source = readFileSync(resolve(root, 'test/desktop/startup-trust-harness.rs'), 'utf8')
   .replace('// PANES_SOURCE', slice(panes, 'pub(crate) fn orch_pane_from_rows', '// Only the latest')
     + slice(panes, 'const PROMPT_TEXT_MAX', '/// Credential shapes')
@@ -39,6 +41,7 @@ const source = readFileSync(resolve(root, 'test/desktop/startup-trust-harness.rs
     + slice(succession, 'pub(crate) fn pane_process_info_readable', '/// The pid the graceful')
     + slice(genesis, 'async fn project_wake_run(', '// Ordinary genesis'))
   .replace('// TRUST_SOURCE', trust)
+  .replace('// PANE_ACCESS_SOURCE', () => paneAccess)
   .replace('// BOUNDED_SOURCE', () => bounded);
 writeFileSync(resolve(out, 'lib.rs'), source);
 writeFileSync(resolve(out, 'Cargo.toml'), `[package]

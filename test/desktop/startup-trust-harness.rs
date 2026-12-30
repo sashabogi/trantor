@@ -47,6 +47,9 @@ mod watchers {
     pub fn live_chat_binding(_: u64) -> Result<crate::chat::ChatBinding, String> { Err("no chat in this drill".into()) }
 }
 mod slow_work { pub fn begin(_: &str) {} }
+mod pane_access {
+    // PANE_ACCESS_SOURCE
+}
 mod bounded {
     // BOUNDED_SOURCE
 }
