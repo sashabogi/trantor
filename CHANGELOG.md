@@ -4,6 +4,22 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.178 (2026-12-29)
+
+- "Stop it" in Live asks first. Nothing is sent until you say yes, and Esc or a click elsewhere keeps the work going.
+- Something in Live that hasn't had news for 20 minutes says since when, stands still, and moves under what's being made. News wakes it up.
+- Settings, Machines: whether the disk job may remove simulators, and after how many days.
+- This needs CLI 0.18.294 on the hub.
+
+## CLI 0.18.294 (2026-12-29)
+
+- The hourly disk job is installed on every machine you add, on Macs too. A Mac nobody is signed in to cleans itself through its heartbeat. `trantor disk job` says if it runs.
+- The disk job removes old build output of agents that are still working, results of `trantor run` after three days, and simulators that agents made and nobody uses any more. What has no known owner is only listed.
+- You get a message at 15% and 10% free disk space, with the three biggest folders. Under 5%, `trantor run` and new simulators wait and say why.
+- The hub's board stays quick while many cards change. If the hub stops for a moment, its log says if that was the garbage collector.
+- `trantor live start --quiet-after 180` is for work that reports only every few hours. A new session is told which Live items are still open.
+- The tool servers of an agent no longer take a build slot.
+
 ## Trantor 2.1.177 (2026-12-29)
 
 - A message you sent leaves the message box and stays gone, also after a restart. Before, it could come back when the chat had lost its connection for a moment.
