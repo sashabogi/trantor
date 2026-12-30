@@ -6,6 +6,7 @@ import { mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HubClient, type Card, type Peer } from "../../shared/api/client";
 import { getCommands } from "../../v2/shell/commands";
+import { Rail } from "../../v2/shell/Rail";
 import type { Picture } from "./roomRenderer";
 import { LONELY_MS, behindSound, createRoomLoop } from "./roomLoop";
 import recorded from "./liveAnswers.fixture.json";
@@ -241,10 +242,24 @@ describe("the trial", () => {
       return entry();
     });
     host = document.body.appendChild(document.createElement("div")); root = createRoot(host);
-    await act(async () => { root.render(<><VoiceTrialSetting /><VoiceRoomHost client={hubWith([], [])} states={{}} needsYou={0} onOpen={onOpen} /></>); });
+    await act(async () => { root.render(<><VoiceTrialSetting /><Rail screen="dashboard" project="shop" live={[]} needsYou={0} update={null} onNavigate={() => {}} /><VoiceRoomHost client={hubWith([], [])} states={{}} needsYou={0} onOpen={onOpen} /></>); });
     expect(host.textContent).toContain("The room (trial)"); expect(rows()).toEqual([]);
-    const press = () => act(async () => { host.querySelector<HTMLElement>("[role=switch],button")!.click(); });
+    const press = () => act(async () => { host.querySelector<HTMLElement>("[role=switch]")!.click(); });
+    const door = (name: string) => [...host.querySelectorAll("button")].find(button => (button.getAttribute("aria-label") ?? button.textContent) === name);
+    expect(door("Open the room")).toBeUndefined(); expect(door("The room")).toBeUndefined();
     await press(); await vi.waitFor(() => expect(rows()).toEqual(["voice.room", "voice.room.speed"]));
+    await act(async () => { await import("./VoiceRoom"); });
+    for (const name of ["Open the room", "The room"]) {
+      await act(async () => { door(name)?.click(); });
+      await vi.waitFor(() => expect(host.querySelector("dialog")).not.toBeNull());
+      await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+      expect(host.querySelector("dialog")).toBeNull();
+    }
+    // The same kind of button as its neighbours, with the still ball in it.
+    expect(door("The room")?.className).toBe(door("Inbox")?.className); expect(door("The room")?.querySelector("svg animate, canvas")).toBeNull();
+    await act(async () => { door("The room")?.click(); }); await vi.waitFor(() => expect(host.querySelector("dialog")).not.toBeNull());
     await press(); await vi.waitFor(() => expect(rows()).toEqual([]));
+    expect(door("Open the room")).toBeUndefined(); expect(door("The room")).toBeUndefined();
+    await press(); await vi.waitFor(() => expect(door("The room")).toBeDefined()); expect(host.querySelector("dialog")).toBeNull();
   });
 });

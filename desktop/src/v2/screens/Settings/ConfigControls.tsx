@@ -49,10 +49,10 @@ function ConfigStatus({ title, state }: { title: string; state: ReturnType<typeo
   return <ConfigRow title={title}>{state.error ? <><span role="alert">{state.error}</span><Button onClick={state.retry}>Retry {title}</Button></> : <span role="status">Reading setting…</span>}</ConfigRow>;
 }
 
-export function ConfigToggle({ setting, title, api = settingsConfigApi, choices }: { setting: string; title: string; api?: SettingsConfigApi; choices?: { value: string; label: string }[] }) {
+export function ConfigToggle({ setting, title, api = settingsConfigApi, choices, beside }: { setting: string; title: string; api?: SettingsConfigApi; choices?: { value: string; label: string }[]; beside?: ReactNode }) {
   const state = useConfigEntry(api, setting);
   if (!state.entry) return <ConfigStatus title={title} state={state} />;
-  return <><DialRow label={title} why={state.entry.doc} configKey={setting} choices={choices ?? [{ value: "off", label: "Off" }, { value: "on", label: "On" }]}
+  return <><DialRow beside={beside} label={title} why={state.entry.doc} configKey={setting} choices={choices ?? [{ value: "off", label: "Off" }, { value: "on", label: "On" }]}
     value={state.entry.value === true ? "on" : "off"} changed={state.entry.configured} busy={state.busy}
     onPick={value => void state.save(value === "on")} />
     {state.error && <p role="alert" className="px-3 text-[var(--v2-bad)]">{state.error}</p>}</>;

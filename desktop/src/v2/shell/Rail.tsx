@@ -1,4 +1,6 @@
 import { revealLive } from "../../features/live/LiveSigns";
+import { GlassBall } from "../../features/voice-room/GlassBall";
+import { openRoom, useVoiceTrial } from "../../features/voice-room/useVoiceTrial";
 import { useLiveFeed } from "../../features/live/useLiveFeed";
 import { LiveRailButton } from "../../features/live/LiveRailButton";
 import type { HubClient } from "../../shared/api/client";
@@ -119,7 +121,7 @@ const FLEET_BOTTOM: FleetEntry[] = [
 ];
 
 export function Rail({ client, pinnedProject, onOpenWindow, screen, project, projects = [], live, activeAt = {}, states, retries, needsYou, decisionsFor = noDecisions, update, onNavigate, onWake }: RailProps) {
-  const liveItems = useLiveFeed(client);
+  const liveItems = useLiveFeed(client), room = useVoiceTrial();
   useEffect(() => watchSettingsSection(() => onNavigate("settings")), [onNavigate]);
   // #14070: each mode keeps its own choice, so Developer starts on icons whatever Orchestrator shows.
   const { railKey: modeRailKey, landing } = MODE_CONFIG[useShellMode()];
@@ -184,6 +186,7 @@ export function Rail({ client, pinnedProject, onOpenWindow, screen, project, pro
       <div data-fleet="top" className={`flex shrink-0 flex-col gap-1 ${expanded ? "" : "items-center"}`}>
         {FLEET_TOP.map(fleet)}
         <LiveRailButton items={liveItems} base={client?.baseUrl} project={project} expanded={expanded} onProject={name => { revealLive(name); onNavigate("workspace", name); }} onOpen={item => { revealLive(item.project, item.id); onNavigate("workspace", item.project); }} />
+        {room && <RailButton label="The room" title="The room" expanded={expanded} onClick={openRoom}><GlassBall /></RailButton>}
       </div>
       {expanded ? (
         <div className="mt-2 flex h-6 shrink-0 items-center pr-0.5 pl-2">

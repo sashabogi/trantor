@@ -42,6 +42,8 @@ The rail runs down the left edge. From top to bottom:
 
 - **Sidebar toggle.** Expands the rail to show labels, or collapses it back to icons. Each mode remembers its own choice.
 - **Dashboard** and **Inbox** (with an unread badge).
+- **Live**, the eye, while an agent is making something you can watch.
+- **The room**, a small glass ball, while **The room (trial)** is on under [Settings, General](screens/settings.md#general). It opens the page with the voice.
 - **Open projects.** One icon per project you have open, with a mark for its state: decisions waiting, working, a failed turn, done but not seen, idle, or stopped. Hover a project to **Start** its orchestrator (when none is running) or **Close** it from the rail. Closing keeps the orchestrator running. Right-click for **Close**, **Close others**, **Start the orchestrator** and **Reveal in Finder**. The **+** above the list opens [All projects](screens/projects.md).
 - **All projects.**
 - Near the bottom: **Messages**, **Agents**, **Usage and costs** and **Extensions**.

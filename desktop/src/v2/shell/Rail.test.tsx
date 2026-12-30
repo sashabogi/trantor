@@ -210,7 +210,8 @@ describe("Open projects (#14589)", () => {
     expect(rowNames()).toEqual(["alpha", "gamma"]);
     expect(onNavigate).toHaveBeenCalledWith("workspace", "gamma");
     expect(onWake).not.toHaveBeenCalled();
-    expect(invoke).not.toHaveBeenCalled();
+    // Reading a setting stops nothing.
+    expect(invoke.mock.calls.filter(([command]) => command !== "config_command")).toEqual([]);
     expect(JSON.parse(localStorage.getItem(OPEN_KEY) ?? "[]")).toEqual(["alpha", "gamma"]);
   });
 

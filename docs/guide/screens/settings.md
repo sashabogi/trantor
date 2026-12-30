@@ -17,6 +17,7 @@ Default Settings page. Controls app behavior on this machine:
 - **Updates**: the single home for desktop app updates, showing the installed and latest release with **Check now** or **Update to v…**. Also controls CLI release checks at session start:
   - **Check for CLI updates** (`updateCheck`, default On; cached for `updateCheckTtlHours`, default 6 hours).
   - **Notify on CLI updates** (`updateDesktopNotify`, default Off) — show native notifications when a newer CLI release is available.
+- **The room (trial)**: a page with a voice, off by default. When it is on, **Open the room** stands beside the switch, and a small glass ball named **The room** stands in the left rail. Both open it, and so does **Open the room** in the command search.
 - **Onboarding**: **Show onboarding again** reopens the Trantor 2.0 onboarding walkthrough.
 
 ### Notifications

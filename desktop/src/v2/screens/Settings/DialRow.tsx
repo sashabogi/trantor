@@ -1,5 +1,5 @@
 // One dial row of the Autonomy page: name, default/changed tag, help, provenance, Off/On (#13994).
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import { Chip } from "../../ui/Chip";
 import { InteractiveChip } from "../../ui/InteractiveChip";
 import { Toggle } from "../../ui/Toggle";
@@ -18,13 +18,15 @@ export type DialRowProps = {
   provenance?: string | null;
   note?: string | null;
   busy?: boolean;
+  /** Stands before the switch: what the setting opens once it is on. */
+  beside?: ReactNode;
   onPick: (value: string) => void;
 };
 
 /** An off/on pair is a boolean dial: it gets a real switch, not a segmented pick (#13984 drill). */
 const isBoolean = (choices: readonly DialChoice[]) => choices.length === 2 && choices[0]?.value === "off" && choices[1]?.value === "on";
 
-export function DialRow({ label, why, configKey, choices, value, changed, blockedNote, provenance, note, busy, onPick }: DialRowProps) {
+export function DialRow({ label, why, configKey, choices, value, changed, blockedNote, provenance, note, busy, beside, onPick }: DialRowProps) {
   const labelId = useId();
   const locked = !!blockedNote;
   return (
@@ -39,6 +41,7 @@ export function DialRow({ label, why, configKey, choices, value, changed, blocke
         {note && <div className="mt-1 text-v2-body text-[var(--v2-warn)]">{note}</div>}
         {provenance && <div className="mt-1 text-v2-small text-[var(--v2-muted)]">{provenance}</div>}
       </div>
+      {beside}
       {isBoolean(choices)
         ? <Toggle label={label} labelledBy={labelId} on={value === "on"} disabledReason={blockedNote ?? (busy ? "Saving…" : undefined)} title={blockedNote ?? undefined}
             onToggle={() => onPick(value === "on" ? "off" : "on")} />
