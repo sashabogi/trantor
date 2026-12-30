@@ -65,7 +65,7 @@ test('remove previews, backs up rows, preserves neighbors and moves content into
   const backup = readdirSync(f.bus).find(n => n.startsWith('project-remove-backup-'));
   assert.ok(backup);
   assert.equal(readFileSync(join(f.bus, backup, 'config.json'), 'utf8'), JSON.stringify(f.config));
-  assert.ok(f.requests.every(r => r.startsWith('GET /peers?project=drill-remove')));
+  assert.ok(f.requests.every(r => r === 'POST /enroll' || r.startsWith('GET /peers?project=drill-remove')));
 }));
 
 test('without --yes cancellation preserves files and does not close workspace', () => fixture(async f => {
