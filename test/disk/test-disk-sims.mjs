@@ -17,7 +17,7 @@ const DEFAULT_UDID = "11111111-2222-4333-8444-555555555503";
 const UNKNOWN_UDID = "11111111-2222-4333-8444-555555555504";
 const NOW = 1_800_000_000_000;
 
-function fixture(t, { devices, registry = {}, config = {}, ps = "", seatDir = null, seatRecord = null, brokenCwds = false, cardStatus } = {}) {
+function fixture(t, { devices, registry = {}, config = {}, ps = "", seatDir = null, seatRecord = null, devCheckout = null, brokenCwds = false, cardStatus } = {}) {
   const home = mkdtempSync(join(tmpdir(), "disk-sims-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const devicesDir = join(home, "Library", "Developer", "CoreSimulator", "Devices");
@@ -29,6 +29,7 @@ function fixture(t, { devices, registry = {}, config = {}, ps = "", seatDir = nu
   if (Object.keys(config).length) writeFileSync(join(home, ".agent-bus", "config.json"), JSON.stringify(config));
   if (Object.keys(registry).length) writeFileSync(join(home, ".agent-bus", "simulators.json"), JSON.stringify(registry, null, 2));
   if (seatDir) mkdirSync(join(home, ".agent-bus", "worktrees", ...seatDir.split("/")), { recursive: true });
+  if (devCheckout) mkdirSync(join(home, "development", devCheckout), { recursive: true });
   if (seatRecord) {
     mkdirSync(join(home, ".agent-bus", "seats"), { recursive: true });
     writeFileSync(join(home, ".agent-bus", "seats", `${seatRecord.project}-${seatRecord.seat}.runner.json`), JSON.stringify({ dir: join(home, ".agent-bus", "worktrees", seatRecord.project, seatRecord.seat) }));
@@ -93,6 +94,23 @@ test("a live seat keeps the device: RELAY_SESSION id plus a real runner line", t
   // the worktree folder alone proves nothing.
   const gone = fixture(t, { devices: { [AGENT_UDID]: { name: "c44-duo" } }, registry: doneCard, seatDir: "asher/codex-live", ps: "" });
   assert.deepEqual(scanSimulators(gone.d).plan.map(p => p.id), [AGENT_UDID]);
+});
+
+// #18980: a real runner line carries the main checkout (~/development/<project>), not the
+// worktree. checkoutFor must resolve inside the scan's home: handed an empty env it reads the
+// machine's real home, finds a checkout there that this scan cannot see, and reads a live seat
+// as gone — the failure on the Mac with a real ~/development/asher.
+const mainCheckoutLine = home => `123 1 node /home/agents/.agent-bus/worktrees/trantor/kimi-23/bin/crew-runner.mjs codex-live ${join(home, "development", "asher")}`;
+
+test("a real runner line carries the main checkout, matched inside the scan's home", t => {
+  const registry = { [AGENT_UDID]: { udid: AGENT_UDID, name: "c44-duo", project: "asher", seat: "codex-live:asher", card: 18900, createdByAgent: true, usedByAgent: true, createdAt: idle(20), lastUsedAt: idle(5), cardDone: false } };
+  // The scan's home holds the main checkout and the runner line carries it: the seat is live.
+  const live = fixture(t, { devices: { [AGENT_UDID]: { name: "c44-duo" } }, registry, seatDir: "asher/codex-live", devCheckout: "asher", ps: mainCheckoutLine });
+  assert.equal(scanSimulators(live.d).plan.length, 0);
+  // A runner line for the machine's real checkout, absent from the scan's home: the scan never
+  // matches against folders it cannot see, so this seat reads as gone.
+  const elsewhere = fixture(t, { devices: { [AGENT_UDID]: { name: "c44-duo" } }, registry, seatDir: "asher/codex-live", devCheckout: "asher", ps: `123 1 node /home/agents/.agent-bus/worktrees/trantor/kimi-23/bin/crew-runner.mjs codex-live /somebody/else/development/asher` });
+  assert.deepEqual(scanSimulators(elsewhere.d).plan.map(p => p.id), [AGENT_UDID]);
 });
 
 test("use counts the newest of the record, simctl lastBootedAt and the device folder", t => {
