@@ -7,6 +7,9 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 const AXE_INSTALL = `bash ${join(dirname(fileURLToPath(import.meta.url)), "install-axe.sh")}`;
+import { recordSimulator } from "../lib/disk-sims.mjs";
+import { diskFullRefusal } from "../lib/disk.mjs";
+import { homedir } from "node:os";
 const [, , verb, ...args] = process.argv;
 const owner = process.env.RELAY_SESSION || process.env.CLAUDE_SESSION_ID || process.cwd();
 const ownerId = createHash("sha256").update(owner).digest("hex").slice(0, 16);
@@ -48,6 +51,18 @@ function saveRegistry(value) {
   const temp = `${registryPath}.${process.pid}.tmp`;
   writeFileSync(temp, JSON.stringify(value));
   renameSync(temp, registryPath);
+}
+
+// #18948: durable record for the disk janitor — who uses this device, for which card and
+// project. Failures never block the boot: the registry is an account for later, not a gate.
+function recordUse(device) {
+  try {
+    recordSimulator({ fs: { readFileSync, writeFileSync, renameSync }, home: homedir() }, {
+      udid: device.udid, name: device.name,
+      project: process.env.RELAY_PROJECT || "", seat: process.env.RELAY_SESSION || "",
+      card: process.env.TRANTOR_CARD || process.env.RELAY_CARD || null,
+    });
+  } catch { /* the boot is not the place to fail on bookkeeping */ }
 }
 
 function simulators() {
@@ -145,6 +160,9 @@ function checkOnScreen(coords, name, dimensions) {
 
 try {
   if (verb === "boot") {
+    // #18948: under 5% free the machine refuses to boot a simulator and says why.
+    const refusal = diskFullRefusal({});
+    if (refusal) fail(refusal);
     if (args.length !== 1 || !args[0]) fail("usage: trantor sim boot <device-name-or-udid>");
     const devices = simulators();
     const target = resolveDevice(args[0], devices);
@@ -159,6 +177,7 @@ try {
     }
     shared.owners[ownerId] = { udid: target.udid, name: target.name, startedAt: new Date().toISOString() };
     saveRegistry(shared);
+    recordUse(target);
     emit({ verb, udid: target.udid, device: target.name, reused: target.state === "Booted", state: "Booted" });
   } else if (verb === "install") {
     if (args.length !== 1) fail("usage: trantor sim install <app-path>");

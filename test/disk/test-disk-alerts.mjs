@@ -24,13 +24,15 @@ const peers = [
 ];
 
 test("daily owner thresholds and urgent top growers use measured deltas", () => {
-  const first = diskNotices(report(0, 50, 0), []);
+  const first = diskNotices(report(0, 100, 0), []);
   assert.equal(first.lines.length, 1);
   assert.match(first.lines[0].text, /baseline pending/);
   const next = diskNotices(report(24, 49, 21), [], first.next);
   assert.equal(next.lines.filter(row => row.owner).length, 1);
-  assert.match(next.lines[0].text, /Top growers.*builds.*21.0 GB\/day/);
-  assert.deepEqual(recipients(next.lines[0], peers), [peers[0], peers[3]]);
+  const urgent = next.lines.find(row => row.urgent);
+  assert.match(urgent.text, /Top growers.*builds.*21.0 GB\/day/);
+  assert.deepEqual(recipients(urgent, peers), [peers[0], peers[3]]);
+  assert.equal(next.lines.filter(row => row.warning).length, 1, "9.8% free also earns its episode warning");
   assert.deepEqual(recipients(next.lines.at(-1), peers), [peers[0]]);
   assert.deepEqual(recipients({ owner: "seat:demo" }, peers), [peers[1]]);
   assert.deepEqual(diskNotices(report(25, 30, 22), [], next.next).lines, []);
@@ -38,9 +40,10 @@ test("daily owner thresholds and urgent top growers use measured deltas", () => 
 
 test("first low reading alerts without inventing growth, desktop failures do not suppress bus delivery", async () => {
   const { lines } = diskNotices(report(0, 40, 0), []);
-  assert.match(lines[0].text, /Largest folders/);
+  const alarmLine = lines.find(row => row.urgent);
+  assert.match(alarmLine.text, /Largest folders/);
   const sent = [], logs = [];
-  await deliverNotices([lines[0]], {
+  await deliverNotices([alarmLine], {
     hubs: ["fixture"], signers: [{ name: "enrolled" }], notify() { throw new Error("no display"); }, log: line => logs.push(line),
     request: async (url, options) => {
       if (url.endsWith("/peers")) return { ok: true, json: async () => ({ peers }) };
@@ -110,4 +113,40 @@ test("a machine without a key the hub knows says that nobody hears it", async t 
   assert.equal(status, 0, stderr);
   assert.match(stderr, /Nobody on the bus hears the disk warnings of this machine/);
   assert.equal((await mail()).length, 0);
+});
+
+test("percent warnings reach the Inbox once per episode, naming the three biggest owners", async () => {
+  const at = (freeGb, extra = {}) => ({
+    generated: new Date(now).toISOString(), totalBytes: 500 * GB, freeBytes: freeGb * GB,
+    folders: [
+      { owner: "codex-live:demo", path: "/wt/live/.agent-bus-out", bytes: 22 * GB },
+      { owner: "codex-world:demo", path: "/wt/world/.agent-bus-out", bytes: 21 * GB },
+      { owner: "trantor", path: "/sims", bytes: 113 * GB },
+      { owner: "small:demo", path: "/small", bytes: 1 * GB },
+    ],
+    ...extra,
+  });
+  const warnings = state => diskNotices(at(70), [], state).lines.filter(l => l.warning);
+  // 14% free: one warning, three owners by size, then silence while the episode lasts.
+  const first = warnings({});
+  assert.equal(first.lines?.length ?? first.length, 1);
+  const line = (first.lines ?? first)[0];
+  assert.match(line.text, /Disk space warning: 14\.0% free \(70\.0 GB of 500\.0 GB\)/);
+  assert.match(line.text, /Biggest owners — trantor 113\.0 GB, codex-live:demo 22\.0 GB, codex-world:demo 21\.0 GB/);
+  const after15 = diskNotices(at(70), [], diskNotices(at(70), [], {}).next);
+  assert.equal(after15.lines.filter(l => l.warning).length, 0, "one warning per episode");
+  // The episode ends above 15%: falling back below warns again.
+  const recovered = diskNotices(at(100), [], after15.next);
+  assert.equal(recovered.next.warn15, 0);
+  const again = diskNotices(at(74), [], recovered.next);
+  assert.equal(again.lines.filter(l => l.warning).length, 1, "a new episode warns again");
+  // At 9% the 10% warning fires with the refusal sentence; the absolute alarm stands apart.
+  const ten = diskNotices(at(45), [], again.next);
+  const tenWarnings = ten.lines.filter(l => l.warning);
+  assert.equal(tenWarnings.length, 1);
+  assert.match(tenWarnings[0].text, /9\.0% free/);
+  assert.match(tenWarnings[0].text, /Under 5% free, trantor run and simulator starts refuse\./);
+  assert.equal(ten.lines.filter(l => l.urgent).length, 1, "the absolute alarm still stands apart");
+  // And a second look in the same episode stays silent.
+  assert.equal(diskNotices(at(44), [], ten.next).lines.filter(l => l.warning).length, 0);
 });

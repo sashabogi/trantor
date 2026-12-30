@@ -8,6 +8,7 @@ export function inventory(overrides = {}, self = snapshot) {
     git: ["git version 2.43.0"], git_install: ["sudo apt-get install git"],
     node: ["v22.1.0"], trantor: ["0.18.175"], herdr: ["herdr 1.0.0"],
     self: [JSON.stringify(self)], heartbeat: [JSON.stringify({ installed: true, running: true, state: "healthy" })],
+    diskjob: [JSON.stringify({ installed: true, running: true, detail: "hourly LaunchAgent is loaded" })],
     agent_claude: ["", 1], agent_codex: [""], agent_kimi: ["", 1], agent_opencode: ["", 1],
     ...overrides,
   };

@@ -5,6 +5,7 @@ import { join, relative } from "node:path";
 import { machineSelf, readMachinesConfig } from "../lib/machines.mjs";
 import { gitRoot, resolveProject } from "../lib/project.mjs";
 import { runOnMachine, runOnThisMachine } from "../lib/run/caller.mjs";
+import { diskFullRefusal } from "../lib/disk.mjs";
 import { checkoutKey, projectFiles, resultPath, settle } from "../lib/run/files.mjs";
 import { parseRunArgs } from "../lib/run/options.mjs";
 import { placeRun } from "../lib/run/place.mjs";
@@ -47,9 +48,16 @@ function exitCode(result, caught) {
   return result.exit === 0 && (result.missing.length || result.getError) ? 1 : result.exit;
 }
 
-async function start({ options, root, cwd, get, project, config }, channel) {
-  const place = root ? placeRun({ asked: options.machine, project, config })
+export async function start({ options, root, cwd, get, project, config }, channel, dep = {}) {
+  const place = root ? placeRun({ asked: options.machine, project, config, run: dep.run })
     : { here: true, why: options.machine ? "" : "this folder is not a git project" };
+  // #18948: under 5% free a run refuses — but only on the machine it would actually run on.
+  // A job placed elsewhere answers for its own disk in placeRun (freeDisk); refusing here
+  // would block remote runs from a full local disk.
+  if (!place.target) {
+    const refusal = diskFullRefusal(dep);
+    if (refusal) return { exit: 1, error: refusal, where: "this machine" };
+  }
   let why = place.why;
   if (place.target) {
     try { return { machine: place.target.label, where: place.target.name, ...await runThere({ options, target: place.target, project, root, cwd, get }, channel) }; }

@@ -19,6 +19,7 @@ import { readFileSync, writeFileSync, unlinkSync, existsSync, appendFileSync, mk
 import { join, basename } from "node:path";
 import { homedir } from "node:os";
 import { resolveProject, resolveHub, withEnvFiles, hostId, projectCommitAuthor } from "../lib/project.mjs";
+import { markCardSimulators } from "../lib/disk-sims.mjs";
 import { machineLabel } from "../lib/machine-label.mjs";
 import { healthPayload, defaultOs, HEALTH_BEAT_MS } from "../lib/machine-health.mjs";
 import { resolveSecrets, shadowEnv, withSecretExports } from "../lib/secrets.mjs";
@@ -500,6 +501,8 @@ const DOCKERF = dockerStatePathFor(PERSONA, PROJ);
 const DOCKER_SEAT = `${PERSONA}:${PROJ}`;
 // One bus line per sweep, naming what was stopped; docker absent sweeps stay silent by contract.
 async function janitorStop(why, card) {
+  // #18948: the card left the seat, so simulators recorded for it may age out of the registry.
+  try { markCardSimulators({ fs: { readFileSync, writeFileSync, renameSync }, home: homedir() }, card); } catch {}
   const r = dockerSweep({ path: DOCKERF, card, owner: DOCKER_SEAT });
   if (r.skipped || !r.stopped.length) return;
   const text = `🧹 ${SESSION} stopped ${r.stopped.length} container(s) (${why}): ${r.stopped.join(", ")}${r.failed.length ? ` · could not stop: ${r.failed.join(", ")}` : ""}`;

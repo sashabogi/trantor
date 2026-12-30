@@ -118,6 +118,27 @@ try {
     assert.equal(step(checkMachine("studio-mac", runMeta(withMeta({ heartbeat: [JSON.stringify({ installed: false })] }))), "heartbeat").state, "missing");
     assert.equal(step(checkMachine("studio-mac", runMeta(withMeta({}, { ...metadata, projects: [{ project: "demo", present: false }] })), { projects: ["demo"] }), "projects").state, "missing");
   });
+  check("the disk step reports the scheduled janitor and its heartbeat fallback", () => {
+    assert.equal(step(checkMachine("studio-mac", fake()), "disk").state, "ok");
+    const notLoaded = checkMachine("studio-mac", fake(inventory({ diskjob: [JSON.stringify({ installed: true, running: false, detail: "LaunchAgent plist is present but not loaded (no login session?)" })] })));
+    assert.equal(step(notLoaded, "disk").state, "missing");
+    assert.match(step(notLoaded, "disk").detail, /heartbeat runs the janitor/);
+    const absent = checkMachine("studio-mac", fake(inventory({ diskjob: [JSON.stringify({ installed: false, running: false, detail: "no LaunchAgent plist" })] })));
+    assert.equal(step(absent, "disk").state, "missing");
+    assert.match(step(absent, "disk").next, /trantor disk install/);
+    assert.equal(step(checkMachine("studio-mac", fake(inventory({ diskjob: ["", 127] }))), "disk").state, "unknown");
+    assert.equal(step(checkMachine("studio-mac", fake(inventory({ diskjob: ["not json"] }))), "disk").state, "unknown");
+  });
+  check("an older Trantor is never asked for its disk job, which it takes for a whole disk scan", () => {
+    const older = mkdtempSync(join(dir, "older-")), asked = join(older, "asked");
+    writeFileSync(join(older, "trantor"), `#!/bin/sh\nif [ "$1 $2" = "disk --help" ]; then echo "trantor disk [--dry-run]"; elif [ "$1" = disk ]; then echo x > "${asked}"; fi\n`, { mode: 0o755 });
+    const report = checkMachine("studio-mac", (cmd, args) => {
+      if (args.includes("-G")) return "user fixture\nport 22";
+      return spawnSync("/bin/sh", ["-c", args.at(-1)], { encoding: "utf8", timeout: 10000, env: { ...process.env, PATH: `${older}:${process.env.PATH}` } }).stdout;
+    });
+    assert.equal(existsSync(asked), false);
+    assert.equal(step(report, "disk").state === "ok", false);
+  });
   check("agent installation never implies a valid sign-in", () => {
     const r = checkMachine("studio-mac", fake());
     assert.equal(step(r, "agents").state, "unknown");
@@ -159,7 +180,7 @@ try {
   check("plain sh inventory runs without Node or Trantor and preserves bounded framing", () => {
     const report = checkMachine("studio-mac", (cmd, args) => {
       if (args.includes("-G")) return "user fixture\nport 22";
-      const command = args.at(-1).replace('capture node node --version', 'capture node absent_node --version').replace('capture trantor trantor --version', 'capture trantor absent_trantor --version').replace('capture self trantor', 'capture self absent_trantor').replace('capture heartbeat trantor', 'capture heartbeat absent_trantor');
+      const command = args.at(-1).replace('capture node node --version', 'capture node absent_node --version').replace('capture trantor trantor --version', 'capture trantor absent_trantor --version').replace('capture self trantor', 'capture self absent_trantor').replace('capture heartbeat trantor', 'capture heartbeat absent_trantor').replace('capture diskjob diskjob_field', 'capture diskjob absent_trantor');
       const result = spawnSync("/bin/sh", ["-c", command], { encoding: "utf8", timeout: 10000 });
       assert.equal(result.status, 0, result.stderr);
       return result.stdout;
@@ -172,7 +193,7 @@ try {
     const env = { ...process.env, PATH: `${fixtureBin}:${process.env.PATH}`, AGENT_BUS_DIR: dir };
     const command = args => spawnSync(process.execPath, [join(root, "bin/machine.mjs"), "check", "--ssh", "studio-mac", ...args], { env, encoding: "utf8", timeout: 10000 });
     const before = readFileSync(join(dir, "config.json"), "utf8");
-    assert.equal(JSON.parse(command(["--json"]).stdout).steps.length, 12);
+    assert.equal(JSON.parse(command(["--json"]).stdout).steps.length, 13);
     assert.match(command([]).stdout, /reachable: ok/);
     assert.equal(readFileSync(join(dir, "config.json"), "utf8"), before);
     assert.equal(command(["--project"]).status, 1);

@@ -49,6 +49,7 @@ function makeExec({ dirty = {}, statusFailures = [], tracked = {}, psLines = [],
   const exec = (file, args) => {
     calls.push([file, args]);
     const a = args.join(" ");
+    if (file === "lsof" && args.includes("+D")) return { stdout: "", status: 1 };
     if (file === "lsof") return { stdout: ["n/", ...cwdDirs.map((c) => `n${c}`)].join("\n"), status: 0 };
     if (file === "ps") return { stdout: psLines.join("\n"), status: 0 };
     if (file === "git" && a.includes("status --porcelain")) {
@@ -217,19 +218,25 @@ try {
     { type: "scratch-entry", path: join(idle, ".agent-bus-out", "build") },
     { type: "build-output", path: dd },
   ];
+  // #18948: a seat that turned live keeps everything except idle .agent-bus-out build output
+  // with no process inside it — the last item is that output and may go.
+  const cwdRemoved = [];
   const cwdRace = await runClean({ plan: racePlan }, {
     exec: cleanExec, home: HOME, now: NOW, log: () => {}, cwds: () => [join(idle, "src")],
-    remove: () => { throw new Error("must not remove a worktree a process stands in"); },
+    remove: (p) => cwdRemoved.push(p),
   });
-  ok("a process that moved into the seat keeps its worktree and all output", cwdRace.length === 4
-    && cwdRace.every(r => !r.ok && r.error.includes("live process")));
+  ok("a process that moved into the seat keeps its worktree and non-output items", cwdRace.length === 4
+    && cwdRace.slice(0, 3).every(r => !r.ok && r.error.includes("live process"))
+    && cwdRace[3].ok && cwdRemoved.includes(dd), JSON.stringify(cwdRace));
   writeFileSync(statePath, "");
+  const processRemoved = [];
   const processRace = await runClean({ plan: racePlan }, {
     exec: promoted, home: HOME, now: NOW, log: () => {},
-    remove: () => { throw new Error("must not remove a running seat"); },
+    remove: (p) => processRemoved.push(p),
   });
-  ok("a restarted runner keeps its worktree and all output", processRace.length === 4
-    && processRace.every(r => !r.ok && r.error.includes("live crew processes")));
+  ok("a restarted runner keeps its worktree and non-output items", processRace.length === 4
+    && processRace.slice(0, 3).every(r => !r.ok && r.error.includes("live crew processes"))
+    && processRace[3].ok && processRemoved.includes(dd), JSON.stringify(processRace));
 
   // ---- runDisk --dry-run never cleans ----
   console.log("\nrunDisk: --dry-run wins over --clean:");

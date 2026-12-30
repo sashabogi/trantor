@@ -21,6 +21,7 @@ const defaults: [string, ConfigEntry["type"], ConfigValue][] = [
   ["lowBalance.USD", "number", 5], ["lowBalance.EUR", "number", 5], ["lowBalance.CNY", "number", 35],
   ["lowQuotaPct", "number", 15], ["publishUsage", "boolean", true], ["updateCheck", "boolean", true],
   ["updateDesktopNotify", "boolean", false], ["machineLabel", "string", "office-mac"], ["healthHeartbeat", "boolean", true],
+  ["diskCleanSimulators", "boolean", true], ["diskSimulatorIdleDays", "number", 3],
   ["resourceGuardian.dryRun", "boolean", true], ["resourceGuardian.treeBytes", "number", 8 * 1024 ** 3],
   ["resourceGuardian.keep", "string[]", ["herdr", "sshd"]],
   ...["sampleMs", "orphanMs", "orphanBytes", "swapGrowthBytes", "swapWindowMs", "pressureMs", "pressureMinBytes", "stopIntervalMs", "psiSomeAvg10", "graceMs"].map(key => ["resourceGuardian." + key, "number", 1000] satisfies [string, ConfigEntry["type"], ConfigValue]),
@@ -92,6 +93,7 @@ it.each([
 it.each([
   ["publishUsage", "Publish usage", true], ["updateCheck", "Check for CLI updates at session start", true],
   ["updateDesktopNotify", "Desktop notice for CLI updates", false], ["healthHeartbeat", "Health heartbeat", true],
+  ["diskCleanSimulators", "Clean simulators", true],
 ] as const)("reads and writes %s with the correct default", async (key, title, initial) => {
   await render(<><AccountUsageSettings api={api} /><CliUpdateSettings api={api} /><LocalMachineSettings api={api} /></>);
   const toggle = host.querySelector(`[aria-label="${title}"][role="switch"]`)!;
@@ -102,7 +104,9 @@ it.each([
 });
 it("displays machine label read-only and explains the hostname fallback", async () => {
   await render(<LocalMachineSettings api={api} />);
-  expect(host.textContent).toContain("office-mac"); expect(host.querySelector("input")).toBeNull();
+  expect(host.textContent).toContain("office-mac");
+  expect(host.querySelector('[data-settings-key="machineLabel"]')?.querySelector("input")).toBeNull();
+  expect(host.querySelector('[data-settings-key="diskSimulatorIdleDays"] input')).toBeTruthy();
   rows.set("machineLabel", { ...rows.get("machineLabel")!, value: "" });
   await render(null); await render(<LocalMachineSettings api={api} />);
   expect(host.textContent).toContain("uses this machine’s hostname");
@@ -162,6 +166,7 @@ it.each([
   ["lowBalance.USD", "accounts"], ["lowBalance.EUR", "accounts"], ["lowBalance.CNY", "accounts"],
   ["lowQuotaPct", "accounts"], ["publishUsage", "accounts"], ["updateCheck", "general"],
   ["updateDesktopNotify", "general"], ["machineLabel", "machines"], ["healthHeartbeat", "machines"],
+  ["diskCleanSimulators", "machines"], ["diskSimulatorIdleDays", "machines"],
   ["leak deny", "privacy"], ["reveal", "privacy"], ["resourceGuardian.dryRun", "guardian"],
   ["resourceGuardian.treeBytes", "guardian"], ["resourceGuardian.keep", "guardian"], ["psiSomeAvg10", "guardian"],
 ])("finds %s on its page", (query, page) => { expect(filterSections(query).map(section => section.id)).toEqual([page]); });

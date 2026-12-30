@@ -34,13 +34,21 @@ export function CliUpdateSettings({ query = "", api }: { query?: string; api?: S
   </>;
 }
 
-export const MACHINE_WORDS = { label: `${settingText("machineLabel")} this local hostname`, heartbeat: `${settingText("healthHeartbeat")} publish runner`, refresh: "load meter refresh interval poll per core" };
+export const MACHINE_WORDS = {
+  label: `${settingText("machineLabel")} this local hostname`,
+  heartbeat: `${settingText("healthHeartbeat")} publish runner`,
+  sims: `${settingText("diskCleanSimulators")} simulators cleanup devices`,
+  simdays: `${settingText("diskSimulatorIdleDays")} days idle delete`,
+  refresh: "load meter refresh interval poll per core",
+};
 export function LocalMachineSettings({ query = "", api }: { query?: string; api?: SettingsConfigApi }) {
   const keep = useKeptRows(query, "Machines", MACHINE_WORDS);
   const refreshMs = useMachineHealthRefreshMs();
   return <Section title="This machine" flush>
     {keep.has("label") && <ConfigReadOnly api={api} setting="machineLabel" title="Machine label" />}
     {keep.has("heartbeat") && <ConfigToggle api={api} setting="healthHeartbeat" title="Health heartbeat" />}
+    {keep.has("sims") && <ConfigToggle api={api} setting="diskCleanSimulators" title="Clean simulators" />}
+    {keep.has("simdays") && <ConfigNumber api={api} setting="diskSimulatorIdleDays" title="Simulator idle days" min={1} max={90} />}
     {keep.has("refresh") && <div data-settings-control="Machine load refresh" className="px-3.5 py-3 text-v2-body">
       <label className="flex items-center justify-between gap-3">Machine load refresh
         <Select aria-label="Machine load refresh" value={refreshMs} onChange={e => setMachineHealthRefreshMs(Number(e.target.value))}>

@@ -260,6 +260,14 @@ try {
   rmSync(symW, { recursive: true, force: true });
   ok("dirSize skips symlinks", symSize.bytes === 5 && existsSync(HOME));
   ok("dirSize reports maxMtime over files and dirs", symSize.maxMtime > 0);
+{
+  const fs = await import("node:fs");
+  const holes = fs.mkdtempSync(join(tmpdir(), "disk-holes-"));
+  fs.writeFileSync(join(holes, "data.v1"), "x");
+  fs.truncateSync(join(holes, "data.v1"), 2 * 1024 ** 3);
+  ok("dirSize counts what a file with holes really takes, not what it claims", dirSize(fs, holes).bytes < 1024 ** 2);
+  fs.rmSync(holes, { recursive: true, force: true });
+}
   ok("gitTracked reads git, not assumptions", gitTracked(exec, tracked, "target") === true && gitTracked(exec, dead, ".next") === false);
   ok("fmtBytes stays human", fmtBytes(Number((1.5 * 1024 ** 3).toFixed(0))) === "1.5 GB" && fmtBytes(999) === "999 B");
   ok("build-dir sizes are measured", report.plan.find((p) => p.path === join(dead, "target"))?.bytes === 2048);

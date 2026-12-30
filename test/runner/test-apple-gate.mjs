@@ -60,3 +60,55 @@ test("runner and every direct Xcode drill enter the shared guard", () => {
     assert.match(readFileSync(join("bin/heavy-gate-shim/apple", name), "utf8"), /apple_gate.py/);
   }
 });
+
+// #18948 round 2: simctl create through the gate must record the RIGHT name (args carry options
+// such as --set before the name) and must stream output — capture_output hid everything until
+// the create finished.
+test("simctl create records the device name past options and pipes stdout only", t => {
+  const out = resolve(".agent-bus-out");
+  mkdirSync(out, { recursive: true });
+  const root = mkdtempSync(join(out, "apple-gate-create-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const program = `
+from pathlib import Path
+import json, os, subprocess, sys
+sys.path.insert(0, "bin")
+import apple_gate as gate
+
+NEW_UDID = "11111111-2222-4333-8444-555555555599"
+
+class Result:
+    returncode = 0
+    stdout = NEW_UDID + "\\n"
+    stderr = ""
+
+seen = {}
+def fake_run(cmd, **options):
+    seen["cmd"] = list(cmd)
+    seen["capture_output"] = options.get("capture_output")
+    seen["stdout"] = options.get("stdout")
+    return Result()
+
+class FakeLock:
+    def fileno(self): return 0
+    def close(self): pass
+
+gate.subprocess.run = fake_run
+gate.hold = lambda: FakeLock()
+code = gate.main("simctl", ["create", "--set", "testset", "my-device", "com.apple.CoreSimulator.SimDeviceType.iPhone-15"])
+assert code == 0, code
+assert seen["cmd"] == ["simctl", "create", "--set", "testset", "my-device", "com.apple.CoreSimulator.SimDeviceType.iPhone-15"], seen
+assert not seen["capture_output"], "output must stream, not be swallowed until the end"
+assert seen["stdout"] == subprocess.PIPE, "only stdout is piped, so the UDID is recorded and output still passes through"
+registry = json.loads((Path(sys.argv[1]) / ".agent-bus" / "simulators.json").read_text())
+row = registry[NEW_UDID]
+assert row["name"] == "my-device", row
+assert row["seat"] == "worker:demo", row
+assert row["createdByAgent"] is True, row
+assert row["project"] == "gate-demo", row
+`;
+  execFileSync("python3", ["-B", "-c", program, root], {
+    env: { ...process.env, HOME: root, RELAY_SESSION: "worker:demo", RELAY_PROJECT: "gate-demo" },
+    stdio: "pipe", timeout: 10000,
+  });
+});
