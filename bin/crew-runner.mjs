@@ -92,6 +92,7 @@ import { RESUME_MARK, releaseStateFrom, saveForRelease } from "../lib/seat-resum
 import { startLine } from "../lib/seat-wait.mjs";
 import { createOutbox } from "../lib/outbox.mjs";
 import { OWED_TTL_MS, cancelledOwedIds, isCancel, owedDropNote, pruneOwedWake } from "../lib/owed-queue.mjs";
+import { CardHolds, lastingRefusal } from "../lib/card-holds.mjs";
 import { contractSender, resolveOrchestratorTarget } from "../lib/orchestrator-target.mjs";
 import { codexRelayFlags, codexSeatProfileFlags } from "./crew/codex-relay.mjs";
 import { claudeSeatProfileFlags } from "./crew/claude-profile.mjs";
@@ -282,7 +283,12 @@ async function openOwnState() {
 }
 
 /// The hub's answer. A refusal throws HubRefusal, so its body is never taken for data; `withStatus` hands both back.
+/// Whatever goes wrong with the hub carries `fromHub`, so the main loop can tell it from an error of its own.
 async function api(path, body, withStatus = false) {
+  try { return await askHub(path, body, withStatus); }
+  catch (error) { error.fromHub = true; throw error; }
+}
+async function askHub(path, body, withStatus) {
   let payload;
   if (body) {
     payload = { ...body };
@@ -566,7 +572,14 @@ function savePending(wake, bcast) {
 }
 // #15362: owed entries end when their work is over — card done, card reassigned, past the TTL.
 const OWED_TTL = Number(process.env.TRANTOR_OWED_TTL_MS) > 0 ? Number(process.env.TRANTOR_OWED_TTL_MS) : OWED_TTL_MS;
-async function pruneOwed(messages, when) {
+const cardHolds = new CardHolds({ session: SESSION, waits: RETRY_MS, ttlMs: OWED_TTL, saved: seatState.state.holds,
+  save: holds => saveSeat({ holds }),
+  readCard: id => api(`/card?project=${encodeURIComponent(PROJ)}&id=${id}`).then(r => r?.task || null, () => null) });
+const foreignCard = card => `card #${card} isn't assigned to me`;
+const foreignStatus = card => `waiting: ${foreignCard(card)}`;
+/// A held contract is not judged here: its card belongs to somebody else until it is assigned.
+async function pruneOwed(queue, when) {
+  const messages = cardHolds.free(queue);
   const cardOf = async id => (await api(`/card?project=${encodeURIComponent(PROJ)}&id=${id}`))?.task || null;
   const r = await pruneOwedWake(messages, { session: SESSION, cardOf, ttlMs: OWED_TTL });
   if (r.dropped.length) {
@@ -574,7 +587,7 @@ async function pruneOwed(messages, when) {
     log(`\x1b[33m${text}\x1b[0m`);
     await api("/send", { from: SESSION, to: "all", project: PROJ, kind: "status", text }).catch(() => {});
   }
-  return r;
+  return { ...r, kept: queue.filter(m => cardHolds.has(m) || r.kept.includes(m)) };
 }
 // Auth failures in TURN OUTPUT: opencode prints its auth error and still exits 0 (#5405). The rules
 // live in lib/classify-failure.mjs (#5868); runTurn judges only the CLI's own output, not the echo.
@@ -1991,6 +2004,30 @@ async function resolveWakeCard(messages, { session, cards }) {
   } catch { return cited; }   // hub unreachable: keep the pre-#7763 reading rather than drop a contract
 }
 
+/// A runner that is gone must not stay "online, idle" until the hub notices the silence. A replacement has another id.
+async function leaveHub() {
+  await api("/unregister", { session: SESSION, project: PROJ, runnerId: process.env.CREW_RUNNER_ID || "" })
+    .catch(error => log(`could not sign off from the hub: ${error.message}`));
+}
+/// An error of the runner itself ends it. Exit 1 makes the pane's shell clean up behind it (bin/crew/runner-exit.mjs).
+async function endedBy(error) {
+  console.log(`\x1b[31m[runner] ENDED: ${redactKeys(String(error?.stack || error))}\x1b[0m`);
+  const { wake, card } = seatState.state;
+  const kept = wake.length ? ` ${wake.length} message(s) are kept for its next start.` : "";
+  const text = redactKeys(`🛑 ${SESSION} ended by an error in its runner: ${String(error?.message || error).slice(0, 300)}.${kept} Start it again with: ${REVIVE_COMMAND}`);
+  telemetry({ ts: Date.now(), persona: PERSONA, project: PROJ, text });
+  const say = async () => {
+    await outbox.post({ from: SESSION, to: "all", text, project: PROJ, kind: "status" });
+    const orch = await orchestratorTarget(wake);
+    if (orch && orch !== SESSION) await outbox.post({ from: SESSION, to: orch, text, project: PROJ, kind: "alert" });
+    if (card > 0) await api("/task/update", { id: card, note: text, by: SESSION }).catch(() => {});
+    await leaveHub();
+  };
+  await Promise.race([say(), new Promise(done => setTimeout(done, 20_000))])
+    .catch(failure => log(`could not report the end: ${failure.message}`));
+  process.exit(1);
+}
+
 (async () => {
   await loadLessons();
   const restored = seatState.state;
@@ -2204,7 +2241,7 @@ async function resolveWakeCard(messages, { session, cards }) {
     const cardStatuses = {};
     for (;;) {
       const candidate = turnlessContract({
-        messages: pendingWake, session: SESSION, nowMs: Date.now(), lastTurnStartedAt,
+        messages: cardHolds.free(pendingWake), session: SESSION, nowMs: Date.now(), lastTurnStartedAt,
         awaitingAsk: !!awaitingAsk, parked: !!parkState,
         pausedCards: budgetStop ? [budgetStop.card] : [], cardStatuses, stuckAfterMs: TURNLESS_MS,
       });
@@ -2290,15 +2327,33 @@ async function resolveWakeCard(messages, { session, cards }) {
   }
 
   let hubUnreachableSince = 0;
-  while (true) {
+  // #19011: the last net. Trouble with the hub costs time, never the runner; what is queued stays queued.
+  let hubTroubles = 0;
+  for (;;) {
+    try { await serve(); }
+    catch (error) {
+      if (!error?.fromHub) throw error;
+      const wait = RETRY_MS[Math.min(hubTroubles++, RETRY_MS.length - 1)];
+      retryAt = Math.max(retryAt, Date.now() + wait);
+      savePending(pendingWake, pendingBcast);
+      log(`\x1b[31m${error.message}: ${pendingWake.length} message(s) stay queued, next attempt in ${Math.round(wait / 1000)}s\x1b[0m`);
+      await new Promise(done => setTimeout(done, Math.min(wait, 5000)));
+    }
+  }
+  async function serve() { while (true) {
     // Everything the last poll handed over is queued or answered by now, so its position may be kept.
     if (positioned) pendingCursor = cursor;
     savePending(pendingWake, pendingBcast);
+    if (cardHolds.keep(pendingWake)) await registerStatus("idle", { phase: "idle", phaseSince: Date.now() });
+    const foreign = await cardHolds.check(pendingWake);
+    // Said again at each look: a restart or another card's turn has set the seat back to idle meanwhile.
+    if (foreign.length && !parkState) await registerStatus(foreignStatus(foreign[0]), { phase: "held" });
     saveSeat({ card: sessionCard, sid: sid || "", attempts: { fails: deliveryFails, retryAt, noDelivery: noDeliveryRetry }, emptied, startId: emptied ? restored.startId : startId });
     if (output.gone) {
       const text = goneText({ session: SESSION, owed: pendingWake.length, revive: REVIVE_COMMAND });
       telemetry({ ts: Date.now(), persona: PERSONA, project: PROJ, text });
       await api("/send", { from: SESSION, to: "all", text, project: PROJ, kind: "status" }).catch(() => {});
+      await leaveHub();
       process.exit(0);
     }
     restartForRelease();
@@ -2336,14 +2391,15 @@ async function resolveWakeCard(messages, { session, cards }) {
       const probe = await pausedCardState(budgetStop.card);
       if (["testing", "done", "failed"].includes(probe.status) || cardMovedSince({ paused: budgetStop, ...probe, session: SESSION })) budgetRetryAt = 0;
     }
-    if (!refreshSwapInbox && caughtUp && pendingWake.length && !awaitingAsk && Date.now() >= retryAt && Date.now() >= budgetRetryAt) { await deliverWake(); continue; }
+    if (!refreshSwapInbox && caughtUp && cardHolds.free(pendingWake).length && !awaitingAsk && Date.now() >= retryAt && Date.now() >= budgetRetryAt) { await deliverWake(); hubTroubles = 0; continue; }
     await checkTurnless();
     // cap the long-poll hold so neither a due pulse nor a due redelivery waits out a silent 280s window
     const due = [];
     if (parkState?.reason === "exhausted") due.push(quotaCheckDue(parkState) - Date.now());
     if (seatChecks.owes()) due.push(seatChecks.dueIn());
     if (PULSE_MS) due.push(PULSE_MS - (Date.now() - lastTurnAt));
-    if (pendingWake.length && !awaitingAsk) due.push(Math.min(retryAt, budgetRetryAt || retryAt) - Date.now());
+    if (cardHolds.waiting.length) due.push(cardHolds.dueAt() - Date.now());
+    if (cardHolds.free(pendingWake).length && !awaitingAsk) due.push(Math.min(retryAt, budgetRetryAt || retryAt) - Date.now());
     if (budgetStop && budgetProbeAt && pendingWake.length && !awaitingAsk) due.push(budgetProbeAt - Date.now());
     const holdS = refreshSwapInbox ? 0 : due.length
       ? Math.max(5, Math.min(280, Math.ceil(Math.min(...due) / 1000)))
@@ -2458,6 +2514,7 @@ async function resolveWakeCard(messages, { session, cards }) {
     // exit 0 — the CLI dying, the machine losing power — now leaves a record of what this seat owes.
     stampWakeDelivery(wake);
     pendingWake.push(...wake);
+    cardHolds.heard(wake);
     // A seat that works takes them all in, ten a turn; the cap is for one that cannot.
     if (pendingWake.length > PENDING_MAX && (deliveryFails || parkState || awaitingAsk || budgetStop)) {
       const dropped = pendingWake.splice(0, pendingWake.length - PENDING_MAX);
@@ -2500,8 +2557,9 @@ async function resolveWakeCard(messages, { session, cards }) {
     // reset the clock and hammer a CLI that is already failing.
     if (Date.now() < retryAt) { log(queuedWording(retryAt, parkState?.reason, AGENT, pendingWake.length, Date.now(), REVIVE_COMMAND)); continue; }
     await deliverWake();
+    hubTroubles = 0;
     log("parked — waiting for the next message");
-  }
+  } }
 
   // A hub cursor records a network claim, not a model read. A late hook, a timed-out MCP
   // result, or a bounded inbox page can claim messages the model never saw (#18521). Only
@@ -2570,10 +2628,11 @@ async function resolveWakeCard(messages, { session, cards }) {
     }
     const onHub = await api(`/inbox?session=${encodeURIComponent(SESSION)}&since=${cursor}&peek=1`).then(r => r?.messages || [], () => []);
     await dropCancelled([...pendingWake, ...onHub.filter(m => m.from !== SESSION && !isReceipt(m))]);
-    if (!pendingWake.length) return;
-    let wake = nextWakes(pendingWake, askAnswerId);
+    const ready = cardHolds.free(pendingWake);
+    if (!ready.length) return;
+    let wake = nextWakes(ready, askAnswerId);
     const settle = () => { pendingWake = pendingWake.filter(m => !wake.includes(m)); };   // only what this turn took on is over
-    if (wake.length < pendingWake.length) log(`${pendingWake.length} messages wait, this turn takes ${wake.length} of them`);
+    if (wake.length < ready.length) log(`${ready.length} messages wait, this turn takes ${wake.length} of them`);
     const dutyPlan = DUTY_NUDGES
       ? await claimDutyNudges({
         messages: wake,
@@ -2626,14 +2685,14 @@ async function resolveWakeCard(messages, { session, cards }) {
     // the stale messages that still cite the paused one.
     if (budgetStop) {
       const { status, events } = await pausedCardState(budgetStop.card);
-      const bp = budgetPause({ paused: budgetStop, status, messages: pendingWake, session: SESSION, events });
+      const bp = budgetPause({ paused: budgetStop, status, messages: cardHolds.free(pendingWake), session: SESSION, events });
       if (bp.action === "lift") {
         log(`#${budgetStop.card} moved (now ${status || "?"}) — token-budget pause lifted`);
         budgetStop = null; budgetRetryAt = 0; cardTokens = 0; cardCommits = 0;
       } else if (bp.action === "bind") {
         log(`#${budgetStop.card} is paused over its token budget — serving the newer contract for #${bp.card}, dropping ${bp.drop.length} stale message(s)`);
         pendingWake = pendingWake.filter(m => !bp.drop.includes(m));
-        wake = wakeForTurn = nextWakes(pendingWake);
+        wake = wakeForTurn = nextWakes(cardHolds.free(pendingWake));
         savePending(pendingWake, pendingBcast);
       }
     }
@@ -2682,15 +2741,38 @@ async function resolveWakeCard(messages, { session, cards }) {
     let statedBase = contractBase(wakeForTurn);
     // Repairs belong to the checked commits, not a historical base in a card note.
     const repairs = !statedBase && wakeForTurn.some(m => m.kind === CHECKS_KIND && m.card === card);
+    // #19011: the question itself was refused, so the contract waits without one and its sender hears why, once.
+    const holdRefused = async (to, re, refusal) => {
+      const task = await cardHolds.readCard(card);
+      const foreign = !!task && task.assignee !== SESSION;
+      const why = foreign ? foreignCard(card) : `card #${card}: ${refusal.message}`;
+      const news = cardHolds.add({ card, to, messages: wakeForTurn, foreign });
+      savePending(pendingWake, pendingBcast);
+      log(`holding contract #${card} without a question (${refusal.message}); branch unchanged`);
+      await registerStatus(foreign ? foreignStatus(card) : `waiting: ${why}`.slice(0, 200), { phase: "held", phaseSince: Date.now() });
+      if (!news.length) return;
+      const next = foreign ? "Assign it to me and I start by myself" : "I ask again by myself";
+      const notice = { from: SESSION, to, project: PROJ, kind: "alert",
+        text: quoteOrder(redactKeys(`⏸ ${why}, so I can't start on it. ${next}. To withdraw it, cancel message #${re || news[0]}. It also states no base: <sha>.`)) };
+      if (re) notice.re = re;
+      const { status, json } = await outbox.post(notice);
+      if (status >= 400) log(`the sender could not be told: ${json?.error || `status ${status}`}`);
+      cardHolds.told(card, news, Number(json?.id) || 0);
+    };
     const holdForBase = async reason => {
       const to = baseSender || await orchestratorTarget();
       const re = assigners.find(a => a.from === to)?.id;
-      if (!to) throw new Error(`cannot ask for the base of #${card}: no contract sender or orchestrator`);
+      if (!to) return holdRefused("all", 0, new Error("there is no sender or orchestrator to ask for the base"));
       const question = { from: SESSION, to, project: PROJ, kind: "ask",
         text: `❓ ask on #${card}: ${reason} The seat branch is unchanged. Which base: <sha> should this contract use?` };
       if (re) question.re = re;
-      const sent = await api("/send", question);
-      if (!sent?.id) throw new Error(`base question for #${card} was not acknowledged`);
+      let sent;
+      try { sent = await api("/send", question); }
+      catch (error) {
+        if (!lastingRefusal(error)) throw error;
+        return holdRefused(to, re, error);
+      }
+      if (!sent?.id) throw Object.assign(new Error(`base question for #${card} was not acknowledged`), { fromHub: true });
       awaitingAsk = { id: sent.id, to };
       // No CLI has started this contract. Its answer must bind a fresh session.
       sessionCard = 0; sid = null;
@@ -3182,4 +3264,4 @@ async function resolveWakeCard(messages, { session, cards }) {
     // alert names the two ways out (move the card, or restart the seat, resetting the counter).
     lastTurnAt = Date.now();
   }
-})();
+})().catch(endedBy);
