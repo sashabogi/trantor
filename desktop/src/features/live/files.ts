@@ -3,16 +3,33 @@ import type { LiveEntry } from "./model";
 const PIECE = 2 * 1024 * 1024;
 const LIMIT = 128 * 1024 * 1024;
 type HeldFile = { size: number; result: Promise<string>; url?: string; blob?: Blob };
+const keyOf = (project: string, item: string, entry: LiveEntry) => `${project}/${item}/${entry.id}/${entry.sha256}`;
 export class LiveFiles {
-  private held = new Map<string, { size: number; result: Promise<string>; url?: string; blob?: Blob }>();
+  private held = new Map<string, HeldFile>();
+  private used = new Map<string, number>();
   private bytes = 0;
   private disposed = false;
   constructor(private read: LiveApi["file"], private limit = LIMIT) {}
+  /** While something shows a file it stays; the call that comes back ends that. */
+  use(project: string, item: string, entry: LiveEntry) {
+    const key = keyOf(project, item, entry);
+    this.used.set(key, (this.used.get(key) ?? 0) + 1);
+    return () => { const left = (this.used.get(key) ?? 1) - 1; if (left > 0) this.used.set(key, left); else this.used.delete(key); };
+  }
+  /** Lets go of the oldest files nobody shows until `size` more fits. */
+  private makeRoom(size: number) {
+    for (const [key, file] of this.held) {
+      if (this.bytes + size <= this.limit) return;
+      if (!file.url || this.used.has(key)) continue;
+      URL.revokeObjectURL(file.url); this.held.delete(key); this.bytes = Math.max(0, this.bytes - file.size);
+    }
+  }
   get(project: string, item: string, entry: LiveEntry): Promise<string> {
     if (this.disposed) return Promise.reject(new Error("Live is closed."));
-    const key = `${project}/${item}/${entry.id}/${entry.sha256}`;
+    const key = keyOf(project, item, entry);
     const hit = this.held.get(key);
     if (hit) return hit.result;
+    this.makeRoom(entry.size);
     if (entry.size <= 0 || entry.size > 64 * 1024 * 1024 || this.bytes + entry.size > this.limit) return Promise.reject(new Error("This view has reached its memory limit. Close Live and open it again."));
     this.bytes += entry.size;
     const holder: HeldFile = { size: entry.size, result: Promise.resolve("") };
@@ -25,7 +42,7 @@ export class LiveFiles {
   }
   async getBlob(project: string, item: string, entry: LiveEntry): Promise<Blob> {
     await this.get(project, item, entry);
-    const blob = this.held.get(`${project}/${item}/${entry.id}/${entry.sha256}`)?.blob;
+    const blob = this.held.get(keyOf(project, item, entry))?.blob;
     if (!blob || this.disposed) throw new Error("Live is closed.");
     return blob;
   }

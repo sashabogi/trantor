@@ -9,8 +9,9 @@ export function useAsset(item: LiveItem, entry?: LiveEntry) {
   const key = entry ? `${item.project}/${item.id}/${entry.id}/${entry.sha256}` : "";
   useEffect(() => {
     let alive = true;
+    const free = entry && files ? files.use(item.project, item.id, entry) : () => {};
     if (entry && files) void Promise.all([files.get(item.project, item.id, entry), files.getBlob(item.project, item.id, entry)]).then(([url, blob]) => { if (alive) setHeld({ key, url, blob, error: "" }); }).catch(error => { if (alive) setHeld({ key, url: "", blob: null, error: String(error.message || error) }); });
-    return () => { alive = false; };
+    return () => { alive = false; free(); };
   }, [files, key, item.project, item.id, entry]);
   return held.key === key ? held : { url: "", blob: null, error: "" };
 }
@@ -46,6 +47,8 @@ export function LiveAsset({ item, entry, controls = true }: { item: LiveItem; en
   const usdz = entry.type === "model" && /\.usdz$/i.test(entry.name);
   const asset = useAsset(item, usdz ? undefined : entry);
   const poster = useAsset(item, entry.type === "image" ? undefined : posterOf(item, entry));
+  // A lost file without a picture of its own has nothing to show in its place.
+  if (asset.error && (entry.type === "image" || !posterOf(item, entry))) return <p role="alert" className="live-empty">This file could not open. Look at another version, or ask for this one again.</p>;
   if (usdz || asset.error) return <div className="live-fallback"><LivePicture item={item} entry={entry} /><p>{usdz ? "This model is available as a picture here." : "This file could not open. Here is its picture."}</p></div>;
   if (!asset.url) return <LivePicture item={item} entry={entry} />;
   if (entry.type === "model" && asset.blob) return <Suspense fallback={<LivePicture item={item} entry={entry} />}><ModelView blob={asset.blob} title={entry.title} fallback={<LivePicture item={item} entry={entry} />} /></Suspense>;

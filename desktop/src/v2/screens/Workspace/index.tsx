@@ -724,7 +724,7 @@ function ProjectWorkspace(props: ScreenProps) {
         {!liveWide && <div className="live-resize" role="separator" aria-label="Live width" aria-orientation="vertical" tabIndex={0}
           onKeyDown={e => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") s.live.change({ width: Math.max(320, Math.min(1200, s.live.area.width + (e.key === "ArrowLeft" ? 20 : -20))) }); }}
           onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) s.live.change({ width: Math.max(320, Math.min(1200, (workspaceRef.current?.getBoundingClientRect().right || window.innerWidth) - e.clientX)) }); }} onPointerUp={e => e.currentTarget.releasePointerCapture(e.pointerId)} />}
-        <LivePanel key={project} api={s.live.api} items={s.live.items} area={s.live.area} close={s.live.close}
+        <LivePanel key={project} project={project} api={s.live.api} items={s.live.items} area={s.live.area} close={s.live.close}
           change={patch => { if (patch.view === "browser") s.preview.setOpen(true); s.live.change(patch); }}
           browser={<BrowserTab sidePreview client={client} project={project} previews={s.preview.running} dock={s.preview} sharedPlacement onMaximize={wide => s.live.change({ placement: wide ? "wide" : "side" })} />}
           actions={{ send: async text => {

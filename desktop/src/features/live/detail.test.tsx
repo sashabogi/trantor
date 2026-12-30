@@ -12,7 +12,7 @@ import type { LiveItem } from "./model";
 const item: LiveItem = { id: "job", project: "alpha", title: "Practice pictures", by: "seat-1", machine: "rented GPU", place: "on a rented machine", kind: "job", state: "stopped", step: "Round 6", stepNumber: 6, stepTotal: 10, progress: .6, startedAt: 1, updatedAt: 2, endedAt: 2, costText: "$3.40", leftText: "", note: "", problem: { title: "The machine stopped responding.", lines: ["Round 6 was saved."] }, offers: ["Go on from round 6", "Use another machine"], savedIn: "", url: "", log: [], entries: [], rev: 1 };
 it("stopped work stays with its offers, and only opening Plain log fetches the log", async () => {
   const requests: string[] = [], sent: string[] = [];
-  const api = createLiveApi("http://hub.test", async args => { requests.push(args.path); return { status: 200, body: JSON.stringify({ item: { ...item, log: ["Saved round 6."] } }) }; });
+  const api = createLiveApi("http://hub.test", async args => { if (args.path.startsWith("/live/library")) return { status: 404, body: "" }; requests.push(args.path); return { status: 200, body: JSON.stringify({ item: { ...item, log: ["Saved round 6."] } }) }; });
   const host = document.createElement("div"), root = createRoot(host);
   try {
     await act(async () => root.render(<LivePanel api={api} items={[item]} area={{open:true,view:"live",placement:"side",width:700,seen: [], dismissed: []}} change={() => {}} close={() => {}} actions={{send:async text => { sent.push(text); },draft:async () => {}}} />));

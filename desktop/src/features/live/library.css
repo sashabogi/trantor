@@ -1,0 +1,92 @@
+/* The library of a project and one thing in it. Side and wide differ by markup; everything else follows the width. */
+.live-library,.live-thing{display:flex;flex:1;min-height:0;flex-direction:column}
+:where(.live-library,.live-thing) :where(ul,li){list-style:none;margin:0;padding:0}
+.live-thing .live-versions h3{margin-bottom:8px}
+.live-library :is(h3,strong),.live-thing :is(h3,strong){font-weight:600}
+.live-library h3>span,.live-versions h3>span{margin-left:6px;font-weight:400;color:var(--live-muted)}
+.live-library-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:14px 18px 10px;flex-shrink:0}
+.live-library-head>[id]{flex:0 0 100%}
+.live-library[data-wide] .live-library-head{padding-bottom:16px;border-bottom:1px solid var(--live-edge)}
+.live-library-head h2{font-size:18px}.live-library-head>div:first-child{flex:1 1 240px;min-width:0;overflow-wrap:anywhere}.live-library-head p{color:var(--live-muted)}
+.live-panel .live-back{flex:0 0 auto;max-width:100%;border-color:transparent;background:transparent;padding:2px 6px 2px 0;color:var(--v2-accent-text,#9ba1ff);white-space:normal;text-align:left}
+.live-library .live-back{margin-right:auto;flex-basis:100%;justify-content:flex-start}
+.live-find{display:flex;flex:1 1 200px;align-items:center;gap:8px;min-width:0;height:34px;padding:0 4px 0 12px;border:1px solid var(--v2-control-edge,#757d8a);border-radius:8px;background:var(--live-ground);color:var(--live-muted)}
+.live-find:focus-within{outline:2px solid #9ba1ff;outline-offset:1px}
+.live-panel .live-find input{flex:1;min-width:0;height:100%;border:0!important;outline:0!important;box-shadow:none!important;background:transparent!important;padding:0;color:var(--v2-text,#e6e7ed);font:inherit}
+.live-find input::placeholder{color:var(--live-muted);opacity:1}
+.live-filters{display:flex;flex-wrap:wrap;gap:8px;flex:0 0 100%}.live-filters>div{display:flex;flex-wrap:wrap;gap:8px}
+.live-panel .live-filters>div button{border-radius:20px}.live-panel .live-filters>div button[aria-pressed=true]{background:#5c58e8;color:#fff}.live-panel .live-filters button[aria-pressed=true] small{color:#fff}
+.live-library-body{flex:1;min-height:0;overflow:auto;padding:8px 18px 24px}.live-library[data-wide] .live-library-body{padding-top:18px}
+.live-library-body>section+section{margin-top:22px}.live-library-body h3{font-size:15px;line-height:28px}
+.live-group>header{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}.live-group[data-line]{padding-top:16px;border-top:1px solid var(--live-edge)}
+.live-panel .live-all{border-color:transparent;background:transparent;padding:3px 0 3px 8px;gap:3px;color:var(--v2-accent-text,#9ba1ff)}
+.live-rows{display:flex;flex-direction:column;gap:6px}
+.live-rows>li,.live-tiles>li{content-visibility:auto;contain-intrinsic-size:auto 78px}.live-tiles>li{contain-intrinsic-size:auto 320px}
+/* The focus ring of a row would be cut by content-visibility, so it stands inside. */
+.live-panel :is(.live-row,.live-tile,.live-waiting):focus-visible{outline-offset:-2px}
+.live-panel .live-row{display:flex;width:100%;min-width:0;align-items:center;gap:12px;padding:6px;border-color:transparent;background:transparent;white-space:normal;text-align:left}
+.live-panel :is(.live-row,.live-tile,.live-waiting):hover{background:var(--v2-raised,#22242f)}
+.live-still{display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0;border:1px solid var(--v2-edge-2,#2a2e36);border-radius:7px;background:var(--live-ground);color:var(--live-muted)}
+.live-still>:is(img,video){width:100%;height:100%;object-fit:contain}
+.live-row .live-still{width:96px;height:58px}
+.live-bars{width:78%;max-height:60%;fill:#6d7180}
+.live-row-text{display:flex;flex:1;min-width:0;flex-direction:column}.live-row-text>*{overflow-wrap:anywhere}.live-row-text strong{font-size:14px;line-height:1.35}
+.live-now{display:flex;flex-direction:column;gap:8px}.live-panel .live-now .live-row{padding:10px 14px 10px 10px;border-color:var(--v2-edge-2,#2a2e36);background:var(--v2-panel-2,#191a22)}.live-now b{padding:0 6px;font-weight:600}
+.live-steps{color:#3fd0e0;white-space:nowrap}
+.live-look{flex-shrink:0;border:1px solid #9ba1ff;border-radius:8px;padding:4px 14px}.live-look[data-strong]{background:#5c58e8;color:#fff}
+.live-mark{display:inline-flex;flex-shrink:0;align-items:center;gap:6px;font-size:12px;color:var(--v2-text-2,#c9cad1);white-space:nowrap}.live-mark svg{color:#7cc49a}.live-mark[data-mark=waits],.live-mark[data-mark=waits] svg{color:var(--v2-warn,#f2b544)}.live-mark[data-mark=old] svg{color:var(--live-muted)}
+.live-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:14px}
+.live-panel .live-tile{display:flex;width:100%;height:100%;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:10px;padding:10px;border-color:var(--v2-edge-2,#2a2e36);border-radius:12px;white-space:normal;text-align:left}
+.live-tile .live-still{height:180px}
+.live-tile-text{display:flex;flex-direction:column;gap:2px;padding:0 4px;overflow-wrap:anywhere}.live-tile-text strong{font-size:14px}.live-tile-text small+small{margin-top:4px}.live-tile-text .live-mark{margin-top:4px}
+.live-waits{display:flex;flex-direction:column;gap:14px}
+.live-panel .live-waiting{display:flex;width:100%;align-items:stretch;justify-content:flex-start;gap:18px;padding:12px;border-color:#6b5423;border-radius:12px;white-space:normal;text-align:left}
+.live-waiting-picture{position:relative;display:flex;width:26%;min-width:150px;max-width:260px;flex-shrink:0}.live-waiting .live-still{width:100%;height:auto;min-height:100px;aspect-ratio:16/10}
+.live-play-sign{position:absolute;left:10px;bottom:10px;display:grid;place-items:center;width:40px;height:40px;border:1px solid #ffffff80;border-radius:50%;background:#14151cb8;color:#fff}
+.live-waiting-text{display:flex;flex:1;min-width:0;flex-direction:column;align-items:flex-start;gap:4px;padding:4px 0;overflow-wrap:anywhere}.live-waiting-text strong{font-size:15px}.live-waiting-text .live-look{margin-top:auto}
+.live-results{margin-bottom:8px}.live-further,.live-none{padding:16px 0;color:var(--live-muted)}.live-none button{margin-top:10px;color:var(--v2-text,#e6e7ed)}.live-notice{margin-bottom:14px!important;padding:10px 14px;border:1px solid var(--v2-edge-2,#2a2e36);border-radius:8px}
+
+.live-thing>.live-heading h2{font-size:18px;overflow-wrap:anywhere}.live-thing .live-step{flex-wrap:wrap;font-size:13px}
+.live-forms{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}
+.live-thing-body{display:flex;flex:1;min-height:0;flex-direction:column;overflow:auto;container-type:size}
+.live-thing-body>*{flex-shrink:0}
+.live-thing .live-stage{display:flex;flex:0 0 auto;align-items:center;justify-content:center;min-height:120px;padding:14px 18px;background:var(--live-ground);overflow:hidden}
+.live-thing .live-stage :is(img,video){display:block;width:auto;height:auto;max-width:100%;max-height:max(200px,58cqh);border-radius:8px;object-fit:contain}
+/* A small film grows to the room there is, in its own shape. */
+.live-thing .live-stage video{width:min(100%,calc(max(200px,58cqh)*var(--film-shape,1.78)));cursor:pointer}
+.live-thing .live-stage>.live-open{flex:0 1 auto;justify-content:center}
+.live-thing .live-stage .live-model{height:max(260px,58cqh)}
+.live-thing .live-stage audio{display:none}.live-stage .live-bars{width:min(320px,70%);height:90px;max-height:none}
+.live-playbar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:4px 18px 14px;background:var(--live-ground);border-bottom:1px solid var(--live-edge)}
+.live-playbar>span{min-width:32px;font-variant-numeric:tabular-nums}.live-playbar>input{flex:1;min-width:80px;height:20px;accent-color:#9ba1ff}.live-playbar>p{flex:0 0 100%}
+.live-panel .live-play{width:36px;height:36px;padding:0;border-radius:50%;background:#5c58e8;border-color:#9ba1ff;color:#fff}
+.live-past{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:8px 18px;border-bottom:1px solid var(--live-edge)}
+.live-about{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:14px 24px;padding:14px 18px;border-bottom:1px solid var(--live-edge)}.live-about p{overflow-wrap:anywhere}
+.live-answer{display:flex;flex-wrap:wrap;align-items:center;gap:10px;grid-column:1/-1}.live-panel .live-answer>button{flex:1 1 180px;min-height:34px}.live-panel .live-answer>button{min-width:0;max-width:100%;white-space:normal}.live-answer>p{flex:1 1 180px}.live-panel .live-answer>.live-error{flex:0 0 100%;padding:0}
+.live-approved{display:flex;align-items:center;justify-content:center;gap:8px;min-height:34px;color:#7cc49a}
+.live-versions{padding:14px 18px}
+.live-versions ul,.live-parts ul{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr));gap:12px}
+.live-versions li{display:flex;min-width:0;flex-direction:column;border:1px solid var(--v2-edge-2,#2a2e36);border-radius:12px;padding:10px;background:var(--v2-panel-2,#191a22)}.live-versions li[data-shown]{border-color:#9ba1ff;box-shadow:0 0 0 1px #9ba1ff}
+.live-panel .live-versions li>button,.live-panel .live-parts li>button{display:flex;padding:0;border:0;background:transparent}.live-versions .live-still,.live-parts .live-still{width:100%;height:120px}
+.live-versions li>div{display:flex;flex:1;flex-direction:column;align-items:flex-start;gap:4px;margin-top:8px;overflow-wrap:anywhere}.live-versions li p:first-child{display:flex;width:100%;flex-wrap:wrap;align-items:baseline;gap:2px 8px}.live-versions em{font-style:normal;color:var(--v2-accent-text,#9ba1ff)}.live-versions li p:first-child small{margin-left:auto}
+.live-parts{padding:12px 18px;border-top:1px solid var(--live-edge)}.live-parts summary{cursor:pointer}.live-parts ul{margin-top:10px}.live-parts li{display:flex;min-width:0;flex-direction:column;gap:4px;overflow-wrap:anywhere}.live-parts .live-frame{height:120px;overflow:hidden;border-radius:7px}.live-parts :is(audio,img){max-width:100%}
+.live-thing .live-facts{flex-wrap:wrap}.live-thing .live-facts>div{flex:1 1 120px}
+/* A page is drawn by the system over this window and can't scroll with it, so what stands below scrolls alone. */
+.live-thing[data-page] .live-thing-body{overflow:hidden}.live-thing[data-page] .live-below{flex:0 1 auto;min-height:120px;max-height:45%;overflow:auto;border-top:1px solid var(--live-edge)}.live-thing[data-page] .live-stage{flex:1 1 0;min-height:200px;padding:0;align-items:stretch}
+.live-library-body{container-type:inline-size}
+/* Very narrow, the mark or the button stands under the text. */
+@container(max-width:340px){.live-panel .live-rows .live-row{display:grid;grid-template-columns:72px minmax(0,1fr);gap:4px 12px}.live-rows .live-row .live-still{grid-row:1/3;align-self:start;width:72px;height:46px}.live-rows .live-row>:is(.live-look,.live-mark){grid-column:2;justify-self:start}.live-now .live-still{width:64px;height:42px}}
+/* Narrow, a version is one row, so several are in sight. */
+@container(max-width:560px){.live-versions ul{grid-template-columns:1fr;gap:8px}.live-versions li{flex-direction:row;gap:12px;padding:8px}.live-versions .live-still{width:96px;height:58px}.live-versions li>div{margin-top:0}.live-panel .live-versions li>button{align-self:flex-start}}
+@media(max-width:900px){.live-waiting-picture{min-width:120px}}
+
+.live-compare-head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:10px}.live-compare-head>div:first-child{flex:1 1 220px;min-width:0}.live-compare-head h2:focus{outline:none}
+/* What plays both stands below the part that scrolls, so it never covers a name or a button. */
+.live-compare-body{flex:1;min-height:0;overflow:auto;container-type:size;background:var(--live-ground)}
+.live-compare{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));min-height:100%}
+.live-compare>figure{display:flex;min-width:0;flex-direction:column;padding:14px 18px}.live-compare>figure+figure{border-left:1px solid var(--live-edge)}
+.live-compare-stage{display:flex;height:max(200px,min(58cqh,560px));align-items:center;justify-content:center}
+.live-compare-stage :is(img,video){max-width:100%;max-height:100%}.live-compare-stage>video{width:100%;height:100%;object-fit:contain}.live-compare-stage audio{display:none}.live-compare-stage .live-large-stage{height:100%;align-self:stretch;border-radius:8px;cursor:default}.live-compare-stage .live-large-stage>img{max-width:none;max-height:none}
+.live-compare figcaption{display:flex;flex:1;flex-direction:column;align-items:flex-start;gap:6px;margin-top:12px;overflow-wrap:anywhere}.live-compare .live-answer{width:100%;margin-top:auto;padding-top:8px}
+.live-compare-foot{flex-shrink:0;border-top:1px solid var(--live-edge)}.live-compare-trouble{padding:10px 18px 0}.live-panel .live-compare-trouble>button{flex:0 1 auto}.live-compare-foot>div:last-child{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:10px 18px}.live-compare-foot .live-playbar{padding:10px 18px 0;border:0;background:transparent}.live-compare-foot>div:last-child>button{margin-left:auto}
+.live-zoom{display:flex;align-items:center;gap:6px}.live-zoom output{min-width:36px;text-align:center}

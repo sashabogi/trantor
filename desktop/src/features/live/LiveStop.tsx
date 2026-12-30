@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
-/** Stopping goes out as the person's own message, so one click only asks. Anything but a clear yes keeps the work going. */
-export function LiveStop({ project, disabled, stop }: { project: string; disabled: boolean; stop: () => void }) {
+import { useEffect, useRef, useState, type ReactNode } from "react";
+type AskProps = { question: string; yes: string; no: string; disabled: boolean; act: () => void; children: ReactNode };
+/** One click only asks, where the button was. Anything but a clear yes changes nothing. */
+export function LiveAsk({ question: words, yes, no, disabled, act, children }: AskProps) {
   const [asking, setAsking] = useState(false);
   const question = useRef<HTMLDivElement>(null), first = useRef<HTMLButtonElement>(null), keep = useRef<HTMLButtonElement>(null);
   const back = useRef(false);
@@ -16,8 +17,12 @@ export function LiveStop({ project, disabled, stop }: { project: string; disable
     document.addEventListener("mousedown", outside, true); document.addEventListener("click", second, true); document.addEventListener("keydown", escape, true);
     return () => { document.removeEventListener("mousedown", outside, true); document.removeEventListener("click", second, true); document.removeEventListener("keydown", escape, true); };
   }, [asking]);
-  if (!asking) return <button ref={first} disabled={disabled} onClick={() => setAsking(true)}>Stop it</button>;
-  return <div ref={question} className="live-ask" role="group" aria-label={`Ask ${project} to stop this?`}><span>Ask {project} to stop this?</span>
-    <button onClick={() => { close(true); stop(); }}>Yes, stop it</button>
-    <button ref={keep} onClick={() => close(true)}>Keep going</button></div>;
+  if (!asking) return <button ref={first} disabled={disabled} onClick={() => setAsking(true)}>{children}</button>;
+  return <div ref={question} className="live-ask" role="group" aria-label={words}><span>{words}</span>
+    <button onClick={() => { close(true); act(); }}>{yes}</button>
+    <button ref={keep} onClick={() => close(true)}>{no}</button></div>;
+}
+/** Stopping goes out as the person's own message. */
+export function LiveStop({ project, disabled, stop }: { project: string; disabled: boolean; stop: () => void }) {
+  return <LiveAsk question={`Ask ${project} to stop this?`} yes="Yes, stop it" no="Keep going" disabled={disabled} act={stop}>Stop it</LiveAsk>;
 }

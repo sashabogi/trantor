@@ -22,3 +22,15 @@ export function zoomTo(view: View, wish: number, at: Point, picture: Size, stage
   const grown = scale / (view.scale ?? fit);
   return moveTo({ scale, x: 0, y: 0 }, { x: at.x - (at.x - view.x) * grown, y: at.y - (at.y - view.y) * grown }, picture, stage);
 }
+/** A view two pictures of different size can share: how many times fitted, and how far as a part of the picture. */
+export type SharedView = { times: number } & Point;
+export const TOGETHER: SharedView = { times: 1, x: 0, y: 0 };
+export function fromShared(shared: SharedView, picture: Size, stage: Size): View {
+  if (shared.times <= 1) return FITTED;
+  const scale = fitOf(picture, stage) * shared.times;
+  return moveTo({ scale, x: 0, y: 0 }, { x: shared.x * picture.width * scale, y: shared.y * picture.height * scale }, picture, stage);
+}
+export function toShared(view: View, picture: Size, stage: Size): SharedView {
+  if (view.scale === null || !picture.width || !picture.height) return TOGETHER;
+  return { times: view.scale / fitOf(picture, stage), x: view.x / (picture.width * view.scale), y: view.y / (picture.height * view.scale) };
+}

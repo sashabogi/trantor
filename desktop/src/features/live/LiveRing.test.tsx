@@ -6,7 +6,7 @@ import { LiveRing, ringItems } from './LiveRing';
 import { LiveRailButton } from './LiveRailButton';
 import { parseItems } from './model';
 import { LivePanel } from './LivePanel';
-import { createLiveApi } from './api';
+import { createLiveApi, type LiveTransport } from './api';
 import { readSideArea } from './sideArea';
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
 import { HubClient, type HubEvent } from '../../shared/api/client';
@@ -63,9 +63,13 @@ it('no dead rail button; single click selects its item, multiple shows an access
   expect(list?.textContent).toContain('beta');
   await act(async () => list!.querySelector('button')!.click()); expect(open).toHaveBeenCalledTimes(2);
 });
+/** A hub without a library. Only what it is told counts here, not what is read from it. */
+function oldHub() {
+  const transport = vi.fn(async (_args: Parameters<LiveTransport>[0]) => ({ status: 200, body: '{"ok":true}' }));
+  return { transport, api: createLiveApi('http://hub.test', async args => args.method === 'GET' ? { status: 404, body: '' } : transport(args)) };
+}
 it('viewing a completed detail marks its revision seen, without dismissing the local card', async () => {
-  const transport = vi.fn(async () => ({ status: 200, body: '{"ok":true}' }));
-  const api = createLiveApi('http://hub.test', transport), change = vi.fn();
+  const { transport, api } = oldHub(), change = vi.fn();
   const ended = item('done', { state: 'done' });
   const render = (rows = [ended]) => root.render(<LivePanel items={rows} api={api} area={{ ...readSideArea('alpha'), open: true }} change={change} close={() => {}} actions={{ send: async () => {}, draft: async () => {} }} />);
   await act(async () => render());
@@ -110,8 +114,7 @@ it('real rail is under Inbox, keeps project work rings, opens the exact item, an
   expect(host.querySelector('.live-rail-button')).toBeNull();
 });
 it('viewing a list or a hidden detail does not mark unviewed work seen', async () => {
-  const transport = vi.fn(async () => ({ status: 200, body: '{"ok":true}' }));
-  const api = createLiveApi('http://hub.test', transport), area = { ...readSideArea('alpha'), open: true };
+  const { transport, api } = oldHub(), area = { ...readSideArea('alpha'), open: true };
   const render = (rows = [item('one', { state: 'done' }), item('two', { state: 'done' })]) => root.render(<LivePanel items={rows} api={api} area={area} change={() => {}} close={() => {}} actions={{ send: async () => {}, draft: async () => {} }} />);
   await act(async () => render()); expect(transport).not.toHaveBeenCalled();
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
@@ -119,7 +122,7 @@ it('viewing a list or a hidden detail does not mark unviewed work seen', async (
   expect(transport).not.toHaveBeenCalled();
 });
 it('a selected item from the rail opens its detail among older results and only marks that one seen', async () => {
-  const transport = vi.fn(async () => ({ status: 200, body: '{"ok":true}' })), api = createLiveApi('http://hub.test', transport);
+  const { transport, api } = oldHub();
   await act(async () => root.render(<LivePanel items={[item('old', { state: 'done' }), item('chosen', { state: 'done' })]} api={api}
     area={{ ...readSideArea('alpha'), open: true, selected: 'chosen' }} change={() => {}} close={() => {}} actions={{ send: async () => {}, draft: async () => {} }} />));
   expect(host.querySelector('.live-heading h2')?.textContent).toBe('chosen');

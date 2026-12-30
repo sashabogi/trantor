@@ -2,7 +2,13 @@
 import type { JsonValue } from "../../shared/api/client";
 export type JsonRecord = { [key: string]: JsonValue };
 export type LiveWireEvent = { type: string; project?: string; id?: string | number; state?: string };
-export type LiveEntry = { id: string; type: "image" | "model" | "film" | "sound"; title: string; at: number; name: string; mime: string; size: number; sha256: string; poster: string | null };
+export type LiveEntry = { id: string; type: "image" | "model" | "film" | "sound"; title: string; at: number; name: string; mime: string; size: number; sha256: string; poster: string | null;
+  /** The library's fields; an older hub sends none of them. */
+  role?: "version" | "part"; madeAt?: number; changed?: string; format?: "tall" | "wide" | null };
+export type LiveVersion = { version: number; madeAt: number; changed: string; entries: LiveEntry[] };
+export type LiveMark = "waits" | "approved" | "old";
+/** The newest build that has this thing, and the version in it. */
+export type InApp = { build: string; since: number; version: number };
 export type LiveItem = {
   id: string; project: string; title: string; by: string; machine: string; place: string;
   kind: "model" | "job" | "media" | "page"; state: "running" | "done" | "stopped";
@@ -12,6 +18,7 @@ export type LiveItem = {
   url: string; log: string[]; entries: LiveEntry[]; rev: number; seen?: boolean;
   /** When the last news came, if the hub calls the item quiet. It is still running. */
   quietSince?: number | null;
+  versions?: LiveVersion[]; parts?: LiveEntry[]; mark?: LiveMark | null; markAt?: number; current?: string | null; inApp?: InApp | null;
 };
 export const record = (v: JsonValue): JsonRecord => v !== null && typeof v === "object" && !Array.isArray(v) ? v : {};
 const str = (v: JsonValue | undefined) => typeof v === "string" ? v : "";
@@ -25,7 +32,38 @@ export function parseEntry(value: JsonValue): LiveEntry | null {
   const v = record(value);
   if (!str(v.id) || !["image", "model", "film", "sound"].includes(str(v.type))) return null;
   // SAFETY: entry type is checked against the four supported wire values above.
-  return { id: str(v.id), type: v.type as LiveEntry["type"], title: str(v.title).trim() || readableName(str(v.name)), at: num(v.at), name: str(v.name), mime: str(v.mime), size: num(v.size), sha256: str(v.sha256), poster: str(v.poster) || null };
+  return { id: str(v.id), type: v.type as LiveEntry["type"], title: str(v.title).trim() || readableName(str(v.name)), at: num(v.at), name: str(v.name), mime: str(v.mime), size: num(v.size), sha256: str(v.sha256), poster: str(v.poster) || null,
+    ...(v.role === "part" || v.role === "version") && { role: v.role }, ...num(v.madeAt) > 0 && { madeAt: num(v.madeAt) }, ...str(v.changed) && { changed: str(v.changed) },
+    ...(v.format === "tall" || v.format === "wide") && { format: v.format } };
+}
+const entriesOf = (v: JsonValue | undefined) => Array.isArray(v) ? v.flatMap(e => parseEntry(e) ?? []) : [];
+export const markOf = (v: JsonValue | undefined): LiveMark | null => v === "waits" || v === "approved" || v === "old" ? v : null;
+/** Null only when the hub says null: not in the app. An answer without the field says nothing about the app. */
+export function parseInApp(value: JsonValue | undefined): InApp | null | undefined {
+  if (value === null) return null;
+  const v = record(value ?? null);
+  return str(v.build) ? { build: str(v.build), since: num(v.since), version: num(v.version) } : undefined;
+}
+/** The lists name each file once, with the number of its version. Only the thing itself lists versions and parts. */
+function fromNumbers(v: JsonRecord) {
+  const versions = new Map<number, LiveVersion>(), entries = Array.isArray(v.entries) ? v.entries : [], parts: LiveEntry[] = [];
+  const posters = new Set(entries.map(value => str(record(value).poster)));
+  for (const value of entries) {
+    const entry = parseEntry(value), version = num(record(value).version);
+    if (!entry || posters.has(entry.id)) continue;
+    if (!version) { if (entry.role === "part") parts.push(entry); continue; }
+    const madeAt = entry.madeAt ?? entry.at, held = versions.get(version);
+    versions.set(version, held ? { version, madeAt: Math.min(held.madeAt, madeAt), changed: entry.changed || held.changed, entries: [...held.entries, entry] } : { version, madeAt, changed: entry.changed ?? "", entries: [entry] });
+  }
+  return { versions: [...versions.values()].sort((a, b) => a.version - b.version), parts };
+}
+/** Undefined when the hub has no library, so an older hub's items keep their form. */
+function libraryFields(v: JsonRecord): Pick<LiveItem, "versions" | "parts" | "mark" | "markAt" | "current" | "inApp"> {
+  if (v.mark === undefined && !Array.isArray(v.versions)) return {};
+  const known = { mark: markOf(v.mark), markAt: num(v.markAt), current: str(v.current) || null, inApp: parseInApp(v.inApp) };
+  if (!Array.isArray(v.versions)) return { ...fromNumbers(v), ...known };
+  const versions = v.versions.map(value => { const row = record(value); return { version: num(row.version), madeAt: num(row.madeAt), changed: str(row.changed), entries: entriesOf(row.entries) }; });
+  return { versions, parts: entriesOf(v.parts), ...known };
 }
 export function parseItems(values: JsonValue | undefined): LiveItem[] {
   if (!Array.isArray(values)) return [];
@@ -33,7 +71,7 @@ export function parseItems(values: JsonValue | undefined): LiveItem[] {
     const v = record(value);
     if (!str(v.id) || !str(v.project) || !["model", "job", "media", "page"].includes(str(v.kind)) || !["running", "done", "stopped"].includes(str(v.state))) return [];
     const p = record(v.problem ?? null);
-    const entries = Array.isArray(v.entries) ? v.entries.flatMap(e => parseEntry(e) ?? []).slice(-60) : [];
+    const entries = entriesOf(v.entries);
     const posters = new Set(entries.map(e => e.poster).filter(Boolean));
     const last = entries.filter(e => !posters.has(e.id)).slice(-1)[0];
     const title = str(v.title).trim() || last?.title || "Without a name";
@@ -42,17 +80,35 @@ export function parseItems(values: JsonValue | undefined): LiveItem[] {
       step: str(v.step), stepNumber: num(v.stepNumber), stepTotal: num(v.stepTotal), progress: typeof v.progress === "number" ? Math.max(0, Math.min(1, v.progress)) : null,
       startedAt: num(v.startedAt), updatedAt: num(v.updatedAt), endedAt: num(v.endedAt) || null, costText: str(v.costText), leftText: str(v.leftText), note: str(v.note),
       problem: str(p.title) ? { title: str(p.title), lines: strings(p.lines).slice(0, 5) } : null, offers: strings(v.offers).slice(0, 2), savedIn: str(v.savedIn), url: str(v.url), log: strings(v.log).slice(-500),
-      entries, rev: num(v.rev), seen: v.seen === true, quietSince: v.state === "running" && num(v.quietSince) || null }];
+      entries, rev: num(v.rev), seen: v.seen === true, quietSince: v.state === "running" && num(v.quietSince) || null, ...libraryFields(v) }];
   });
 }
 export function posterOf(item: LiveItem, entry?: LiveEntry) {
   return entry?.type === "image" ? entry : item.entries.find(e => e.id === entry?.poster && e.type === "image");
 }
+/** What stands for the thing, newest last. What it was made from does so only while there is nothing else. */
 export function displayEntries(item: LiveItem) {
-  const posters = new Set(item.entries.map(e => e.poster).filter(Boolean));
-  return item.entries.filter(e => !posters.has(e.id));
+  const posters = new Set(item.entries.map(e => e.poster).filter(Boolean)), own = item.entries.filter(e => !posters.has(e.id)), made = own.filter(e => e.role !== "part");
+  return made.length ? made : own;
 }
-export const timeOf = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+/** All versions, newest first. An older hub knows none, so there each file is one, by its arrival. */
+export function versionsOf(item: LiveItem): LiveVersion[] {
+  const posters = new Set(item.entries.map(e => e.poster).filter(Boolean));
+  const versions = item.versions?.map(v => ({ ...v, entries: v.entries.filter(e => !posters.has(e.id)) })).filter(v => v.entries.length)
+    ?? displayEntries(item).map((entry, index) => ({ version: index + 1, madeAt: entry.at, changed: "", entries: [entry] }));
+  return versions.slice().reverse();
+}
+/** What the person chose, else the newest. */
+export const currentVersion = (item: LiveItem, versions = versionsOf(item)) => versions.find(v => v.entries.some(e => e.id === item.current)) ?? versions[0];
+export const timeOf = (at: number) => new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+/** "today 3:30 PM", "yesterday 11:58 PM", "Dec 12, 3:30 PM". */
+export function dayTime(at: number, now = Date.now()) {
+  const day = new Date(at), today = new Date(now), yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (day.toDateString() === today.toDateString()) return `today ${timeOf(at)}`;
+  if (day.toDateString() === yesterday.toDateString()) return `yesterday ${timeOf(at)}`;
+  return `${day.toLocaleDateString("en-US", { month: "short", day: "numeric", ...day.getFullYear() !== today.getFullYear() && { year: "numeric" } })}, ${timeOf(at)}`;
+}
 type Quietable = { state: LiveItem["state"]; quietSince?: number | null };
 export const isActive = (item: Quietable) => item.state === "running" && !item.quietSince;
 /** "No news since 2:00 PM", with the day once it is another one. */

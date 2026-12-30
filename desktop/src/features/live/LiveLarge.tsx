@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ChevronLeft, ChevronRight, Maximize2, Minus, Plus, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Minus, Plus, X } from "lucide-react";
 import { Button } from "../../v2/ui/Button";
 import { Dialog } from "../../v2/ui/Dialog";
 import { Icon } from "../../v2/ui/Icon";
@@ -9,8 +9,8 @@ import { FITTED, MOST, fitOf, moveTo, zoomTo, type Point, type Size, type View }
 import type { LiveEntry, LiveItem } from "./model";
 import "./live.css";
 
-const NOTHING: Size = { width: 0, height: 0 };
-const STEP = 1.4;
+export const NOTHING: Size = { width: 0, height: 0 };
+export const STEP = 1.4;
 const PAN = 80;
 export const opensLarge = (entry: LiveEntry) => entry.type === "image" || entry.type === "film";
 export type OpenLarge = (entry: LiveEntry, from: HTMLElement) => void;
@@ -31,11 +31,6 @@ export function LiveOpenable({ item, entry, open, controls }: { item: LiveItem; 
   if (entry.type !== "image") return <LiveAsset item={item} entry={entry} controls={controls} />;
   return <button className="live-open" aria-label={`Open ${entry.title} large`} aria-haspopup="dialog" onClick={event => open(entry, event.currentTarget)}><LiveAsset item={item} entry={entry} /></button>;
 }
-export function OpenFilm({ entry, open }: { entry: LiveEntry; open: OpenLarge }) {
-  if (entry.type !== "film") return null;
-  return <button className="live-open-film" aria-label={`Open ${entry.title} large`} aria-haspopup="dialog" onClick={event => open(entry, event.currentTarget)}><Icon icon={Maximize2} size={12} /> Open large</button>;
-}
-
 function LiveLarge({ item, entries, index, show, close }: { item: LiveItem; entries: LiveEntry[]; index: number; show: (index: number) => void; close: () => void }) {
   const entry = entries[index], many = entries.length > 1;
   const [view, setView] = useState<View>(FITTED);
@@ -83,10 +78,12 @@ function LiveLarge({ item, entries, index, show, close }: { item: LiveItem; entr
   </Dialog>;
 }
 
-type StageProps = { item: LiveItem; entry: LiveEntry; view: View; setView: (next: (now: View) => View) => void; picture: Size; setPicture: (size: Size) => void; stage: Size; setStage: (size: Size) => void };
+type StageProps = { item: LiveItem; entry: LiveEntry; view: View; setView: (next: (now: View) => View) => void; picture: Size; setPicture: (size: Size) => void; stage: Size; setStage: (size: Size) => void;
+  /** Inside a scrolling page only a pinch, or the wheel with a key, zooms. */
+  gentle?: boolean };
 // WebKit reports a trackpad pinch with its own events, everyone else as a wheel with ctrlKey.
 type PinchEvent = Event & { scale: number; clientX: number; clientY: number };
-function PictureStage({ item, entry, view, setView, picture, setPicture, stage, setStage }: StageProps) {
+export function PictureStage({ item, entry, view, setView, picture, setPicture, stage, setStage, gentle }: StageProps) {
   const asset = useAsset(item, entry);
   const host = useRef<HTMLDivElement>(null);
   const drag = useRef<{ pointer: number; from: Point; start: Point } | null>(null);
@@ -108,6 +105,7 @@ function PictureStage({ item, entry, view, setView, picture, setPicture, stage, 
     watch.observe(node);
     // React's own wheel listener is passive and could not keep the page still.
     const wheel = (event: WheelEvent) => {
+      if (gentle && !event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
       const lines = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
       act.current.by(Math.exp(-event.deltaY * lines * (event.ctrlKey ? .01 : .002)), act.current.spot(event));
@@ -124,7 +122,7 @@ function PictureStage({ item, entry, view, setView, picture, setPicture, stage, 
     node.addEventListener("gesturestart", pinchStart);
     node.addEventListener("gesturechange", pinchMove);
     return () => { watch.disconnect(); node.removeEventListener("wheel", wheel); node.removeEventListener("gesturestart", pinchStart); node.removeEventListener("gesturechange", pinchMove); };
-  }, [setStage, setView]);
+  }, [setStage, setView, gentle]);
   // A window that grew or shrank may have left the picture outside its bounds.
   useEffect(() => setView(now => now.scale === null ? now : zoomTo(now, now.scale, { x: 0, y: 0 }, picture, stage)), [picture, stage, setView]);
   const twice = (event: MouseEvent) => setView(now => now.scale === null ? zoomTo(now, fit < 1 ? 1 : 2, spot(event), picture, stage) : FITTED);

@@ -61,7 +61,7 @@ describe("helper and agent envelopes in the transcript", () => {
   it.each([
     ["duty over a socket", '<cross-session-message from="uds:/tmp/demo-duty.sock" from-name="trantor-duty-1">\nDuty delivery nudge: 2 unread items.\n</cross-session-message>'],
     ["duty with the lead and the paragraph", `Another Claude session sent a message:\n<cross-session-message from="uds:/tmp/a.sock" from-name="some-session-5e">\nTrantor delivery nudge from the duty seat: your trantor bus inbox has 1 unread (ids #7..#7). Read them with the relay_inbox tool.\n</cross-session-message>\n\n${BOILERPLATE}`],
-    ["the wake service", '<cross-session-message from="trantor:wake">\nYour Trantor bus inbox has unread message ids #101. Read them with relay_inbox.\n</cross-session-message>'],
+    ["the wake service", '<cross-session-message from="trantor:wake">\nYour Trantor bus inbox has unread message ids #7. Read them with relay_inbox.\n</cross-session-message>'],
     ["the hook's list", '<trantor-inbox count="1">\n📬 1 new bus message(s) arrived while you were working:\n- 📨 DIRECT from studio-mac:asher: hello\n</trantor-inbox>'],
     ["bare words", "Trantor delivery nudge from the duty seat: your trantor bus inbox has 1 unread (ids #7..#7)."],
     ["the lead with bare words", "Another Claude session sent a message:\nYour bus inbox has 1 unread message."],

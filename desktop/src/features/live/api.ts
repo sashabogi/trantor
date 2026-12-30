@@ -1,6 +1,7 @@
 import type { JsonValue } from "../../shared/api/client";
 import { invoke } from "@tauri-apps/api/core";
-import { parseItems, record, parsePiece } from "./model";
+import { parseItems, record, parsePiece, type LiveMark } from "./model";
+import { parseLibrary, type LibraryFilter, type LibraryPage } from "./library";
 import { publishLiveSeen } from './seen';
 export type LiveTransport = (args: { base: string; method: string; path: string; body: string | null }) => Promise<{ status: number; body: string }>;
 export type HubLiveSettings = { enabled: boolean; keepDays: 7 | 30 | 0; phone: boolean };
@@ -38,6 +39,19 @@ export function createLiveApi(base: string, transport: LiveTransport = args => i
       const result = await request("/live/seen", { project, id, rev });
       if (record(result).ok === true && record(result).seen !== false) publishLiveSeen({ base, project, id, rev });
       return result;
+    },
+    /** Null when this hub has no library yet. */
+    async library(project: string, { group, mark, app, q }: Partial<LibraryFilter> = {}, page = 1): Promise<LibraryPage | null> {
+      const wanted = new URLSearchParams({ project, ...group && { group }, ...mark && { mark }, ...app && { app }, ...q?.trim() && { q: q.trim() }, ...page > 1 && { page: String(page) } });
+      const value = await request(`/live/library?${wanted}`);
+      return value === null ? null : parseLibrary(value);
+    },
+    /** Approves a thing or chooses its current version; null follows the newest again. Only a yes from the hub returns. */
+    async mark(project: string, id: string, change: { mark: LiveMark } | { current: string | null }) {
+      const result = await transport({ base, method: "POST", path: "/live/mark", body: JSON.stringify({ project, id, ...change }) });
+      if (result.status === 403) throw new Error("Only a person with access to this project can do that.");
+      if (result.status === 404) throw new Error("This is no longer in Live.");
+      if (result.status >= 400) throw new Error("The hub did not keep it.");
     },
     async file(project: string, item: string, entry: string, offset: number, length: number): Promise<FilePiece> {
       return parsePiece(await request(`/live/file?${new URLSearchParams({ project, item, entry, offset: String(offset), length: String(length) })}`));
