@@ -90,6 +90,31 @@ test("exact imports, TypeScript's .js specifiers, and extensionless directory im
   assert.deepEqual(caseGate({ cwd: repo.dir }), []);
 });
 
+test("two modules whose names differ in case and ending fail where an import without an ending could mean either", t => {
+  const repo = fixture(t);
+  repo.write("src/agentTalk.ts", "export const items = 1;\n");
+  repo.write("src/AgentTalk.tsx", "export const Talk = 1;\n");
+  repo.write("src/view/Chat.tsx", 'import { Talk } from "../AgentTalk";\nexport { Talk };\n');
+  repo.add("src");
+  // The importer itself did not change: a new file beside an old one is enough.
+  const issues = caseGate({ cwd: repo.dir, importFiles: ["src/agentTalk.ts"] });
+  assert.equal(issues.length, 1);
+  assert.match(issues[0], /src\/view\/Chat\.tsx imports "\.\.\/AgentTalk"/);
+  assert.match(issues[0], /src\/AgentTalk\.tsx or src\/agentTalk\.ts/);
+  assert.match(issues[0], /rename one of them with git mv/);
+});
+
+test("names that differ in case and ending pass when every import names its ending or means a stylesheet", t => {
+  const repo = fixture(t);
+  repo.write("src/Panel.tsx", "export const Panel = 1;\n");
+  repo.write("src/panel.css", "a {}\n");
+  repo.write("src/Gate.mjs", "export const gate = 1;\n");
+  repo.write("src/gate.js", "export const other = 1;\n");
+  repo.write("src/consumer.ts", 'import { Panel } from "./Panel";\nimport "./panel.css";\nimport { gate } from "./Gate.mjs";\nimport { other } from "./gate.js";\nexport { Panel, gate, other };\n');
+  repo.add("src");
+  assert.deepEqual(caseGate({ cwd: repo.dir }), []);
+});
+
 test("slop-gate enforces collisions before its no-lintable-files early exit", t => {
   const repo = fixture(t);
   repo.index("src/Name.txt");

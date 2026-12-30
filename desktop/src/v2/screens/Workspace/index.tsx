@@ -720,7 +720,7 @@ function ProjectWorkspace(props: ScreenProps) {
           output={<Output />} problems={<Problems project={project} seat={scope} onOpen={(path, line, column) => bench.openFile(path, scope, line, column)} />} />}
       </div>
       {!browserFull && !liveWide && <WorkspaceRight {...s} />}
-      {s.liveShown && s.live.visible && <div className={liveWide ? "flex min-h-0 min-w-0 flex-1" : "live-side"} style={liveWide ? undefined : { width: fitLiveWidth(s.live.area.width, workspaceWidth, filesCol.frame) }}>
+      {s.liveShown && <div className={liveWide ? "flex min-h-0 min-w-0 flex-1" : "live-side"} style={liveWide ? undefined : { width: fitLiveWidth(s.live.area.width, workspaceWidth, filesCol.frame) }}>
         {!liveWide && <div className="live-resize" role="separator" aria-label="Live width" aria-orientation="vertical" tabIndex={0}
           onKeyDown={e => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") s.live.change({ width: Math.max(320, Math.min(1200, s.live.area.width + (e.key === "ArrowLeft" ? 20 : -20))) }); }}
           onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) s.live.change({ width: Math.max(320, Math.min(1200, (workspaceRef.current?.getBoundingClientRect().right || window.innerWidth) - e.clientX)) }); }} onPointerUp={e => e.currentTarget.releasePointerCapture(e.pointerId)} />}

@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { HubClient } from "../../shared/api/client";
 import { createLiveApi } from "./api";
 import { parseSigns, type LiveWireEvent, type LiveSigns } from "./model";
-import { useDocumentVisible } from "./useLiveWorkspace";
+import { useDocumentVisible } from "./sight";
 export type { LiveSigns } from "./model";
 export const LIVE_REVEAL = "trantor:live-reveal";
 export function revealLive(project: string, selected?: string) {

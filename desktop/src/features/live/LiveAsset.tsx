@@ -1,6 +1,7 @@
 import { createContext, lazy, Suspense, useContext, useEffect, useState, type CSSProperties } from "react";
 import type { LiveFiles } from "./files";
 import { posterOf, type LiveEntry, type LiveItem } from "./model";
+import { useDocumentVisible } from "./sight";
 const ModelView = lazy(() => import("./ModelView"));
 export const LiveFilesContext = createContext<LiveFiles | null>(null);
 export function useAsset(item: LiveItem, entry?: LiveEntry) {
@@ -21,7 +22,9 @@ export const PREVIEW_FILM = 24 * 1024 * 1024;
 export function LivePicture({ item, entry }: { item: LiveItem; entry?: LiveEntry }) {
   const picture = posterOf(item, entry);
   const preview = picture ?? (entry?.type === "film" && entry.size <= PREVIEW_FILM ? entry : undefined);
-  const asset = useAsset(item, preview);
+  const asset = useAsset(item, preview), visible = useDocumentVisible();
+  // Out of sight a preview gives its decoder back. The film someone opened is LiveFilm, and that one stays.
+  if (preview?.type === "film" && !visible) return <div className="live-placeholder">Film</div>;
   if (asset.url && preview?.type === "film") return <video src={`${asset.url}#t=0.1`} aria-label={entry?.title || item.title} muted preload="metadata" playsInline />;
   return asset.url ? <img src={asset.url} alt={entry?.title || item.title} /> : <div className="live-placeholder">{asset.error || (preview ? "Loading picture…" : entry?.type === "sound" ? "Sound" : entry?.type === "film" ? "Film" : "Picture not available yet")}</div>;
 }

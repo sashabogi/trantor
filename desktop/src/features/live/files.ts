@@ -9,7 +9,8 @@ export class LiveFiles {
   private used = new Map<string, number>();
   private bytes = 0;
   private disposed = false;
-  constructor(private read: LiveApi["file"], private limit = LIMIT) {}
+  /** `ready` is asked before each piece; it can hold a long file back. */
+  constructor(private read: LiveApi["file"], private limit = LIMIT, private ready?: () => Promise<void>) {}
   /** While something shows a file it stays; the call that comes back ends that. */
   use(project: string, item: string, entry: LiveEntry) {
     const key = keyOf(project, item, entry);
@@ -49,6 +50,7 @@ export class LiveFiles {
   private async download(project: string, item: string, entry: LiveEntry) {
     const chunks: Uint8Array[] = [];
     for (let offset = 0; offset < entry.size;) {
+      if (this.ready) await this.ready();
       if (this.disposed) throw new Error("Live is closed.");
       const length = Math.min(PIECE, entry.size - offset);
       const piece = await this.read(project, item, entry.id, offset, length);

@@ -1,6 +1,7 @@
-import { useRef, useState, type RefObject, type ReactNode } from "react";
+import { useEffect, useRef, useState, type RefObject, type ReactNode } from "react";
 import { Pause, Play, Volume2, VolumeX } from "lucide-react";
 import { Icon } from "../../v2/ui/Icon";
+import { inSight, useDocumentVisible } from "./sight";
 
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 export type Player = ReturnType<typeof usePlayer>;
@@ -16,6 +17,9 @@ export function usePlayer(host: RefObject<HTMLElement | null>) {
   const lead = () => nodes().sort((a, b) => span(b) - span(a))[0];
   const seek = (to: number) => { setTime(to); for (const node of nodes()) node.currentTime = Math.min(to, span(node) || to); };
   const pause = () => { nodes().forEach(node => node.pause()); setPlaying(false); };
+  const visible = useDocumentVisible();
+  // It keeps its time and waits for a press: a film must not go on by itself when the window comes back.
+  useEffect(() => { if (!visible) pause(); }, [visible]);
   const toggle = async () => {
     const first = lead();
     if (!first || starting.current) return;
@@ -23,8 +27,8 @@ export function usePlayer(host: RefObject<HTMLElement | null>) {
     setError(""); starting.current = true;
     const from = span(first) && first.currentTime >= span(first) - .05 ? 0 : first.currentTime;
     seek(from);
-    try { await Promise.all(nodes().filter(node => !span(node) || from < span(node)).map(node => node.play())); setPlaying(true); }
-    catch { pause(); setError("It could not play. Press play again."); } finally { starting.current = false; }
+    try { await Promise.all(nodes().filter(node => !span(node) || from < span(node)).map(node => node.play())); if (inSight()) setPlaying(true); else pause(); }
+    catch { pause(); if (inSight()) setError("It could not play. Press play again."); } finally { starting.current = false; }
   };
   const follow = (target: EventTarget) => {
     const first = lead();

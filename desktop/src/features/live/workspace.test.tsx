@@ -18,11 +18,11 @@ import type { LiveItem } from "./model";
 // SAFETY: React's test flag enables act checks in this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const make = (id: string, project = "alpha"): LiveItem => ({ id, project, title: `Clay ${id}`, by: "seat-1", machine: "worker", place: "on a rented machine", kind: "model", state: "running", step: "Shaping", stepNumber: 1, stepTotal: 3, progress: .2, startedAt: Date.now(), updatedAt: Date.now(), endedAt: null, costText: "In your plan", leftText: "", note: "", problem: null, offers: [], savedIn: "", url: "", log: [], entries: [], rev: 1 });
-let rows: LiveItem[], paths: string[], old: boolean, root: Root, host: HTMLDivElement;
+let rows: LiveItem[], paths: string[], browser: string[], old: boolean, library: boolean, root: Root, host: HTMLDivElement;
 const reply = (path: string, input?: string | null) => {
   paths.push(path);
   const url = new URL(path, "http://hub.test");
-  if (path.startsWith("/live") && old) return { status: 404, body: "" };
+  if (path.startsWith("/live") && old || !library && /^\/live\/(library|item)/.test(path)) return { status: 404, body: "" };
   let body;
   if (url.pathname === "/live/settings") body = { enabled: true, keepDays: 30, phone: true };
   else if (url.pathname === "/live/seen") {
@@ -30,6 +30,9 @@ const reply = (path: string, input?: string | null) => {
     rows = rows.map(row => row.project === seen.project && row.id === seen.id && row.rev === seen.rev ? { ...row, seen: true } : row);
     body = { ok: true, seen: true };
   }
+  else if (url.pathname === "/live/library") body = { items: rows.map(row => ({ ...row, group: "Films", versions: 2, files: 2, current: null })), page: 1, pages: 1, total: rows.length, counts: { groups: { Films: rows.length }, marks: {} } };
+  else if (url.pathname === "/live/item") body = { item: rows.find(row => row.id === url.searchParams.get("id")) };
+  else if (url.pathname === "/live/file") body = { data: btoa("film"), offset: 0, size: 4, sha256: url.searchParams.get("entry") };
   else if (url.pathname === "/live") body = { items: rows.filter(i => i.project === url.searchParams.get("project")) };
   else if (url.pathname === "/peers") body = { peers: ["alpha", "beta"].map(project => ({ project, session: `studio-mac:${project}`, online: true, lastSeen: Date.now(), kind: "human" })) };
   else body = { peers: [], tasks: [], holds: [], entries: [], messages: [], items: [], prompts: [] };
@@ -48,12 +51,13 @@ async function update(item: LiveItem) {
   await settle();
 }
 beforeEach(() => {
-  rows = []; paths = []; old = false; localStorage.clear();
+  rows = []; paths = []; browser = []; old = false; library = false; localStorage.clear();
   localStorage.setItem("trantor.v2.workspace.filesOpen", "false");
   localStorage.setItem("trantor.v2.workspace.findServers", "false");
   mockIPC((cmd, payload) => {
     // SAFETY: native boundary fixture dispatches the documented IPC object arguments.
     const args = payload as { path?: string; project?: string; args?: string[]; body?: string | null };
+    if (cmd.startsWith("browser_")) browser.push(cmd);
     if (cmd === "hub_request") return reply(args.path!, args.body);
     if (cmd === "config_command") return JSON.stringify({ value: args.args?.some(arg => arg.endsWith(".sites")) ? { sites: [] } : "self" });
     if (cmd === "browser_state") return { ...EMPTY_BROWSER_STATE, project: args.project };
@@ -143,4 +147,45 @@ it("a finished item says Look, and its card goes once it was looked at", async (
   await act(async () => card()?.click()); await settle();
   expect(host.querySelector('section[aria-label="Live"]')?.textContent).toContain("Clay old"); expect(card()).toBeNull();
   await click("Close Live"); expect(card()).toBeNull();
+});
+/** macOS says so when another window lies over the whole of Trantor. */
+const cover = async (covered: boolean) => {
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue(covered ? "hidden" : "visible"); vi.spyOn(document, "hidden", "get").mockReturnValue(covered);
+  await act(async () => document.dispatchEvent(new Event("visibilitychange"))); await settle();
+};
+const live = () => host.querySelector<HTMLElement>('section[aria-label="Live"]')!;
+const say = (name: string) => act(async () => { const found = [...live().querySelectorAll("button")].find(b => (b.getAttribute("aria-label") ?? b.textContent!.trim()) === name); expect(found, name).toBeDefined(); found!.click(); });
+const reads = () => paths.filter(p => /^\/live(\?|\/library|\/item|\/file|\/all)/.test(p));
+const films = (): LiveItem => ({ ...make("storm"), kind: "media", state: "done", seen: true, entries: [1, 2].map(n => ({ id: `film-${n}`, type: "film", title: `Film ${n}`, name: "a.mp4", mime: "video/mp4", size: 4, sha256: `film-${n}`, poster: null, at: n, madeAt: n, role: "version", version: n })) });
+it("another window over Trantor leaves the search, the comparison and the film's time as they were, and reads nothing", async () => {
+  library = true; rows = [films(), { ...make("calm"), state: "done", seen: true }]; await show(); await settle(); await click("Live"); await settle();
+  const input = live().querySelector<HTMLInputElement>('input[aria-label="Find in alpha"]')!;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Clay"); input.dispatchEvent(new Event("input", { bubbles: true })); await new Promise(done => setTimeout(done, 300)); });
+  await act(async () => live().querySelector<HTMLButtonElement>(".live-library-body li button")!.click()); await settle();
+  await say("Compare version 1 with version 2"); await settle();
+  const pair = [...live().querySelectorAll("video")]; expect(pair).toHaveLength(2);
+  for (const film of pair) { Object.defineProperty(film, "duration", { value: 9 }); film.currentTime = 3; }
+  await act(async () => { pair[0].dispatchEvent(new Event("loadedmetadata")); }); await say("Play"); expect(pair.map(film => film.paused)).toEqual([false, false]);
+  await cover(true); const before = reads().length;
+  expect([...live().querySelectorAll("video")]).toEqual(pair); expect(pair.map(film => film.paused)).toEqual([true, true]);
+  await update({ ...rows[0], rev: 2 }); expect(reads()).toHaveLength(before);
+  await cover(false); expect(live().textContent).toContain("Two versions side by side");
+  expect([...live().querySelectorAll("video")]).toEqual(pair); expect(pair.map(film => [film.currentTime, film.paused])).toEqual([[3, true], [3, true]]);
+  expect(live().querySelector(".live-playbar")!.textContent).toContain("0:03"); expect(live().querySelector('[aria-label="Play"]')).not.toBeNull();
+  await say("Clay storm"); await say("Everything in alpha"); expect(live().querySelector<HTMLInputElement>('input[aria-label="Find in alpha"]')!.value).toBe("Clay");
+});
+it("back in sight the library asks for the news once, and stays where it was scrolled to", async () => {
+  library = true; rows = [films()]; await show(); await settle(); await click("Live"); await settle();
+  const body = live().querySelector(".live-library-body")!; body.scrollTop = 40;
+  await cover(true); const before = reads().length; await new Promise(done => setTimeout(done, 1_600)); expect(reads()).toHaveLength(before);
+  await cover(false); await act(async () => { await new Promise(done => setTimeout(done, 1_700)); });
+  const news = reads().slice(before).filter(p => !p.startsWith("/live/all"));
+  expect(news.map(p => p.split("?")[0]).sort()).toEqual(["/live", "/live/library"]); expect(live().querySelector(".live-library-body")).toBe(body); expect(body.scrollTop).toBe(40);
+});
+it("a page stays in its place while another window covers Trantor", async () => {
+  library = true; rows = [{ ...make("site"), kind: "page", state: "done", seen: true, url: "http://localhost:4000/" }]; await show(); await settle(); await click("Live"); await settle();
+  await act(async () => live().querySelector<HTMLButtonElement>(".live-library-body li button")!.click()); await settle();
+  const region = live().querySelector('[data-testid="browser-region"]'); expect(region).not.toBeNull(); browser.length = 0;
+  await cover(true); await cover(false); expect(live().querySelector('[data-testid="browser-region"]')).toBe(region);
+  expect(browser.filter(cmd => cmd !== "browser_state" && cmd !== "browser_set_rect")).toEqual([]);
 });

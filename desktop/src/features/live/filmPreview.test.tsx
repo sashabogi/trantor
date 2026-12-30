@@ -1,10 +1,13 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { LiveAsset, LiveFilesContext, LivePicture } from "./LiveAsset";
 import { LiveChatContext, LiveChatSign } from "./LiveChatSign";
 import { LiveFiles } from "./files";
+import { PlayBar, usePlayer } from "./LivePlayer";
+import { LiveThumb, NearView } from "./LiveThumb";
+import { whenInSight } from "./sight";
 import { createLiveApi } from "./api";
 import { parseItems, type LiveEntry } from "./model";
 
@@ -72,4 +75,33 @@ it("gives the player the film's own shape and drops a poster of another shape", 
   expect(video.hasAttribute("poster")).toBe(false);
   expect(video.getAttribute("src")).toBe("blob:film#t=0.1");
   vi.unstubAllGlobals();
+});
+const cover = (covered: boolean) => act(async () => { vi.spyOn(document, "visibilityState", "get").mockReturnValue(covered ? "hidden" : "visible"); document.dispatchEvent(new Event("visibilitychange")); });
+it("a long file stops between two pieces while the window is covered and goes on where it was", async () => {
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:long");
+  const offsets: number[] = [], long = new LiveFiles(async (_project, _item, _entry, offset, length) => { offsets.push(offset); if (!offset) await cover(true); return { data: btoa("x".repeat(length)), offset, size: film.size, sha256: film.sha256 }; }, undefined, whenInSight);
+  const url = long.get("trantor", "one", film); await act(async () => { await new Promise(done => setTimeout(done, 100)); });
+  expect(offsets).toEqual([0]);
+  await cover(false); await expect(url).resolves.toBe("blob:long"); expect(offsets).toEqual([0, 2 * 1024 * 1024, 4 * 1024 * 1024]);
+});
+it("lets a preview film go while the window is covered and brings it back", async () => {
+  vi.stubGlobal("IntersectionObserver", class { constructor(private tell: (seen: { target: Element; isIntersecting: boolean }[]) => void) {} observe(target: Element) { this.tell([{ target, isIntersecting: true }]); } unobserve() {} disconnect() {} });
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:preview"); const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  const small = { ...film, size: 4, sha256: "small-sha" }, api = createLiveApi("http://hub.test", async () => ({ status: 200, body: JSON.stringify({ data: btoa("film"), offset: 0, size: 4, sha256: "small-sha" }) }));
+  function List() { const node = useRef<HTMLDivElement>(null); return <div ref={node}><NearView root={node}><LiveThumb api={api} project="trantor" id="one" entry={small} /></NearView><LiveFilesContext.Provider value={files}><LivePicture item={item} entry={film} /></LiveFilesContext.Provider></div>; }
+  const settle = () => act(async () => { await new Promise(done => setTimeout(done, 20)); });
+  await act(async () => root.render(<List />)); await settle(); expect(host.querySelectorAll("video")).toHaveLength(2);
+  await cover(true); expect(host.querySelectorAll("video")).toHaveLength(0); expect(revoke).toHaveBeenCalledWith("blob:preview");
+  await cover(false); await settle(); expect(host.querySelectorAll("video")).toHaveLength(2);
+  vi.unstubAllGlobals();
+});
+it("covered before a film has started, it stays paused without a complaint", async () => {
+  function One() { const node = useRef<HTMLDivElement>(null), player = usePlayer(node); return <><div ref={node} {...player.events}><video /></div><PlayBar player={player} name="one" /></>; }
+  await act(async () => root.render(<One />));
+  const video = host.querySelector("video")!, play = () => host.querySelector<HTMLButtonElement>(".live-play")!; let stop = () => {};
+  // Pausing a film that is still starting ends its play() with an error.
+  Object.defineProperties(video, { duration: { value: 9 }, play: { value: () => new Promise((_, fail) => { stop = () => fail(new Error("aborted")); }) }, pause: { value: () => stop() } });
+  await act(async () => { video.dispatchEvent(new Event("loadedmetadata")); }); await act(async () => play().click());
+  await cover(true); await cover(false);
+  expect(play().getAttribute("aria-label")).toBe("Play"); expect(host.querySelector('[role="alert"]')).toBeNull();
 });

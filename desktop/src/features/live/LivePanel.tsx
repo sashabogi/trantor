@@ -11,7 +11,7 @@ import { useLibrary } from "./useLibrary";
 import { useLiveThing } from "./useLiveThing";
 import { newestFirst } from "./railGroups";
 import type { SideArea } from "./useLiveWorkspace";
-import { useDocumentVisible } from "./useLiveWorkspace";
+import { useDocumentVisible, whenInSight } from "./sight";
 import "./live.css";
 export type LiveActions = { send: (text: string) => Promise<void>; draft: (item: LiveItem, entry?: LiveEntry) => Promise<void> };
 export function SideSwitch({ view, placement, onView, onPlacement, onClose }: Pick<SideArea, "view" | "placement"> & { onView: (view: SideArea["view"]) => void; onPlacement: (placement: SideArea["placement"]) => void; onClose: () => void }) {
@@ -38,11 +38,13 @@ function useLooked({ api, area, change }: Pick<PanelProps, "api" | "area" | "cha
 }
 export function LivePanel({ items, api, area, change, close, browser, actions, project = items[0]?.project ?? "this project" }: PanelProps) {
   const [scope, setScope] = useState<{ api: LiveApi; files: LiveFiles } | null>(null);
-  useEffect(() => { const files = new LiveFiles(api.file); setScope({ api, files }); return () => files.dispose(); }, [api, area.selected]);
-  const files = scope?.api === api ? scope.files : null;
-  const library = useLibrary(api, project, items, !area.selected), old = library.supported === false;
+  useEffect(() => { const files = new LiveFiles(api.file, undefined, whenInSight); setScope({ api, files }); return () => files.dispose(); }, [api, area.selected]);
+  const files = scope?.api === api ? scope.files : null, visible = useDocumentVisible();
+  // Parts and the large view play without the common player.
+  useEffect(() => { if (!visible) document.querySelectorAll<HTMLMediaElement>(".live-panel video, .live-panel audio, .live-large video").forEach(node => node.pause()); }, [visible]);
+  const library = useLibrary(api, project, items, !area.selected, visible), old = library.supported === false;
   const row = items.find(i => i.id === area.selected) ?? (old && items.length === 1 ? items[0] : undefined);
-  const thing = useLiveThing(api, project, area.selected, row, !old), item = thing.item;
+  const thing = useLiveThing(api, project, area.selected, row, !old, visible), item = thing.item;
   const [gone, setGone] = useState(false);
   useEffect(() => { if (thing.gone) { setGone(true); change({ selected: undefined }); } }, [thing.gone]);
   const choose = (selected: string) => { setGone(false); change({ selected }); };

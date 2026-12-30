@@ -4,7 +4,7 @@ import { createLiveApi } from './api';
 import { parseItems, record } from './model';
 import type { RingItem } from './LiveRing';
 import { useLivePreferences } from './preferences';
-import { useDocumentVisible } from './useLiveWorkspace';
+import { useDocumentVisible } from './sight';
 import { watchLiveSeen } from './seen';
 
 export function useLiveFeed(client?: HubClient) {

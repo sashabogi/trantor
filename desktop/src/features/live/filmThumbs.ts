@@ -1,6 +1,7 @@
 import type { LiveApi } from './api';
 import { LiveFiles } from './files';
 import type { LiveEntry } from './model';
+import { whenInSight } from './sight';
 
 const MOST = 600, EDGE = 96;
 const thumbs = new Map<string, string>();
@@ -41,7 +42,7 @@ export function stillOf(source: HTMLVideoElement, edge = EDGE): string | null {
 let last: Promise<unknown> = Promise.resolve();
 /** Films are large, so they load one after the other, and only while somebody still wants them. */
 export function filmUrl(api: LiveApi, project: string, item: string, entry: LiveEntry, wanted: () => boolean) {
-  const files = new LiveFiles(api.file);
+  const files = new LiveFiles(api.file, undefined, whenInSight);
   const url = last.then(() => wanted() ? files.get(project, item, entry) : '');
   last = url.catch(() => {});
   return { url, dispose: () => files.dispose() };

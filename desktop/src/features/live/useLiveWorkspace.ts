@@ -1,4 +1,5 @@
 import { publishProjectSign } from "./projectSign";
+import { useDocumentVisible } from "./sight";
 import { watchLiveSeen } from './seen';
 import { useLivePreferences } from "./preferences";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -7,11 +8,6 @@ import { createLiveApi, type LiveApi } from "./api";
 import { textOf, type LiveWireEvent, type LiveItem } from "./model";
 export type { SideArea } from "./sideArea";
 import { readSideArea as read, writeSideArea, watchSideArea, type SideArea } from "./sideArea";
-export function useDocumentVisible() {
-  const [visible, set] = useState(document.visibilityState !== "hidden");
-  useEffect(() => { const update = () => set(document.visibilityState !== "hidden"); document.addEventListener("visibilitychange", update); return () => document.removeEventListener("visibilitychange", update); }, []);
-  return visible;
-}
 export function useLiveWorkspace(client: HubClient, project: string, blocked: boolean, supplied?: LiveApi) {
   const api = useMemo(() => supplied ?? createLiveApi(client.baseUrl), [client.baseUrl, supplied]);
   const prefs = useLivePreferences(client, api);

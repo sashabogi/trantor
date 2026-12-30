@@ -6,6 +6,7 @@ import { LiveFiles } from "./files";
 import { filmUrl, keepThumb, smallStill, stillOf, thumbOf } from "./filmThumbs";
 import { PREVIEW_FILM } from "./LiveAsset";
 import type { LiveEntry } from "./model";
+import { useDocumentVisible, whenInSight } from "./sight";
 
 const EDGE = 640, HIGH = 400, NEAR = "300px", AT_ONCE = 4;
 type Watch = (node: Element, tell: (near: boolean) => void) => () => void;
@@ -46,11 +47,12 @@ export const SoundBars = () => <svg className="live-bars" viewBox="0 0 114 40" a
 const iconFor = (entry: LiveEntry | null | undefined, kind?: string) => entry?.type === "film" ? Film : entry?.type === "image" ? Image : entry?.type === "model" || kind === "model" ? Box : kind === "page" ? Globe : TrendingUp;
 
 type Props = { api: LiveApi; project: string; id: string; entry?: LiveEntry | null; poster?: LiveEntry | null; kind?: string };
-/** A small still that loads when it comes into view and is let go when it leaves. The name stands beside it, so it is silent for a screen reader. */
+/** A small still that loads when it comes into view and is let go when it leaves. A film without a still yet goes with the window too. The name stands beside it, so it is silent for a screen reader. */
 export function LiveThumb({ api, project, id, entry, poster, kind }: Props) {
-  const { node, near } = useNear<HTMLSpanElement>();
+  const { node, near: close } = useNear<HTMLSpanElement>(), visible = useDocumentVisible();
   const source = entry?.type === "image" ? entry : poster ?? (entry?.type === "film" && entry.size <= PREVIEW_FILM ? entry : null);
   const key = source ? `library/${project}/${id}/${source.sha256}` : "";
+  const near = close && (visible || source?.type !== "film" || !!thumbOf(key));
   const [held, setHeld] = useState({ key: "", url: "", film: false });
   const free = useRef(() => {});
   useEffect(() => {
@@ -58,7 +60,7 @@ export function LiveThumb({ api, project, id, entry, poster, kind }: Props) {
     const known = thumbOf(key);
     if (known) { setHeld({ key, url: known, film: false }); return; }
     let alive = true;
-    const files = new LiveFiles(api.file);
+    const files = new LiveFiles(api.file, undefined, whenInSight);
     free.current = () => files.dispose();
     const show = (url: string, film: boolean) => { if (alive && url) setHeld({ key, url, film }); };
     if (source.type === "film") {
