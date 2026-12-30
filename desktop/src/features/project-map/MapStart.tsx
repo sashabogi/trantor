@@ -22,9 +22,9 @@ export function MapProgress({ status, updating }: { status: MapStatus; updating:
 }
 
 /** What an agent does with the files; a big project gets texts for its most used ones only. */
-function readsText(estimate: MapStatus["estimate"]): string {
+function readsText(estimate: MapStatus["estimate"], plan: MapNamer): string {
   if (!estimate) return "To make it, an agent reads the project's files once.";
-  const { files } = estimate, describes = estimate.describes ?? files;
+  const { files } = estimate, describes = estimate.describesByPlan?.[plan] ?? estimate.describes ?? files;
   return describes < files ? `An agent describes the ${describes.toLocaleString("en-US")} most used of ${counted(files, "file")}. The others are shown with their name.` : `To make it, an agent reads ${counted(files, "file")} once.`;
 }
 
@@ -41,7 +41,7 @@ export function MapStart({ project, status, error, make, signIn }: { project: st
       {trouble?.kind === "login" && <p>Sign in, or pick another plan. Then try again.</p>}
       {trouble?.kind === "limit" && <p>Pick another plan, or try again later.</p>}
       <PlanField choice={choice} />
-      <p>{readsText(estimate)} {tokens === null ? `How much of your ${label} that takes could not be worked out.`
+      <p>{readsText(estimate, choice.plan)} {tokens === null ? `How much of your ${label} that takes could not be worked out.`
         : `That takes ${tokens < 1000 ? "less than a thousand" : `about ${rough.format(tokens)}`} tokens of your ${label}.`} Later only changed files are read again.</p>
       <p>Your {label} reads the code and the notes; of data files it gets only their structure.</p>
       <PlanButtons choice={choice} label={failed || error ? "Try again" : trouble ? "Go on making the map" : "Make the map"} start={make} signIn={signIn} />

@@ -248,6 +248,12 @@ describe("a big project, and a map that is there before its run is through", () 
     expect(host.textContent).toContain("Your Claude plan (Claude Code) reads the code and the notes; of data files it gets only their structure.");
     expect(button("Make the map")).toBeDefined();
   });
+  it("counts the described files for the plan in the field, not for another one", async () => {
+    await show(fake(async () => ({ ...NONE, estimate: { files: 3149, describes: 87, tokens: 398_535, with: null, plan: null, byPlan: { codex: 398_535, claude: 399_289, kimi: 391_962 }, describesByPlan: { codex: 87, claude: 215, kimi: 123 }, available: ["claude", "codex"] } })));
+    expect(host.textContent).toContain("An agent describes the 215 most used of 3,149 files.");
+    await act(async () => { const select = host.querySelector("select"); if (select) { select.value = "kimi"; select.dispatchEvent(new Event("change", { bubbles: true })); } });
+    expect(host.textContent).toContain("An agent describes the 123 most used of 3,149 files.");
+  });
   it.each([undefined, null, 3149])("says all files are read when all are described (%s)", async describes => {
     await show(fake(async () => big(describes)));
     expect(host.textContent).toContain("an agent reads 3,149 files once."); expect(host.textContent).not.toContain("most used");

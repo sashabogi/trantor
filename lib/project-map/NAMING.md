@@ -59,7 +59,7 @@ Kimi's print response does not report it, so its usage totals remain null when u
 
 The estimate includes all readable project code, configuration, documentation and editable data,
 excluding generated output, lock files, hidden project-tool settings and files over 2 MiB.
-The same files determine stats.files and progress.total. Progress.phase separates file naming
+All mapped files determine stats.files; progress.total counts the files selected for description in this run. Progress.phase separates file naming
 from part descriptions, the project summary and flows, so those phases do not add fake files.
 
 Current complete small-map measurements (including the project summary):
@@ -75,3 +75,5 @@ Codex CLI context explains its higher quote even for short projects; small funct
 parts no longer force a separate source call each.
 
 Large runs use a plan-specific 400,000-token ceiling. Every part receives bounded source evidence; file descriptions are selected by entry points, routes, incoming dependencies and recent changes. `describes` and `describesByPlan` expose the planned subset before approval. Deferred filenames persist in the checkpoint so unchanged files are not added automatically by update. Retry calls also consume the run allowance; capped file retries preserve the reserved allowance for parts and the project summary. Map planning scans dependency paths and routes without constructing an unused full symbol catalogue.
+
+Bounded part worksheets spread source comments or declarations across folders, include folder counts and available first-pass file texts, and use at most 3,900 characters per part. A hash of every member invalidates the part cache even if the sampled evidence is unchanged. Tests and fixtures rank after product files. Deferred counts use plain language and grouped digits.

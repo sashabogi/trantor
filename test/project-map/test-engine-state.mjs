@@ -74,7 +74,7 @@ test('a logged-out update preserves an older description and exposes the failure
  assert.ok(JSON.parse(readFileSync(join(mapHome('home',env),'naming-state.json'))).pending['file:list.mjs']);
 });
 
-test('update progress counts unchanged current files once and completes changed files',async t=>{
+test('update progress counts only files selected for this run',async t=>{
  const {root,env}=fixture(t),description={name:'Shopping list',short:'Keeps planned purchases.',summary:'People keep planned purchases here.'};
  const answer=prompt=>{const v={files:{},parts:{}};for(const[,kind,id]of prompt.matchAll(/^## (file|part): (.+)$/gm))v[kind==='file'?'files':'parts'][id]=description;return {ok:true,stdout:JSON.stringify(prompt.startsWith('Describe this product')?{projectSummary:{sentences:[],missing:'Users not documented.'}}:v)};};
  for(let i=0;i<20;i++)writeFileSync(join(root,`list${i}.mjs`),'export const items=[];');
@@ -82,10 +82,10 @@ test('update progress counts unchanged current files once and completes changed 
  writeFileSync(join(root,'list.mjs'),'export const items=[1];');
  let observed=false;
  await makeMap({root,env,project:'home',yes:true,withAgent:'codex',runCall:prompt=>{
-  if(!observed){observed=true;const p=statusInfo('home',{root,env}).progress;assert.equal(p.done,20);assert.equal(p.total,21);assert.equal(p.phase,'files');}
+  if(!observed){observed=true;const p=statusInfo('home',{root,env}).progress;assert.equal(p.done,0);assert.equal(p.total,1);assert.equal(p.phase,'files');}
   return answer(prompt);
  }});
- assert.ok(observed);assert.equal(statusInfo('home',{root,env}).progress.total,21);assert.equal(statusInfo('home',{root,env}).progress.done,21);
+ assert.ok(observed);assert.equal(statusInfo('home',{root,env}).progress.total,1);assert.equal(statusInfo('home',{root,env}).progress.done,1);
 });
 
 test('unselected plans have separate quotes and an empty folder costs zero',async t=>{

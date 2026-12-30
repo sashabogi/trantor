@@ -12,8 +12,8 @@ export const PLANS: readonly { value: MapNamer; label: string }[] = [{ value: "c
 export type MapStatus = {
   state: "none" | "making" | "ready";
   map: ProjectMap | null;
-  /** `describes`: how many of `files` get a text, when not all do. `byPlan`: what each plan would take. `available`: signed in here; `possible`: installed here. */
-  estimate: { files: number; describes?: number | null; tokens: number; with: MapNamer | null; plan: string | null; byPlan?: Partial<Record<MapNamer, number>>; available?: MapNamer[]; possible?: MapNamer[] } | null;
+  /** `describes`: how many of `files` get a text, when not all do; `describesByPlan`: with each plan. `byPlan`: what each plan would take. `available`: signed in here; `possible`: installed here. */
+  estimate: { files: number; describes?: number | null; tokens: number; with: MapNamer | null; plan: string | null; byPlan?: Partial<Record<MapNamer, number>>; describesByPlan?: Partial<Record<MapNamer, number>>; available?: MapNamer[]; possible?: MapNamer[] } | null;
   /** `phase`: files, parts, summary, flows, finished. `pause` stands while the plan refuses calls. */
   progress: { done: number; total: number; startedAt: string; phase?: string; pause?: { reason: string; retryAt: string | null } | null } | null;
   behind: { commits: number; files: number } | null;
