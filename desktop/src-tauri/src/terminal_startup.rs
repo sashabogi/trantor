@@ -4,8 +4,30 @@ use std::sync::mpsc;
 const STARTUP_LIMIT: Duration = Duration::from_secs(10);
 const FAILED: &str = "The terminal could not connect. Please try again.";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Arrival { Frame, Busy, Ended }
+/// What herdr's attach client asks its terminal before it connects, and what our terminal view
+/// answers. The mode is always off here: herdr switches it off just before it asks.
+static HOST_QUESTIONS: [(&str, &str); 2] = [("\x1b[?1016$p", "\x1b[?1016;2$y"), ("\x1b[c", "\x1b[?1;2c")];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Arrival { Asked(String), Frame, Busy, Ended }
+
+/// Takes herdr's own questions out of the held output and returns their answers, in order.
+/// #19046: herdr waits 250 ms for them, but this output is held until its first screen. Answered by
+/// the terminal view after that, they are typed input to herdr, which hands them to the shell.
+fn take_questions(held: &mut Vec<u8>) -> String {
+    let mut answers = String::new();
+    let mut at = 0;
+    while at < held.len() {
+        let asked = HOST_QUESTIONS.iter().find(|(question, _)| held[at..].starts_with(question.as_bytes()));
+        if let Some((question, answer)) = asked {
+            held.drain(at..at + question.len());
+            answers.push_str(answer);
+        } else {
+            at += 1;
+        }
+    }
+    answers
+}
 
 #[derive(Default)]
 struct StartupOutput {
@@ -19,6 +41,7 @@ impl StartupOutput {
         if self.refused { return None; }
         if self.live { sink(bytes); return None; }
         self.bytes.extend(bytes);
+        let answers = take_questions(&mut self.bytes);
         let text = String::from_utf8_lossy(&self.bytes);
         // Herdr emits setup escapes before asking the server to attach. Only its first
         // completed synchronized screen update proves the server accepted the stream.
@@ -37,7 +60,7 @@ impl StartupOutput {
             self.bytes.clear();
             return Some(Arrival::Ended);
         }
-        None
+        if answers.is_empty() { None } else { Some(Arrival::Asked(answers)) }
     }
 }
 
@@ -56,6 +79,9 @@ impl TerminalManager {
         let deadline = Instant::now() + STARTUP_LIMIT;
         let mut delay = Duration::from_millis(100);
         let mut refusals = 0;
+        // Over SSH an answer can arrive after herdr stopped waiting, so there it gets none and goes on
+        // without, as it does with any terminal that stays silent.
+        let answers_in_time = !target.starts_with("remote:");
         loop {
             let (send, receive) = mpsc::channel();
             let ended = send.clone();
@@ -68,7 +94,14 @@ impl TerminalManager {
                         let _ = send.send(arrival);
                     }
                 }), Some(Arc::new(move |_, _| { let _ = ended.send(Arrival::Ended); })))?;
-            let arrival = receive.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok();
+            let arrival = loop {
+                match receive.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok() {
+                    Some(Arrival::Asked(answers)) => {
+                        if answers_in_time { let _ = self.write(sub, &answers); }
+                    }
+                    other => break other,
+                }
+            };
             if arrival == Some(Arrival::Frame) {
                 crate::lock_or_recover(&self.targets).insert(target.to_owned(), sub);
                 let _ = crate::changes::app_log(format!("terminal attach {target}: connected after {refusals} read refusals"));
@@ -120,6 +153,51 @@ mod tests {
         assert_eq!(receive.recv().unwrap(), b"\x1b[?1049h\x1b[?2026hhello\x1b[?2026l");
         output.accept(b"next".to_vec(), &sink);
         assert_eq!(receive.recv().unwrap(), b"next");
+    }
+
+    #[test]
+    fn held_questions_are_answered_once_and_never_replayed() {
+        let (send, receive) = mpsc::channel();
+        let sink: ByteSink = Arc::new(move |bytes| { send.send(bytes).unwrap(); });
+        let mut output = StartupOutput::default();
+        // A question can be cut in two by a read.
+        assert_eq!(output.accept(b"\x1b[?1016l\x1b[?1016".to_vec(), &sink), None);
+        assert_eq!(output.accept(b"$p\x1b[c".to_vec(), &sink), Some(Arrival::Asked("\x1b[?1016;2$y\x1b[?1;2c".into())));
+        assert_eq!(output.accept(b"\x1b[?2026h$ \x1b[?2026l".to_vec(), &sink), Some(Arrival::Frame));
+        assert_eq!(receive.recv().unwrap(), b"\x1b[?1016l\x1b[?2026h$ \x1b[?2026l");
+        // Once the screen is live, a question goes to the terminal view, which answers it.
+        assert_eq!(output.accept(b"\x1b[?1016$p\x1b[c".to_vec(), &sink), None);
+        assert_eq!(receive.recv().unwrap(), b"\x1b[?1016$p\x1b[c");
+    }
+
+    /// A stand-in for herdr's client: asks, waits for the answer up to its "c", then draws what it got.
+    const ASKING_CLIENT: &str = r#"stty raw -echo; printf '\033[?1016$p\033[c'; answer=; IFS= read -r -t WAIT -d c answer; printf '\033[?2026hgot:%s:end\033[?2026l' "${answer//$'\033'/}"; exec sleep 30"#;
+
+    fn screen_of_asking_client(target: &str, wait: &str) -> String {
+        let manager = TerminalManager::default();
+        let (send, receive) = mpsc::channel();
+        let sub = manager.attach_checked(target, || {
+            let mut cmd = CommandBuilder::new("/bin/bash");
+            cmd.args(["-c", &ASKING_CLIENT.replace("WAIT", wait)]);
+            cmd
+        }, SHELL_SIZE, Arc::new(move |bytes| { let _ = send.send(bytes); })).unwrap();
+        let screen = receive.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert!(manager.detach(sub).unwrap().reaped);
+        String::from_utf8_lossy(&screen).into_owned()
+    }
+
+    #[test]
+    fn a_local_client_is_answered_while_it_waits() {
+        let screen = screen_of_asking_client("fake-asking:p1", "8");
+        assert!(screen.contains("got:[?1016;2$y[?1;2:end"), "{screen:?}");
+        assert!(!screen.contains("\x1b[?1016$p") && !screen.contains("\x1b[c"), "{screen:?}");
+    }
+
+    #[test]
+    fn a_remote_client_gets_no_answer_that_could_come_late() {
+        let screen = screen_of_asking_client("remote:linuxbox:w1:p1", "1");
+        assert!(screen.contains("got::end"), "{screen:?}");
+        assert!(!screen.contains("\x1b[?1016$p") && !screen.contains("\x1b[c"), "{screen:?}");
     }
 
     #[test]
