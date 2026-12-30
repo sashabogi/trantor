@@ -4,6 +4,24 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.180 (2026-12-30)
+
+- The terminal no longer stays blank when you open it. If it can't connect, it tries again by itself for ten seconds, then shows a "Try again" button.
+- A search result in Settings scrolls to its setting.
+- The window for pins on a screenshot is whole in small windows too, and opens again with your pins in place.
+- The open button of a question in the Inbox goes to the conversation it belongs to.
+- Feedback from hooks no longer shows up in Chat.
+- This needs CLI 0.18.297.
+
+## CLI 0.18.297 (2026-12-30)
+
+- An agent keeps running when the hub refuses its question. A contract for a card that isn't assigned to it waits, the sender hears why, and the work starts after the assignment.
+- An agent that really fails signs off, so the board no longer calls it online.
+- The hub cleans up in small steps and writes its big records outside the planning lock, so requests don't wait for it.
+- `trantor project remove` works from any folder.
+- `trantor uninstall` also removes the plugin files, the tool permission and the marketplace entry. Your own settings stay as they are.
+- In a plain Linux terminal, the notice before a handoff says which command continues.
+
 ## Trantor 2.1.179 (2026-12-30)
 
 - Live is a library now. Every film, picture, sound, model and page a project made has one place, with its newest version in front and the older ones behind it.
