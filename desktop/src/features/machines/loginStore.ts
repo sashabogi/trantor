@@ -4,11 +4,15 @@ import { listen } from "@tauri-apps/api/event";
 import { machineApi } from "./api";
 import type { AgentId } from "./onboardingTypes";
 
-export type Login = { machine: string; agent: AgentId; state: "waiting" | "signed-in" | "failed" | "cancelled"; sub?: number; output: string; error?: string };
+/** The machine this app runs on: no saved machine can have an empty label. */
+export const HERE = "";
+/** `at`: when it ended, in milliseconds. */
+export type Login = { machine: string; agent: AgentId; state: "waiting" | "signed-in" | "failed" | "cancelled"; sub?: number; output: string; error?: string; at?: number };
 type Handle = { sub: number; stop: () => Promise<void> };
 export type LoginTransport = {
   open: (machine: string, agent: AgentId, bytes: (bytes: Uint8Array) => void, ended: (code: number | null) => void) => Promise<Handle>;
-  check: (machine: string, agent: AgentId) => Promise<boolean>;
+  /** `ended`: the exit code once the sign-in command is through. */
+  check: (machine: string, agent: AgentId, ended?: number | null) => Promise<boolean>;
 };
 const DEADLINE = 600_000;
 // Output stays in memory only, bounded, and is discarded on retry. Never log sign-in output.
@@ -35,7 +39,7 @@ export function createMachineLogins(transport: LoginTransport) {
     const finish = async (state: Login["state"], error?: string) => {
       if (closed) return;
       closed = true; clearInterval(poll); clearTimeout(deadline);
-      update({ state, error });
+      update({ state, error, at: Date.now() });
       try { await handle?.stop(); }
       catch { update({ state: "failed", error: "The sign-in terminal could not be stopped. Quit Trantor before trying again." }); }
       finally { running.delete(key); }
@@ -44,7 +48,7 @@ export function createMachineLogins(transport: LoginTransport) {
       if (closed || checking) return;
       checking = true;
       try {
-        const signedIn = await transport.check(machine, agent);
+        const signedIn = await transport.check(machine, agent, ended);
         // Signing in again: the old sign-in proves nothing, only the command's own success does.
         before ??= signedIn && ended === undefined;
         if (signedIn && (!before || ended === 0)) { await finish("signed-in"); return; }
@@ -59,7 +63,10 @@ export function createMachineLogins(transport: LoginTransport) {
       handle = await transport.open(machine, agent, bytes => { if (!closed) update({ output: (row.output + decoder.decode(bytes, { stream: true })).slice(-32_768) }); }, code => { ended = code; void check(); });
       if (closed) await handle.stop();
       else { update({ sub: handle.sub }); void check(); }
-    } catch { await finish("failed", "Could not open the sign-in terminal. Check the machine's connection and try again."); }
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      await finish("failed", machine === HERE ? `Could not open the sign-in. ${why}` : "Could not open the sign-in terminal. Check the machine's connection and try again.");
+    }
   }
   return {
     get, start, snapshot: () => rows,
@@ -68,7 +75,8 @@ export function createMachineLogins(transport: LoginTransport) {
   };
 }
 const transport: LoginTransport = {
-  check: async (machine, agent) => (await machineApi.show(machine)).agents.some(row => row.id === agent && row.signedIn === true),
+  // Here the command itself is waited for. Asking every plan for its state every three seconds would use them up.
+  check: async (machine, agent, ended) => machine === HERE ? ended === 0 : (await machineApi.show(machine)).agents.some(row => row.id === agent && row.signedIn === true),
   open: async (machine, agent, bytes, ended) => {
     let sub: number | undefined;
     const exits = new Map<number, number | null>();

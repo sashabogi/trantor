@@ -49,7 +49,7 @@ test("a cut naming resumes where it stopped, and an update names only the change
   const namedUnits = map1.parts.filter((p) => /^The \w+ crew$/.test(p.name)).length +
     map1.files.filter((f) => f.name.endsWith(" card")).length;
   assert.equal(namedUnits, 2, "two files named before the part batch is cut");
-  assert.ok(map1.missing.some((m) => /previous or fallback name/.test(m.why)), "cut-off names are admitted in missing");
+  assert.ok(map1.missing.some((m) => /parts need a description/.test(m.why)), "cut-off names are admitted in missing");
 
   // resume with a full budget: everything is named; nothing already named is asked again
   let asked = 0;
@@ -93,7 +93,7 @@ test("without the operator's yes there is no model call at all", async t => {
   assert.equal(called, 0);
   assert.equal(result.byModel, false);
   const map = loadMap("mapnoagent", env);
-  assert.ok(map.missing.some((m) => /map\.namer|--with/.test(m.why)));
+  assert.ok(map.missing.some((m) => /Choose a signed-in plan/.test(m.why)));
 });
 
 test("the CLI smoke: trantor map show prints the map", async t => {
@@ -117,8 +117,9 @@ test("an agent-free update keeps descriptions and leaves changed files pending",
   writeFileSync(join(root,"server/new.mjs"),'export const added = true;\n');
   const result=await makeMap({root,env,project:"keepnames",yes:true,runCall:()=>assert.fail("agent-free update")});
   assert.equal(result.map.files.find(f=>f.path==="server/index.mjs").name,"The index.mjs card");
-  assert.ok(result.map.missing.some(m=>m.why.includes("server/index.mjs changed")));
-  assert.ok(result.map.missing.some(m=>m.why.includes("server/new.mjs") && m.why.includes("fallback")));
+  assert.equal(result.made,false);
+  assert.match(result.error,/saved map has been kept/);
+  assert.ok(!result.map.files.some(f=>f.path==="server/new.mjs"));
   const prompts=[];
   const answer=fakeCli(99);
   await makeMap({root,env,project:"keepnames",yes:true,withAgent:"kimi",runCall:p=>{prompts.push(p);return answer(p);}});

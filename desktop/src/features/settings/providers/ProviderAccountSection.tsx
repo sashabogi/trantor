@@ -5,6 +5,8 @@ import { BrandGlyph } from "../../../shared/Avatar";
 import { chipFrom } from "../../fleet/balanceChips";
 import { stateLabel } from "./ProviderRow";
 import { providerPresentation } from "./providerPresentation";
+import type { SignInHere } from "../../machines/useSignInHere";
+import type { AgentId } from "../../machines/onboardingTypes";
 import type { ProviderAccountsApi, ProviderStatus } from "./providerStatus";
 
 type ProviderAccountSectionProps = {
@@ -16,7 +18,10 @@ type ProviderAccountSectionProps = {
   onChanged: () => Promise<void>;
   onRemove: () => void;
   onError: (message: string) => void;
+  /** The window on this Mac; without it the sign-in goes to a terminal in the project's Workspace. */
+  signIn?: SignInHere;
 };
+const WINDOWED: readonly AgentId[] = ["claude", "codex", "kimi"];
 
 function StatusLine({ status }: { status: ProviderStatus }) {
   const usage = status.usage ? chipFrom(status.usage) : null;
@@ -47,8 +52,10 @@ function SectionHeader({ status }: { status: ProviderStatus }) {
 }
 
 function SystemAccountSection(props: ProviderAccountSectionProps) {
-  const { status, project, api, busy, onBusy, onChanged, onRemove, onError } = props;
+  const { status, project, api, busy, onBusy, onChanged, onRemove, onError, signIn } = props;
+  const agent = WINDOWED.find(id => id === status.provider), waiting = agent !== undefined && signIn?.of(agent)?.state === "waiting";
   const login = async () => {
+    if (agent && signIn) { signIn.open(agent); return; }
     onBusy(true);
     try {
       await api.login(status.provider, project);
@@ -71,6 +78,9 @@ function SystemAccountSection(props: ProviderAccountSectionProps) {
           {busy ? <UIIcon icon={Loader2} size={12} className="animate-spin" /> : <UIIcon icon={Plus} size={12} />} Add Account
         </button>
       </div>
+      {waiting && signIn && <div role="status" className="flex flex-wrap items-center gap-2 text-[12px]"><span className="flex-1">Finish signing in in the window.</span>
+        <button type="button" className="tr-input" onClick={() => signIn.open(agent)}>Show the window</button>
+        <button type="button" className="tr-input" onClick={() => signIn.cancel(agent)}>Cancel</button></div>}
       <div className={`rounded-lg border px-3 py-2.5 ${status.auth.present ? "border-[color-mix(in_srgb,var(--color-tr-ok)_35%,var(--color-tr-edge))]" : "border-[var(--color-tr-edge)]"}`}>
         <div className="flex items-center gap-2">
           <span className="text-[13px] font-medium">System default</span>

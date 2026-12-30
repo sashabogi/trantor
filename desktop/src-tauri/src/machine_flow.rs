@@ -239,12 +239,27 @@ fn private_config(path: &std::path::Path) -> Result<(), String> {
     }
     Ok(())
 }
+/// The same sign-in on this computer. The CLI runs the provider's own command and exits with its result.
+fn local_login(agent: &str) -> Result<String, String> {
+    if !matches!(agent, "claude" | "codex" | "kimi") { return Err("Choose Claude, Codex or Kimi.".into()); }
+    Ok(format!("exec {}", crate::trantor_cli::shell_command(&["provider", "login", agent])))
+}
+/// An empty machine is this computer; no saved machine has an empty label.
 #[tauri::command]
 pub(crate) async fn machine_login_open(machine: String, agent: String, on_bytes: tauri::ipc::Channel<Vec<u8>>, app: tauri::AppHandle, terminals: tauri::State<'_, crate::terminal::TerminalManager>) -> Result<u64, String> {
-    let args = login_args(&machine, &agent, &registry()?, &crate::desktop_bus_dir())?;
-    private_config(std::path::Path::new(&args[1]))?;
-    let mut command = portable_pty::CommandBuilder::new("ssh");
-    command.args(args);
+    let mut command = if machine.is_empty() {
+        let line = local_login(&agent)?;
+        crate::trantor_cli::require_compatible().await?;
+        let mut shell = portable_pty::CommandBuilder::new("/bin/sh");
+        shell.args(["-c", line.as_str()]);
+        shell
+    } else {
+        let args = login_args(&machine, &agent, &registry()?, &crate::desktop_bus_dir())?;
+        private_config(std::path::Path::new(&args[1]))?;
+        let mut ssh = portable_pty::CommandBuilder::new("ssh");
+        ssh.args(args);
+        ssh
+    };
     command.env("TERM", "xterm-256color");
     let (ended, end) = oneshot::channel();
     let ended = Mutex::new(Some(ended));
@@ -362,6 +377,16 @@ mod tests {
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert!(private_config(&file).is_err());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn login_here_runs_the_cli_for_known_agents_only() {
+        for agent in ["claude", "codex", "kimi"] {
+            let line = local_login(agent).unwrap();
+            assert!(line.starts_with("exec '"));
+            assert!(line.ends_with(&format!("'provider' 'login' '{agent}'")));
+        }
+        assert!(local_login("agy").is_err());
+        assert!(local_login("codex;id").is_err());
     }
     #[test]
     fn login_uses_the_managed_account_and_fixed_commands() {

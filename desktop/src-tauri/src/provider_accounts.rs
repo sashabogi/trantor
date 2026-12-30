@@ -123,6 +123,15 @@ fn provider_action(provider: &str, action: &str) -> Result<(), String> {
     }
 }
 
+const MARKER: &str = "__TRANTOR_PROVIDER_LOGIN_";
+
+/// What the terminal is waited on for, and the line typed into it. The terminal echoes that line, so
+/// the marker stands in it only in two pieces: whole it appears first when the command is through.
+fn marked_line(command: &str, nonce: u128) -> (String, String) {
+    let (head, tail) = MARKER.split_at(MARKER.len() / 2);
+    (format!("{MARKER}{nonce}__"), format!("{command}; rc=$?; printf '\\n%s%s:%s\\n' '{head}' '{tail}{nonce}__' \"$rc\""))
+}
+
 fn login_blocking(provider: String, project: String, action: String) -> Result<(), String> {
     provider_action(&provider, &action)?;
     crate::trantor_cli::require_compatible_blocking()?;
@@ -177,9 +186,7 @@ fn login_blocking(provider: String, project: String, action: String) -> Result<(
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let marker = format!("__TRANTOR_PROVIDER_LOGIN_{nonce}__");
-    let provider_login = crate::trantor_cli::shell_command(&["provider", &action, &provider]);
-    let login = format!("{provider_login}; rc=$?; printf '\\n{marker}:%s\\n' \"$rc\"");
+    let (marker, login) = marked_line(&crate::trantor_cli::shell_command(&["provider", &action, &provider]), nonce);
     successful("herdr", &["pane", "run", &pane, &login], None)?;
     successful(
         "herdr",
@@ -285,6 +292,16 @@ mod tests {
         assert!(provider_action("codex", "login").is_ok());
         assert!(provider_action("codex", "install").is_err());
         assert!(provider_action("agy", "install; echo bad").is_err());
+    }
+
+    #[test]
+    fn the_typed_line_never_holds_the_marker_it_is_waited_on_with() {
+        let (marker, line) = marked_line("exit_with() { return 3; }; exit_with", 42);
+        assert_eq!(marker, "__TRANTOR_PROVIDER_LOGIN_42__");
+        assert!(!line.contains(&marker), "the terminal's echo would end the wait at once: {line}");
+        // Run for real, the same line does print it, with the command's own result.
+        let out = std::process::Command::new("/bin/sh").args(["-c", line.as_str()]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), format!("\n{marker}:3\n"));
     }
 
     #[test]

@@ -39,7 +39,7 @@ next make, and `show` says in `error` that the last run stopped.
 `byPlan` token estimates before a plan is chosen), live `progress`
 while a make runs, how far the project is `behind` the map, and the `error` of the last run,
 in words. If the chosen agent is not signed in, the first make saves no map and explains
-the failure. An older map keeps its descriptions while the failed work remains pending.
+the failure. If an update gets no new descriptions, the older map keeps its time, saved version and texts; the error explains what stopped the attempt. This also applies when no plan is chosen. An interrupted update can keep new descriptions, but the saved version and distance behind the project change only when the run finishes.
 
 ## The hub copy
 
@@ -49,7 +49,7 @@ people of that project read and write it, everyone else gets a refusal, and a ma
 megabytes is refused. Uploads use the project identity, and the hub saves the map in its
 JSON or Postgres store so it remains available after a restart.
 
-Small projects (fewer than 40 mapped files) are grouped by what the files do: pages people use, requests and answers, shared calculations, stored information, instructions and project tools. HTML and page scripts belong with the page; code that listens for requests belongs with the server. Shared code stays separate. Editable JSON, YAML, CSV, SQL, text and Markdown appear with descriptions, so a search can find where prices or timetables are set. Generated files, locks, hidden tool settings and files over 2 MiB are left out; the map reports the count.
+Small projects (fewer than 40 mapped files) are grouped by what the files do: pages people use, requests and answers, shared calculations, stored information, instructions and project tools. HTML and page scripts belong with the page; code that listens for requests belongs with the server. Shared code stays separate. Editable JSON, YAML, CSV, SQL, text and Markdown appear with descriptions, so a search can find where prices or timetables are set. Generated files, locks, hidden tool settings and files over 2 MiB are left out; the map reports the count, excluding internal project metadata and generated map notes.
 
 The quote and finished map count all mapped files. Progress counts the files selected for descriptions in this run, so a limited map or a small update can complete its bar. Progress also says whether it is describing files, parts, the project or actions. An update counts unchanged descriptions once. Plan quotes include each plan's estimate; the page names a plan only when its command and local sign-in are present. Without a usable login it asks you to sign in first.
 
@@ -62,3 +62,7 @@ Each run is limited to a quote of 400,000 tokens for its chosen plan. Above that
 Generated Graft notes are recognised by the content of their index and omitted with or without Git; a user's own folder named `graft` is retained. Package metadata contributes only its own `name` and `description`, like the README; no other package values are sent.
 
 For a large part, the description uses source comments or declarations spread across its folders, their file counts, and available file descriptions. Changes to any member cause the part to be checked again, even when that file is outside the bounded sample.
+
+When a file cannot be described, the map reports one count and the next update tries those files again. A description that only exceeds the short-text limit is shortened at a word boundary. Story questions keep the product areas and spread their source examples across entry points, so a large project does not lose later parts of the map.
+
+A story shows an answer travelling back to the part that asked for it. It can reverse a connection only when an earlier step in that story used it to ask for the answer.

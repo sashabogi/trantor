@@ -37,13 +37,15 @@ function Neighbours({ index, title, links, passive, none, go }: { index: MapInde
     {links.length > FEW && <details className="pmap-further"><summary>{links.length - FEW} more</summary><ul>{links.slice(FEW).map(row)}</ul></details>}</Part>;
 }
 
+/** The engine's line about files the plan was asked for and gave no usable text; without new commits no other button would try them. */
+const FAILED = /Update tries (?:it|them) again/;
 export function ProjectPanel({ index, retry, children }: { index: MapIndex; retry?: () => void; children: ReactNode }) {
-  const { stats, parts } = index.map, own = parts.filter(p => p.kind !== "outside"), bare = own.filter(p => !p.summary).length;
+  const { stats, parts } = index.map, own = parts.filter(p => p.kind !== "outside"), bare = own.filter(p => !p.summary).length, left = bare > 0 || index.map.missing.some(m => FAILED.test(m.why));
   return <aside className="pmap-panel" data-foot aria-label="About the project"><div>
     <div className="pmap-facts"><Fact value={stats.files} one="file" /><Fact value={stats.lines} one="line of code" many="lines of code" /><Fact value={stats.routes} one="request it answers" many="requests it answers" /></div>
     <p className="pmap-hint">Pick a part to see what it is, what it uses and who uses it.</p>
     <Missing index={index} id={null} />
-    {retry && bare > 0 && bare < own.length && <Button onClick={retry}>Try the missing ones again</Button>}</div>
+    {retry && left && bare < own.length && <Button onClick={retry}>Try the missing ones again</Button>}</div>
     {children}
   </aside>;
 }

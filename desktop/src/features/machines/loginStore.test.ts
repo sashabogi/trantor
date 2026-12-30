@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { createMachineLogins, type LoginTransport } from "./loginStore";
+import { createMachineLogins, HERE, type LoginTransport } from "./loginStore";
 afterEach(() => vi.useRealTimers());
 function fixture() {
   vi.useFakeTimers();
@@ -34,6 +34,13 @@ it("signing in again waits for the command instead of the old sign-in", async ()
   expect(w.store.get("fixture", "codex")?.state).toBe("waiting");
   w.exit(0); await vi.advanceTimersByTimeAsync(1);
   expect(w.store.get("fixture", "codex")?.state).toBe("signed-in");
+});
+it("hands the command's own result to the check, and says why this Mac could not open it", async () => {
+  const w = fixture(); await w.store.start(HERE, "claude"); w.exit(0); await vi.advanceTimersByTimeAsync(1);
+  expect(vi.mocked(w.transport.check).mock.calls.map(call => call[2])).toEqual([undefined, 0]);
+  vi.mocked(w.transport.open).mockRejectedValue("trantor CLI 0.1.0 is older than this app needs");
+  await w.store.start(HERE, "codex"); expect(w.store.get(HERE, "codex")?.error).toContain("older than this app needs");
+  await w.store.start("fixture", "codex"); expect(w.store.get("fixture", "codex")?.error).toContain("Check the machine's connection");
 });
 it("shows a failed command and supports retry", async () => {
   const w = fixture(); await w.store.start("fixture", "codex");

@@ -6,11 +6,14 @@ import {
   isTrantorCliCompatibilityMessage,
   useOnTrantorCliCompatible,
 } from "../../../shared/api/trantorCliCompatibility";
+import type { MachineLogins } from "../../machines/loginStore";
+import { useSignInHere } from "../../machines/useSignInHere";
 import { SettingsBoundary } from "../SettingsBoundary";
 
 type AccountsPaneProps = {
   project: string;
   api?: ProviderAccountsApi;
+  logins?: MachineLogins;
 };
 
 export function AccountsPane(props: AccountsPaneProps) {
@@ -21,7 +24,7 @@ export function AccountsPane(props: AccountsPaneProps) {
   );
 }
 
-function AccountsPaneContent({ project, api = providerAccountsApi }: AccountsPaneProps) {
+function AccountsPaneContent({ project, api = providerAccountsApi, logins }: AccountsPaneProps) {
   const [providers, setProviders] = useState<ProviderStatus[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [remove, setRemove] = useState<ProviderStatus | null>(null);
@@ -44,6 +47,7 @@ function AccountsPaneContent({ project, api = providerAccountsApi }: AccountsPan
   }, [api]);
 
   useEffect(() => { void load(); }, [load]);
+  const signIn = useSignInHere(() => { void load(); }, logins);
 
   useOnTrantorCliCompatible(isTrantorCliCompatibilityMessage(error), () => {
     setError("");
@@ -71,9 +75,10 @@ function AccountsPaneContent({ project, api = providerAccountsApi }: AccountsPan
         {providers?.map(provider => (
           <ProviderAccountSection key={provider.provider} status={provider} api={api} project={project}
             busy={busy === provider.provider} onBusy={value => setBusy(value ? provider.provider : null)}
-            onChanged={load} onRemove={() => setRemove(provider)} onError={showError} />
+            onChanged={load} onRemove={() => setRemove(provider)} onError={showError} signIn={signIn} />
         ))}
       </div>
+      {signIn.dialog}
       {remove ? <RemoveProviderSheet provider={remove} api={api} onClose={() => setRemove(null)} onError={showError} onRemoved={() => { setRemove(null); void load(); }} /> : null}
     </div>
   );

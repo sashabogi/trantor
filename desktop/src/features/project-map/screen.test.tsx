@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import shop from "../../../../test/fixtures/project-map.json";
+import { createMachineLogins, HERE, type MachineLogins } from "../machines/loginStore";
 import { createMapApi, type MapApi, type MapStatus } from "./api";
 import { GraphScreen } from "./GraphScreen";
 import { resetMapViewStates } from "./mapViewState";
@@ -15,11 +16,13 @@ import { MAKING_MS } from "./useProjectMap";
 const map = shop as ProjectMap;
 const NONE: MapStatus = { state: "none", map: null, estimate: { files: 2920, tokens: 1_480_000, with: "codex", plan: "ChatGPT plan (Codex)" }, progress: null, behind: null, error: null, here: true };
 const READY: MapStatus = { ...NONE, state: "ready", map, estimate: null };
-let host: HTMLDivElement, root: Root, said: string[];
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); host = document.createElement("div"); document.body.append(host); root = createRoot(host); said = []; });
-afterEach(() => { act(() => root.unmount()); host.remove(); resetMapViewStates(); clearMocks(); vi.useRealTimers(); vi.unstubAllGlobals(); });
-const fake = (answer: () => Promise<MapStatus>): MapApi => ({ show: answer, make: async (p, namer) => { said.push(["make", p, namer].filter(Boolean).join(" ")); }, update: async (p, namer) => { said.push(["update", p, namer].filter(Boolean).join(" ")); }, signIn: async (p, namer) => { said.push(`sign in ${p} ${namer}`); } });
-const show = (api: MapApi) => act(async () => { root.render(<GraphScreen base="http://hub" project="example-shop" api={api} openFile={p => said.push(`file ${p}`)} openCommit={s => said.push(`commit ${s}`)} ask={t => said.push(`ask ${t}`)} />); });
+let host: HTMLDivElement, root: Root, said: string[], logins: MachineLogins, exit: (code: number | null) => void;
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); host = document.createElement("div"); document.body.append(host); root = createRoot(host); said = [];
+  logins = createMachineLogins({ open: async (machine, agent, _bytes, ended) => { said.push(`sign in ${machine === HERE ? "here" : machine} ${agent}`); exit = ended; return { sub: 1, stop: async () => {} }; }, check: async (_machine, _agent, ended) => ended === 0 }); });
+afterEach(async () => { for (const agent of ["claude", "codex", "kimi"] as const) await logins.cancel(HERE, agent);
+  act(() => root.unmount()); host.remove(); resetMapViewStates(); clearMocks(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+const fake = (answer: () => Promise<MapStatus>): MapApi => ({ show: answer, make: async (p, namer) => { said.push(["make", p, namer].filter(Boolean).join(" ")); }, update: async (p, namer) => { said.push(["update", p, namer].filter(Boolean).join(" ")); } });
+const show = (api: MapApi) => act(async () => { root.render(<GraphScreen base="http://hub" project="example-shop" api={api} logins={logins} openFile={p => said.push(`file ${p}`)} openCommit={s => said.push(`commit ${s}`)} ask={t => said.push(`ask ${t}`)} />); });
 const button = (text: string) => [...host.querySelectorAll("button")].find(b => b.textContent?.includes(text) || b.getAttribute("aria-label") === text);
 const click = (text: string) => act(async () => { const b = button(text); if (!b) throw new Error(`no button ${text}`); b.click(); });
 const type = (label: string, text: string) => act(async () => {
@@ -194,10 +197,10 @@ describe("when a plan cannot do it", () => {
     expect(host.querySelector("h2")?.textContent).toBe("The map of example-shop could not be made");
     expect(host.querySelector('[role="alert"]')?.textContent).toBe("Claude isn't signed in on this Mac.");
     expect(host.querySelector("select")?.value).toBe("claude"); expect(host.textContent).toContain("about 7.7 thousand tokens of your Claude plan");
-    await click("Sign in to Claude"); await click("Try again");
+    await click("Sign in to Claude"); await click("Cancel sign-in"); await click("Close"); await click("Try again");
     await pick("kimi"); expect(host.textContent).toContain("about 33 thousand tokens of your Kimi Code plan"); expect(button("Sign in to")).toBeUndefined();
     await click("Try again");
-    expect(said).toEqual(["sign in example-shop claude", "make example-shop claude", "make example-shop kimi"]);
+    expect(said).toEqual(["sign in here claude", "make example-shop claude", "make example-shop kimi"]);
   });
   it("sees a run that fails at once with the same words, and does not wait for it", async () => {
     let answer = failed;
@@ -213,6 +216,48 @@ describe("when a plan cannot do it", () => {
     await click("Make the map"); await pick("codex"); expect(host.textContent).toContain("about 56 thousand tokens of your ChatGPT plan");
     await click("Make the map"); expect(said).toEqual(["make example-shop", "make example-shop codex"]);
   });
+  const OUTSIDE: MapStatus = { ...NONE, saved: "claude", estimate: { files: 4, tokens: 56_166, with: null, plan: null, byPlan, available: ["codex"], possible: ["claude", "codex"] } };
+  const INSIDE: MapStatus = { ...OUTSIDE, estimate: { files: 4, tokens: 7_666, with: "claude", plan: "Claude plan", byPlan, available: ["claude", "codex"], possible: ["claude", "codex"] } };
+  const dialog = () => host.querySelector('[role="dialog"]'), page = () => host.querySelector(".pmap-start")?.textContent ?? "";
+  it("keeps the saved plan in the field while it is signed out, and says so", async () => {
+    await show(fake(async () => OUTSIDE));
+    expect(host.querySelector("select")?.value).toBe("claude"); expect(host.querySelector("select")?.selectedOptions[0]?.textContent).toBe("Claude plan (Claude Code), not signed in");
+    expect(page()).toContain("Claude isn't signed in on this Mac."); expect(page()).toContain("about 7.7 thousand tokens of your Claude plan");
+    expect(button("Sign in to Claude")).toBeDefined(); expect(button("Sign in to Codex")).toBeUndefined();
+  });
+  it("opens the sign-in over the page, checks again when it ends, and is ready to make the map", async () => {
+    let answer = OUTSIDE, hold: (() => void) | undefined;
+    const reads = vi.fn(async () => { if (reads.mock.calls.length > 1) await new Promise<void>(go => { hold = go; }); return answer; });
+    await show(fake(reads)); await click("Sign in to Claude");
+    expect(dialog()?.textContent).toContain("Sign in to Claude on this Mac"); expect(page()).toContain("Finish signing in to Claude in the window."); expect(button("Make the map")).toBeUndefined();
+    await click("Close"); expect(dialog()).toBeNull(); expect(page()).toContain("Finish signing in to Claude in the window.");
+    await click("Show the window"); expect(dialog()).not.toBeNull(); expect(said).toEqual(["sign in here claude"]);
+    answer = INSIDE; await act(async () => { exit(0); });
+    expect(dialog()).toBeNull(); expect(page()).toContain("Checking the sign-in…");
+    await act(async () => { hold?.(); });
+    expect(page()).toContain("Claude is signed in."); expect(page()).not.toContain("isn't signed in"); expect(button("Sign in to")).toBeUndefined();
+    await click("Make the map"); expect(said).toEqual(["sign in here claude", "make example-shop"]);
+  });
+  it.each([["is cancelled", () => click("Cancel")], ["fails", () => act(async () => { exit(1); })]])("says that it isn't signed in yet when the sign-in %s", async (_, end) => {
+    await show(fake(async () => OUTSIDE)); await click("Sign in to Claude"); await click("Close"); await end();
+    expect(page()).toContain("Claude isn't signed in yet."); expect(button("Sign in to Claude")).toBeDefined();
+  });
+  it("forgets the failed run's reason once somebody signed in after it, over a map too", async () => {
+    let answer: MapStatus = { ...INSIDE, error: OUT, progress: { done: 0, total: 8, startedAt: "2026-01-01T00:00:00Z" } };
+    await show(fake(async () => answer)); expect(host.querySelector("h2")?.textContent).toContain("could not be made");
+    await click("Sign in to Claude"); await act(async () => { exit(0); });
+    expect(host.querySelector("h2")?.textContent).toBe("example-shop has no map yet"); expect(page()).toContain("Claude is signed in."); expect(button("Make the map")).toBeDefined();
+    act(() => root.unmount()); root = createRoot(host); answer = { ...answer, state: "ready", map };
+    await show(fake(async () => answer)); expect(host.querySelector('[role="alert"]')?.textContent?.trim()).toBe("The update did not work. This is the map from before.");
+    await click("Update the map"); expect(said[said.length - 1]).toBe("update example-shop");
+    // A run that fails for it after that sign-in counts again.
+    act(() => root.unmount()); root = createRoot(host); answer = { ...answer, progress: { done: 0, total: 8, startedAt: "2999-01-01T00:00:00Z" } };
+    await show(fake(async () => answer)); expect(host.querySelector('[role="alert"]')?.textContent).toContain("Claude isn't signed in on this Mac.");
+  });
+  it("calls a whole map whose update failed the one from before, whatever its date", async () => {
+    await show(fake(async () => ({ ...READY, error: OUT, progress: { done: 0, total: 8, startedAt: "2020-01-01T00:00:00Z", phase: "finished" } })));
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("The update did not work. This is the map from before."); expect(host.textContent).not.toContain("not finished");
+  });
   it("does not lend one plan's tokens to another", async () => {
     await show(fake(async () => ({ ...NONE, estimate: { files: 4, tokens: 7_666, with: "claude", plan: "Claude plan" } }))); await pick("kimi");
     expect(host.textContent).toContain("How much of your Kimi Code plan that takes could not be worked out."); expect(host.textContent).not.toContain("7.7");
@@ -220,7 +265,7 @@ describe("when a plan cannot do it", () => {
   it("keeps the old map when an update fails, says why, and tries again", async () => {
     await show(runs(() => ({ ...READY, behind: { commits: 0, files: 0 }, error: OUT, estimate: { files: 4, tokens: 1, with: "claude", plan: null } })));
     expect(host.querySelector('[data-part="server"]')).not.toBeNull();
-    expect(host.querySelector('[role="alert"]')?.textContent).toBe("The map could not be updated. This is the one from before. Claude isn't signed in on this Mac.");
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("The update did not work. This is the map from before. Claude isn't signed in on this Mac.");
     await click("Try again"); await pick("codex"); await click("Try again");
     expect(said).toEqual(["update example-shop", "update example-shop codex"]);
   });
@@ -231,6 +276,14 @@ describe("when a plan cannot do it", () => {
     act(() => root.unmount()); root = createRoot(host); answer = bare(id => id === "server");
     await show(runs(() => answer)); expect(host.querySelector(".pmap-notice")).toBeNull(); await click("Try the missing ones again");
     expect(said).toEqual(["update example-shop codex", "update example-shop"]);
+  });
+  it.each(["1 file could not be described. Update tries it again.", "7 files could not be described. Update tries them again."])("has a button for files that failed, also without new commits: %s", async why => {
+    await show(runs(() => ({ ...READY, behind: { commits: 0, files: 0 }, map: { ...map, missing: [{ part: null, why }] } })));
+    expect(button("Update")).toBeUndefined(); await click("Try the missing ones again"); expect(said).toEqual(["update example-shop"]);
+  });
+  it("has no such button for files that were left out to spare the plan", async () => {
+    await show(runs(() => ({ ...READY, behind: { commits: 0, files: 0 }, map: { ...map, missing: [{ part: null, why: "2,943 less used files have no description yet, to keep the use of your plan down." }] } })));
+    expect(button("Try the missing ones again")).toBeUndefined();
   });
   it("says which stage it is at when all files are read", async () => {
     await show(fake(async () => ({ ...NONE, state: "making", progress: { done: 4, total: 4, startedAt: "", phase: "flows" } })));
@@ -278,6 +331,10 @@ describe("a big project, and a map that is there before its run is through", () 
     answer = BEFORE; await act(async () => { await vi.advanceTimersByTimeAsync(MAKING_MS); });
     expect(panel()).toContain("Placing an order"); expect(panel()).not.toContain("still being made");
   });
+  it.each([["Updating the map…", map.flows], ["Working on the map…", []]])("does not go back to looking through files when a run ends or an update begins: %s", async (text, flows) => {
+    await show(fake(async () => partial({ state: "making", map: { ...map, flows }, progress: { done: 9, total: 9, startedAt: BEGAN, phase: "finished" } })));
+    expect(host.querySelector(".pmap-progress")?.textContent).toBe(text);
+  });
   it("calls a first map that was cut off unfinished, not the one from before, and goes on with it", async () => {
     await show(fake(async () => partial({ error: "The last run stopped before it finished. The next one goes on from there." })));
     const notice = host.querySelector('[role="alert"]')?.textContent;
@@ -291,7 +348,8 @@ describe("the way to the engine", () => {
   type Call = { args: string[]; project: string };
   it("reads, makes and updates through the command line, in the project's own folder", async () => {
     const calls: Call[] = [];
-    mockIPC((_, args) => {
+    mockIPC((command, args) => {
+      if (command === "config_command") return "{}";
       // SAFETY: the bridge under test always sends these two fields.
       calls.push(args as Call);
       return JSON.stringify(calls.length === 1 ? { state: "ready", map } : { started: true });
@@ -313,6 +371,20 @@ describe("the way to the engine", () => {
     expect((await createMapApi("http://hub").show("example-shop")).estimate).toBeNull();
     estimate = { files: 9, tokens: 4000, with: null, plan: null };
     expect((await createMapApi("http://hub").show("example-shop")).estimate).toEqual(estimate);
+  });
+  it("reads the saved plan itself when the engine names none", async () => {
+    const asked: string[] = [];
+    let value = "claude", named: string | null = null;
+    mockIPC((command, args) => {
+      // SAFETY: the config command sends its words as "args".
+      const words = (args as Call).args.join(" ");
+      if (command === "config_command") { asked.push(words); return JSON.stringify({ value }); }
+      return JSON.stringify({ state: "none", map: null, estimate: { files: 9, tokens: 4000, with: named, plan: null } });
+    });
+    const api = createMapApi("http://hub");
+    expect((await api.show("example-shop")).saved).toBe("claude"); expect(asked).toEqual(["--json -- get projects.example-shop.map.namer"]);
+    value = "auto"; expect((await api.show("example-shop")).saved).toBeNull();
+    named = "codex"; await api.show("example-shop"); expect(asked).toHaveLength(2);
   });
   it("saves the plan somebody chose for this project before it starts", async () => {
     const ran: string[] = [];

@@ -1,8 +1,7 @@
 // The map comes from the engine on the machine that has the project (#19033), through the same CLI bridge the
 // Workspace uses. A project that isn't on this Mac shows the copy the hub keeps.
 import { invoke } from "@tauri-apps/api/core";
-import { configSet } from "../../shared/api/config";
-import { createProviderAccountsApi } from "../settings/providers/providerStatus";
+import { configGet, configSet } from "../../shared/api/config";
 import type { JsonValue } from "../../shared/api/client";
 import type { ProjectMap } from "./model";
 
@@ -18,12 +17,12 @@ export type MapStatus = {
   progress: { done: number; total: number; startedAt: string; phase?: string; pause?: { reason: string; retryAt: string | null } | null } | null;
   behind: { commits: number; files: number } | null;
   error: string | null;
+  /** The plan saved for this project when the estimate names none, because that plan isn't signed in. */
+  saved?: MapNamer | null;
   /** False when the project isn't on this Mac, so nothing can be read or made here. */
   here: boolean;
 };
-export type MapApi = { show: (project: string) => Promise<MapStatus>; make: (project: string, namer?: MapNamer) => Promise<void>; update: (project: string, namer?: MapNamer) => Promise<void>;
-  /** Opens the plan's own sign-in in the project's Workspace; ends when that ends. */
-  signIn: (project: string, namer: MapNamer) => Promise<void> };
+export type MapApi = { show: (project: string) => Promise<MapStatus>; make: (project: string, namer?: MapNamer) => Promise<void>; update: (project: string, namer?: MapNamer) => Promise<void> };
 
 const SCHEMA = "trantor/project-map@1";
 const EMPTY: MapStatus = { state: "none", map: null, estimate: null, progress: null, behind: null, error: null, here: true };
@@ -62,6 +61,12 @@ export function createMapApi(base: string): MapApi {
     if (namer) await configSet(`projects.${project}.map.namer`, namer);
     await run(project, [what, "--yes", "--background"]);
   };
+  // The engine names no plan while the saved one is signed out; the choice is still the person's.
+  const withSaved = async (project: string, status: MapStatus): Promise<MapStatus> => {
+    if (status.state === "making" || status.estimate?.with) return status;
+    const value = await configGet(`projects.${project}.map.namer`).then(entry => entry.value, () => null);
+    return { ...status, saved: PLANS.find(p => p.value === value)?.value ?? null };
+  };
   const copy = async (project: string): Promise<MapStatus> => {
     const answer = await invoke<{ status: number; body: string }>("hub_request", { base, method: "GET", path: `/project-map?${new URLSearchParams({ project })}`, body: null });
     if (answer.status === 404) return { ...EMPTY, here: false };
@@ -71,7 +76,7 @@ export function createMapApi(base: string): MapApi {
   };
   return {
     show: async project => {
-      try { return readStatus(await run(project, ["show"])); }
+      try { return await withSaved(project, readStatus(await run(project, ["show"]))); }
       catch (error) {
         if (/No local checkout/.test(String(error))) return copy(project);
         throw error;
@@ -79,6 +84,5 @@ export function createMapApi(base: string): MapApi {
     },
     make: (project, namer) => go("make", project, namer),
     update: (project, namer) => go("update", project, namer),
-    signIn: (project, namer) => createProviderAccountsApi().login(namer, project),
   };
 }

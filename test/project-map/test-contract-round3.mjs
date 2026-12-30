@@ -186,7 +186,7 @@ console.log((${answer.toString()})(prompt).stdout);
   assert.ok(made.files.every(file => file.summary && file.short), "the real response form names both files");
   for (let i = 0; i < 100 && existsSync(lockFile); i++) await new Promise((r) => setTimeout(r, 100));
   assert.ok(!existsSync(lockFile), "the lock is released at the end");
-  assert.ok(JSON.parse(readFileSync(mapFile,"utf8")).missing.some(item=>item.why.includes("The sample does not identify its intended users.")),"the completed summary answer is decoded too");
+  assert.ok(JSON.parse(readFileSync(join(dirname(mapFile),"naming-state.json"),"utf8")).projectSummary.missing.includes("The sample does not identify its intended users."),"the completed summary answer is decoded too");
   await new Promise((r) => setTimeout(r, 500));
   assert.throws(() => process.kill(pid, 0), "no process is left behind");
 });

@@ -45,7 +45,7 @@ test('malformed or missing items retry once, then preserve valid siblings',async
     return {ok:true,stdout:forms.codex({files:{'shop/order-0.mjs':description,'shop/order-1.mjs':{...description,short:'x'.repeat(71)}}})};
   }});
   assert.equal(prompts.length,4); assert.doesNotMatch(prompts[1],/## file: shop\/order-0.mjs/);
-  assert.equal(result.failed,1); assert.ok(result.missing.some(m=>m.why.includes('order-1.mjs')));
+  assert.equal(result.failed,1); assert.ok(result.missing.some(m=>m.why==='1 file could not be described. Update tries it again.'));
 });
 test('resume reuses validated source and parts; changed file alone is sent next',async t=>{
   const options=fixture(t),prompts=[];
@@ -64,7 +64,7 @@ test('no agent keeps good names and admits new or changed files',async t=>{
   const result=await nameProject({...options,agent:null,previous,runCall:()=>assert.fail('must not call')});
   assert.equal(result.files['shop/order-0.mjs'].name,description.name);
   assert.equal(result.parts.shop.summary,description.summary);
-  assert.ok(result.missing.some(m=>m.why.includes('order-1.mjs')));
+  assert.ok(result.missing.some(m=>/files need a description/.test(m.why)));
 });
 test('auto chooses most remaining across healthy fresh plans, ignoring scoped bonuses',async()=>{
   const row=(provider,used,extra={})=>({provider,ok:true,ageMs:10,windows:[{usedPct:used}],...extra});
@@ -117,7 +117,7 @@ test('an update without an agent leaves changed names pending for the next agent
 test('exhausted rate retries keep remaining names pending',async t=>{
   const options=fixture(t,210); let calls=0, time=0;
   const result=await nameProject({...options,concurrency:1,retryOptions:{now:()=>time,sleep:async ms=>{time+=ms;}},runCall:async()=>{calls++;return {ok:false,stdout:'{"type":"error","message":"429 Too Many Requests"}'};}});
-  assert.equal(calls,6); assert.equal(result.failed,211); assert.ok(result.missing.length>=211);
+  assert.equal(calls,6); assert.equal(result.failed,211); assert.ok(result.missing.some(m=>m.why==='210 files could not be described. Update tries them again.'));
 });
 test('fake executable CLIs return the recorded Claude, Codex and Kimi wire forms',async t=>{
   const {runCli}=await import('../../lib/project-map/naming-cli.mjs');

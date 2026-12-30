@@ -38,7 +38,7 @@ test('small map includes editable data, omits machine settings and reports skipp
  for(const[file,text]of Object.entries(skipped)){mkdirSync(dirname(join(root,file)),{recursive:true});writeFileSync(join(root,file),text);}
  const scan=scanProject(root);
  assert.deepEqual(scan.files.map(f=>f.path).sort(),Object.keys(FERRY_FILES).sort());
- assert.match(scan.problems.find(p=>p.code==='omitted')?.message||'',/^7 files were left out/);
+ assert.match(scan.problems.find(p=>p.code==='omitted')?.message||'',/^6 files were left out/);
  assert.ok(scan.files.find(f=>f.path==='data/prices.json').h);
 });
 

@@ -34,7 +34,7 @@ Every shortcut, grouped into **Go to**, **Search**, **View**, and **Commands**. 
 
 Provider logins, API keys, and live connection state. Key storage depends on the provider and machine (OS Keychain, a file, or no saved key). All providers are optional: Trantor works with whichever logins and keys you already have.
 
-- **System logins** (**Claude**, **Codex**, **Kimi Code**, **Qwen**, **Antigravity (agy)**): show connection state and plan usage, with **Add Account**, **Refresh**, and **Remove login** where supported.
+- **System logins** (**Claude**, **Codex**, **Kimi Code**, **Qwen**, **Antigravity (agy)**): show connection state and plan usage, with **Add Account**, **Refresh**, and **Remove login** where supported. For Claude and Codex, **Add Account** opens the sign-in in a window over the page.
 - **API-key providers** (**Z.ai (GLM)**, **DeepSeek**, **OpenRouter**, **Moonshot**, **DeepSeek Harness**): **Verify and save** tests a key live before storing it and displays balance or quota status.
 - **Low-balance and quota alerts**:
   - **Low balance thresholds** per currency (`lowBalance.USD` default `5`, `lowBalance.CNY` default `35`, `lowBalance.EUR` default `5`, plus any three-letter currency code via `lowBalance.<currency>`).

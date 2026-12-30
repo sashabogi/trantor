@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AccountsPane } from "./AccountsPane";
 import { createProviderAccountsApi, providerStatus, providerVerify, PROVIDER_STATES, type ProviderAccountsApi, type ProviderState, type ProviderStatus } from "./providerStatus";
 import { publishTrantorCliCompatibility } from "../../../shared/api/trantorCliCompatibility";
+import { createMachineLogins, type MachineLogins } from "../../machines/loginStore";
 import { stateLabel } from "./ProviderRow";
 
 // SAFETY: React's act() reads this flag off globalThis; the cast adds the one key TS does not know.
@@ -22,6 +23,8 @@ const row = (state: ProviderState, index = 0): ProviderStatus => ({
   usage: state === "connected" ? { provider: "codex", label: "Codex", kind: "subscription", ok: true, low: false, plan: "Pro" } : null,
   actions: state === "connected" ? ["login", "recheck", "remove"] : ["paste-key", "recheck", "remove"],
 });
+
+const signedOutAgy: ProviderStatus = { ...row("not_logged_in"), provider: "agy", label: "Gemini (Antigravity)", connect: "cli-login" };
 
 const apiFor = (providers: ProviderStatus[]) => ({
   status: vi.fn(async () => ({ available: true as const, providers })),
@@ -58,9 +61,9 @@ describe("Settings Accounts pane", () => {
     host.remove();
   });
 
-  const mount = async (api: ProviderAccountsApi) => {
+  const mount = async (api: ProviderAccountsApi, logins?: MachineLogins) => {
     await act(async () => {
-      root.render(<AccountsPane project="drills" api={api} />);
+      root.render(<AccountsPane project="drills" api={api} logins={logins} />);
       await Promise.resolve();
     });
   };
@@ -169,17 +172,17 @@ describe("Settings Accounts pane", () => {
   });
 
   it("renders an action-time compatibility rejection in the existing banner", async () => {
-    const api = apiFor([row("connected")]);
+    const api = apiFor([signedOutAgy]);
     api.login.mockRejectedValue(new Error("trantor CLI 0.18.46 is older than this app needs (0.18.47)"));
     await mount(api);
 
-    await click(button("Add Account"));
+    await click(button("Sign in"));
 
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("trantor CLI 0.18.46 is older than this app needs (0.18.47)");
 
     await act(async () => { publishTrantorCliCompatibility(compatibleCli); await Promise.resolve(); });
     expect(host.querySelector('[role="alert"]')).toBeNull();
-    expect(host.querySelector('[data-provider="codex"]')).toBeTruthy();
+    expect(host.querySelector('[data-provider="agy"]')).toBeTruthy();
   });
 
   it("clears the older-CLI status error and reloads as soon as a compatibility check passes", async () => {
@@ -220,14 +223,25 @@ describe("Settings Accounts pane", () => {
     expect(section?.querySelector(`a[aria-label="${status.label} documentation"]`)).toBeTruthy();
   });
 
+  it("opens the sign-in for Codex over the page and re-probes when it ends", async () => {
+    const api = apiFor([row("connected")]);
+    let exit: (code: number) => void = () => {};
+    const logins = createMachineLogins({ open: async (_machine, _agent, _bytes, ended) => { exit = ended; return { sub: 1, stop: async () => {} }; }, check: async (_machine, _agent, ended) => ended === 0 });
+    await mount(api, logins); await click(button("Add Account"));
+    expect(host.querySelector('[role="dialog"]')?.textContent).toContain("Sign in to Codex on this Mac");
+    expect(host.textContent).toContain("Finish signing in in the window."); expect(api.login).not.toHaveBeenCalled(); expect(api.status).toHaveBeenCalledTimes(1);
+    await act(async () => { exit(0); });
+    expect(host.querySelector('[role="dialog"]')).toBeNull(); expect(host.textContent).not.toContain("Finish signing in"); expect(api.status).toHaveBeenCalledTimes(2);
+  });
+
   it("re-probes only after the provider login pane exits", async () => {
-    const status = row("connected");
+    const status = signedOutAgy;
     const api = apiFor([status]);
     let finishLogin: (() => void) | undefined;
     api.login.mockImplementation(() => new Promise(resolve => { finishLogin = resolve; }));
     await mount(api);
-    await click(button("Add Account"));
-    expect(api.login).toHaveBeenCalledWith("codex", "drills");
+    await click(button("Sign in"));
+    expect(api.login).toHaveBeenCalledWith("agy", "drills");
     expect(api.status).toHaveBeenCalledTimes(1);
     await act(async () => { finishLogin?.(); await Promise.resolve(); });
     expect(api.status).toHaveBeenCalledTimes(2);

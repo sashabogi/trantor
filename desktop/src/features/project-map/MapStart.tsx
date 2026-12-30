@@ -1,7 +1,7 @@
 import { Map as MapIcon } from "lucide-react";
 import { Icon } from "../../v2/ui/Icon";
 import type { MapNamer, MapStatus } from "./api";
-import { PlanButtons, PlanField, usePlan } from "./MapPlan";
+import { PlanButtons, PlanField, usePlan, type PlanSignIn } from "./MapPlan";
 import { counted } from "./model";
 
 const rough = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 2, notation: "compact", compactDisplay: "long" });
@@ -16,7 +16,7 @@ export function MapProgress({ status, updating }: { status: MapStatus; updating:
   const counts = progress !== null && progress.total > 0 && progress.done < progress.total, again = new Date(progress?.pause?.retryAt ?? "");
   const phase = progress?.phase === "parts" || progress?.phase === "summary" || progress?.phase === "flows" ? PHASE[progress.phase] : null;
   const text = progress?.pause ? `The plan takes no more questions for now. ${Number.isNaN(again.getTime()) ? "What was read is kept." : `It goes on at ${clock.format(again)}.`}`
-    : phase ?? (!counts ? (updating ? "Updating the map…" : "Looking through the files…") : `${updating ? "Updating the map" : "Reading the files and describing them"}: ${progress.done.toLocaleString("en-US")} of ${progress.total.toLocaleString("en-US")} done`);
+    : phase ?? (!counts ? (updating ? "Updating the map…" : progress?.phase === "finished" ? "Working on the map…" : "Looking through the files…") : `${updating ? "Updating the map" : "Reading the files and describing them"}: ${progress.done.toLocaleString("en-US")} of ${progress.total.toLocaleString("en-US")} done`);
   return <div className="pmap-progress" role="status"><span>{text}</span>
     {counts && <progress max={progress.total} value={progress.done} aria-label="How far the map is" />}</div>;
 }
@@ -29,8 +29,8 @@ function readsText(estimate: MapStatus["estimate"], plan: MapNamer): string {
 }
 
 /** The one page a project without a map has: what a map is, what it takes, who writes it, and what to do when a run failed. */
-export function MapStart({ project, status, error, make, signIn }: { project: string; status: MapStatus; error: string; make: (namer?: MapNamer) => Promise<void>; signIn: (namer: MapNamer) => Promise<void> }) {
-  const choice = usePlan(status, error), { estimate } = status, { trouble, tokens, label } = choice, failed = trouble !== null && trouble.kind !== "other";
+export function MapStart({ project, status, error, make, signIn }: { project: string; status: MapStatus; error: string; make: (namer?: MapNamer) => Promise<void>; signIn: PlanSignIn }) {
+  const choice = usePlan(status, error, signIn), { estimate } = status, { trouble, tokens, label } = choice, failed = trouble !== null && trouble.kind !== "other";
   if (status.state === "making") return <div className="pmap-start"><Icon icon={MapIcon} size={20} /><h2>The map of {project} is being made</h2><MapProgress status={status} updating={false} /><p>You can go on working. It keeps going when you leave this page.</p></div>;
   return <div className="pmap-start"><Icon icon={MapIcon} size={20} />
     <h2>{failed ? `The map of ${project} could not be made` : `${project} has no map yet`}</h2>
@@ -41,10 +41,11 @@ export function MapStart({ project, status, error, make, signIn }: { project: st
       {trouble?.kind === "login" && <p>Sign in, or pick another plan. Then try again.</p>}
       {trouble?.kind === "limit" && <p>Pick another plan, or try again later.</p>}
       <PlanField choice={choice} />
+      {!trouble && choice.signedOut(choice.plan) && signIn.ended !== choice.plan && signIn.of(choice.plan)?.state !== "waiting" && <p>{choice.name} isn't signed in on this Mac. Sign in, or pick another plan.</p>}
       <p>{readsText(estimate, choice.plan)} {tokens === null ? `How much of your ${label} that takes could not be worked out.`
         : `That takes ${tokens < 1000 ? "less than a thousand" : `about ${rough.format(tokens)}`} tokens of your ${label}.`} Later only changed files are read again.</p>
       <p>Your {label} reads the code and the notes; of data files it gets only their structure.</p>
-      <PlanButtons choice={choice} label={failed || error ? "Try again" : trouble ? "Go on making the map" : "Make the map"} start={make} signIn={signIn} />
+      <PlanButtons choice={choice} label={failed || error ? "Try again" : trouble ? "Go on making the map" : "Make the map"} start={make} />
     </>}
   </div>;
 }

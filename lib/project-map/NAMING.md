@@ -17,7 +17,7 @@ update cannot accidentally mark an old description as current.
 The project summary uses the part descriptions, the first 60 README lines. It gives two plain sentences about the product and its users.
 Unknown purpose or audience is reported in missing, with the project's own description
 shown instead. Its cache changes when this evidence changes, including README-only
-edits; no-agent updates retain a matching summary or use the same honest fallback.
+edits; the engine keeps the entire saved map unchanged when an update has no naming plan.
 
 Codex and Kimi run in a fresh home and working directory with login stores linked,
 not copied. Claude also uses a fresh home when a credentials file is available.
@@ -77,3 +77,9 @@ parts no longer force a separate source call each.
 Large runs use a plan-specific 400,000-token ceiling. Every part receives bounded source evidence; file descriptions are selected by entry points, routes, incoming dependencies and recent changes. `describes` and `describesByPlan` expose the planned subset before approval. Deferred filenames persist in the checkpoint so unchanged files are not added automatically by update. Retry calls also consume the run allowance; capped file retries preserve the reserved allowance for parts and the project summary. Map planning scans dependency paths and routes without constructing an unused full symbol catalogue.
 
 Bounded part worksheets spread source comments or declarations across folders, include folder counts and available first-pass file texts, and use at most 3,900 characters per part. A hash of every member invalidates the part cache even if the sampled evidence is unchanged. Tests and fixtures rank after product files. Deferred counts use plain language and grouped digits.
+
+Story worksheets carry only part IDs, names and short descriptions, with product areas before supporting material and links ordered by weight. Source evidence follows entry chains across several areas. Invalid naming answers receive field-specific correction feedback; overlong short descriptions are cut at a word boundary. Rejection reasons stay in naming-state.json, while the visible map has one failed-file count and one deferred-file count. Pending failures remain eligible for the next update.
+
+Failed updates with no completed file or part descriptions leave the map bytes unchanged and record only the error in engine state. Progress identifies the new attempt so the screen can distinguish it from the old completed map. Partial updates may save newly completed descriptions, but keep the previous commit until the run finishes. Visible missing notices group files and parts and use plain guidance; model diagnostics stay in the naming checkpoint.
+
+Flow steps retain the actual direction of a reply. A reversed dependency is allowed only after a forward step between those parts in the same story and with explicit return/reply wording. Invalid steps reject the whole story rather than silently removing a step. Internal .trantor/.git metadata and recognised generated Graft notes do not contribute to the omitted-file notice.

@@ -1,9 +1,6 @@
-// Regression for #5998: `trantor provider add --help` treated the flag as a provider NAME — wrote a
-// '--help' provider into ~/.agent-bus/profile.json and a __HELP_API_KEY line into ~/.agent-bus/.env,
-// then printed "Seat ready." Any name-position argument that is flag-like ("--…") or the literal
-// 'help' must print the usage line and exit 1 WITHOUT touching profile.json, .env or opencode.json.
-// Same guard on `provider remove` and `profile set`. Hermetic: a fake $HOME per block, so the
-// writes (and the refusal to write) land in a temp dir.
+// #5998: `trantor provider add --help` wrote a '--help' provider and its key line. A name that is flag-like or
+// the literal 'help' must print the usage and exit 1 without touching profile.json, .env or opencode.json.
+// Same guard on `provider remove` and `profile set`. Hermetic: a fake $HOME per block takes the writes.
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -97,6 +94,13 @@ ok(nativeLogin.status === 0, `provider login codex: exit 0 (got ${nativeLogin.st
 const prof6 = JSON.parse(readFileSync(join(H6, ".agent-bus", "profile.json"), "utf8"));
 ok(prof6.providers.codex?.plan === "subscription" && prof6.providers.codex?.tier === "capped-sub",
   "provider login codex: successful login re-declares codex in the quota profile");
+
+// Plain `claude` opens a chat that says "Not logged in, run /login"; the sign-in is a command of its own.
+const claudeLog = join(H6, "claude.log");
+writeFileSync(join(loginBin, "claude"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${claudeLog}"\n`);
+chmodSync(join(loginBin, "claude"), 0o755);
+const claudeLogin = run("provider.mjs", ["login", "claude"], H6, { PATH: `${loginBin}:/usr/bin:/bin` });
+ok(claudeLogin.status === 0 && readFileSync(claudeLog, "utf8").trim() === "auth login", "provider login claude: runs claude auth login");
 
 const H7 = mkdtempSync(join(tmpdir(), "trantor-prov-login-fail-"));
 const failingBin = join(H7, "bin");

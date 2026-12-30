@@ -35,7 +35,7 @@ test('unknown audience and malformed answers show the project description and ex
   const options=fixture(t);
   const result=await nameProject({...options,runCall:p=>p.startsWith('Describe this product')?{ok:true,stdout:JSON.stringify({projectSummary:{sentences:[],missing:'The intended users are not documented.'}})}:answer(p)});
   assert.equal(result.summary,'A household shopping list.');
-  assert.ok(result.missing.some(m=>m.why.includes('intended users')));
+  assert.ok(result.missing.some(m=>m.why.includes('product and its users')));
   assert.equal(validateProjectSummary({projectSummary:{sentences:['Only one.'],missing:null}}),null);
   assert.equal(validateProjectSummary({projectSummary:{sentences:['A map of the supplied source.','People read it.'],missing:null}}),null);
 });

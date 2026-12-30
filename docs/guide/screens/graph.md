@@ -6,7 +6,7 @@ The Graph tab shows what a project is made of, in plain words. Each part is a ca
 
 A project starts without a map. The page says how many files an agent reads to make one, about how many tokens that takes. You pick the plan there, each with its own number, and the page keeps your choice. **Make the map** starts it. It keeps going when you leave the page, and the page shows how far it is.
 
-In a big project only the most used files are described. The page says how many before you start. The others are on the map with their name and say **Not described yet**.
+In a big project only the most used files are described. The page says how many before you start. The others are on the map with their name and say **Not described yet**. If some files or parts could not be described, **Try the missing ones again** stands beside the map.
 
 The plan you pick reads the code and the notes. Of data files it gets only their structure.
 
@@ -18,9 +18,9 @@ When the plan takes no more questions for a while, the page says when it goes on
 
 ## When it could not be made
 
-If the plan isn't signed in on this Mac, the page says so. **Sign in** opens the plan's own sign-in in a terminal in the project's Workspace. You can also pick another plan. Then press **Try again**.
+If the plan isn't signed in on this Mac, the page says so. **Sign in** opens the plan's own sign-in in a window over the page. You can close that window while you finish in the browser: the page keeps **Show the window** and **Cancel**. When the sign-in ends, the page checks again and says whether the plan is signed in. You can also pick another plan. The plan you saved stays in the field while it is signed out.
 
-When an update fails, the map from before stays, with the reason above it and **Try again**. A first map that was cut off shows what is there so far. A map whose parts have no descriptions has the same button.
+When an update does not work, the map from before stays, with its date, with the reason above it and **Try again**. A first map that was cut off shows what is there so far. A map whose parts have no descriptions has the same button.
 
 A project that isn't on this Mac shows the map made on the machine that has it.
 
