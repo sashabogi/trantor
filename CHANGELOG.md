@@ -14,7 +14,9 @@ The desktop app shows its own section in "What's new" after an update, and every
 - A web page in Live opens inside its panel and no longer lies over the rest of the window.
 - This needs CLI 0.18.295 on the hub.
 
-## CLI 0.18.295 (2026-12-30)
+## CLI 0.18.296 (2026-12-30)
+
+This is 0.18.295, which never reached npm: one of its tests could not run on GitHub.
 
 - Live keeps every version of a thing, up to 500 files each. `trantor live add` takes `--changed`, `--made`, `--version-of`, `--format` and `--part`, and `trantor live start` takes `--group`.
 - `trantor live build "14" --has <id>` records what an app build has in it. `trantor live move-file` moves a file to another item.

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdtempSync, mkdirSync, rmSync, existsSync, cpSync, readFileSync, writeFileSync, symlinkSync } from 'node:fs';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { startTestHub, freePort } from '../lib/test-hub.mjs';
@@ -447,7 +447,10 @@ test('the library answers 40 questions in under 100 ms over 1,000 items of 60 fi
 
 // #18964.7: a database made by the base must read right under the new hub (the upgrade is the
 // lazy derivation — no migration pass), and the way back must lose nothing the base holds.
-const BASE = 'a9b7ddeac7cadc73eb31ed5c9ef571c71c77c2bf';
+// 0.18.294, the last release without the library. A shallow clone (GitHub's runner) has to fetch it.
+const BASE = '5db798141d0be97dab73cb8751e177cba532554d';
+const git = args => spawnSync('git', args, { cwd: root, stdio: 'ignore', timeout: 60000 }).status === 0;
+const hasBase = () => git(['cat-file', '-e', `${BASE}^{commit}`]) || (git(['fetch', '-q', '--depth', '1', 'origin', BASE]) && git(['cat-file', '-e', `${BASE}^{commit}`]));
 async function spawnHubTree(hubJs, dir, extraEnv = {}) {
   const port = await freePort();
   const env = { ...drillEnv(), RELAY_DATA_DIR: dir, HOME: dir, RELAY_PORT: String(port), PORT: String(port), TRANTOR_NO_UPDATE_CHECK: '1', RELAY_AUTH: 'off', ...extraEnv };
@@ -465,19 +468,23 @@ async function spawnHubTree(hubJs, dir, extraEnv = {}) {
   throw new Error(`hub did not answer: ${stderr.slice(-300)}`);
 }
 const stopTree = async hub => { hub.proc.kill(); await new Promise(resolve => hub.proc.once('exit', resolve)); };
-test('a base-made database upgrades on the new hub and goes back without loss', { timeout: 120000 }, async () => {
+test('a base-made database upgrades on the new hub and goes back without loss', { timeout: 180000 }, async t => {
+  if (!hasBase()) {
+    assert.ok(!process.env.CI, `${BASE} could not be fetched`);
+    return t.skip(`needs ${BASE.slice(0, 8)}, which this clone does not have`);
+  }
   const tree = join(scratch, 'base-tree-18964');
   rmSync(tree, { recursive: true, force: true });
   mkdirSync(tree, { recursive: true });
   // Read-only export of the base commit; the modules resolve through this tree's node_modules.
-  await new Promise((resolve, reject) => {
-    const git = spawn('git', ['archive', BASE], { cwd: root });
-    const tar = spawn('tar', ['-x', '-C', tree]);
-    git.stdout.pipe(tar.stdin);
-    git.on('error', reject); tar.on('error', reject);
-    git.on('close', code => code === 0 ? null : reject(new Error(`git archive exited ${code}`)));
-    tar.on('close', code => code === 0 ? resolve() : reject(new Error(`tar exited ${code}`)));
-  });
+  const archive = spawn('git', ['archive', BASE], { cwd: root });
+  const tar = spawn('tar', ['-x', '-C', tree]);
+  archive.stdout.pipe(tar.stdin);
+  // Both have to end well: tar is content with the empty stream of a git that failed.
+  await Promise.all([['git archive', archive], ['tar', tar]].map(([name, child]) => new Promise((resolve, reject) => {
+    child.on('error', reject);
+    child.on('close', code => code === 0 ? resolve() : reject(new Error(`${name} exited ${code}`)));
+  })));
   symlinkSync(join(root, 'node_modules'), join(tree, 'node_modules'));
   const made = mkdtempSync(join(scratch, 'live-base-made-'));
   const upgraded = mkdtempSync(join(scratch, 'live-base-upgraded-'));
