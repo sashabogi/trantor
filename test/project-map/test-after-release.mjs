@@ -106,6 +106,29 @@ test('the command answers "show --quick" without waiting and has the quote worke
  let seen;for(let i=0;i<40 && !seen?.estimate;i++){await new Promise(r=>setTimeout(r,250));seen=show();}
  assert.equal(seen.estimate.files,42);assert.equal(seen.counting,undefined);
 });
+test('the first count and the worked out one name the same files (#19072)',async t=>{
+ const {root,env}=project(t,{'src/zero.mjs':'export const a="\0";','src/late.txt':'x'.repeat(9000)+'\0','notes.md':'# Notes','picture.png':'\0'}),options={root,env,project:'after',withAgent:'claude'};
+ fs.symlinkSync('/etc/hostname',join(root,'src/outside.txt'));
+ const first=(await quickEstimate(options)).counting.files;
+ countQuoteOnce(options);
+ assert.equal((await quickEstimate(options)).estimate.files,first);assert.equal(first,43);
+});
+test('with every plan nearly empty the answer says how much is left and when there is more (#19072)',async t=>{
+ const {root,env}=project(t),soon=new Date(Date.now()+3600e3).toISOString(),later=new Date(Date.now()+86400e3).toISOString(),past=new Date(Date.now()-60e3).toISOString();
+ const ask=(...providers)=>chooseNamer({settings:{namer:'auto'},capacity:{budgets:{providers}},availability:signedIn(...providers.map(p=>p.provider))});
+ const two=(...windows)=>({windows});
+ assert.deepEqual((await ask(row('claude',0,two({usedPct:96,resetsAt:soon},{usedPct:91.5,resetsAt:Date.parse(later)},{usedPct:20,resetsAt:null})),row('codex',100),row('kimi',0,{windows:[],kind:'quota',remainingPct:3,resetTime:soon}))).low,
+  [{plan:'claude',left:4,at:later},{plan:'codex',left:0,at:null},{plan:'kimi',left:3,at:soon}]);
+ // A reading from before the reset says nothing about now.
+ assert.equal((await ask(row('claude',0,two({usedPct:97,resetsAt:past})))).why,'unknown');
+ const enough=await ask(row('claude',97),row('codex',10));assert.equal(enough.agent,'codex');assert.equal(enough.low,undefined);
+ const bin=join(root,'bin');fs.mkdirSync(bin);fs.writeFileSync(join(bin,'claude'),'#!/bin/sh\nexit 0\n',{mode:0o755});
+ fs.mkdirSync(join(root,'.claude'));fs.writeFileSync(join(root,'.claude/.credentials.json'),JSON.stringify({claudeAiOauth:{accessToken:'x',refreshToken:'x',expiresAt:Date.now()+3600e3}}));
+ for(const withAgent of ['auto','claude']){
+  const got=await quickEstimate({root,env:{...env,PATH:bin},project:'after',withAgent,capacity:{budgets:{providers:[row('claude',97)]}}});
+  assert.deepEqual((got.counting ?? got.estimate).low,[{plan:'claude',left:3,at:null}]);
+ }
+});
 test('a run is "saving" until its map is saved and sent, also after it was cut there',async t=>{
  const {root,env}=project(t),phase=()=>statusInfo('after',{root,env}).progress.phase;
  await makeMap({root,env,project:'after',yes:true,withAgent:'claude',lastPhase:'saving',runCall:answer});

@@ -600,6 +600,16 @@ describe("from the map (#19047)", () => {
     await click(button("Don't send")); expect(bar()?.textContent).not.toContain("What is slow?"); expect(takeSavedPrompt("trantor")).toBeNull();
     await click(chip()); expect(gone).toEqual(["graph"]); expect(bar()).toBeNull();
   });
+  it("the waiting question has lines of its own, without the part's files before it, and all of it on hover (#19072)", async () => {
+    const first = 'About the part "Shop (web)" on the project map (web/(shop)/page.tsx, web/cart.ts and more): Why is it: slow?', text = `${first}\n\nOn the project map: And who calls it?`;
+    runSavedPrompt("trantor", { id: "map-question", name: "Question on the map", text });
+    await mount();
+    const question = host.querySelector("[data-map-question] [data-question]");
+    expect(question?.textContent).toBe("Why is it: slow?\n\nAnd who calls it?"); expect(question?.className).toContain("line-clamp-2");
+    expect(question?.closest("[title]")?.getAttribute("title")).toBe(text);
+    // The buttons wrap below it instead of taking its width.
+    expect(question?.parentElement?.className).toContain("basis-full"); expect(host.querySelector("[data-map-question]")?.className).toContain("flex-wrap");
+  });
 });
 
 describe("Mixed mode (#14621)", () => {

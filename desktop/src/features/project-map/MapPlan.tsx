@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Button } from "../../v2/ui/Button";
 import { Select } from "../../v2/ui/Select";
 import type { SignInHere } from "../machines/useSignInHere";
-import { PLANS, type MapNamer, type MapStatus } from "./api";
+import { PLANS, type LowPlan, type MapNamer, type MapStatus } from "./api";
 import type { MapRun } from "./model";
 
 const NAME = { claude: "Claude", codex: "Codex", kimi: "Kimi" } as const satisfies Record<MapNamer, string>;
@@ -20,6 +20,13 @@ export function readTrouble(error: string | null): { plan: MapNamer | null; kind
   return { plan, kind: "other", text: error };
 }
 
+const when = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+/** How much a nearly empty plan has left, and when it has more. */
+function lowText({ plan, left, at }: LowPlan): string {
+  const back = new Date(at ?? "");
+  return `${NAME[plan]} ${left ? `has ${left}% left` : "is used up"}${Number.isNaN(back.getTime()) ? ". When it has more is not known." : `, and has more from ${when.format(back)}.`}`;
+}
+
 /** Signing in, as the page needs it. `ended`: the plan whose sign-in was over while this page was open. */
 export type PlanSignIn = Pick<SignInHere, "of" | "signedInAt" | "open" | "cancel"> & { ended: MapNamer | null; checking: boolean };
 export type PlanChoice = ReturnType<typeof usePlan>;
@@ -28,7 +35,11 @@ export function usePlan(status: MapStatus, error: string, signIn: PlanSignIn) {
   const [picked, pick] = useState<MapNamer | null>(null), { estimate } = status, known = estimate ?? status.counting, told = readTrouble(error || status.error);
   const { available, possible } = known ?? {};
   const saved = (status.saved === undefined || status.saved === "auto" ? known?.with : status.saved) ?? null, none = status.map !== null && status.saved === null;
-  const plan: MapNamer | null = picked ?? (none ? null : saved ?? told?.plan ?? available?.[0] ?? "codex");
+  const lows = known?.low ?? [], isLow = (p: MapNamer | null) => lows.some(l => l.plan === p);
+  const first = none ? null : saved ?? told?.plan ?? available?.[0] ?? "codex";
+  // With every plan nearly empty none looks chosen; one picked by hand is shown, and still can't start.
+  const plan: MapNamer | null = picked ?? (isLow(first) ? null : first), low = plan === null || isLow(plan);
+  const left = low ? lows.filter(l => plan === null || l.plan === plan).map(lowText).join(" ") : "";
   // Signed in after the run that failed for it: that reason is gone, whatever the last run wrote down.
   const since = (p: MapNamer) => { const row = signIn.of(p), at = signIn.signedInAt(p) ?? (row?.state === "signed-in" ? row.at ?? 0 : null); return at !== null && !(Date.parse(status.progress?.startedAt ?? "") >= at); };
   const trouble = told?.kind === "login" && [told.plan ?? plan].some(p => p !== null && since(p)) ? null : told;
@@ -37,9 +48,9 @@ export function usePlan(status: MapStatus, error: string, signIn: PlanSignIn) {
   // With no plan saved the engine's own total is counted for Codex.
   const tokens = (plan && estimate?.byPlan?.[plan]) ?? (estimate && (estimate.with === plan || (!estimate.with && (plan === "codex" || !estimate.byPlan))) ? estimate.tokens : null);
   // "The plan with the most left" found none, though one is signed in: that is said until somebody picks one.
-  const why = status.saved === "auto" && picked === null && !known?.with && available?.length ? known?.reason ?? null : null;
+  const why = plan === null && lows.length ? "No signed-in plan has enough left to start now." : status.saved === "auto" && picked === null && !known?.with && available?.length ? known?.reason ?? null : null;
   // The saved plan is not saved again: "the plan with the most left" would turn into the one it chose today.
-  return { plan, pick, trouble, told, why, tokens, missing, signedOut, signIn, given: plan === saved ? undefined : plan ?? undefined, name: plan ? NAME[plan] : "", label: PLANS.find(p => p.value === plan)?.label ?? "" };
+  return { plan, pick, trouble, told, why, low, left, tokens, missing, signedOut, signIn, given: plan === saved ? undefined : plan ?? undefined, name: plan ? NAME[plan] : "", label: PLANS.find(p => p.value === plan)?.label ?? "" };
 }
 
 export function PlanField({ choice }: { choice: PlanChoice }) {
@@ -60,7 +71,7 @@ export function PlanButtons({ choice, label, start }: { choice: PlanChoice; labe
   return <>{over && <p role="status">{out ? `${name} isn't signed in yet.` : `${name} is signed in.`}</p>}
     <div className="pmap-actions">
       {out && <Button variant="primary" onClick={() => signIn.open(plan)}>Sign in to {name}</Button>}
-      <Button variant={out ? undefined : "primary"} busy={busy} busyLabel="Starting…" onClick={() => { setBusy(true); void start(choice.given).finally(() => setBusy(false)); }}>{label}</Button></div></>;
+      <Button variant={out ? undefined : "primary"} disabled={choice.low} busy={busy} busyLabel="Starting…" onClick={() => { setBusy(true); void start(choice.given).finally(() => setBusy(false)); }}>{label}</Button></div></>;
 }
 
 /** Whether the map in sight is the last run's own, saved before that was through; else it is the one from before. */

@@ -8,8 +8,10 @@ import type { ProjectMap } from "./model";
 export type MapNamer = "codex" | "claude" | "kimi";
 /** The plans in the engine's own words. */
 export const PLANS: readonly { value: MapNamer; label: string }[] = [{ value: "codex", label: "ChatGPT plan (Codex)" }, { value: "claude", label: "Claude plan (Claude Code)" }, { value: "kimi", label: "Kimi Code plan" }];
-/** Who would write the map. `available`: signed in here; `possible`: installed here; `reason`: why no plan was found, in words. */
-type Ready = { with: MapNamer | null; plan: string | null; available?: MapNamer[]; possible?: MapNamer[]; reason?: string };
+/** A plan with too little left: percent (null: used up), and when it has more (null: not known). */
+export type LowPlan = { plan: MapNamer; left: number | null; at: string | null };
+/** Who would write the map. `available`: signed in here; `possible`: installed here; `reason`: why no plan was found, in words; `low`: only when every plan signed in here is nearly empty. */
+type Ready = { with: MapNamer | null; plan: string | null; available?: MapNamer[]; possible?: MapNamer[]; reason?: string; low?: LowPlan[] };
 export type MapStatus = {
   state: "none" | "making" | "ready";
   map: ProjectMap | null;

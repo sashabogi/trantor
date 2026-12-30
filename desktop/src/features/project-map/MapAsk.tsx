@@ -11,6 +11,9 @@ export function askText(index: MapIndex, id: string | null, question: string): s
   const paths = (index.filesOf.get(part.id) ?? []).slice(0, 5).map(f => f.path);
   return `About the part "${part.name}" on the project map${paths.length ? ` (${paths.join(", ")}${(part.files ?? 0) > paths.length ? " and more" : ""})` : ""}: ${question.trim()}`;
 }
+/** The questions alone, for a place too small for the part and its files. */
+export const questionOnly = (text: string) => text.replace(/^(?:About the part "[^\n]*?" on the project map(?: \([^\n]*?\))?|On the project map): /gm, "");
+
 export function MapAsk({ index, about, ask }: { index: MapIndex; about: string | null; ask: (text: string) => void }) {
   const [question, setQuestion] = useState(""), name = about === null ? "this project" : index.part.get(about)?.name ?? "this project";
   return <form className="pmap-ask" onSubmit={e => { e.preventDefault(); if (question.trim()) { ask(askText(index, about, question)); setQuestion(""); } }}>

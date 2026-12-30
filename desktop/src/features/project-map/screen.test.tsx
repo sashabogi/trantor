@@ -138,6 +138,22 @@ describe("before there is a map, and when it is old", () => {
     await act(async () => { if (select) { select.value = "kimi"; select.dispatchEvent(new Event("change", { bubbles: true })); } });
     expect(host.textContent).not.toContain(low);
   });
+  it.each(["auto", "claude", null] as const)("chooses no plan and starts none while every plan is nearly empty, and says what is left (saved: %s)", async saved => {
+    const at = new Date(2026, 11, 31, 17, 0).toISOString();
+    const estimate = { files: 9, tokens: 9000, with: saved === "claude" ? saved : null, plan: null, available: ["claude" as const, "codex" as const], possible: ["claude" as const, "codex" as const],
+      low: [{ plan: "claude" as const, left: 4, at }, { plan: "codex" as const, left: 0, at: null }] };
+    await show(fake(async () => ({ ...NONE, estimate, saved })));
+    expect(host.querySelector("select")?.value).toBe(""); expect(button("Make the map")?.disabled).toBe(true);
+    for (const text of ["No signed-in plan has enough left", "Claude has 4% left, and has more from Dec 31, 5:00 PM.", "Codex is used up. When it has more is not known.", "The plan you pick reads"]) expect(host.textContent).toContain(text);
+    expect(host.textContent).not.toContain("tokens of your");
+    const select = host.querySelector("select");
+    await act(async () => { if (select) { select.value = "claude"; select.dispatchEvent(new Event("change", { bubbles: true })); } });
+    expect(button("Make the map")?.disabled).toBe(true); expect(host.textContent).toContain("Claude has 4% left"); expect(host.textContent).not.toContain("Codex is used up");
+  });
+  it("starts as before when what is left is not known", async () => {
+    await show(fake(async () => ({ ...NONE, saved: "auto", estimate: { files: 9, tokens: 9000, with: null, plan: null, available: ["claude"], possible: ["claude"], reason: "Choose a signed-in plan. Its remaining allowance could not be checked." } })));
+    expect(host.querySelector("select")?.value).toBe("claude"); expect(button("Make the map")?.disabled).toBe(false);
+  });
   it("says so after a press too, and offers another plan", async () => {
     await show(fake(async () => ({ ...NONE, error: "No signed-in plan has enough left to start now.", saved: "auto" })));
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("enough left"); expect(host.textContent).toContain("Pick another plan, or try again later.");

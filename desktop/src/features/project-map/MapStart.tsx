@@ -40,13 +40,14 @@ export function MapStart({ project, status, error, make, signIn }: { project: st
       : (estimate ?? status.counting)?.files === 0 ? <p>There are no files in it yet that a map could show. Come back when there are some.</p> : <>
       {trouble && <p role="alert" className="pmap-trouble">{trouble.text}</p>}
       {trouble?.kind === "login" && <p>Sign in, or pick another plan. Then try again.</p>}
-      {trouble?.kind === "limit" && <p>Pick another plan, or try again later.</p>}
+      {trouble?.kind === "limit" && !choice.left && <p>Pick another plan, or try again later.</p>}
       {!trouble && choice.why && <p role="status">{choice.why}</p>}
+      {choice.left && <p>{choice.left}</p>}
       <PlanField choice={choice} />
       {!trouble && choice.signedOut(plan) && signIn.ended !== plan && signIn.of(plan)?.state !== "waiting" && <p>{choice.name} isn't signed in on this Mac. Sign in, or pick another plan.</p>}
-      <p>{readsText(status, plan)} {status.counting ? `How much of your ${label} the map takes is being worked out.` : tokens === null ? `How much of your ${label} that takes could not be worked out.`
+      <p>{readsText(status, plan)} {choice.plan === null ? "" : status.counting ? `How much of your ${label} the map takes is being worked out.` : tokens === null ? `How much of your ${label} that takes could not be worked out.`
         : `That takes ${tokens < 1000 ? "less than a thousand" : `about ${rough.format(tokens)}`} tokens of your ${label}.`} Later only changed files are read again.</p>
-      <p>Your {label} reads the code, the README and the docs folder. Of data files it gets only their structure, of other notes only their length.</p>
+      <p>{choice.plan === null ? "The plan you pick" : `Your ${label}`} reads the code, the README and the docs folder. Of data files it gets only their structure, of other notes only their length.</p>
       <PlanButtons choice={choice} label={failed || error ? "Try again" : trouble ? "Go on making the map" : "Make the map"} start={make} />
     </>}
   </div>;
