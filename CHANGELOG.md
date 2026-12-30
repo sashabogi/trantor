@@ -4,6 +4,23 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.181 (2026-12-30)
+
+- Graph is new. It shows what your project is made of in plain words: a card for each part, lines for what uses what, and under them the files with names a person understands.
+- "What happens when" walks you through what people do with the project, step by step. "What changed" tells the last days in plain words.
+- You pick the plan that writes the map and see about how many tokens it takes before you start. Later only changed files are read again.
+- The plan reads your code and notes. Of data files it only gets the structure, never the contents.
+- If a plan isn't signed in, "Sign in" opens the sign-in in a window right there. Settings uses the same window.
+- An update that fails leaves the map you had as it was.
+- This needs CLI 0.18.298.
+
+## CLI 0.18.298 (2026-12-30)
+
+- `trantor map make`, `update` and `show` make the map of a project from the terminal, with Claude, Codex or Kimi.
+- One run stays under about 400,000 tokens. In a big project the most used files get a description and the rest show their name.
+- The hub keeps a copy of the map, so your other machines can show it too.
+- `trantor provider login claude` starts the sign-in itself instead of an empty Claude session.
+
 ## Trantor 2.1.180 (2026-12-30)
 
 - The terminal no longer stays blank when you open it. If it can't connect, it tries again by itself for ten seconds, then shows a "Try again" button.
