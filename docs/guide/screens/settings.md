@@ -115,10 +115,9 @@ Each row starts on **Default**, shows its effective value and hub revision, and 
 
 ### Graph
 
-Each project has its own two settings:
+Each project has its own setting:
 
 - **Who names the parts**: the plan whose agent reads the files and writes what each part of the [map](graph.md) does. Without one, parts keep their folder and file names. **Make the map** sets it to the plan you pick there.
-- **Update the map by itself**: only when you ask (the default), or once a day. Only a map that was made once, and only files that changed since.
 
 ### Extensions and tools
 

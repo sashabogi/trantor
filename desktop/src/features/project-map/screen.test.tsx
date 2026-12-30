@@ -18,7 +18,7 @@ const READY: MapStatus = { ...NONE, state: "ready", map, estimate: null };
 let host: HTMLDivElement, root: Root, said: string[];
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); host = document.createElement("div"); document.body.append(host); root = createRoot(host); said = []; });
 afterEach(() => { act(() => root.unmount()); host.remove(); resetMapViewStates(); clearMocks(); vi.useRealTimers(); vi.unstubAllGlobals(); });
-const fake = (answer: () => Promise<MapStatus>): MapApi => ({ show: answer, make: async (p, namer) => { said.push(["make", p, namer].filter(Boolean).join(" ")); }, update: async p => { said.push(`update ${p}`); } });
+const fake = (answer: () => Promise<MapStatus>): MapApi => ({ show: answer, make: async (p, namer) => { said.push(["make", p, namer].filter(Boolean).join(" ")); }, update: async (p, namer) => { said.push(["update", p, namer].filter(Boolean).join(" ")); }, signIn: async (p, namer) => { said.push(`sign in ${p} ${namer}`); } });
 const show = (api: MapApi) => act(async () => { root.render(<GraphScreen base="http://hub" project="example-shop" api={api} openFile={p => said.push(`file ${p}`)} openCommit={s => said.push(`commit ${s}`)} ask={t => said.push(`ask ${t}`)} />); });
 const button = (text: string) => [...host.querySelectorAll("button")].find(b => b.textContent?.includes(text) || b.getAttribute("aria-label") === text);
 const click = (text: string) => act(async () => { const b = button(text); if (!b) throw new Error(`no button ${text}`); b.click(); });
@@ -57,6 +57,16 @@ describe("what changed", () => {
     await click("Sold-out treats"); await click("Commit 2222222"); await click("The order book");
     expect(said).toEqual(["commit 2222222", "file server/orders.mjs"]);
   });
+  it("names the day it happened on in every time zone, and says a title once", async () => {
+    vi.stubEnv("TZ", "America/New_York");
+    const change = { title: "send a receipt", text: "send a receipt. Parts touched: The shop page.", at: "2026-12-30", commits: ["2222222"], files: ["server/orders.mjs", "web/src/api.js"] };
+    await show(fake(async () => ({ ...READY, map: { ...map, recent: [change] } }))); await click("What changed");
+    expect(panel()).toContain("Send a receiptWed, Dec 30Parts touched: The shop page.");
+    await click("The parts"); await act(async () => { host.querySelector<HTMLElement>('[data-part="server"]')?.click(); });
+    // Only the file that is its own.
+    expect(panel()).toContain("1 changed file"); expect(panel()).not.toContain("2 changed files");
+    vi.unstubAllEnvs();
+  });
 });
 
 describe("search and ask", () => {
@@ -88,7 +98,7 @@ describe("before there is a map, and when it is old", () => {
     expect(host.querySelectorAll("button")).toHaveLength(1);
     answer = { ...NONE, state: "making", progress: { done: 40, total: 2920, startedAt: "" } };
     await click("Make the map");
-    expect(said).toEqual(["make example-shop"]); expect(host.textContent).toContain("Reading file 41 of 2,920");
+    expect(said).toEqual(["make example-shop"]); expect(host.textContent).toContain("Reading the files and describing them: 40 of 2,920 done");
     answer = READY;
     await act(async () => { await vi.advanceTimersByTimeAsync(MAKING_MS); });
     expect(host.querySelector('[data-part="server"]')).not.toBeNull();
@@ -107,7 +117,7 @@ describe("before there is a map, and when it is old", () => {
     expect(host.textContent).toContain("is being made");
     for (let i = 0; i < 6; i++) await act(async () => { await vi.advanceTimersByTimeAsync(MAKING_MS); });
     expect(host.querySelector('[role="alert"]')?.textContent).toBe("It did not start. Try again.");
-    expect(button("Make the map")).toBeDefined();
+    expect(button("Try again")).toBeDefined();
   });
   it("asks the engine once at a time, also when an answer takes longer than the pause", async () => {
     vi.useFakeTimers();
@@ -132,8 +142,37 @@ describe("before there is a map, and when it is old", () => {
     expect(host.querySelector(".pmap-age")?.textContent).toMatch(/Map from Dec \d+, .*12 commits ago/);
     answer = { ...answer, state: "making", progress: { done: 1, total: 30, startedAt: "" } };
     await click("Update");
-    expect(said).toEqual(["update example-shop"]); expect(host.textContent).toContain("Updating file 2 of 30");
+    expect(said).toEqual(["update example-shop"]); expect(host.textContent).toContain("Updating the map: 1 of 30 done");
     expect(host.querySelector('[data-part="server"]')).not.toBeNull();
+  });
+  it("says when it goes on while the plan takes no more questions", async () => {
+    const retryAt = new Date(2026, 11, 30, 16, 5).toISOString();
+    await show(fake(async () => ({ ...NONE, state: "making", progress: { done: 4, total: 20, startedAt: "", pause: { reason: "limited", retryAt } } })));
+    expect(host.textContent).toContain("It goes on at 4:05 PM."); expect(host.querySelector("progress")?.value).toBe(4);
+  });
+  it("shows no full bar when an update opens with the count of the run before", async () => {
+    await show(fake(async () => ({ ...READY, state: "making", progress: { done: 20, total: 20, startedAt: "" } })));
+    expect(host.textContent).toContain("Updating the map…"); expect(host.querySelector("progress")).toBeNull();
+  });
+  it("counts what the picked plan would take, and offers nothing for an empty folder", async () => {
+    await show(fake(async () => ({ ...NONE, estimate: { files: 12, tokens: 120_000, with: null, plan: null, byPlan: { claude: 21_000 } } })));
+    expect(host.textContent).toContain("about 120 thousand tokens");
+    const select = host.querySelector("select");
+    await act(async () => { if (select) { select.value = "claude"; select.dispatchEvent(new Event("change", { bubbles: true })); } });
+    expect(host.textContent).toContain("about 21 thousand tokens of your Claude plan");
+    await show(fake(async () => ({ ...NONE, estimate: { files: 0, tokens: 11_000, with: null, plan: null } })));
+    expect(host.textContent).toContain("no files in it yet"); expect(host.querySelectorAll("button")).toHaveLength(0);
+  });
+  it("learns of new commits when somebody comes back to the window", async () => {
+    let answer: MapStatus = { ...READY, behind: { commits: 0, files: 0 } };
+    await show(fake(async () => answer)); expect(button("Update")).toBeUndefined();
+    answer = { ...READY, behind: { commits: 2, files: 3 } };
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(host.querySelector(".pmap-age")?.textContent).toContain("2 commits ago"); expect(button("Update")).toBeDefined();
+  });
+  it("keeps the update in reach where no git can say how old the map is", async () => {
+    await show(fake(async () => ({ ...READY, behind: null }))); await click("Update");
+    expect(said).toEqual(["update example-shop"]);
   });
   it("says what is wrong when nothing could be read, and tries again", async () => {
     let tries = 0;
@@ -141,6 +180,104 @@ describe("before there is a map, and when it is old", () => {
     expect(host.textContent).toContain("The map could not be read"); expect(host.textContent).toContain("The project's folder is gone.");
     await act(async () => { host.querySelector("button")?.click(); });
     expect(host.querySelector('[data-part="server"]')).not.toBeNull();
+  });
+});
+
+describe("when a plan cannot do it", () => {
+  const OUT = "Claude is not logged in on this machine. Sign in and try the map again.", byPlan = { codex: 56_166, claude: 7_666, kimi: 33_166 };
+  /** Every press begins a run, as the engine's does. */
+  const runs = (answer: () => MapStatus) => fake(async () => ({ ...answer(), progress: { done: 0, total: 8, startedAt: new Date(Date.UTC(2027, 0, 1, 0, said.length)).toISOString() } }));
+  const pick = (value: string) => act(async () => { const select = host.querySelector("select"); if (select) { select.value = value; select.dispatchEvent(new Event("change", { bubbles: true })); } });
+  const failed: MapStatus = { ...NONE, error: OUT, estimate: { files: 4, tokens: 56_166, with: null, plan: null, byPlan }, progress: { done: 0, total: 8, startedAt: "1" } };
+  it("names the plan that isn't signed in, opens its sign-in, and tries again with it or with another", async () => {
+    await show(runs(() => failed));
+    expect(host.querySelector("h2")?.textContent).toBe("The map of example-shop could not be made");
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Claude isn't signed in on this Mac.");
+    expect(host.querySelector("select")?.value).toBe("claude"); expect(host.textContent).toContain("about 7.7 thousand tokens of your Claude plan");
+    await click("Sign in to Claude"); await click("Try again");
+    await pick("kimi"); expect(host.textContent).toContain("about 33 thousand tokens of your Kimi Code plan"); expect(button("Sign in to")).toBeUndefined();
+    await click("Try again");
+    expect(said).toEqual(["sign in example-shop claude", "make example-shop claude", "make example-shop kimi"]);
+  });
+  it("sees a run that fails at once with the same words, and does not wait for it", async () => {
+    let answer = failed;
+    await show(fake(async () => answer)); answer = { ...failed, progress: { done: 0, total: 8, startedAt: "2" } };
+    await click("Try again");
+    expect(host.textContent).not.toContain("is being made"); expect(button("Try again")).toBeDefined();
+  });
+  it("keeps the choice after one was saved, with each plan's own tokens, and saves only another one", async () => {
+    const saved: MapStatus = { ...NONE, estimate: { files: 4, tokens: 7_666, with: "claude", plan: "Claude plan", byPlan, available: ["claude", "codex"], possible: ["claude", "codex", "kimi"] } };
+    await show(runs(() => saved));
+    expect(host.querySelector("select")?.value).toBe("claude"); expect(host.textContent).toContain("about 7.7 thousand tokens");
+    expect([...host.querySelectorAll("option")].map(o => o.textContent)).toEqual(["ChatGPT plan (Codex)", "Claude plan (Claude Code)", "Kimi Code plan, not signed in"]);
+    await click("Make the map"); await pick("codex"); expect(host.textContent).toContain("about 56 thousand tokens of your ChatGPT plan");
+    await click("Make the map"); expect(said).toEqual(["make example-shop", "make example-shop codex"]);
+  });
+  it("does not lend one plan's tokens to another", async () => {
+    await show(fake(async () => ({ ...NONE, estimate: { files: 4, tokens: 7_666, with: "claude", plan: "Claude plan" } }))); await pick("kimi");
+    expect(host.textContent).toContain("How much of your Kimi Code plan that takes could not be worked out."); expect(host.textContent).not.toContain("7.7");
+  });
+  it("keeps the old map when an update fails, says why, and tries again", async () => {
+    await show(runs(() => ({ ...READY, behind: { commits: 0, files: 0 }, error: OUT, estimate: { files: 4, tokens: 1, with: "claude", plan: null } })));
+    expect(host.querySelector('[data-part="server"]')).not.toBeNull();
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("The map could not be updated. This is the one from before. Claude isn't signed in on this Mac.");
+    await click("Try again"); await pick("codex"); await click("Try again");
+    expect(said).toEqual(["update example-shop", "update example-shop codex"]);
+  });
+  it("offers another try when no part has a text, and beside what is missing when some have none", async () => {
+    const bare = (ids: (id: string) => boolean): MapStatus => ({ ...READY, behind: { commits: 0, files: 0 }, map: { ...map, parts: map.parts.map(p => ids(p.id) ? { ...p, summary: "" } : p) } });
+    let answer = bare(() => true);
+    await show(runs(() => answer)); expect(host.textContent).toContain("The parts have no descriptions yet."); await click("Try again");
+    act(() => root.unmount()); root = createRoot(host); answer = bare(id => id === "server");
+    await show(runs(() => answer)); expect(host.querySelector(".pmap-notice")).toBeNull(); await click("Try the missing ones again");
+    expect(said).toEqual(["update example-shop codex", "update example-shop"]);
+  });
+  it("says which stage it is at when all files are read", async () => {
+    await show(fake(async () => ({ ...NONE, state: "making", progress: { done: 4, total: 4, startedAt: "", phase: "flows" } })));
+    expect(host.textContent).toContain("Working out what happens step by step…");
+  });
+});
+
+describe("a big project, and a map that is there before its run is through", () => {
+  const BEGAN = "2026-12-29T17:50:00.000Z", BEFORE: MapStatus = { ...READY, behind: { commits: 0, files: 0 } }; // the map in the fixture is from 18:00
+  const partial = (patch: Partial<MapStatus>): MapStatus => ({ ...BEFORE, map: { ...map, summary: "", flows: [] }, progress: { done: 9, total: 9, startedAt: BEGAN, phase: "flows" }, ...patch });
+  const big = (describes?: number | null): MapStatus => ({ ...NONE, estimate: { files: 3149, describes, tokens: 390_000, with: "claude", plan: "Claude plan" } });
+  it("says before the click how many files get a text, and what is sent to which plan", async () => {
+    await show(fake(async () => big(380)));
+    expect(host.textContent).toContain("An agent describes the 380 most used of 3,149 files. The others are shown with their name. That takes about 390 thousand tokens");
+    expect(host.textContent).toContain("Your Claude plan (Claude Code) reads the code and the notes; of data files it gets only their structure.");
+    expect(button("Make the map")).toBeDefined();
+  });
+  it.each([undefined, null, 3149])("says all files are read when all are described (%s)", async describes => {
+    await show(fake(async () => big(describes)));
+    expect(host.textContent).toContain("an agent reads 3,149 files once."); expect(host.textContent).not.toContain("most used");
+  });
+  it("marks a file and a part without a text, also in the search, but not a file that is gone", async () => {
+    const [first] = map.files.filter(f => f.part === "server"), bare: ProjectMap = { ...map, parts: map.parts.map(p => p.id === "server" ? { ...p, summary: "" } : p), files: map.files.map(f => f === first ? { ...f, summary: "" } : f), recent: [{ title: "Tidy up", text: "Tidy up", at: "2026-12-29", commits: [], files: ["gone/old.mjs"] }] };
+    await show(fake(async () => ({ ...BEFORE, map: bare })));
+    expect(host.querySelector('[data-part="server"]')?.textContent).toContain("Not described yet");
+    await type("Find a part or a file", first.path);
+    expect(host.querySelector("aside .pmap-file")?.textContent).toBe(`${first.name}Not described yet${first.path}`);
+    await type("Find a part or a file", ""); await click("What changed"); await click("Tidy up");
+    expect(panel()).toContain("gone/old.mjs"); expect(panel()).not.toContain("Not described yet");
+  });
+  it("shows the map while the stories are made, says so in their place, and fills them in", async () => {
+    vi.useFakeTimers();
+    let answer = partial({ state: "making" });
+    await show(fake(async () => answer));
+    expect(host.querySelector('[data-part="server"]')).not.toBeNull();
+    expect(host.querySelector(".pmap-head")?.textContent).toContain("still being written"); expect(host.querySelector(".pmap-age")).toBeNull();
+    await click("What happens when");
+    expect(panel()).toContain("The stories are still being made."); expect(panel()).not.toContain("could be found out");
+    answer = BEFORE; await act(async () => { await vi.advanceTimersByTimeAsync(MAKING_MS); });
+    expect(panel()).toContain("Placing an order"); expect(panel()).not.toContain("still being made");
+  });
+  it("calls a first map that was cut off unfinished, not the one from before, and goes on with it", async () => {
+    await show(fake(async () => partial({ error: "The last run stopped before it finished. The next one goes on from there." })));
+    const notice = host.querySelector('[role="alert"]')?.textContent;
+    expect(notice).toContain("The map is not finished. This is what is there so far."); expect(notice).not.toContain("from before");
+    await click("What happens when"); expect(panel()).toContain("The last run stopped before it got to them.");
+    await click("Try again"); expect(said).toEqual(["update example-shop codex"]);
   });
 });
 
@@ -158,6 +295,11 @@ describe("the way to the engine", () => {
     await api.make("example-shop"); await api.update("example-shop");
     expect(calls.map(c => c.args.join(" "))).toEqual(["map show --json", "map make --yes --background --json", "map update --yes --background --json"]);
     expect(calls.every(c => c.project === "example-shop")).toBe(true);
+  });
+  it("reads a map whose files came without any text", async () => {
+    mockIPC(() => JSON.stringify({ state: "ready", map: { ...map, files: map.files.map(({ path, part }) => ({ path, part, name: null })) } }));
+    const files = (await createMapApi("http://hub").show("example-shop")).map?.files;
+    expect(files).toHaveLength(map.files.length); expect(files?.every(f => f.name === "" && f.summary === "")).toBe(true);
   });
   it("leaves out an estimate that is not whole", async () => {
     let estimate: Partial<NonNullable<MapStatus["estimate"]>> = { files: 9 };

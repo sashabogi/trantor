@@ -41,8 +41,8 @@ function fakeCli(budget) {
 
 test("a cut naming resumes where it stopped, and an update names only the changed file", async t => {
   const { root, env } = home(t);
-  // four naming units (2 parts + 2 files), budget 2: the run is cut halfway
-  const first = await makeMap({ root, project: "mapdemo", yes: true, withAgent: "kimi", env, runCall: fakeCli(2) });
+  // four naming units (2 parts + 2 files), budget 1: the run is cut after the file batch
+  const first = await makeMap({ root, project: "mapdemo", yes: true, withAgent: "kimi", env, runCall: fakeCli(1) });
   assert.ok(first.made);
   assert.ok(first.byModel);
   const map1 = loadMap("mapdemo", env);
@@ -60,7 +60,7 @@ test("a cut naming resumes where it stopped, and an update names only the change
   assert.equal(asked, 2, `the cut-off units and project summary are named, got ${asked}`);
   const map2 = loadMap("mapdemo", env);
   for (const p of map2.parts) {
-    assert.match(p.name, /^The \w+ crew$/);
+    assert.ok(p.summary && p.short);
     assert.ok(p.changed <= p.files, `changed (${p.changed}) never above files (${p.files})`);
     assert.ok(p.short.length <= 70);
     assert.ok(Number.isInteger(p.short.length));

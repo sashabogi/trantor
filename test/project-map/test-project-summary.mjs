@@ -18,12 +18,13 @@ function fixture(t) {
   return {root,project:'basket',agent:'codex',stateFile:join(root,'cache.json'),groups:[{id:'shop',files:[{path:'shop/list.mjs',h:'v1'}]}]};
 }
 const answer=prompt=>({ok:true,stdout:JSON.stringify(prompt.startsWith('Describe this product')?summary:{files:{'shop/list.mjs':description},parts:{shop:description}})});
-test('project summary uses parts and README/package context, replaces a generic old summary, and caches unchanged evidence',async t=>{
+test('project summary uses parts and README and allowed package identity only, replaces a generic old summary, and caches unchanged evidence',async t=>{
   const options=fixture(t),prompts=[];
   const first=await nameProject({...options,previous:{summary:'A map of the supplied source.'},runCall:p=>{prompts.push(p);return answer(p);}});
   assert.equal(first.summary,summary.projectSummary.sentences.join(' '));
   const prompt=prompts.find(p=>p.startsWith('Describe this product'));
-  for(const text of ['People can save and share','Shared lists for households','A household shopping list']) assert.ok(prompt.includes(text));
+  for(const text of ['People can save and share','Shared lists for households']) assert.ok(prompt.includes(text));
+  assert.match(prompt,/A household shopping list/);
   await nameProject({...options,runCall:()=>assert.fail('unchanged evidence must use cache')});
   writeFileSync(join(options.root,'README.md'),'# Basket\n\nLists for small shops.\n');
   let calls=0;

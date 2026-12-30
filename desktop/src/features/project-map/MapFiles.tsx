@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, FileText } from "lucide-react";
 import { Icon } from "../../v2/ui/Icon";
-import { counted, type MapFile } from "./model";
+import { counted, NO_SUMMARY, type MapFile } from "./model";
 
 const PAGE = 60;
 export function FileRow({ file, changed = false, open }: { file: MapFile; changed?: boolean; open: (path: string) => void }) {
   return <button type="button" className="pmap-file" title={`Open ${file.path}`} onClick={() => open(file.path)}>
     <Icon icon={FileText} size={16} />
     <span><strong>{file.name || file.path.split("/").pop()}</strong>{changed && <small className="pmap-changed">changed</small>}
-      {file.summary && <span>{file.summary}</span>}<code>{file.path}</code></span>
+      {/* A file that is gone from the map has no part, and nothing is still to come for it. */}
+      {file.summary ? <span>{file.summary}</span> : file.part && <small>{NO_SUMMARY}</small>}<code>{file.path}</code></span>
   </button>;
 }
 /** Files under their plain names; the path stays, small, for who needs it. Beside inner parts they wait behind one row. */

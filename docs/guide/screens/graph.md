@@ -4,9 +4,23 @@ The Graph tab shows what a project is made of, in plain words. Each part is a ca
 
 ## The first map
 
-A project starts without a map. The page says how many files an agent reads to make one, about how many tokens that takes and on which plan. If none is set, you pick the plan there. **Make the map** starts it. It keeps going when you leave the page, and the page shows how far it is.
+A project starts without a map. The page says how many files an agent reads to make one, about how many tokens that takes. You pick the plan there, each with its own number, and the page keeps your choice. **Make the map** starts it. It keeps going when you leave the page, and the page shows how far it is.
 
-Later only changed files are read again. The header says when the map was made and how many commits ago. **Update** brings it up to date.
+In a big project only the most used files are described. The page says how many before you start. The others are on the map with their name and say **Not described yet**.
+
+The plan you pick reads the code and the notes. Of data files it gets only their structure.
+
+The map opens as soon as its parts are described. The stories under **What happens when** can take longer, and that place says so until they are ready.
+
+Later only changed files are read again. The header says when the map was made and how many commits ago. **Update** brings it up to date. In a folder without git nobody can count commits, so **Update** is always there.
+
+When the plan takes no more questions for a while, the page says when it goes on. A run that was cut off goes on from where it was.
+
+## When it could not be made
+
+If the plan isn't signed in on this Mac, the page says so. **Sign in** opens the plan's own sign-in in a terminal in the project's Workspace. You can also pick another plan. Then press **Try again**.
+
+When an update fails, the map from before stays, with the reason above it and **Try again**. A first map that was cut off shows what is there so far. A map whose parts have no descriptions has the same button.
 
 A project that isn't on this Mac shows the map made on the machine that has it.
 
@@ -17,7 +31,7 @@ A project that isn't on this Mac shows the map made on the machine that has it.
 - The buttons at the top right make the cards smaller or larger. The middle one fits the map to the window.
 - A project with many parts opens with its main ones. A click shows the rest.
 
-What could not be found out is said in words, next to the part it belongs to.
+What isn't known is said in words, next to the part it belongs to.
 
 ## What happens when
 
@@ -37,4 +51,4 @@ Arrow keys move between cards. Enter picks one, and Enter again opens it. Escape
 
 ## Settings
 
-**Settings, Graph** sets for each project, which plan names the parts and whether the map updates once a day by itself.
+**Settings, Graph** sets for each project, which plan names the parts.

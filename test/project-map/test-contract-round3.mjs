@@ -19,11 +19,12 @@ function home() {
   writeFileSync(join(root, "server/index.mjs"), 'import { help } from "../lib/util.mjs";\nexport const go = () => help();\n');
   writeFileSync(join(root, "lib/util.mjs"), "export function help() { return 1; }\n");
   const bus = mkdtempSync(join(tmpdir(), "map-r3-bus-"));
-  return { root, env: { ...process.env, AGENT_BUS_DIR: bus } };
+  return { root, env: { ...process.env, AGENT_BUS_DIR: bus, RELAY_URL: "http://127.0.0.1:9", TRANTOR_NO_KEYCHAIN: "1" } };
 }
 
 /** A fake naming CLI that answers from the prompt: names each unit it is shown. */
 function answer(prompt) {
+  if (prompt.startsWith("Describe this product")) return { ok: true, stdout: JSON.stringify({ role: "assistant", content: JSON.stringify({ projectSummary: { sentences: [], missing: "The sample does not identify its intended users." } }) }) };
   const ids = [...prompt.matchAll(/## (?:part|file): (\S+)/g)].map((m) => m[1]);
   const parts = {}, files = {};
   for (const id of ids) {
@@ -31,7 +32,7 @@ function answer(prompt) {
     if (prompt.includes(`## part: ${id}`)) parts[id] = { name: `The ${id} crew`, short, summary: `Everything in ${id}, in plain words.` };
     else files[id] = { name: `The ${id.split("/").pop()} card`, short, summary: `What ${id} does, said plainly.` };
   }
-  return { ok: true, stdout: JSON.stringify({ parts, files }) };
+  return { ok: true, stdout: JSON.stringify({ role: "assistant", content: JSON.stringify({ parts, files }) }) };
 }
 const idsOf = (prompt) => [...prompt.matchAll(/## (?:part|file): (\S+)/g)].map((m) => m[1]);
 
@@ -55,14 +56,15 @@ test("a naming run killed in the middle goes on; no unit is asked twice", async 
   });
   assert.ok(done.made);
   assert.equal(first.length, 2, "one prompt answered, one in flight when the kill landed");
-  assert.equal(second.length, 2, "the resume asks the unfinished file, then the parts in one batch");
+  assert.equal(second.length, 2, "the resume asks the unfinished parts and project summary");
+  assert.equal(second.filter(p => p.startsWith("Describe this product")).length, 1);
   const finished = idsOf(first[0]);
-  assert.equal(finished.length, 1, "the answered prompt names a single unit");
+  assert.equal(finished.length, 2, "the answered prompt names both files in one small-project batch");
   assert.deepEqual(second.flatMap(idsOf).filter((id) => finished.includes(id)), [], "the finished unit is not asked again");
   const all = [...finished, ...second.flatMap(idsOf)];
   assert.equal(new Set(all).size, 4, "both files and both parts are each described at most once");
   const map = loadMap("killdemo", env);
-  for (const p of map.parts) assert.match(p.name, /^The \w+ crew$/);
+  for (const p of map.parts) assert.ok(p.summary && p.short);
   assert.ok(!map.missing.some((m) => /kept their fallback names/.test(m.why)), "after the resume every name is written by the model");
 });
 
@@ -153,7 +155,14 @@ test("map make --background goes on without the starter and leaves no process be
   const bus = env.AGENT_BUS_DIR;
   writeFileSync(join(bus, "config.json"), JSON.stringify({ projects: { bgdemo: { map: { namer: "kimi" } } } }));
   const bin = mkdtempSync(join(tmpdir(), "map-r3-fake-bin-"));
-  writeFileSync(join(bin, "kimi"), '#!/bin/sh\nsleep 2\necho \'{"parts":{},"files":{}}\'\n', { mode: 0o755 });
+  writeFileSync(join(bin, "kimi"), `#!${process.execPath}
+(async () => {
+let prompt = "";
+for await (const chunk of process.stdin) prompt += chunk;
+await new Promise(resolve => setTimeout(resolve, 2000));
+console.log((${answer.toString()})(prompt).stdout);
+})();
+`, { mode: 0o755 });
   const runEnv = { ...env, PATH: `${bin}:${process.env.PATH}` };
   const starter = spawn(process.execPath, [join(ROOT, "bin/map.mjs"), "make", "--project", "bgdemo", "--yes", "--background", "--json"],
     { cwd: root, env: runEnv, stdio: ["ignore", "pipe", "pipe"] });
@@ -172,8 +181,12 @@ test("map make --background goes on without the starter and leaves no process be
   assert.doesNotThrow(() => process.kill(pid, 0), "the run goes on after the starter is gone");
   for (let i = 0; i < 100 && !existsSync(mapFile); i++) await new Promise((r) => setTimeout(r, 100));
   assert.ok(existsSync(mapFile), "the map is written in the background");
+  const made = JSON.parse(readFileSync(mapFile, "utf8"));
+  assert.equal(made.files.length, 2, "both source files were actually scanned");
+  assert.ok(made.files.every(file => file.summary && file.short), "the real response form names both files");
   for (let i = 0; i < 100 && existsSync(lockFile); i++) await new Promise((r) => setTimeout(r, 100));
   assert.ok(!existsSync(lockFile), "the lock is released at the end");
+  assert.ok(JSON.parse(readFileSync(mapFile,"utf8")).missing.some(item=>item.why.includes("The sample does not identify its intended users.")),"the completed summary answer is decoded too");
   await new Promise((r) => setTimeout(r, 500));
   assert.throws(() => process.kill(pid, 0), "no process is left behind");
 });

@@ -28,20 +28,35 @@ halves after a failure, and a taste of the code is masked before it reaches the 
 secret in the source stays in the source. When the provider rate-limits a call, the run
 pauses, says so in `progress`, and goes on from where it was.
 
-`update` names only the files whose content changed. Only one make or update runs per
+`update` names only the files whose content changed. Updates run when you request them. Only one make or update runs per
 project at a time; a second one is told so. `--background` detaches the run: it goes on after
 the app or terminal that started it is gone, and ends without leaving a process behind. A
 run that is cut off resumes where it stopped; a lock whose process died is taken back by the
 next make, and `show` says in `error` that the last run stopped.
 
 `show --json` answers one document: `state` (`none`, `making`, `ready`), the `map`, an
-`estimate` of what a make would read (`files`, `tokens`, `with`, `plan`), live `progress`
+`estimate` of what a make would read (`files`, `tokens`, `with`, `plan`, and separate
+`byPlan` token estimates before a plan is chosen), live `progress`
 while a make runs, how far the project is `behind` the map, and the `error` of the last run,
-in words.
+in words. If the chosen agent is not signed in, the first make saves no map and explains
+the failure. An older map keeps its descriptions while the failed work remains pending.
 
 ## The hub copy
 
 After a make or update, the map is pushed to the hub, where the desktop app's Graph screen
 reads it. The hub keeps one map per project and treats it like the project's board: the
 people of that project read and write it, everyone else gets a refusal, and a map over two
-megabytes is refused.
+megabytes is refused. Uploads use the project identity, and the hub saves the map in its
+JSON or Postgres store so it remains available after a restart.
+
+Small projects (fewer than 40 mapped files) are grouped by what the files do: pages people use, requests and answers, shared calculations, stored information, instructions and project tools. HTML and page scripts belong with the page; code that listens for requests belongs with the server. Shared code stays separate. Editable JSON, YAML, CSV, SQL, text and Markdown appear with descriptions, so a search can find where prices or timetables are set. Generated files, locks, hidden tool settings and files over 2 MiB are left out; the map reports the count.
+
+The file count is the same in the quote, progress and finished map. Progress also says whether it is describing files, parts, the project or actions. An update counts unchanged descriptions once. Plan quotes include each plan's estimate; the page names a plan only when its command and local sign-in are present. Without a usable login it asks you to sign in first.
+
+The naming plan receives masked code, README and documentation text, but only structural information for data and configuration files (recognised column or field names, types and counts); other text files contribute only their filename and length, and unreadable structures only their filename. Unknown keys may be data themselves, so their names are omitted. Older content-based descriptions are regenerated.
+
+A first map is saved as soon as its files and parts have descriptions. The project summary and stories are added afterwards. If that later work stops, the saved map remains available and says which descriptions are still to come. Large part descriptions are built from bounded sections; no naming prompt exceeds 40,000 characters.
+
+Each run is limited to a quote of 400,000 tokens for its chosen plan. Above that limit, every part gets a description from bounded source evidence, while file descriptions go first to entry points, request handlers, heavily used files and recently changed files. The quote includes `files` (all mapped files) and `describes` (files selected for descriptions), with counts for each plan in `describesByPlan`. Remaining files keep their plain names, and the map says how many descriptions were deferred. Updates describe changed files; they do not silently fill the deferred backlog.
+
+Generated Graft notes are recognised by the content of their index and omitted with or without Git; a user's own folder named `graft` is retained. Package metadata contributes only its own `name` and `description`, like the README; no other package values are sent.

@@ -1,18 +1,19 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "../../v2/ui/Button";
 import { Icon } from "../../v2/ui/Icon";
-import { counted, type MapIndex } from "./model";
+import { counted, type MapIndex, type MapRun } from "./model";
 
 /** "What happens when": pick one thing somebody does, then walk through it on the map. */
-export function FlowPanel({ index, flow, step, choose, walk }: {
-  index: MapIndex; flow: string | null; step: number; choose: (id: string | null) => void; walk: (step: number) => void;
+export function FlowPanel({ index, run, flow, step, choose, walk }: {
+  index: MapIndex; run: MapRun; flow: string | null; step: number; choose: (id: string | null) => void; walk: (step: number) => void;
 }) {
   const { flows } = index.map, open = flows.find(f => f.id === flow);
   const name = (id: string) => index.part.get(id)?.name ?? id;
   if (!open) return <aside className="pmap-panel" aria-label="What happens when">
     <h2>What happens when…</h2>
     {flows.length ? <ul className="pmap-picks">{flows.map(f => <li key={f.id}><button type="button" className="pmap-next" onClick={() => choose(f.id)}><span><strong>{f.title}</strong><small>{counted(f.steps.length, "step")}</small></span><Icon icon={ChevronRight} size={14} /></button></li>)}</ul>
-      : <p className="pmap-none">No step by step story could be found out for this project.</p>}
+      : <p className="pmap-none" role="status">{run === "making" ? "The stories are still being made. They show up here when they are ready; the map itself can be used already."
+        : run === "stopped" ? "The stories are not made yet. The last run stopped before it got to them." : "No step by step story could be found out for this project."}</p>}
   </aside>;
   const last = open.steps.length - 1, now = open.steps[step];
   return <aside className="pmap-panel" aria-label={open.title} onKeyDown={e => {

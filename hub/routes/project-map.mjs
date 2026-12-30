@@ -6,12 +6,11 @@ import { z } from "zod";
 const projectName = z.string().min(1).max(120).regex(/^[A-Za-z0-9_.-]+$/);
 const MAX_MAP_BYTES = 2 * 1024 * 1024;
 
-// in-memory store keyed by project; the authoritative copy lives on the project's machine
-const maps = new Map();
+
 
 const mapSchema = z.object({
   schema: z.literal("trantor/project-map@1"),
-  project: z.string().min(1).max(120),
+  project: projectName,
   madeAt: z.string().max(80),
   commit: z.string().max(80),
   summary: z.string().max(4000),
@@ -31,7 +30,7 @@ export async function routeProjectMap({ req, res, q, P, auth, ctx }) {
     if (!parsed.success) return ctx.json(res, 400, { error: "project required" });
     const project = ctx.canon(parsed.data);
     if (!ctx.canRead(auth, project)) return ctx.json(res, 403, { error: "forbidden" });
-    const map = maps.get(project);
+    const map = ctx.state.projectMeta[project]?.projectMap;
     if (!map) return ctx.json(res, 404, { error: "no map for this project" });
     return ctx.json(res, 200, { map });
   }
@@ -46,7 +45,11 @@ export async function routeProjectMap({ req, res, q, P, auth, ctx }) {
     if (ctx.AUTH_MODE === "enforce" && !ctx.scopeAllows(auth?.identity, project, "write")) {
       return ctx.json(res, 403, { error: "forbidden" });
     }
-    maps.set(project, parsed.data);
+    const meta = ctx.state.projectMeta[project] || {};
+    ctx.state.projectMeta = { ...ctx.state.projectMeta, [project]: { ...meta, projectMap: parsed.data } };
+    ctx.markDirty();
+    try { await ctx.stored(); }
+    catch { return ctx.json(res, 503, { error: "The hub has not saved the map yet. Try again." }); }
     ctx.pushEventToStreams?.({ ts: ctx.now(), type: "project-map", project, by: auth?.identity?.name || "" });
     return ctx.json(res, 200, { ok: true, project });
   }

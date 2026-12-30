@@ -2,6 +2,7 @@
 // Workspace uses. A project that isn't on this Mac shows the copy the hub keeps.
 import { invoke } from "@tauri-apps/api/core";
 import { configSet } from "../../shared/api/config";
+import { createProviderAccountsApi } from "../settings/providers/providerStatus";
 import type { JsonValue } from "../../shared/api/client";
 import type { ProjectMap } from "./model";
 
@@ -11,14 +12,18 @@ export const PLANS: readonly { value: MapNamer; label: string }[] = [{ value: "c
 export type MapStatus = {
   state: "none" | "making" | "ready";
   map: ProjectMap | null;
-  estimate: { files: number; tokens: number; with: MapNamer | null; plan: string | null } | null;
-  progress: { done: number; total: number; startedAt: string } | null;
+  /** `describes`: how many of `files` get a text, when not all do. `byPlan`: what each plan would take. `available`: signed in here; `possible`: installed here. */
+  estimate: { files: number; describes?: number | null; tokens: number; with: MapNamer | null; plan: string | null; byPlan?: Partial<Record<MapNamer, number>>; available?: MapNamer[]; possible?: MapNamer[] } | null;
+  /** `phase`: files, parts, summary, flows, finished. `pause` stands while the plan refuses calls. */
+  progress: { done: number; total: number; startedAt: string; phase?: string; pause?: { reason: string; retryAt: string | null } | null } | null;
   behind: { commits: number; files: number } | null;
   error: string | null;
   /** False when the project isn't on this Mac, so nothing can be read or made here. */
   here: boolean;
 };
-export type MapApi = { show: (project: string) => Promise<MapStatus>; make: (project: string, namer?: MapNamer) => Promise<void>; update: (project: string) => Promise<void> };
+export type MapApi = { show: (project: string) => Promise<MapStatus>; make: (project: string, namer?: MapNamer) => Promise<void>; update: (project: string, namer?: MapNamer) => Promise<void>;
+  /** Opens the plan's own sign-in in the project's Workspace; ends when that ends. */
+  signIn: (project: string, namer: MapNamer) => Promise<void> };
 
 const SCHEMA = "trantor/project-map@1";
 const EMPTY: MapStatus = { state: "none", map: null, estimate: null, progress: null, behind: null, error: null, here: true };
@@ -32,7 +37,9 @@ function readMap(value: JsonValue | undefined): ProjectMap | null {
   if (value.schema !== SCHEMA) throw new MapTooNew("This map was made by a newer Trantor.");
   if (![value.parts, value.files, value.links, value.flows, value.recent, value.missing].every(Array.isArray)) throw new Error("The map could not be read.");
   // SAFETY: the engine owns this schema and its name was compared above; every list the screen walks is a list.
-  return value as ProjectMap;
+  const map = value as ProjectMap;
+  // A big project's map leaves most files without a text; search and rows count on words being there.
+  return { ...map, files: map.files.map(f => ({ ...f, name: f.name ?? "", summary: f.summary ?? "" })), parts: map.parts.map(p => ({ ...p, summary: p.summary ?? "" })) };
 }
 function readStatus(value: JsonValue): MapStatus {
   if (!isRow(value)) throw new Error("The map could not be read.");
@@ -50,6 +57,11 @@ export function createMapApi(base: string): MapApi {
     if (isRow(value) && value.error && !value.state) throw new Error(String(value.error));
     return value;
   };
+  // Whoever presses the button with a plan named beside it says yes to that plan, also for later updates.
+  const go = async (what: "make" | "update", project: string, namer?: MapNamer) => {
+    if (namer) await configSet(`projects.${project}.map.namer`, namer);
+    await run(project, [what, "--yes", "--background"]);
+  };
   const copy = async (project: string): Promise<MapStatus> => {
     const answer = await invoke<{ status: number; body: string }>("hub_request", { base, method: "GET", path: `/project-map?${new URLSearchParams({ project })}`, body: null });
     if (answer.status === 404) return { ...EMPTY, here: false };
@@ -65,11 +77,8 @@ export function createMapApi(base: string): MapApi {
         throw error;
       }
     },
-    // Whoever presses the button with a plan named beside it says yes to that plan, also for later updates.
-    make: async (project, namer) => {
-      if (namer) await configSet(`projects.${project}.map.namer`, namer);
-      await run(project, ["make", "--yes", "--background"]);
-    },
-    update: async project => { await run(project, ["update", "--yes", "--background"]); },
+    make: (project, namer) => go("make", project, namer),
+    update: (project, namer) => go("update", project, namer),
+    signIn: (project, namer) => createProviderAccountsApi().login(namer, project),
   };
 }

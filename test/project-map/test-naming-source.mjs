@@ -178,7 +178,7 @@ test('a missing flow answer is retried on the next update',async t=>{
   }});
   assert.equal(calls,1);
   assert.deepEqual(result.flows,[flow]);
-  assert.ok(result.missing.some(m=>m.why.includes('Only 1 action')));
+  assert.ok(result.missing.some(m=>m.why.includes('Only one thing people do here')));
 });
 
 test('timed-out source batches are halved and successful halves are kept',async t=>{

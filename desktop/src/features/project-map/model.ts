@@ -26,6 +26,11 @@ export const KIND_ONE = {
   app: "App", tool: "Tool", server: "Server", library: "Building block", data: "Storage", outside: "Service from outside",
 } as const satisfies Record<PartKind, string>;
 
+/** What stands where a part or a file has no text: big projects leave some out, a running map has them still to come. */
+export const NO_SUMMARY = "Not described yet";
+/** A map is there while its run goes on, or after that was cut: what it lacks is still to come, not unknowable. */
+export type MapRun = "making" | "stopped" | null;
+
 export type Joined = { from: string; to: string; count: number; kinds: LinkKind[] };
 export type MapIndex = {
   map: ProjectMap;
@@ -127,6 +132,13 @@ export function neighbours(index: MapIndex, id: string) {
   const most = (sums: Map<string, Joined>) => [...sums.values()].sort((x, y) => y.count - x.count);
   return { uses: most(uses), usedBy: most(usedBy) };
 }
+
+/** A change's text without its title in front, which stands right above it. */
+export function changeText({ title, text }: MapChange): string {
+  const rest = title && text.startsWith(title) ? text.slice(title.length).replace(/^[.!?]?\s+/, "") : text;
+  return rest === title ? "" : rest;
+}
+export const changeTitle = ({ title }: MapChange) => title.charAt(0).toUpperCase() + title.slice(1);
 
 /** The last changes that touched a file of this part, or of anything inside it. */
 export function changesIn(index: MapIndex, id: string): MapChange[] {

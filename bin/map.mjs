@@ -5,7 +5,7 @@
 import { createInterface } from "node:readline/promises";
 import { pathToFileURL } from "node:url";
 import { spawn } from "node:child_process";
-import { makeMap, acquireLock, mapSettings, statusInfo, recordError, estimateMap, loadState } from "../lib/project-map/engine.mjs";
+import { makeMap, acquireLock, mapSettings, statusInfo, recordError, estimateMap, loadState, refreshEstimate } from "../lib/project-map/engine.mjs";
 import { resolveProject } from "../lib/project.mjs";
 import { pushMapToHub } from "../lib/project-map/hub-push.mjs";
 
@@ -46,7 +46,7 @@ export async function runMap(argv) {
         // first map runs would be waste)
         let estimateOut = null;
         try {
-          estimateOut = loadState(project)?.estimate || null;
+          estimateOut = await refreshEstimate(loadState(project)?.estimate || null);
           if (!estimateOut && info.state === "none") estimateOut = await estimateMap({ root: process.cwd(), project, withAgent: args.withAgent });
         } catch {}
         answer = { state: info.state, map: info.map, estimate: estimateOut, progress: info.progress, behind: info.behind, error: info.error };
@@ -88,7 +88,7 @@ export async function runMap(argv) {
     if (!result.made) {
       if (result.reason === "not-approved") console.log("Not making the map. Run again when you want it.");
       else {
-        const why = result.reason === "too-large" ? `The map would be ${result.bytes} bytes; the hub copy limit is smaller.` : `Could not make the map: ${result.reason}`;
+        const why = result.error || (result.reason === "too-large" ? `The map would be ${result.bytes} bytes; the hub copy limit is smaller.` : `Could not make the map: ${result.reason}`);
         recordError(project, why);
         console.error(why);
       }

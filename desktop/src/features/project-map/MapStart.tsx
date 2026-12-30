@@ -1,35 +1,50 @@
-import { useState } from "react";
 import { Map as MapIcon } from "lucide-react";
-import { Button } from "../../v2/ui/Button";
 import { Icon } from "../../v2/ui/Icon";
-import { PLANS, type MapNamer, type MapStatus } from "./api";
-import { Select } from "../../v2/ui/Select";
+import type { MapNamer, MapStatus } from "./api";
+import { PlanButtons, PlanField, usePlan } from "./MapPlan";
 import { counted } from "./model";
 
 const rough = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 2, notation: "compact", compactDisplay: "long" });
 
-/** How far a map is, in files read; no guess at the time left. */
+const PHASE = { parts: "Describing the parts…", summary: "Describing the project…", flows: "Working out what happens step by step…" };
+const clock = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
+
+/** How far a map is; no guess at the time left. */
 export function MapProgress({ status, updating }: { status: MapStatus; updating: boolean }) {
   const { progress } = status;
-  const text = !progress?.total ? (updating ? "Updating the map…" : "Looking through the files…") : `${updating ? "Updating" : "Reading"} file ${Math.min(progress.done + 1, progress.total).toLocaleString("en-US")} of ${progress.total.toLocaleString("en-US")}`;
+  // All done while it still runs is the count of the run before.
+  const counts = progress !== null && progress.total > 0 && progress.done < progress.total, again = new Date(progress?.pause?.retryAt ?? "");
+  const phase = progress?.phase === "parts" || progress?.phase === "summary" || progress?.phase === "flows" ? PHASE[progress.phase] : null;
+  const text = progress?.pause ? `The plan takes no more questions for now. ${Number.isNaN(again.getTime()) ? "What was read is kept." : `It goes on at ${clock.format(again)}.`}`
+    : phase ?? (!counts ? (updating ? "Updating the map…" : "Looking through the files…") : `${updating ? "Updating the map" : "Reading the files and describing them"}: ${progress.done.toLocaleString("en-US")} of ${progress.total.toLocaleString("en-US")} done`);
   return <div className="pmap-progress" role="status"><span>{text}</span>
-    {progress && progress.total > 0 && <progress max={progress.total} value={progress.done} aria-label="Files read" />}</div>;
+    {counts && <progress max={progress.total} value={progress.done} aria-label="How far the map is" />}</div>;
 }
 
-/** The one page a project without a map has: what a map is, what it takes, one button. */
-export function MapStart({ project, status, error, make }: { project: string; status: MapStatus; error: string; make: (namer?: MapNamer) => Promise<void> }) {
-  const [busy, setBusy] = useState(false), [namer, setNamer] = useState<MapNamer>("codex"), { estimate } = status, trouble = error || status.error;
-  const open = status.here && !(estimate?.with ?? null), plan = estimate?.plan ?? PLANS.find(p => p.value === namer)?.label;
+/** What an agent does with the files; a big project gets texts for its most used ones only. */
+function readsText(estimate: MapStatus["estimate"]): string {
+  if (!estimate) return "To make it, an agent reads the project's files once.";
+  const { files } = estimate, describes = estimate.describes ?? files;
+  return describes < files ? `An agent describes the ${describes.toLocaleString("en-US")} most used of ${counted(files, "file")}. The others are shown with their name.` : `To make it, an agent reads ${counted(files, "file")} once.`;
+}
+
+/** The one page a project without a map has: what a map is, what it takes, who writes it, and what to do when a run failed. */
+export function MapStart({ project, status, error, make, signIn }: { project: string; status: MapStatus; error: string; make: (namer?: MapNamer) => Promise<void>; signIn: (namer: MapNamer) => Promise<void> }) {
+  const choice = usePlan(status, error), { estimate } = status, { trouble, tokens, label } = choice, failed = trouble !== null && trouble.kind !== "other";
   if (status.state === "making") return <div className="pmap-start"><Icon icon={MapIcon} size={20} /><h2>The map of {project} is being made</h2><MapProgress status={status} updating={false} /><p>You can go on working. It keeps going when you leave this page.</p></div>;
   return <div className="pmap-start"><Icon icon={MapIcon} size={20} />
-    <h2>{project} has no map yet</h2>
-    <p>A map shows what this project is made of, in plain words: its parts and what each one does, what happens step by step when somebody uses it, and what changed in the last days.</p>
-    {!status.here ? <p>This project isn't on this Mac. Make the map on the machine that has it, then it shows up here too.</p> : <>
-      {estimate ? <p>To make it, an agent reads {counted(estimate.files, "file")} once. That takes {estimate.tokens < 1000 ? "less than a thousand" : `about ${rough.format(estimate.tokens)}`} tokens of your {plan}. Later only changed files are read again.</p>
-        : <p>To make it, an agent reads the project's files once. How much of your {plan} that takes could not be worked out.</p>}
-      {open && <div className="pmap-namer"><Select label="Who names the parts" value={namer} onChange={e => setNamer(PLANS.find(p => p.value === e.target.value)?.value ?? "codex")}>{PLANS.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}</Select></div>}
-      {trouble && <p role="alert" className="pmap-trouble">{trouble}</p>}
-      <Button variant="primary" busy={busy} busyLabel="Starting…" onClick={() => { setBusy(true); void make(open ? namer : undefined).finally(() => setBusy(false)); }}>{status.error ? "Go on making the map" : "Make the map"}</Button>
+    <h2>{failed ? `The map of ${project} could not be made` : `${project} has no map yet`}</h2>
+    {!failed && <p>A map shows what this project is made of, in plain words: its parts and what each one does, what happens step by step when somebody uses it, and what changed in the last days.</p>}
+    {!status.here ? <p>This project isn't on this Mac. Make the map on the machine that has it, then it shows up here too.</p>
+      : estimate?.files === 0 ? <p>There are no files in it yet that a map could show. Come back when there are some.</p> : <>
+      {trouble && <p role="alert" className="pmap-trouble">{trouble.text}</p>}
+      {trouble?.kind === "login" && <p>Sign in, or pick another plan. Then try again.</p>}
+      {trouble?.kind === "limit" && <p>Pick another plan, or try again later.</p>}
+      <PlanField choice={choice} />
+      <p>{readsText(estimate)} {tokens === null ? `How much of your ${label} that takes could not be worked out.`
+        : `That takes ${tokens < 1000 ? "less than a thousand" : `about ${rough.format(tokens)}`} tokens of your ${label}.`} Later only changed files are read again.</p>
+      <p>Your {label} reads the code and the notes; of data files it gets only their structure.</p>
+      <PlanButtons choice={choice} label={failed || error ? "Try again" : trouble ? "Go on making the map" : "Make the map"} start={make} signIn={signIn} />
     </>}
   </div>;
 }

@@ -2,13 +2,12 @@ import { memo } from "react";
 import { Blocks, Database, Globe, Monitor, Server, Wrench, type LucideIcon } from "lucide-react";
 import { Icon } from "../../v2/ui/Icon";
 import { CARD, type CardSize, type Placed } from "./mapLayout";
-import { cardText, counted, KIND_ONE, sizeText, type MapPart, type PartKind } from "./model";
+import { cardText, counted, KIND_ONE, NO_SUMMARY, sizeText, type MapPart, type PartKind } from "./model";
 
 export const KIND_ICON = { app: Monitor, server: Server, library: Blocks, tool: Wrench, data: Database, outside: Globe } as const satisfies Record<PartKind, LucideIcon>;
 export function KindSign({ kind }: { kind: PartKind }) {
   return <span className="pmap-sign" data-kind={kind} aria-hidden><Icon icon={KIND_ICON[kind]} size={14} /></span>;
 }
-export const NO_SUMMARY = "What this does could not be found out.";
 
 export type CardLook = "calm" | "picked" | "linked" | "marked" | "aside";
 /** Name and purpose are always there; only the room around them changes. */

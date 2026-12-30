@@ -3,7 +3,7 @@ import { ChevronRight, Search, X } from "lucide-react";
 import { Icon } from "../../v2/ui/Icon";
 import { FileRow } from "./MapFiles";
 import { KindSign } from "./MapCard";
-import type { MapFile, MapIndex, MapPart } from "./model";
+import { NO_SUMMARY, type MapFile, type MapIndex, type MapPart } from "./model";
 
 const MOST = 40;
 type Hit<T> = { row: T; score: number };
@@ -40,7 +40,7 @@ export function SearchPanel({ index, query, go, openFile }: { index: MapIndex; q
   const { parts, files } = useMemo(() => searchMap(index, query), [index, query]);
   return <aside className="pmap-panel" aria-label="Found on the map">
     {!parts.length && !files.length && <p className="pmap-none" role="status">Nothing on the map has “{query.trim()}” in its name, purpose or path.</p>}
-    {parts.length > 0 && <section><h3>Parts<span>{parts.length}</span></h3><ul>{parts.slice(0, MOST).map(p => <li key={p.id}><button type="button" className="pmap-next" onClick={() => go(p.id)}><KindSign kind={p.kind} /><span><strong>{p.name}</strong><small>{p.summary}</small></span><Icon icon={ChevronRight} size={14} /></button></li>)}</ul></section>}
+    {parts.length > 0 && <section><h3>Parts<span>{parts.length}</span></h3><ul>{parts.slice(0, MOST).map(p => <li key={p.id}><button type="button" className="pmap-next" onClick={() => go(p.id)}><KindSign kind={p.kind} /><span><strong>{p.name}</strong><small>{p.summary || NO_SUMMARY}</small></span><Icon icon={ChevronRight} size={14} /></button></li>)}</ul></section>}
     {files.length > 0 && <section><h3>Files<span>{files.length}</span></h3><ul>{files.slice(0, MOST).map(f => <li key={f.path}><FileRow file={f} open={openFile} /></li>)}</ul>
       {files.length > MOST && <p className="pmap-none">The first {MOST} are shown. Another word narrows it down.</p>}</section>}
   </aside>;

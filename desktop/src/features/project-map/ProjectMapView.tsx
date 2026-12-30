@@ -13,7 +13,7 @@ import { PartPanel, ProjectPanel } from "./MapPanel";
 import { SearchField, SearchPanel } from "./MapSearch";
 import { MapSurface } from "./MapSurface";
 import { mapViewState, saveMapViewState, type MapMode, type MapViewState } from "./mapViewState";
-import { indexMap, onLevel, trail, type MapIndex, type ProjectMap } from "./model";
+import { indexMap, NO_SUMMARY, onLevel, trail, type MapIndex, type MapRun, type ProjectMap } from "./model";
 import { markOf } from "./marks";
 import "./map.css";
 
@@ -33,8 +33,8 @@ function Trail({ index, level, enter }: { index: MapIndex; level: string; enter:
     {trail(index, level).map(p => <li key={p.id}><Icon icon={ChevronRight} size={14} />{p.id === level ? <span aria-current="page">{p.name}</span> : <button type="button" onClick={() => enter(p.id)}>{p.name}</button>}</li>)}</ol></nav>;
 }
 
-export function ProjectMapView({ map, age, openFile, openCommit, ask }: {
-  map: ProjectMap; age?: ReactNode; openFile: (path: string) => void; openCommit: (sha: string) => void; ask: (text: string) => void;
+export function ProjectMapView({ map, run = null, age, notice, retry, openFile, openCommit, ask }: {
+  map: ProjectMap; run?: MapRun; age?: ReactNode; notice?: ReactNode; retry?: () => void; openFile: (path: string) => void; openCommit: (sha: string) => void; ask: (text: string) => void;
 }) {
   const index = useMemo(() => indexMap(map), [map]), root = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<MapViewState>(() => mapViewState(map.project)), [now, setNow] = useState<CardSize>("medium");
@@ -84,16 +84,17 @@ export function ProjectMapView({ map, age, openFile, openCommit, ask }: {
         <div className="pmap-tools"><SearchField query={state.query} change={query => change({ query })} />
           <Seg label="What the map shows" options={MODES} value={state.mode} onChange={mode => change({ mode, query: "", picked: null, flow: null, change: null, step: 0, level: mode === "map" ? level : null })} />
           <Zoom size={state.size} now={now} resize={size => change({ size })} /></div></div>
-      <p>{here ? here.summary : map.summary}</p>
+      <p>{here ? here.summary || NO_SUMMARY : map.summary || (run === "making" && "What this project is as a whole is still being written.")}</p>
+      {notice}
     </header>
     <div className="pmap-body">
       {inner.length > 0 ? <MapSurface key={`map ${level ?? ""}`} index={index} level={level} picked={picked} mark={mark} size={state.size} all={state.all} below={list || undefined}
         pick={pick} open={open} fitted={setNow} showAll={all => change({ all })} />
         : <div className="pmap-scroll">{list || <p className="pmap-none">There is nothing inside this part.</p>}</div>}
       {finding ? <SearchPanel index={index} query={state.query} go={go} openFile={openFile} />
-        : state.mode === "flows" ? <FlowPanel index={index} flow={state.flow} step={state.step} choose={tell} walk={step => change({ step })} />
+        : state.mode === "flows" ? <FlowPanel index={index} run={run} flow={state.flow} step={state.step} choose={tell} walk={step => change({ step })} />
         : state.mode === "changes" ? <ChangePanel index={index} open={state.change} choose={at => change({ change: at })} openFile={openFile} openCommit={openCommit} />
-        : about === null ? <ProjectPanel index={index}>{asking}</ProjectPanel>
+        : about === null ? <ProjectPanel index={index} retry={retry}>{asking}</ProjectPanel>
         : <PartPanel key={about} index={index} id={about} opened={about === level} go={go} open={open} openFile={openFile}>{asking}</PartPanel>}
     </div>
   </div>;
