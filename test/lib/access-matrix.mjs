@@ -13,7 +13,7 @@ const GET = ["/live/settings", "/live", "/live/all", "/live/finished", "/live/it
   "/dispatcher/policy", "/dispatcher/rollout", "/economics", "/events", "/focus", "/grants", "/handoffs", "/history", "/holds",
   "/inbox", "/intake", "/keys/usage", "/learning", "/lessons", "/machines/health", "/needs-you", "/notification/resolve", "/orchestrator/lease",
   "/overseer/context", "/overseer/status", "/peer", "/peers", "/people", "/person-requests", "/phases", "/phone/changes", "/phone/changes/diff",
-  "/phone/history", "/phone/preview/snapshot", "/phone/preview/targets", "/policy", "/poll", "/projects", "/projects/:project/checks",
+  "/phone/history", "/phone/preview/snapshot", "/phone/preview/targets", "/policy", "/poll", "/project-map", "/projects", "/projects/:project/checks",
   "/projects/:project/git-policy", "/proposals", "/recent", "/requests", "/review", "/session/attachment", "/session/chat",
   "/session/prompt", "/session/prompts", "/session/prompts/status", "/stream", "/tasks", "/telemetry/attempts", "/telemetry/turns",
   "/verify-gates", "/worktree-status"];
@@ -32,7 +32,7 @@ const POST = ["/live/settings", "/live/item", "/live/file", "/live/remove", "/li
   "/overseer/narrate", "/people", "/person-requests/answer", "/phase", "/phone/changes",
   "/phone/history", "/phone/history/answer", "/phone/history/claim", "/phone/preview/snapshot", "/phone/preview/stop",
   "/phone/preview/target", "/policy", "/project", "/project/delete", "/project/merge", "/project/start",
-  "/projects/:project/checks", "/proposal/decide", "/proposal/withdraw", "/propose", "/read", "/register", "/requests/answer",
+  "/projects/:project/checks", "/project-map", "/proposal/decide", "/proposal/withdraw", "/propose", "/read", "/register", "/requests/answer",
   "/requests/redirect", "/review/decision", "/review/snapshot", "/send", "/session/answer", "/session/chat", "/session/control",
   "/session/prompt", "/session/prompt/ack", "/session/prompt/cancel", "/session/prompt/claim", "/status", "/subagent-recost",
   "/sweep", "/task", "/task/checklist-toggle", "/task/try-answer", "/task/update", "/telemetry/turns", "/todos", "/unmerged", "/unregister",

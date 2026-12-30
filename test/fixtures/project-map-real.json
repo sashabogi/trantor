@@ -1,0 +1,1133 @@
+{
+  "schema": "trantor/project-map@1",
+  "project": "map-review",
+  "madeAt": "2026-12-30T08:53:45.220Z",
+  "commit": "8179d158429a35063b2b9f60285a08758c49fdc9",
+  "summary": "A map of the supplied source.",
+  "stats": {
+    "files": 124,
+    "lines": 20360,
+    "routes": 259
+  },
+  "parts": [
+    {
+      "id": "hub",
+      "name": "Shared project coordination",
+      "kind": "server",
+      "summary": "Keeps shared records of tasks, conversations, approvals and assistant activity. Turns recorded reports into work, tracks project leaders and stalled tasks, and brings questions and decisions to the right people. Connects phones with desktop assistants, sends notifications and checks who may view or change project information.",
+      "short": "Coordinates project work, messages and decisions across devices.",
+      "files": 95,
+      "lines": 11971,
+      "languages": [
+        {
+          "name": "JavaScript",
+          "share": 1
+        }
+      ],
+      "parent": null,
+      "changed": 10
+    },
+    {
+      "id": "hub/routes",
+      "name": "Project coordination and phone access",
+      "kind": "server",
+      "summary": "Manages task cards, assistant assignments, messages, reviews, and requests for approval. Shares project maps, previews, conversations, and notifications across phones and computers, while checking who may view or change each project's information.",
+      "short": "Connects project work, human decisions, and phone updates.",
+      "files": 27,
+      "lines": 4820,
+      "languages": [
+        {
+          "name": "JavaScript",
+          "share": 1
+        }
+      ],
+      "parent": "hub",
+      "changed": 0
+    },
+    {
+      "id": "lib/dispatcher",
+      "name": "Work scheduling and oversight",
+      "kind": "library",
+      "summary": "Checks task readiness, selects eligible AI workers, reserves resources, and tracks spending, failures, and work records. Its job controls define what work may read separately from what it may change, and check launches and restarts. It also supports independent reviews, assignment comparisons, spending forecasts, and history cleanup.",
+      "short": "Coordinates work assignments, budgets, job limits, and reviews.",
+      "files": 29,
+      "lines": 8389,
+      "languages": [
+        {
+          "name": "JavaScript",
+          "share": 1
+        }
+      ],
+      "parent": "lib",
+      "changed": 0
+    },
+    {
+      "id": "lib/dispatcher/harness",
+      "name": "Job controls and records",
+      "kind": "library",
+      "summary": "Sets up isolated workspaces on Linux and macOS with separate rules for reading files and making changes; macOS rules also block network access and limit programs. Checks launch details, spending limits, and resumed work, saves job records, and examines project changes against approved write permissions.",
+      "short": "Controls job access, checks launches, and tracks progress.",
+      "files": 5,
+      "lines": 1265,
+      "languages": [
+        {
+          "name": "JavaScript",
+          "share": 1
+        }
+      ],
+      "parent": "lib/dispatcher",
+      "changed": 0
+    }
+  ],
+  "files": [
+    {
+      "path": "hub/access-projects.mjs",
+      "part": "hub",
+      "name": "Project lookup",
+      "short": "Finds which project a request belongs to.",
+      "summary": "Looks up the project from a task, question, sender, recipient or other supplied details. For existing records, it uses their saved project when checking access."
+    },
+    {
+      "path": "hub/access-table.mjs",
+      "part": "hub",
+      "name": "Access rules",
+      "short": "Lists who may view or change each kind of information.",
+      "summary": "Sets the access level needed for actions such as reading tasks, sending messages and approving work. Some decisions are reserved for people."
+    },
+    {
+      "path": "hub/auth.mjs",
+      "part": "hub",
+      "name": "Identity and access checks",
+      "short": "Checks identity and access before accepting requests.",
+      "summary": "Handles identity checks, enrollment and project permissions. It also sets size limits for incoming information and distinguishes people's rights from automated workers' rights."
+    },
+    {
+      "path": "hub/capture-approval.mjs",
+      "part": "hub",
+      "name": "Ticket approval rules",
+      "short": "Decides whether a recorded ticket needs approval.",
+      "summary": "Supports automatic acceptance, approval by a person or acceptance based on a list of people and their projects. Detects attempts to assign or move a ticket that is still awaiting approval."
+    },
+    {
+      "path": "hub/capture-availability.mjs",
+      "part": "hub",
+      "name": "Ticket work availability",
+      "short": "Tracks recorded tickets that need a project leader.",
+      "summary": "Keeps track of requests to start work when approved tickets have no active leader. Updates requests for help and removes old requests or planned starts that are no longer needed."
+    },
+    {
+      "path": "hub/capture-handoff.mjs",
+      "part": "hub",
+      "name": "Approved ticket handoff",
+      "short": "Tells the project leader which tickets are ready.",
+      "summary": "Sends the available project leader a message listing newly approved tickets and asking them to read the cards and take the next step."
+    },
+    {
+      "path": "hub/capture-keys.mjs",
+      "part": "hub",
+      "name": "Ticket reference memory",
+      "short": "Remembers reference labels for recorded tickets.",
+      "summary": "Checks the format of Capture reference labels and saves them with a project, record number and date. Looks up matching records for up to 30 days."
+    },
+    {
+      "path": "hub/capture-machine.mjs",
+      "part": "hub",
+      "name": "Project computer selection",
+      "short": "Chooses a Mac for starting a project with waiting tickets.",
+      "summary": "Combines reports of recently seen computers with project leader records. Prefers the project's remembered computer, then considers active computers that can host the project."
+    },
+    {
+      "path": "hub/capture-progress.mjs",
+      "part": "hub",
+      "name": "Ticket progress tracking",
+      "short": "Records when approved ticket work starts, stalls or finishes.",
+      "summary": "Tracks approved Capture work in projects with designated leaders. Records pickup and completion, and flags failures or long periods without progress while avoiding repeated notices."
+    },
+    {
+      "path": "hub/capture-relay-failures.mjs",
+      "part": "hub",
+      "name": "Capture failure reports",
+      "short": "Reports Capture connection failures without repeated noise.",
+      "summary": "Groups failures by the operation and reason, reports continuing problems at intervals and announces recovery. Uses limited error details rather than copying full error messages."
+    },
+    {
+      "path": "hub/capture-relay-hub.mjs",
+      "part": "hub",
+      "name": "Capture project delivery",
+      "short": "Turns Capture recordings into project cards and messages.",
+      "summary": "Files tickets into a project or an inbox for unassigned recordings, sends handoff messages and delivers ticket replies. Confirms changes are saved before returning success and reads ticket progress in batches."
+    },
+    {
+      "path": "hub/capture-relay-service.mjs",
+      "part": "hub",
+      "name": "Capture service connection",
+      "short": "Reads and checks information from the Capture service.",
+      "summary": "Contacts the Capture service with a time limit and checks the shape of its replies. When loading a recording, it checks file sizes and digital fingerprints against the recording's file list."
+    },
+    {
+      "path": "hub/capture-relay.mjs",
+      "part": "hub",
+      "name": "Capture transfer coordinator",
+      "short": "Coordinates Capture handoffs and progress updates.",
+      "summary": "Claims waiting recordings, passes them on for filing and reports completion or refusal. Checks unfinished tickets more often than completed ones and waits longer between repeated failed attempts."
+    },
+    {
+      "path": "hub/capture-thread.mjs",
+      "part": "hub",
+      "name": "Ticket conversations",
+      "short": "Builds a ticket's conversation and finds unanswered questions.",
+      "summary": "Collects questions addressed to the recorder and their replies in order. Finds the latest unanswered worker question; delivery receipts and progress notices do not count as answers."
+    },
+    {
+      "path": "hub/capture-waiting.mjs",
+      "part": "hub",
+      "name": "Ticket waiting status",
+      "short": "Explains who or what a recorded ticket is waiting for.",
+      "summary": "Checks whether a ticket needs a person's answer, approval, an assigned worker or a project leader. Remembers when that waiting situation changes and clears the wait when the ticket is done."
+    },
+    {
+      "path": "hub/card-gate.mjs",
+      "part": "hub",
+      "name": "Task check settings",
+      "short": "Controls who can choose how task work is checked.",
+      "summary": "Checks permission before changing a task's checking requirement and records the change in its history. Refuses changes for tasks whose checking is managed by the automatic work scheduler."
+    },
+    {
+      "path": "hub/card-rights.mjs",
+      "part": "hub",
+      "name": "Task direction rights",
+      "short": "Tracks which identities may direct task work.",
+      "summary": "Remembers identities used by workers and project leaders across restarts. Uses those records, ownership and current leadership to decide who may choose checks or ask a person to try work."
+    },
+    {
+      "path": "hub/card-try.mjs",
+      "part": "hub",
+      "name": "Try it requests",
+      "short": "Asks a person to try work and say what they find.",
+      "summary": "Stores brief instructions describing what to try and what to look for on a task in testing. Creates a request for the owner, preserves repeated requests and withdraws the request when it is replaced or testing ends."
+    },
+    {
+      "path": "hub/chat-retry.mjs",
+      "part": "hub",
+      "name": "Chat retry details",
+      "short": "Cleans up chat retry and message queue details.",
+      "summary": "Keeps recognized retry reasons, valid attempt counts and turn start times. Ignores unfamiliar values so older desktop versions can still report useful information to the phone."
+    },
+    {
+      "path": "hub/duty.mjs",
+      "part": "hub",
+      "name": "Message follow-up watch",
+      "short": "Watches for unread messages and stalled follow-up.",
+      "summary": "Checks whether the designated helper is active and consuming messages. Tracks delivery trouble and directs unresolved alerts back to senders when that helper is unavailable."
+    },
+    {
+      "path": "hub/events.mjs",
+      "part": "hub",
+      "name": "Presence and activity records",
+      "short": "Tracks worker presence and shares activity updates.",
+      "summary": "Updates when workers were last seen, their status and computer details. Supports activity history and live updates, tracks message delivery and removes expired file claims."
+    },
+    {
+      "path": "hub/handoff-watch.mjs",
+      "part": "hub",
+      "name": "Handoff restart watch",
+      "short": "Flags handoffs where a known project leader stays absent.",
+      "summary": "Checks recent handoffs after a waiting period. Records one warning when known project leaders have not reported later activity, skipping old handoffs and those followed by another handoff."
+    },
+    {
+      "path": "hub/key-changes.mjs",
+      "part": "hub",
+      "name": "Saved key changes",
+      "short": "Confirms access key changes only after they are saved.",
+      "summary": "Processes one key change at a time and waits for saving to finish before reporting success. Undoes failed saves and asks callers to retry when saving takes too long."
+    },
+    {
+      "path": "hub/key-names.mjs",
+      "part": "hub",
+      "name": "Identity name ownership",
+      "short": "Keeps identity names from being shared by unrelated keys.",
+      "summary": "Checks who may claim or take over a name, reserves system names and gives paired phones alternative names when needed. Ends replaced keys while protecting the last human owner's access."
+    },
+    {
+      "path": "hub/key-usage.mjs",
+      "part": "hub",
+      "name": "Key activity summary",
+      "short": "Summarizes when access keys were last used.",
+      "summary": "Combines saved identities, worker presence and temporary session records. Reports each key's latest known activity and whether a related worker was seen recently."
+    },
+    {
+      "path": "hub/lease-memory.mjs",
+      "part": "hub",
+      "name": "Leadership memory",
+      "short": "Remembers the latest known project leadership record.",
+      "summary": "Keeps a local copy of leadership records as they are read or changed. Prevents a delayed older result from replacing newer information."
+    },
+    {
+      "path": "hub/live-activities.mjs",
+      "part": "hub",
+      "name": "Live phone activity",
+      "short": "Prepares live phone updates about work and pending decisions.",
+      "summary": "Shows whether work is running, something needs attention or activity is unavailable. Respects project access, muted projects and private previews, and limits how often updates are sent."
+    },
+    {
+      "path": "hub/live-quiet.mjs",
+      "part": "hub",
+      "name": "Quiet work indicator",
+      "short": "Marks running items that have gone quiet.",
+      "summary": "Treats a running item as quiet after at least 20 minutes without an update, or a longer chosen period. Sends one notice for that version without marking the item as finished."
+    },
+    {
+      "path": "hub/live-seen.mjs",
+      "part": "hub",
+      "name": "Seen results and history",
+      "short": "Remembers which versions of live results a person has seen.",
+      "summary": "Lists running work, recent results and finished history. Records viewing separately for each person and prevents an old viewing confirmation from hiding a newer result."
+    },
+    {
+      "path": "hub/live.mjs",
+      "part": "hub",
+      "name": "Live work library",
+      "short": "Manages live work, media files and their versions.",
+      "summary": "Defines progress details, file uploads and storage limits for live items. Organizes media into versions and parts, tracks approval and build use, and supports a searchable project library."
+    },
+    {
+      "path": "hub/maintenance.mjs",
+      "part": "hub",
+      "name": "Background upkeep",
+      "short": "Runs routine upkeep in short pieces.",
+      "summary": "Breaks background work into small slices so other work can proceed. Prevents the same job from overlapping itself, measures its running time and reports failures."
+    },
+    {
+      "path": "hub/message-ids.mjs",
+      "part": "hub",
+      "name": "Message numbering",
+      "short": "Reserves message numbers ahead of use.",
+      "summary": "Keeps an upper bound in saved data and a small local file to reduce the chance of reusing a number after a crash. Continues counting from the appropriate saved or remembered position after a reload."
+    },
+    {
+      "path": "hub/migrations.mjs",
+      "part": "hub",
+      "name": "Saved data updates",
+      "short": "Brings older saved information up to the current format.",
+      "summary": "Runs numbered updates to clean task notes, restore activity history, remove known inflated costs and add newer records. Tracks which updates have been applied."
+    },
+    {
+      "path": "hub/needs-you-badges.mjs",
+      "part": "hub",
+      "name": "Attention badge updates",
+      "short": "Updates the phone badge for items needing attention.",
+      "summary": "Counts pending items for each active person's device, respecting muted projects. Sends changed counts no more than once every ten seconds and removes tracking for devices that are gone."
+    },
+    {
+      "path": "hub/needs-you-chat.mjs",
+      "part": "hub",
+      "name": "Unanswered chat questions",
+      "short": "Finds chat questions still waiting for a person's answer.",
+      "summary": "Reads conversation questions and visible prompts, leaving out answered questions and answers already being delivered. Avoids showing the same question twice when it appears in both the conversation and the screen prompt."
+    },
+    {
+      "path": "hub/needs-you-intake.mjs",
+      "part": "hub",
+      "name": "Unassigned recording decisions",
+      "short": "Groups unassigned recorded tickets for a person's decision.",
+      "summary": "Collects pending tickets by recording so they can be filed together. Builds a description naming the recorders, ticket count and computer when known."
+    },
+    {
+      "path": "hub/needs-you-people.mjs",
+      "part": "hub",
+      "name": "Request recipient matching",
+      "short": "Matches pending requests to the right person.",
+      "summary": "Connects paired phone identities with the person who paired them and with the saved people list. Checks whether a request is addressed to that person or to an owner they represent."
+    },
+    {
+      "path": "hub/needs-you-refresh.mjs",
+      "part": "hub",
+      "name": "Attention list refresh",
+      "short": "Keeps attention lists and phone counts up to date.",
+      "summary": "Rebuilds each person's pending items after relevant changes and tells screens when a project's list changes. Schedules postponed try requests to return and supplies counts that respect muted projects."
+    },
+    {
+      "path": "hub/needs-you.mjs",
+      "part": "hub",
+      "name": "Needs your attention",
+      "short": "Collects the questions and decisions that need a person.",
+      "summary": "Brings together unanswered messages, approvals, work conflicts, proposals, try requests and unassigned recordings. Groups them by project and prepares views based on access and who was asked."
+    },
+    {
+      "path": "hub/notifier.mjs",
+      "part": "hub",
+      "name": "Phone notifications",
+      "short": "Sends phone alerts about work and decisions.",
+      "summary": "Builds Apple phone notifications for ticket progress, unassigned recordings and failed project restarts. Also prepares silent updates to clear alerts when questions or decisions are resolved."
+    },
+    {
+      "path": "hub/orchestrator-leases.mjs",
+      "part": "hub",
+      "name": "Project leadership control",
+      "short": "Manages time-limited permission to lead each project.",
+      "summary": "Stores who holds project leadership and processes leadership changes one at a time per project. Provides checks for work that requires the current leader and keeps leadership records in a file or shared database."
+    },
+    {
+      "path": "hub/orchestrator-work.mjs",
+      "part": "hub",
+      "name": "Leader work selection",
+      "short": "Selects approved ticket work for a project leader.",
+      "summary": "Prefers tickets already underway, then older approvals. Collects blockers, questions and work attempt details, and limits the actions a backup leader may take."
+    },
+    {
+      "path": "hub/orchestrator.mjs",
+      "part": "hub",
+      "name": "Leader presence",
+      "short": "Reports whether a project leader is working, idle or absent.",
+      "summary": "Uses recent activity and reported status to describe a leader's presence. When several records match, it prefers a recently active leader and can narrow the search to one computer."
+    },
+    {
+      "path": "hub/overseer.mjs",
+      "part": "hub",
+      "name": "Work conflict watch",
+      "short": "Watches for overlapping work that needs coordination.",
+      "summary": "Tracks ongoing work conflicts and holds rather than issuing a fresh warning every time it checks. Distinguishes an expected team from unexpected overlap and introduces newcomers to others involved in an existing conflict."
+    },
+    {
+      "path": "hub/people.mjs",
+      "part": "hub",
+      "name": "People and their requests",
+      "short": "Maintains the people list and questions assigned to them.",
+      "summary": "Checks people's names, roles and project membership, rejecting duplicate identifiers or ambiguous matches. Creates request cards for questions to people and provides their conversation and answer status."
+    },
+    {
+      "path": "hub/phases.mjs",
+      "part": "hub",
+      "name": "Work stage summaries",
+      "short": "Groups task cards into stages of work.",
+      "summary": "Uses explicit stage labels, title patterns or time gaps to group tasks. Summarizes each stage's subject, dates, progress counts and assigned workers."
+    },
+    {
+      "path": "hub/project-activity.mjs",
+      "part": "hub",
+      "name": "Project activity memory",
+      "short": "Remembers when a project last showed meaningful activity.",
+      "summary": "Tracks conversation changes using short digital fingerprints rather than saving the conversation itself. Combines chat activity with task movement times and limits how often changes are saved."
+    },
+    {
+      "path": "hub/project-lead.mjs",
+      "part": "hub",
+      "name": "Project leader lookup",
+      "short": "Identifies the current leader of a project.",
+      "summary": "Uses designated leadership records when available; otherwise it checks recognized leader identities and recent activity. Returns the leader's computer and status and supplies leadership markers for worker lists."
+    },
+    {
+      "path": "hub/public.mjs",
+      "part": "hub",
+      "name": "Public access limits",
+      "short": "Limits which requests can arrive through public access.",
+      "summary": "Allows a defined set of actions, limits requests per internet address and applies a tighter enrollment limit. Requires signed identity details for everything except the health check."
+    },
+    {
+      "path": "hub/question-answer.mjs",
+      "part": "hub",
+      "name": "Question reply handling",
+      "short": "Decides how a reply changes a saved question.",
+      "summary": "Distinguishes an answer from added details, withdrawal or a status notice. Handles repeated answers and closes a person's request card when no related questions remain open."
+    },
+    {
+      "path": "hub/question-rights.mjs",
+      "part": "hub",
+      "name": "Question decision rights",
+      "short": "Checks who may answer or withdraw a person's question.",
+      "summary": "Allows the addressed person or someone with suitable approval rights to answer. Prevents automated workers from answering for a person and limits withdrawal to the appropriate asker."
+    },
+    {
+      "path": "hub/reaper.mjs",
+      "part": "hub",
+      "name": "Inactive work upkeep",
+      "short": "Maintains records of inactive workers and unfinished work.",
+      "summary": "Schedules checks for presence, stale tasks, handoffs and work awaiting replies. Closes abandoned focus cards while preserving tasks in testing and tracking whether assigned work has been answered."
+    },
+    {
+      "path": "hub/relay-meter.mjs",
+      "part": "hub",
+      "name": "Worker request meter",
+      "short": "Counts and records automated workers' requests.",
+      "summary": "Limits bursts of requests from each worker and reports how long to wait when the limit is reached. Records the action, project and related task, with a way to exclude human desktop traffic."
+    },
+    {
+      "path": "hub/request-cards.mjs",
+      "part": "hub",
+      "name": "Request card closure",
+      "short": "Keeps request cards and their open questions in step.",
+      "summary": "Checks whether a card may be closed, withdraws its outstanding questions and tells the askers when they ended without an answer. Also adds follow-up details to the saved conversation."
+    },
+    {
+      "path": "hub/request-ids.mjs",
+      "part": "hub",
+      "name": "Repeated message checks",
+      "short": "Recognizes repeated attempts to send the same message.",
+      "summary": "Remembers message references per sender for up to 48 hours. Returns the earlier result for a repeat and refuses reuse of a reference with different text or a different recipient."
+    },
+    {
+      "path": "hub/request-redirect.mjs",
+      "part": "hub",
+      "name": "Question forwarding",
+      "short": "Passes an unanswered ticket question to another person.",
+      "summary": "Checks the target person's project membership and confirms the question is still open. Updates or creates their request card, records the transfer and tells the asker that an answer is still pending."
+    },
+    {
+      "path": "hub/requests.mjs",
+      "part": "hub",
+      "name": "Human request records",
+      "short": "Keeps a lasting record of requests waiting on people.",
+      "summary": "Stores questions and decisions with their recipient, status and outcome. Ends each request once, preserves unanswered questions when older messages are trimmed and carries questions forward when the asking worker changes."
+    },
+    {
+      "path": "hub/review-store.mjs",
+      "part": "hub",
+      "name": "Work review decisions",
+      "short": "Saves review decisions for individual pieces of work.",
+      "summary": "Keeps approvals, rejections and questions for each project's worker. Carries decisions across refreshed reviews when the same pieces remain and tracks whether the latest work is fully approved."
+    },
+    {
+      "path": "hub/send-message.mjs",
+      "part": "hub",
+      "name": "Messages and answers",
+      "short": "Sends messages and connects replies to the right question.",
+      "summary": "Checks who may answer, rejects replies when the question has changed, and avoids sending the same submission twice. Also lets someone ask for an update on a card."
+    },
+    {
+      "path": "hub/startup-config.mjs",
+      "part": "hub",
+      "name": "Startup file check",
+      "short": "Checks that two required settings files are available.",
+      "summary": "Before startup continues, checks that the policy and model list files can be read. If either is missing, stops startup and explains how to restore it."
+    },
+    {
+      "path": "hub/state-step-requests.mjs",
+      "part": "hub",
+      "name": "Older request records",
+      "short": "Turns older saved questions into tracked requests.",
+      "summary": "Preserves questions waiting for a person, including those saved on request cards. Recognizes questions whose work has ended, moved on, or been replaced, and closes related cards when no questions remain open."
+    },
+    {
+      "path": "hub/store.mjs",
+      "part": "hub",
+      "name": "Saved work",
+      "short": "Keeps work records available across restarts.",
+      "summary": "Manages saved messages, tasks, questions, history, and other shared records. Tracks changes for saving, preserves complete saved copies, and supports updating older records."
+    },
+    {
+      "path": "hub/subagent-cards.mjs",
+      "part": "hub",
+      "name": "Finished helper cards",
+      "short": "Combines repeated finished helper cards and their totals.",
+      "summary": "Groups finished helper runs by project and matching title. Keeps one card with combined run counts, costs, and usage totals, then removes the extra cards and their history entries."
+    },
+    {
+      "path": "hub/tasks-response.mjs",
+      "part": "hub",
+      "name": "Task change check",
+      "short": "Checks whether the task information has changed.",
+      "summary": "Creates a change marker from the information being returned. If it matches the reader's previous marker, returns a brief unchanged notice instead of repeating the full information."
+    },
+    {
+      "path": "hub/testing-reminder.mjs",
+      "part": "hub",
+      "name": "Testing reminders",
+      "short": "Reminds the project lead about work waiting in testing.",
+      "summary": "Reports eligible cards that have waited in testing for more than four hours. Skips work awaiting a person's approval or trial, groups reminders by project lead, and remembers reported cards to avoid repeating the same reminder."
+    },
+    {
+      "path": "hub/try-build.mjs",
+      "part": "hub",
+      "name": "Newer version trials",
+      "short": "Ends older trial requests when a newer version is ready.",
+      "summary": "Compares product versions and build numbers. When a newer version is offered in the same project, withdraws older trial requests, records the reason on their cards, and tells the project lead."
+    },
+    {
+      "path": "hub/try-defer.mjs",
+      "part": "hub",
+      "name": "Tomorrow morning",
+      "short": "Finds tomorrow at six in the morning in the chosen time zone.",
+      "summary": "Calculates the next day's 6 a.m. using the app's time zone, accounting for changes in the clock offset such as daylight saving time."
+    },
+    {
+      "path": "hub/unmerged-reminder.mjs",
+      "part": "hub",
+      "name": "Uncollected work reminders",
+      "short": "Flags finished changes still missing from the main copy.",
+      "summary": "Tells the project lead about finished changes waiting at least three hours to join the main shared copy. Skips changes with recorded failing checks and only repeats an alert when additional changes qualify and a day has passed."
+    },
+    {
+      "path": "hub/routes/admin.mjs",
+      "part": "hub/routes",
+      "name": "Work coordination",
+      "short": "Tracks active assistants and overlapping work.",
+      "summary": "Keeps track of who is working, which files they have touched, and where work overlaps. It also provides project coordination details and limits repeated handoffs."
+    },
+    {
+      "path": "hub/routes/capacity.mjs",
+      "part": "hub/routes",
+      "name": "Capacity overview",
+      "short": "Shows available budgets, computers, and assistants.",
+      "summary": "Combines spending limits, recent usage, computer health, and assistant activity into one view. Details about individual assistants are limited to projects the reader may see."
+    },
+    {
+      "path": "hub/routes/cards.mjs",
+      "part": "hub/routes",
+      "name": "Task cards",
+      "short": "Organizes task cards and records assistant work.",
+      "summary": "Creates task cards, tracks captured reports, and records work by helper assistants. Repeated helper jobs can share one card with accumulated usage and costs, while board views leave lengthy details for individual card views."
+    },
+    {
+      "path": "hub/routes/contract-transfer.mjs",
+      "part": "hub/routes",
+      "name": "Assistant handover",
+      "short": "Hands unfinished work to a replacement assistant.",
+      "summary": "Moves unanswered assignments, related questions and replies, and unfinished task cards to another assistant in the same project. It checks permission and, when delivering the work again, requires an idle replacement."
+    },
+    {
+      "path": "hub/routes/devices.mjs",
+      "part": "hub/routes",
+      "name": "Phone registration",
+      "short": "Manages phones registered to receive notifications.",
+      "summary": "Adds, updates, lists, and removes a person's registered phone. It saves notification preview preferences and muted projects, and prevents people from managing someone else's devices."
+    },
+    {
+      "path": "hub/routes/dispatcher-operations.mjs",
+      "part": "hub/routes",
+      "name": "Assignment controls",
+      "short": "Manages work assignment rules and result checks.",
+      "summary": "Handles requests to draft or activate assignment rules, manage gradual introductions, submit supporting evidence, and arrange checks of completed work. Access depends on the person's organization and project permissions."
+    },
+    {
+      "path": "hub/routes/dispatcher.mjs",
+      "part": "hub/routes",
+      "name": "Work assignment",
+      "short": "Suggests work assignments and starts approved work.",
+      "summary": "Checks proposed tasks against current project records and assignment rules before producing advice. It also accepts requests to start work and lets permitted readers see an attempt's progress, result, or failure."
+    },
+    {
+      "path": "hub/routes/git-policy.mjs",
+      "part": "hub/routes",
+      "name": "Code change rules",
+      "short": "Reads and updates project rules for saved code changes.",
+      "summary": "Lets project readers see the current rules and project owners change them. It rejects edits based on an outdated version and refreshes the local copy of the rules."
+    },
+    {
+      "path": "hub/routes/insights.mjs",
+      "part": "hub/routes",
+      "name": "Work insights",
+      "short": "Summarizes spending, reliability, and learned lessons.",
+      "summary": "Builds reports about assistant outcomes, costs, and lessons by project or assistant. It keeps actual spending separate from estimates for subscription-covered work and checks evidence before treating results as accepted."
+    },
+    {
+      "path": "hub/routes/intake.mjs",
+      "part": "hub/routes",
+      "name": "Report intake",
+      "short": "Turns captured reports into project tasks.",
+      "summary": "Files waiting reports into an existing project, keeping their notes and links to screenshots or other supporting material. Approval releases a waiting task for assignment and can notify the assistants that work may begin."
+    },
+    {
+      "path": "hub/routes/live-activities.mjs",
+      "part": "hub/routes",
+      "name": "Phone activity updates",
+      "short": "Connects phone activity displays to live updates.",
+      "summary": "Registers or removes an activity display for an identified person. Registration requires an existing phone registration and configured Apple notifications, and rejects an update address already tied to another registration."
+    },
+    {
+      "path": "hub/routes/live.mjs",
+      "part": "hub/routes",
+      "name": "Shared work review",
+      "short": "Shares project items for people to view and approve.",
+      "summary": "Lists project items, manages their files, and records what people have seen. People can approve items and choose the current version; changes by assistants are restricted according to ownership and project roles."
+    },
+    {
+      "path": "hub/routes/messages.mjs",
+      "part": "hub/routes",
+      "name": "Team messages",
+      "short": "Delivers messages and tracks unanswered assignments.",
+      "summary": "Handles messages, questions, replies, delivery receipts, and assignment handovers. It distinguishes checking an inbox from receiving its contents and limits live messages to projects the reader may access."
+    },
+    {
+      "path": "hub/routes/needs-you.mjs",
+      "part": "hub/routes",
+      "name": "Needs your attention",
+      "short": "Collects work that needs a person's attention.",
+      "summary": "Provides questions, approvals, waiting reports, and things to try in one view, with counts by project. A person with approval rights can postpone a try reminder until 6 a.m. the next day in their time zone or undo that postponement."
+    },
+    {
+      "path": "hub/routes/notifications.mjs",
+      "part": "hub/routes",
+      "name": "Notification destinations",
+      "short": "Connects notifications to the work they refer to.",
+      "summary": "Creates personal references to tasks, messages, approvals, and other events. When a notification is opened, it checks that the person can still access the project and that the referenced item still exists."
+    },
+    {
+      "path": "hub/routes/phone-history.mjs",
+      "part": "hub/routes",
+      "name": "Conversation history on phone",
+      "short": "Lets a phone request past conversations from a Mac.",
+      "summary": "Supports listing, searching, and reading conversation history through requests answered by the addressed Mac. Requests and answers are temporary, have size limits, and become unavailable when they expire."
+    },
+    {
+      "path": "hub/routes/phone-preview.mjs",
+      "part": "hub/routes",
+      "name": "Phone previews",
+      "short": "Shares project previews and file changes with a phone.",
+      "summary": "Keeps temporary records of preview pages, screenshots, and changed files for a project. It marks old information as stale, checks access rights, and prevents one publisher from replacing another's preview."
+    },
+    {
+      "path": "hub/routes/project-map.mjs",
+      "part": "hub/routes",
+      "name": "Shared project map",
+      "short": "Shares a project's map across devices.",
+      "summary": "Keeps one temporary map per project, including descriptions of files, parts, connections, and recent changes. It checks the map's size and contents, controls access, and announces updates."
+    },
+    {
+      "path": "hub/routes/proposals.mjs",
+      "part": "hub/routes",
+      "name": "Permission proposals",
+      "short": "Lets assistants request clearly limited permissions.",
+      "summary": "Requires each request to say what it covers, when it applies, and what it excludes. Authorized people can approve, deny, or revoke permission, optionally setting an expiry date; duplicate requests are limited."
+    },
+    {
+      "path": "hub/routes/requests.mjs",
+      "part": "hub/routes",
+      "name": "Human decisions",
+      "short": "Brings requests for human decisions into one place.",
+      "summary": "Lists waiting requests and handles answers to questions, permission proposals, paused work, reports awaiting approval, and things to try. Each answer follows the permission rules for that kind of request."
+    },
+    {
+      "path": "hub/routes/reviews.mjs",
+      "part": "hub/routes",
+      "name": "Change review",
+      "short": "Records decisions about individual code changes.",
+      "summary": "Stores groups of changed lines for review and records approval, rejection, or questions. Rejections and questions go back to the responsible assistant with the relevant task and changed text; outdated reviews are refused."
+    },
+    {
+      "path": "hub/routes/seat-checks.mjs",
+      "part": "hub/routes",
+      "name": "Finished task checks",
+      "short": "Controls finished-task checks and counts their results.",
+      "summary": "Lets a project owner turn checks on or off and lets permitted assistants report outcomes. It counts results such as passing immediately, being fixed, or giving up, while avoiding repeated counts for recently reported checks."
+    },
+    {
+      "path": "hub/routes/session-prompts.mjs",
+      "part": "hub/routes",
+      "name": "Message delivery queue",
+      "short": "Queues phone messages and photos for desktop delivery.",
+      "summary": "Keeps messages waiting for a desktop to pick them up and tracks delayed or failed delivery. It accepts up to four JPEG photos, stores them separately, and removes attachments no longer needed by waiting messages."
+    },
+    {
+      "path": "hub/routes/session.mjs",
+      "part": "hub/routes",
+      "name": "Phone and desktop connection",
+      "short": "Connects phone chat and controls with desktop assistants.",
+      "summary": "Shares recent chat from the desktop and queues phone messages, answers, and assistant start or stop commands. It also tracks which assistants each computer can run and recent computer health reports."
+    },
+    {
+      "path": "hub/routes/try-answer.mjs",
+      "part": "hub/routes",
+      "name": "Try-out feedback",
+      "short": "Records whether a person tried a task successfully.",
+      "summary": "Saves a person's success report or explanation of what went wrong and tells the project's coordinating assistant. It keeps the task in its current stage and prevents repeated replies from answering a newer question."
+    },
+    {
+      "path": "hub/routes/unmerged.mjs",
+      "part": "hub/routes",
+      "name": "Work awaiting inclusion",
+      "short": "Records saved work awaiting inclusion in the main copy.",
+      "summary": "Accepts an assistant's report of saved changes that have not yet joined the project's main copy. The report includes related tasks and whether the work is finished, and is attached to the registered assistant."
+    },
+    {
+      "path": "hub/routes/worktree-status.mjs",
+      "part": "hub/routes",
+      "name": "Working copy status",
+      "short": "Shows each assistant's latest file changes.",
+      "summary": "Keeps the latest report for each assistant and computer, including changed files and counts of added or removed lines. Project readers can view the reports; older reports cannot replace newer ones."
+    },
+    {
+      "path": "lib/dispatcher/acceptance.mjs",
+      "part": "lib/dispatcher",
+      "name": "Independent work checks",
+      "short": "Sets the rules for accepting independently checked work.",
+      "summary": "Describes checks that require an authorized reviewer who did not produce the work, a current checking assignment, and matching work versions. Required tests must pass; skipped tests leave work pending, and conflicting verdicts are rejected."
+    },
+    {
+      "path": "lib/dispatcher/accounts.mjs",
+      "part": "lib/dispatcher",
+      "name": "Account balances and spending limits",
+      "short": "Tracks shared accounts and checks whether work fits the budget.",
+      "summary": "Links logins to account identifiers so machines sharing a login share one allowance. Defines rules for setting money aside, counting outstanding costs, and delaying new work when balances or prices are unknown or out of date."
+    },
+    {
+      "path": "lib/dispatcher/admission.mjs",
+      "part": "lib/dispatcher",
+      "name": "Work approval and budget requests",
+      "short": "Defines the information needed to approve work and budget changes.",
+      "summary": "Sets out requests for starting work, approving more spending, stopping work, and correcting which account pays. These records include permissions, work versions, spending estimates, and evidence for account corrections."
+    },
+    {
+      "path": "lib/dispatcher/balance-time.mjs",
+      "part": "lib/dispatcher",
+      "name": "Allowance reset times",
+      "short": "Turns allowance reset dates into a consistent time value.",
+      "summary": "Reads reset times supplied as numbers or dates with a time zone. Converts seconds to milliseconds when appropriate and returns no value when the supplied time is invalid."
+    },
+    {
+      "path": "lib/dispatcher/board-bridge.mjs",
+      "part": "lib/dispatcher",
+      "name": "Ready work from the task board",
+      "short": "Turns eligible task board entries into work ready for assignment.",
+      "summary": "Selects tasks marked to do that have checking instructions. Any prerequisite tasks must belong to the same project, be finished, and have recorded completion times. Prepares work records with task details, prerequisites, and the time they became ready."
+    },
+    {
+      "path": "lib/dispatcher/breakers.mjs",
+      "part": "lib/dispatcher",
+      "name": "Pauses after failures",
+      "short": "Pauses affected work after failures and controls retry checks.",
+      "summary": "Records failures and increases the wait before another try. Once the wait ends, it allows a test attempt only when enough budget has been reserved. A successful test clears the pause; access failures also require changed evidence or an operator recheck."
+    },
+    {
+      "path": "lib/dispatcher/evidence-bridge.mjs",
+      "part": "lib/dispatcher",
+      "name": "Balance evidence collection",
+      "short": "Organizes recent balance reports for work budget decisions.",
+      "summary": "Uses recent reports to connect balances to accounts and record their source and observation time. Converts supported dollar balances and usage percentages into consistent amounts, records allowance reset times, and keeps missing or unsupported amounts unknown."
+    },
+    {
+      "path": "lib/dispatcher/executor.mjs",
+      "part": "lib/dispatcher",
+      "name": "Work Run Tracking",
+      "short": "Tracks work runs, spending, and requests to stop.",
+      "summary": "Stores each work run’s status and resource reservations. When a run must stop, it holds its resources aside, cancels pending start requests, and requests a stop. It also totals recorded usage and checks evidence that a run never started."
+    },
+    {
+      "path": "lib/dispatcher/forecast.mjs",
+      "part": "lib/dispatcher",
+      "name": "Spending Forecasts",
+      "short": "Estimates future spending and suggests weekly budget changes.",
+      "summary": "Uses recent spending to estimate whether funds will last until the account resets. Defines warnings for likely shortages and low balances, plus weekly budget suggestions based on seven days of spending. Missing figures remain unknown, and suggestions are not automatically accepted."
+    },
+    {
+      "path": "lib/dispatcher/migrate-attempts.mjs",
+      "part": "lib/dispatcher",
+      "name": "Older Work Records",
+      "short": "Adds tracking records for older work in restartable batches.",
+      "summary": "Copies older work references into separate tracking records, marking them as legacy records. Saves progress after each batch of up to 1,000 entries so the process can resume. Before finishing, it checks that the copied records still match the originals and that the counts agree."
+    },
+    {
+      "path": "lib/dispatcher/operations.mjs",
+      "part": "lib/dispatcher",
+      "name": "Work Scheduling Evidence",
+      "short": "Defines evidence and permissions used to coordinate work.",
+      "summary": "Defines the information accepted about accounts, machines, AI models, work launches, repairs, and rollout approvals. Identifies allowed sources for each kind of evidence and checks owner access when no grant is supplied. Grants can limit the kinds of information and sources allowed."
+    },
+    {
+      "path": "lib/dispatcher/planner.mjs",
+      "part": "lib/dispatcher",
+      "name": "AI Worker Selection",
+      "short": "Builds a list of AI workers eligible for assignment.",
+      "summary": "Combines enabled workers, matching machines, verified accounts, and available AI models into possible assignments. Checks recent model use or access evidence and blocks choices covered by an active safety stop. Choices without enough model evidence are also blocked."
+    },
+    {
+      "path": "lib/dispatcher/policy-draft.mjs",
+      "part": "lib/dispatcher",
+      "name": "Scheduling Rule Drafts",
+      "short": "Collects past work measurements for scheduling rule drafts.",
+      "summary": "Groups project work records for use in drafting scheduling rules, while counting reasons measurements are excluded. Checks for duplicate or future records, missing task difficulty, failures, and empty results. Tracks how many records and usable measurements belong to each worker."
+    },
+    {
+      "path": "lib/dispatcher/policy.mjs",
+      "part": "lib/dispatcher",
+      "name": "Scheduling Rules",
+      "short": "Loads scheduling rules and checks that they are unchanged.",
+      "summary": "Creates and checks scheduling rules using a stored digital fingerprint, then protects the loaded rules from changes. Projects without a specified mode default to off. Also supplies older starting estimates for usage, prices, and worker preferences by task difficulty."
+    },
+    {
+      "path": "lib/dispatcher/preflight.mjs",
+      "part": "lib/dispatcher",
+      "name": "Work preparation and assignment requests",
+      "short": "Checks work readiness and asks a central service for assignments.",
+      "summary": "Brings together known problems, available capacity, and checks tied to each task before work starts. Requests assignment advice and permission to start tasks, and can return clearly labelled saved advice when the service is unreachable. Also prepares instructions shown at session startup."
+    },
+    {
+      "path": "lib/dispatcher/prune.mjs",
+      "part": "lib/dispatcher",
+      "name": "History cleanup rules",
+      "short": "Sets rules for removing old records while keeping key history.",
+      "summary": "Defines age and count limits for saved observations and activity records, with a preview mode as the default. Protects key rollout records and preserves selected worker history, including the latest record and recent account changes. Formats reports of actual or proposed deletions."
+    },
+    {
+      "path": "lib/dispatcher/quota-calibration.mjs",
+      "part": "lib/dispatcher",
+      "name": "Usage and allowance comparison",
+      "short": "Matches recorded work to accounts and checks allowance readings.",
+      "summary": "Uses worker history to find which account handled each recorded exchange and totals its input and output text units. Groups verified allowance readings by account and allowance period. Flags missing, conflicting, or unsuitable readings and excludes duplicate or invalid work records."
+    },
+    {
+      "path": "lib/dispatcher/resources.mjs",
+      "part": "lib/dispatcher",
+      "name": "Shared resource conflict checks",
+      "short": "Finds tasks that would clash over shared files or resources.",
+      "summary": "Standardizes file and folder references and rejects paths that point outside the project. Detects overlapping file or folder use when either task needs to write, while allowing simultaneous reading. Also checks for matching claims on other shared resources."
+    },
+    {
+      "path": "lib/dispatcher/rollout.mjs",
+      "part": "lib/dispatcher",
+      "name": "Assignment trial comparisons",
+      "short": "Compares proposed work assignments with the existing approach.",
+      "summary": "For projects in comparison mode, runs both assignment approaches and records differences in the chosen worker, computer, model, and effort setting. Totals available cost estimates by account and removes sensitive values from saved comparison details. Defines the information required for rollout approval."
+    },
+    {
+      "path": "lib/dispatcher/schemas.mjs",
+      "part": "lib/dispatcher",
+      "name": "Work planning record rules",
+      "short": "Defines required details and limits for work planning records.",
+      "summary": "Sets rules for records describing tasks, computers, account allowances, models, shared resources, and costs. Defines allowed values, required details, and size limits so records can be checked consistently. Requires the maximum financial commitment to cover the estimated cost."
+    },
+    {
+      "path": "lib/dispatcher/snapshot.mjs",
+      "part": "lib/dispatcher",
+      "name": "Saved State Checks",
+      "short": "Builds checked copies of current work information.",
+      "summary": "Collects current rules, work cards, and the latest unexpired observations. Gives saved copies a content fingerprint, checks that fingerprint when reading them, and prevents changes to checked copies."
+    },
+    {
+      "path": "lib/dispatcher/spend.mjs",
+      "part": "lib/dispatcher",
+      "name": "Spending Tracker",
+      "short": "Tracks spending and checks when costs exceed planned limits.",
+      "summary": "Counts repeated receipts only once and treats unknown costs cautiously. Describes stopping work when usage exceeds 150% of its estimate, importing call costs into the day they occurred, and totaling crew spending over recent hours."
+    },
+    {
+      "path": "lib/dispatcher/store.mjs",
+      "part": "lib/dispatcher",
+      "name": "Work Records",
+      "short": "Defines stored records for work, costs, and reserved resources.",
+      "summary": "Organizes rules, saved states, decisions, work attempts, resource reservations, and usage records by organization. Prevents more than one active attempt for the same work card and defines locks to coordinate changes."
+    },
+    {
+      "path": "lib/dispatcher/verifier.mjs",
+      "part": "lib/dispatcher",
+      "name": "Work Check Permissions",
+      "short": "Controls who can check work and records their permission.",
+      "summary": "Checks identities, project roles, and permission expiry dates. Defines the information needed for check requests and results, rejects outdated work cards, and lets project owners grant or revoke permission to check work on a specified machine."
+    },
+    {
+      "path": "lib/dispatcher/harness/boundary-linux.mjs",
+      "part": "lib/dispatcher/harness",
+      "name": "Linux job isolation",
+      "short": "Sets up an isolated workspace for Linux jobs.",
+      "summary": "Makes the project and standard system tools available to read. Allows changes only to approved project files or folders, plus temporary work areas. Rejects writable files that share their contents through multiple file names, and collects a job's output and exit result."
+    },
+    {
+      "path": "lib/dispatcher/harness/boundary-macos.mjs",
+      "part": "lib/dispatcher/harness",
+      "name": "macOS job isolation",
+      "short": "Defines what a macOS job may read, change, and run.",
+      "summary": "Allows reading the project, temporary work area, and selected system and program folders. Allows project changes only at approved files or folders, plus writes in the temporary work area and to selected system devices. Blocks network access and limits which programs may run."
+    },
+    {
+      "path": "lib/dispatcher/harness/contract.mjs",
+      "part": "lib/dispatcher/harness",
+      "name": "Job launch rules and records",
+      "short": "Checks job launch details and saves job records.",
+      "summary": "Defines required launch details, separate read and write permissions, and spending and call limits. Checks that resumed jobs use a new launch identifier and carry forward usage within approved limits. Saves records using a temporary file and a lock to coordinate updates."
+    },
+    {
+      "path": "lib/dispatcher/harness/crew.mjs",
+      "part": "lib/dispatcher/harness",
+      "name": "Job coordination",
+      "short": "Tracks job status, costs, and checks for resuming work.",
+      "summary": "Builds job records containing launch status, observed activity, spending, and recovery details, and requires a lasting record store. Checks that resumed work matches the previous attempt's identity, usage, and saved recovery reference. Reports supported features only when a matching qualification report passes verification."
+    },
+    {
+      "path": "lib/dispatcher/harness/publication.mjs",
+      "part": "lib/dispatcher/harness",
+      "name": "Project change checks",
+      "short": "Checks file permissions and examines project changes.",
+      "summary": "Checks that permission paths stay inside the project and exclude its version-history records. Separately checks write permissions, requiring folder permission for new files and rejecting writable files whose contents have multiple file names. Examines recorded and newly added changes against the starting version."
+    }
+  ],
+  "links": [
+    {
+      "from": "hub",
+      "to": "hub/routes",
+      "kind": "uses",
+      "count": 6,
+      "examples": [
+        {
+          "from": "hub/capture-relay-hub.mjs",
+          "to": "hub/routes/intake.mjs",
+          "line": 1
+        },
+        {
+          "from": "hub/capture-relay-hub.mjs",
+          "to": "hub/routes/cards.mjs",
+          "line": 1
+        },
+        {
+          "from": "hub/capture-relay-hub.mjs",
+          "to": "hub/routes/messages.mjs",
+          "line": 2
+        }
+      ]
+    },
+    {
+      "from": "hub",
+      "to": "lib/dispatcher",
+      "kind": "uses",
+      "count": 1,
+      "examples": [
+        {
+          "from": "hub/store.mjs",
+          "to": "lib/dispatcher/operations.mjs",
+          "line": 7
+        }
+      ]
+    },
+    {
+      "from": "hub/routes",
+      "to": "hub",
+      "kind": "uses",
+      "count": 53,
+      "examples": [
+        {
+          "from": "hub/routes/admin.mjs",
+          "to": "hub/card-rights.mjs",
+          "line": 1
+        },
+        {
+          "from": "hub/routes/admin.mjs",
+          "to": "hub/project-lead.mjs",
+          "line": 2
+        },
+        {
+          "from": "hub/routes/admin.mjs",
+          "to": "hub/capture-handoff.mjs",
+          "line": 3
+        }
+      ]
+    },
+    {
+      "from": "hub/routes",
+      "to": "lib/dispatcher",
+      "kind": "uses",
+      "count": 10,
+      "examples": [
+        {
+          "from": "hub/routes/capacity.mjs",
+          "to": "lib/dispatcher/spend.mjs",
+          "line": 15
+        },
+        {
+          "from": "hub/routes/dispatcher-operations.mjs",
+          "to": "lib/dispatcher/admission.mjs",
+          "line": 2
+        },
+        {
+          "from": "hub/routes/dispatcher-operations.mjs",
+          "to": "lib/dispatcher/operations.mjs",
+          "line": 3
+        }
+      ]
+    },
+    {
+      "from": "lib/dispatcher",
+      "to": "lib/dispatcher/harness",
+      "kind": "uses",
+      "count": 5,
+      "examples": [
+        {
+          "from": "lib/dispatcher/admission.mjs",
+          "to": "lib/dispatcher/harness/contract.mjs",
+          "line": 10
+        },
+        {
+          "from": "lib/dispatcher/executor.mjs",
+          "to": "lib/dispatcher/harness/contract.mjs",
+          "line": 9
+        },
+        {
+          "from": "lib/dispatcher/operations.mjs",
+          "to": "lib/dispatcher/harness/contract.mjs",
+          "line": 11
+        }
+      ]
+    },
+    {
+      "from": "lib/dispatcher/harness",
+      "to": "lib/dispatcher",
+      "kind": "uses",
+      "count": 4,
+      "examples": [
+        {
+          "from": "lib/dispatcher/harness/boundary-linux.mjs",
+          "to": "lib/dispatcher/snapshot.mjs",
+          "line": 6
+        },
+        {
+          "from": "lib/dispatcher/harness/boundary-macos.mjs",
+          "to": "lib/dispatcher/snapshot.mjs",
+          "line": 5
+        },
+        {
+          "from": "lib/dispatcher/harness/contract.mjs",
+          "to": "lib/dispatcher/snapshot.mjs",
+          "line": 6
+        }
+      ]
+    }
+  ],
+  "flows": [
+    {
+      "id": "request-work",
+      "title": "When you request work to start",
+      "steps": [
+        {
+          "from": "hub/routes",
+          "to": "lib/dispatcher",
+          "text": "Your request is checked for valid details and project restrictions, then passed to the work assignment controls."
+        },
+        {
+          "from": "lib/dispatcher",
+          "to": "lib/dispatcher/harness",
+          "text": "The assignment controls prepare the job's launch details and spending limits, then send them for validation."
+        },
+        {
+          "from": "lib/dispatcher/harness",
+          "to": "lib/dispatcher",
+          "text": "After validation, the launch details are protected against accidental changes and returned to the assignment controls."
+        }
+      ]
+    }
+  ],
+  "recent": [
+    {
+      "title": "",
+      "text": "A change called \"\".",
+      "at": "Map input",
+      "commits": [
+        "2026-12"
+      ],
+      "files": [
+        "hub/access-projects.mjs",
+        "hub/access-table.mjs",
+        "hub/auth.mjs",
+        "hub/capture-approval.mjs",
+        "hub/capture-availability.mjs",
+        "hub/capture-handoff.mjs",
+        "hub/capture-keys.mjs",
+        "hub/capture-machine.mjs",
+        "hub/capture-progress.mjs",
+        "hub/capture-relay-failures.mjs"
+      ]
+    }
+  ],
+  "missing": [
+    {
+      "part": null,
+      "why": "Only 1 action(s) could be supported by the supplied code; the map does not invent the remaining actions."
+    }
+  ]
+}

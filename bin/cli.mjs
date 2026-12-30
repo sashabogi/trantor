@@ -78,6 +78,7 @@ const WRITERS = {
   pair: "trantor pair [--role owner] [--sim] [--tailnet] [--json]",
   enroll: "trantor enroll <token> [--name <name>]",
   "enroll-service": "trantor enroll-service install --group <group> --projects <a,b> [--seats <name,name>] | status | uninstall",
+  map: "trantor map make|update|show [--project P] [--with codex|claude|kimi] [--json] [--yes] [--background]",
   duty: "trantor duty up [--hub <url>] [--agent claude] [--model M] [--window] | down | status",
   state: "trantor state <show|validate|reset|gc> [args] [--project P] [--json] [--force] [--apply] [--older 14d]",
   helper: "trantor helper run [--project P] [--label L] [--cwd DIR] -- <command…> | list | stop <pane>",
@@ -154,6 +155,7 @@ switch (cmd) {
   case "harvest": run("bin/harvest.mjs"); break;
   case "sync": run("bin/sync.mjs"); break;
   case "live": run("bin/live.mjs"); break;
+  case "map": run("bin/map.mjs"); break;
   case "unmerged": run("bin/unmerged.mjs"); break;
   case "carry": run("bin/carry.mjs"); break;
   case "down":    runCrew(); break;

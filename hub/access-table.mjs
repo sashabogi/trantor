@@ -85,6 +85,8 @@ export const ACCESS = Object.freeze([
   get("/review", "read", "declared"),
   post("/review/snapshot", "write", "declared", { by: "route" }),
   post("/review/decision", "approver", "declared", { by: "route", ...approves }),
+  get("/project-map", "read", "declared"),
+  post("/project-map", "write", "declared"),
   get("/worktree-status", "read", "declared"),
   post("/worktree-status", "write", "declared"),
 

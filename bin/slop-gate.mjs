@@ -15,7 +15,9 @@ const SURFACE = SURFACE_AT > -1 ? process.argv[SURFACE_AT + 1] : null;
 const LINTABLE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 const COMMENTABLE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|rs|sh)$/;
 // Mirrors oxlint.config.ts ignorePatterns: a surface made only of these is gated on comments alone.
-const OXLINT_IGNORED = /^(\.claude\/|\.dsh\/|node_modules\/|desktop\/node_modules\/|desktop\/src-tauri\/|desktop\/dist\/|tools\/oxlint\/anti-slop\/|engine\/|kimi\/skills\/|docs\/|hub\.mjs$|mcp\.mjs$|ui\.html$)/;
+const OXLINT_IGNORED = /^(\.claude\/|\.dsh\/|node_modules\/|desktop\/node_modules\/|desktop\/src-tauri\/|desktop\/dist\/|tools\/oxlint\/anti-slop\/|engine\/|lib\/project-map\/floorplan\/|kimi\/skills\/|docs\/|hub\.mjs$|mcp\.mjs$|ui\.html$)/;
+// Taken over from another project with its licence, kept as it came so that updates can be compared.
+const VENDORED = /^(\.\/)?lib\/project-map\/floorplan\//;
 const SKIP_DIRS = new Set(["node_modules", "target", "dist", ".git"]);
 
 function sh(cmd) {
@@ -114,7 +116,7 @@ if (caseError) {
   console.error(`slop-gate: case-gate could not run: ${caseError.message}`);
   process.exit(2);
 }
-for (const f of files) hits.push(...commentPolicy(f));
+for (const f of files) if (!VENDORED.test(f)) hits.push(...commentPolicy(f));
 
 if (hits.length) {
   console.log(hits.join("\n"));

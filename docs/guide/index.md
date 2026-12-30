@@ -41,6 +41,7 @@ The left rail opens screens that span every project:
 - [Review and land work](workflows.md#review-and-land-work)
 - [Hand off a session](workflows.md#hand-off-a-session)
 - [Recover after a reboot](workflows.md#recover-after-a-reboot)
+- [The project map](map.md): a plain-words map of a project's code, made by `trantor map`.
 
 ## On your phone
 

@@ -14,6 +14,7 @@ export default defineConfig({
     "desktop/dist/**",
     "tools/oxlint/anti-slop/**",
     "engine/**",
+    "lib/project-map/floorplan/**",
     "kimi/skills/**",
     "docs/**",
     "hub.mjs",
