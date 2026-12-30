@@ -9,6 +9,7 @@ import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findSecrets } from "../lib/scrub.mjs";
 
+export const NO_LIST = "leak-guard: NOT CHECKED for private names: no list on this machine (~/.agent-bus/leak-deny.txt). Only the general rules ran.";
 const ALLOW_FILE = "configs/leak-guard.json";
 
 const IPV4 = /(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?!\d|\.\d)/g;
@@ -136,7 +137,7 @@ export function scanRepo(root, mode, { denyPath = defaultDenyPath() } = {}) {
   const deny = existsSync(denyPath) ? parseDenyList(readFileSync(denyPath, "utf8")) : [];
   const files = filesToScan(root, mode);
   const findings = files.flatMap(file => scanText(file, contentOf(root, mode, file), allow, deny));
-  return { findings, files: files.length, deny };
+  return { findings, files: files.length, deny, withList: deny.some(entry => !entry.invalid) };
 }
 
 function defaultDenyPath() {
@@ -150,10 +151,12 @@ function main(argv) {
     return 2;
   }
   const root = git(process.cwd(), ["rev-parse", "--show-toplevel"]).trim();
-  const { findings, files, deny } = scanRepo(root, mode);
+  const { findings, files, deny, withList } = scanRepo(root, mode);
   for (const d of deny.filter(entry => entry.invalid)) {
     console.error(`leak-guard: deny-list entry ${d.entry} is not a valid regex; it was skipped`);
   }
+  // #18936: a machine without the list still checks the general rules, but it must not read as a full pass.
+  if (!withList) console.error(NO_LIST);
   const scope = mode === "staged" ? "staged" : "tracked";
   if (!findings.length) {
     console.log(`leak-guard: ${files} ${scope} file(s) clean (${deny.length} private deny-list entries)`);

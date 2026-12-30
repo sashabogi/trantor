@@ -123,15 +123,15 @@ final class IOSFleetActivityTests: XCTestCase {
     func testMachinesUseDesktopHealthAndPeersInsteadOfRosterIdentity() async {
         let hub = DemoData.hub()
         hub.rosterMachinesData = [CrewRosterMachine(machine: "sasha@mac", updatedAt: 100_000)]
-        hub.machinesHealthData = ["MacBook-Pro-M1", "netcup", "Crebrals-Mac-mini"].map {
+        hub.machinesHealthData = ["Kitchen-Mac", "linuxbox", "Garden-Mac-mini"].map {
             MachineHealth(machine: $0, cpuPct: 42, memUsed: 8, memTotal: 16, ts: 100_000)
         }
-        hub.peersData = [Peer(session: "codex-4:trantor", online: true, project: "trantor", machine: "netcup"),
-                         Peer(session: "kimi-8:trantor", online: false, project: "trantor", machine: "netcup")]
+        hub.peersData = [Peer(session: "codex-4:trantor", online: true, project: "trantor", machine: "linuxbox"),
+                         Peer(session: "kimi-8:trantor", online: false, project: "trantor", machine: "linuxbox")]
         let model = AppModel(stub: hub, demo: true)
         await model.fleet.refresh()
         let rows = FleetMachine.rows(peers: model.fleet.peers, health: model.fleet.machineHealth)
-        XCTAssertEqual(rows.map(\.machine), ["Crebrals-Mac-mini", "MacBook-Pro-M1", "netcup"])
+        XCTAssertEqual(rows.map(\.machine), ["Garden-Mac-mini", "Kitchen-Mac", "linuxbox"])
         XCTAssertEqual(rows.map { $0.peers.count }, [0, 0, 1])
         XCTAssertEqual(rows.last?.projects, ["trantor"])
         XCTAssertEqual(rows.last?.health?.cpuPct, 42)

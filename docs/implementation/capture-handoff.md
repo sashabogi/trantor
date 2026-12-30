@@ -1,6 +1,6 @@
 # Capture hand-off (#16462)
 
-Contract: Crebral Capture `docs/TDD.md`, section E, commit
+Contract: Capture `docs/TDD.md`, section E, commit
 `1eee29154caf73d7f8b6384b670d8845a959edb2`. Base reproduction at `836b121d`:
 `node bin/cli.mjs capture-handoff --version --json` printed generic CLI help.
 The base `/task` and `/send` routes had no capture-key retry support.

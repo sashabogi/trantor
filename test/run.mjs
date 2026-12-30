@@ -7,6 +7,7 @@ import { testIdentityFiles } from "./lib/identity-files.mjs";
 import { userInfo } from "node:os";
 import { DRILL_IDENTITY_VARS } from "./drill-env.mjs";
 import { realHerdrSocket } from "./lib/herdr-stub.mjs";
+import { NO_LIST } from "../bin/leak-guard.mjs";
 import { caseGate } from "../lib/case-gate.mjs";
 import { longestFirst, readTimes, saveTimes, timesPath } from "./lib/suite-times.mjs";
 import { runSuite, stopSuitesOnSignal } from "./lib/suite-process.mjs";
@@ -90,7 +91,9 @@ function discover() {
     { rel: "desktop-tsc", lane: "gate", cmd: ["npx", ["--prefix", "desktop", "tsc", "--noEmit", "-p", "desktop"]], timeoutMs: 300_000, needs: "typescript" },
     { rel: "routing-py", lane: "gate", cmd: ["python3", ["engine/test-routing.py"]] },
     // #15155: the whole tracked tree stays free of private details; named release/ so the release lane runs it.
-    { rel: "release/leak-guard", lane: "gate", cmd: ["node", ["bin/leak-guard.mjs", "--all"]] },
+    { rel: "release/leak-guard", lane: "gate", cmd: ["node", ["bin/leak-guard.mjs", "--all"]],
+      // #18936: a suite gets an empty home, where the guard finds no private list and passes on less.
+      env: { TRANTOR_LEAK_DENY: process.env.TRANTOR_LEAK_DENY || join(REAL_HOME, ".agent-bus", "leak-deny.txt") }, tell: NO_LIST },
   );
   suites.sort((a, b) => a.rel.localeCompare(b.rel));
   return suites;
@@ -234,5 +237,7 @@ if (quarRed.length) console.log(`\nquarantine lane (reported, not gating): ${qua
 
 const slowest = [...results].sort((a, b) => b.ms - a.ms).slice(0, 5);
 console.log(`\n${results.length} suites: ${results.length - failed.length} green, ${gateRed.length} red (gate), ${quarRed.length} red (quarantine) — slowest: ${slowest.map(r => `${r.rel.split("/").pop()} ${(r.ms / 1000).toFixed(1)}s`).join(", ")}`);
+// Green output stays hidden, except a line that says how much a green covers.
+for (const r of results) if (r.tell && r.out?.includes(r.tell)) console.log(`\n⚠ ${r.rel}: ${r.tell}`);
 const second = results.filter(r => r.retried && r.code === 0).map(r => r.rel).sort();
 exitWith(!gateRed.length, second.length ? `passed on the second try (${second.length}): ${second.join(", ")}` : "");

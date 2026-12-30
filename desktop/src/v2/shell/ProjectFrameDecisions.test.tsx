@@ -76,7 +76,7 @@ it("counts this project's questions, proposals and held edits and opens the Inbo
 // #17577: the operator's session is not named "owner"; the hub routes the ask to them under its stored addressee.
 it("counts an operator ask the hub routed to the signed-in operator, and opens the Inbox on it", async () => {
   mockIPC(command => command === "identity_name" ? "sasha@mac" : command === "ci_status" ? JSON.stringify(ci) : null);
-  messages = [{ id: 52923, ts: Date.now(), from: "MacBook-Pro-M1:trantor", to: "owner", kind: "ask", text: "Push main to GitHub now?",
+  messages = [{ id: 52923, ts: Date.now(), from: "studio-mac:trantor", to: "owner", kind: "ask", text: "Push main to GitHub now?",
     project: "trantor", refs: [17577], inboxQuestion: { state: "open" } }];
   const navigate = await render();
   const button = decisions();

@@ -1,6 +1,6 @@
 // test/run.mjs itself, run over a throwaway tree of made-up suites.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,8 +27,8 @@ function tree(t, suites) {
   return dir;
 }
 
-function start(dir, args) {
-  const env = { ...process.env, TRANTOR_HEAVY_GATE_HELD: "1", RUN_SUITE_STOP_GRACE_MS: "1000" };
+function start(dir, args, extra = {}) {
+  const env = { ...process.env, ...extra, TRANTOR_HEAVY_GATE_HELD: "1", RUN_SUITE_STOP_GRACE_MS: "1000" };
   const child = spawn(process.execPath, [join(dir, "test/run.mjs"), ...args], { cwd: dir, env });
   let out = "";
   child.stdout.on("data", d => (out += d));
@@ -57,6 +57,22 @@ test("unknown suites start first, then the longest; green times are kept", async
   assert.deepEqual([...out.matchAll(/… test\/fix\/test-(\w)\.mjs/g)].map(m => m[1]), ["c", "b", "a"]);
   const saved = JSON.parse(readFileSync(times, "utf8"));
   assert.ok(saved["test/fix/test-b.mjs"] < 90_000 && saved["test/fix/test-c.mjs"] > 0);
+});
+
+// #18936: the guard ran in the suite's empty home, found no private list there and was green.
+test("the leak guard gets this machine's private list, and a run without one says so", async t => {
+  const dir = tree(t, {});
+  const word = "zanzibarproject", list = join(dir, "deny.txt");
+  writeFileSync(list, `${word}\n`);
+  writeFileSync(join(dir, "notes.txt"), `for ${word}\n`);
+  spawnSync("git", ["init", "-q"], { cwd: dir });
+  spawnSync("git", ["add", "notes.txt"], { cwd: dir });
+  const guard = file => start(dir, ["--only", "release/leak-guard"], { TRANTOR_LEAK_DENY: file }).closed;
+  const [withList, without] = await Promise.all([guard(list), guard(join(dir, "missing.txt"))]);
+  assert.equal(withList.code, 1, withList.out);
+  assert.match(withList.out, /notes\.txt:1: \[private-deny\]/);
+  assert.equal(without.code, 0, without.out);
+  assert.match(without.out, /⚠ release\/leak-guard: leak-guard: NOT CHECKED for private names/);
 });
 
 test("a suite that passed on the second try is named on the last line", async t => {

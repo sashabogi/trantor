@@ -8,7 +8,7 @@ upstream by card #16665: session `project` (string, or null for an unassigned
 session), a null `project` on the hand-off receipt (the bundle is bound to the hub
 intake), and receipt ticket `intake` (the hub intake id).
 Card #16918 adds optional session `recorded_by` (required name, optional email)
-as agreed with Crebral Capture.
+as agreed with Capture.
 `ticket.v1.json` remains the copy from commit
 `1eee29154caf73d7f8b6384b670d8845a959edb2` (card #16502).
 Both files carry neutral `$id` and `title` values (`urn:capture:schemas:<name>.v1`),

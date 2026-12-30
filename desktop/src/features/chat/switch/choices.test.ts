@@ -33,7 +33,7 @@ it("reads provider-qualified model IDs from the catalog, never an unrelated glob
 it("joins only the orchestrator host, case-insensitively, and never takes an aggregate or remote quota", () => {
   const input = inventory({ capacity: { ts: now, budgets: { providers: [
     { provider: "zai", machine: "", ageMs: 0, ok: true, remainingPct: 98 },
-    { provider: "zai", machine: "netcup", ageMs: 0, ok: true, remainingPct: 99 },
+    { provider: "zai", machine: "linuxbox", ageMs: 0, ok: true, remainingPct: 99 },
     { provider: "zai", machine: "MAC", ageMs: 0, ok: true, remainingPct: 61 },
   ] } } });
   expect(choice(input).description).toContain("61%");
@@ -87,11 +87,11 @@ it("ignores a scoped tool limit and refuses to present stale usage windows as cu
 });
 describe("Kimi local login and host state", () => {
   it("suppresses even fresh quota when local login is expired and preserves the remote-host hint", () => {
-    const reason = "Kimi signed out here; run kimi login. Signed in on netcup";
+    const reason = "Kimi signed out here; run kimi login. Signed in on linuxbox";
     const input = inventory({ agents: [agent("kimi")], providers: [provider({ provider: "kimi", state: "expired", reason })],
       capacity: { ts: now, budgets: { providers: [{ provider: "kimi", machine: "mac", ageMs: 0, ok: true, remainingPct: 2 }] } } });
     const row = choice(input);
-    expect(row.disabledReason).toBe(reason); expect(row.description).not.toContain("2%"); expect(row.description).toContain("netcup");
+    expect(row.disabledReason).toBe(reason); expect(row.description).not.toContain("2%"); expect(row.description).toContain("linuxbox");
   });
   it("reconciles auth errors with ok:true without trusting a leftover quota number", () => {
     const input = inventory({ capacity: { ts: now, budgets: { providers: [

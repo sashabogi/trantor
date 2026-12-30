@@ -28,7 +28,7 @@ beforeEach(() => {
       puts.push(patch); overrides = patch.overrides; revision += 1;
       return Promise.resolve(reply());
     },
-    peers: () => Promise.resolve([{ session: "MacBook-Pro-M1:trantor", project }, { session: "codex-2:trantor", project }]),
+    peers: () => Promise.resolve([{ session: "studio-mac:trantor", project }, { session: "codex-2:trantor", project }]),
   };
 });
 afterEach(async () => { await act(async () => { root.unmount(); }); host.remove(); });

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { parse } from "yaml";
-import { loadAllow, parseDenyList, publicIpv4, scanText } from "../../bin/leak-guard.mjs";
+import { loadAllow, NO_LIST, parseDenyList, publicIpv4, scanText } from "../../bin/leak-guard.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const ip = (...octets) => octets.join(".");
@@ -142,6 +142,22 @@ test("--all refuses a tracked .DS_Store and a leak already in the tree; no mode 
   assert.match(all.stderr, /\.DS_Store:0: \[ds-store\]/);
   assert.match(all.stderr, /host\.txt:1: \[tailnet-host\]/);
   assert.equal(spawnSync("node", ["bin/leak-guard.mjs"], { cwd: dir, env }).status, 2);
+});
+
+test("without a private list the guard says that names went unchecked, also when it finds something", t => {
+  const { dir, git, env } = cloneWithGuard(t);
+  const all = denyFile => spawnSync("node", ["bin/leak-guard.mjs", "--all"], { cwd: dir, env: { ...env, TRANTOR_LEAK_DENY: denyFile }, encoding: "utf8" });
+  const missing = join(dir, "no-such-list.txt");
+  assert.equal(all(missing).status, 0);
+  assert.ok(all(missing).stderr.includes(NO_LIST));
+  assert.ok(!all(env.TRANTOR_LEAK_DENY).stderr.includes(NO_LIST));
+  const onlyNotes = join(dir, "notes-only.txt");
+  writeFileSync(onlyNotes, "# nothing listed yet\n");
+  assert.ok(all(onlyNotes).stderr.includes(NO_LIST), "a list without entries checks nothing either");
+  writeFileSync(join(dir, "host.txt"), `ssh ${tailnetHost}\n`);
+  git("add", "host.txt");
+  assert.equal(all(missing).status, 1);
+  assert.ok(all(missing).stderr.includes(NO_LIST));
 });
 
 test("the guard is wired into the commit hook, CI and the suite runner", () => {

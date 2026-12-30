@@ -9,27 +9,27 @@ const KICKOFF_LONG = "You have just taken over via handoff. FIRST open every fil
 describe("sessionHeaderTitle (#16829)", () => {
   it("never shows the takeover prompt: a fresh successor is named by its project", () => {
     expect(sessionHeaderTitle({ project: "trantor", prompts: [KICKOFF] })).toBe("trantor");
-    expect(sessionHeaderTitle({ project: "crebral-health", prompts: [KICKOFF_LONG] })).toBe("crebral-health");
+    expect(sessionHeaderTitle({ project: "harbor-clinic", prompts: [KICKOFF_LONG] })).toBe("harbor-clinic");
   });
 
   it("three projects after a handoff read differently", () => {
-    const titles = ["trantor", "crebral-health", "crebral-capture"].map(project => sessionHeaderTitle({ project, prompts: [KICKOFF] }));
+    const titles = ["trantor", "harbor-clinic", "harbor-clinic-notes"].map(project => sessionHeaderTitle({ project, prompts: [KICKOFF] }));
     expect(new Set(titles).size).toBe(3);
   });
 
   it("never uses operator messages as task metadata", () => {
     expect(sessionHeaderTitle({
-      project: "crebral-health",
-      prompts: [KICKOFF, "NEW BUS MESSAGE for you:\n[codex:crebral-health]: done", "It seems ERAs are broken on the claims page"],
-    })).toBe("crebral-health");
+      project: "harbor-clinic",
+      prompts: [KICKOFF, "NEW BUS MESSAGE for you:\n[codex:harbor-clinic]: done", "It seems ERAs are broken on the claims page"],
+    })).toBe("harbor-clinic");
   });
 
   it("prefers the card the session is on, cleaned of screenshot markers and paste tags", () => {
     expect(sessionHeaderTitle({
-      project: "crebral-health",
+      project: "harbor-clinic",
       card: { title: "[Image #4]It seems ERAs are broken on the claims page" },
       prompts: ["an older prompt about something else"],
-    })).toBe("crebral-health · It seems ERAs are broken on the claims page");
+    })).toBe("harbor-clinic · It seems ERAs are broken on the claims page");
   });
 
   it("uses the board's summary over the raw title", () => {
@@ -78,7 +78,7 @@ describe("card titles made from operator messages", () => {
   });
 
   it("keeps the pasted words when the wrapper closes", () => {
-    expect(cardLine({ title: '[Image #1] <pasted_content id="a1">The build fails on netcup</pasted_content>' })).toBe("The build fails on netcup");
+    expect(cardLine({ title: '[Image #1] <pasted_content id="a1">The build fails on linuxbox</pasted_content>' })).toBe("The build fails on linuxbox");
   });
 
   it("keeps a plain title and a comparison that is not a tag", () => {
@@ -87,7 +87,7 @@ describe("card titles made from operator messages", () => {
 });
 
  it("uses a summarized focus card or handoff task, never raw Capture or shell text", () => {
-  const raw = "sashabogojevic@MacBookPro trantor % trantor switch trantor --agent codex";
+  const raw = "alice@studio-mac trantor % trantor switch trantor --agent codex";
   expect(sessionHeaderTitle({ project: "trantor", prompts: [raw] })).toBe("trantor");
   expect(sessionHeaderTitle({ project: "trantor", card: { source: "session", title: raw } })).toBe("trantor");
   expect(sessionHeaderTitle({ project: "trantor", card: { source: "capture", title: "Alright, well, again, we switched" }, handoffTask: "Repair session switching" })).toBe("trantor · Repair session switching");
