@@ -4,6 +4,16 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.182 (2026-12-30)
+
+- A first look at the voice assistant: a room with a glass ball that moves with the voice. Around it stand the projects at work, the newest things in Live and how much of your plans is used. Click one to go there.
+- It's a trial and it's off. Switch on "The room (trial)" in Settings, General, then search for "Open the room". For now it plays one recorded sentence, it doesn't listen yet.
+- This needs CLI 0.18.299.
+
+## CLI 0.18.299 (2026-12-30)
+
+- A setting for the room in the Mac app, `voice.trial`. It's off until you switch it on.
+
 ## Trantor 2.1.181 (2026-12-30)
 
 - Graph is new. It shows what your project is made of in plain words: a card for each part, lines for what uses what, and under them the files with names a person understands.
