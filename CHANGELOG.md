@@ -4,6 +4,19 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.183 (2026-12-30)
+
+- The room has a door. While its trial is on, a small glass ball stands in the bar on the left, and "Open the room" stands beside the switch in Settings.
+- Graph shows its start page at once, also in big projects, and says it plainly when no plan has enough left.
+- A question you ask on the map is kept until an agent is there to answer it. A commit you open from the map has a way back.
+- After a sign-in, Trantor says how it went in plain words, also when you've closed the window.
+- This needs CLI 0.18.300.
+
+## CLI 0.18.300 (2026-12-30)
+
+- `trantor map show` answers right away and counts the tokens afterwards.
+- Of a skill, the map reads its name and description. Other notes outside the documentation stay on your machine, the map only says how many there are.
+
 ## Trantor 2.1.182 (2026-12-30)
 
 - A first look at the voice assistant: a room with a glass ball that moves with the voice. Around it stand the projects at work, the newest things in Live and how much of your plans is used. Click one to go there.
