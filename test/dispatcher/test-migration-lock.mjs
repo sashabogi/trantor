@@ -50,11 +50,11 @@ pgTest('migration retries a short lock conflict and succeeds without interventio
   await blocker.query('SELECT * FROM tasks');
   let attempts = 0;
   const transaction = store.transaction.bind(store);
-  store.transaction = (...args) => { attempts++; return transaction(...args); };
+  // The conflict ends when the second try starts, so a slow machine can't miss the first one.
+  store.transaction = async (...args) => { if (++attempts === 2) await release(); return transaction(...args); };
   let released = false;
   const release = async () => { if (!released) { released = true; await blocker.query('ROLLBACK'); blocker.release(); } };
-  const timer = setTimeout(() => { void release(); }, 400);
   try { await migrateDispatcher({ store }); }
-  finally { clearTimeout(timer); await release(); }
+  finally { await release(); }
   assert.ok(attempts >= 3, 'at least two DDL attempts and one checkpoint transaction');
 });
