@@ -88,7 +88,7 @@ async function maybeEarlyWarn(stdinRaw, session) {
     const projectDir = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
     const { resolveAutonomy } = await import("../lib/autonomy.mjs");
     const auto = resolveAutonomy(resolveProject(projectDir)).baton === "auto";
-    USER_NOTICE = await terminalWarning({ sessionId, frac: usage.frac, threshold: warnFrac(conf), auto });
+    USER_NOTICE = await terminalWarning({ sessionId, frac: usage.frac, threshold: warnFrac(conf), auto, conf });
     if (usage.frac < warnFrac(conf)) return;
     if (alreadyHandedOff(sessionId, usage.tokens)) return;
 
