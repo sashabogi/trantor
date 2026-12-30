@@ -79,7 +79,8 @@ test("instance inserts, updates and deletes stay inside the persistence transact
   assert.deepEqual(write.args[3], ["b"]);
   assert.match(write.sql, /COALESCE\(NULLIF\(kv\.value->'instances', 'null'::jsonb\), '\{\}'::jsonb\) - \$4::text\[\]/);
   assert.equal(queries[0].sql, "BEGIN");
-  assert.match(queries[1].sql, /pg_advisory_xact_lock/);
+  assert.equal(queries[1], write);
+  assert.equal(queries.some(q => q.sql.includes("pg_advisory_xact_lock")), false, "KV-only changes need no planning lock");
   assert.equal(queries.at(-1).sql, "COMMIT");
 });
 

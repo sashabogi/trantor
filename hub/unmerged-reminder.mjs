@@ -1,3 +1,4 @@
+import { drainMaintenance } from "./maintenance.mjs";
 import { projectOrchestrator } from "./project-lead.mjs";
 
 const STALE_MS = 3 * 60 * 60_000;
@@ -30,13 +31,21 @@ function formatDuration(ms) {
   return days > 0 ? `${days}d ${hours}h` : `${hours}h ${minutes}m`;
 }
 
-function alertSeat(ctx, session, peer) {
+function* alertSeatSteps(ctx, session, peer) {
   const current = peer.unmerged;
   const now = ctx.now();
   const stale = current.commits.filter(commit => commit.finished && !commit.wip && now - commit.committedAt >= STALE_MS);
   const eligible = [];
   for (const commit of stale) {
-    const failing = ctx.state.tasks.some(task => task.project === current.project && namesCommit(task, commit) && checkFailing(task, commit.sha));
+    let failing = false;
+    for (const task of ctx.state.tasks) {
+      yield;
+      // Most retained cards are done or testing; neither can suppress this alert.
+      if (task.project === current.project && checkFailing(task, commit.sha) && namesCommit(task, commit)) {
+        failing = true;
+        break;
+      }
+    }
     if (!failing) eligible.push(commit);
   }
   if (!eligible.length) {
@@ -62,10 +71,13 @@ function alertSeat(ctx, session, peer) {
   return true;
 }
 
-export function remindUnmerged(ctx) {
+export function remindUnmerged(ctx) { return drainMaintenance(remindUnmergedSteps(ctx)); }
+
+export function* remindUnmergedSteps(ctx) {
   let changed = false;
   for (const [session, peer] of Object.entries(ctx.state.peers)) {
-    if (Array.isArray(peer.unmerged?.commits) && alertSeat(ctx, session, peer)) changed = true;
+    yield;
+    if (Array.isArray(peer.unmerged?.commits) && (yield* alertSeatSteps(ctx, session, peer))) changed = true;
   }
   return changed;
 }

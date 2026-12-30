@@ -4,7 +4,9 @@ import { measureSync } from '../lib/hub-diagnostics.mjs';
 // Retain synchronous entry points used by routes. Timers drain the same steps in
 // bounded slices, without starting another scan while the previous one is active.
 export function drainMaintenance(steps) {
-  for (const _ of steps) { /* each next() performs one unit */ }
+  let step;
+  do { step = steps.next(); } while (!step.done);
+  return step.value;
 }
 
 export function maintenanceJob(name, diagnostics, steps) {

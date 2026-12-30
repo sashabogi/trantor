@@ -1,3 +1,4 @@
+import { drainMaintenance } from "./maintenance.mjs";
 import { standingAge } from "../lib/doctor-standing.mjs";
 import { captureWaiting } from "./capture-waiting.mjs";
 import { projectOrchestrator } from "./project-lead.mjs";
@@ -22,9 +23,12 @@ export function staleTesting(ctx, task) {
 
 // Persist membership and the send time in project metadata so restarting the hub
 // cannot turn an unchanged backlog into another wake.
-export function remindStaleTesting(ctx) {
+export function remindStaleTesting(ctx) { return drainMaintenance(remindStaleTestingSteps(ctx)); }
+
+export function* remindStaleTestingSteps(ctx) {
   const groups = new Map();
   for (const task of ctx.state.tasks) {
+    yield;
     const episode = staleTesting(ctx, task);
     if (!episode) continue;
     const key = JSON.stringify([task.project, episode.session]);
@@ -33,6 +37,7 @@ export function remindStaleTesting(ctx) {
   }
   let changed = false;
   for (const cards of groups.values()) {
+    yield;
     const { task, session } = cards[0];
     const meta = (ctx.state.projectMeta[task.project] ||= {});
     const previous = meta.testingDigests?.[session];

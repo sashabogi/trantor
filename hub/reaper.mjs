@@ -1,6 +1,6 @@
 import { drainMaintenance, maintenanceJob, measuredJob } from "./maintenance.mjs";
-import { remindStaleTesting } from "./testing-reminder.mjs";
-import { remindUnmerged } from "./unmerged-reminder.mjs";
+import { remindStaleTestingSteps } from "./testing-reminder.mjs";
+import { remindUnmergedSteps } from "./unmerged-reminder.mjs";
 import { watchHandoffs } from "./handoff-watch.mjs";
 import { hasContractText } from "../lib/turn-policy.mjs";
 
@@ -185,8 +185,8 @@ function* reapStaleCardsSteps() {
       t.status = "stale"; t.updated = reapedAt; t._reaped = true; changed = true;
     }
   }
-  if (remindStaleTesting({ state, now, ONLINE_MS, leases, hubSend })) changed = true;
-  if (remindUnmerged({ state, now, ONLINE_MS, leases, hubSend })) changed = true;
+  if (yield* remindStaleTestingSteps({ state, now, ONLINE_MS, leases, hubSend })) changed = true;
+  if (yield* remindUnmergedSteps({ state, now, ONLINE_MS, leases, hubSend })) changed = true;
   if (changed) markDirty();
 }
 schedule("reapStaleCards", reapStaleCards, REAP_INTERVAL_MS, reapStaleCardsSteps);
