@@ -532,6 +532,8 @@ pub(crate) fn visible_screen(pane: &str) -> String {
 
 /// Startup must distinguish a blank booting terminal from a failed screen read.
 pub(crate) fn visible_screen_checked(pane: &str) -> Result<String, String> {
+    let gate = crate::pane_access::gate(pane);
+    let _held = crate::lock_or_recover(&gate);
     let out = identity_env::command("herdr")
         .args(["pane", "read", pane, "--source", "visible", "--format", "text"])
         .env("PATH", terminal_path())

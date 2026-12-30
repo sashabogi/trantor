@@ -38,6 +38,7 @@ mod setup_check;
 pub mod identity;
 mod sessions;
 mod terminal;
+mod pane_access;
 mod remote_terminal;
 mod trantor_cli;
 mod trantor_cli_update;

@@ -198,14 +198,17 @@ pub(crate) async fn background_announcements(project: &str, seat: &str) -> Vec<S
     {
         return vec![];
     }
-    let mut cmd = crate::identity_env::async_command("herdr");
-    cmd.args(read_args(&pane))
-        .env("PATH", crate::terminal_path())
-        .kill_on_drop(true);
-    match tokio::time::timeout(READ_TIMEOUT, cmd.output()).await {
-        Ok(Ok(out)) if out.status.success() => announcements(&String::from_utf8_lossy(&out.stdout)),
-        _ => vec![],
-    }
+    tauri::async_runtime::spawn_blocking(move || {
+        use crate::bounded::Bounded as _;
+        let gate = crate::pane_access::gate(&pane);
+        let Ok(_held) = gate.try_lock() else { return vec![] };
+        let mut cmd = crate::identity_env::command("herdr");
+        cmd.args(read_args(&pane)).env("PATH", crate::terminal_path());
+        match cmd.output_within(READ_TIMEOUT) {
+            Ok(out) if out.status.success() => announcements(&String::from_utf8_lossy(&out.stdout)),
+            _ => vec![],
+        }
+    }).await.unwrap_or_default()
 }
 
 #[cfg(test)]

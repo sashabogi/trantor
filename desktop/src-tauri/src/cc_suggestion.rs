@@ -154,6 +154,8 @@ pub fn parse_suggestion(ansi: &str) -> Option<String> {
 /// The visible screen of `pane`, escapes included. A read-only herdr CLI call; None when herdr is
 /// missing or refuses (a pane that went away reads as no suggestion, never as an error).
 fn read_visible(pane: &str) -> Option<String> {
+    let gate = crate::pane_access::gate(pane);
+    let _held = crate::lock_or_recover(&gate);
     let bin = crate::local_sessions::find_herdr_binary()?;
     let out = crate::identity_env::command(bin)
         .args(["pane", "read", pane, "--source", "visible", "--format", "ansi"])

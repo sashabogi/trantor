@@ -956,6 +956,8 @@ enum VisibilityProof {
 }
 
 fn recent_picker_rows(pane: &str, lines: usize) -> String {
+    let gate = crate::pane_access::gate(pane);
+    let _held = crate::lock_or_recover(&gate);
     crate::identity_env::command("herdr")
         .args(["pane", "read", pane, "--source", "recent", "--lines"])
         .arg(lines.to_string())

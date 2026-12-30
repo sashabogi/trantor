@@ -206,6 +206,8 @@ struct HerdrPane {
 
 impl ModePane for HerdrPane {
     fn read(&mut self) -> Result<Screen, String> {
+    let gate = crate::pane_access::gate(&self.pane);
+    let _held = crate::lock_or_recover(&gate);
         let bin = crate::local_sessions::find_herdr_binary().ok_or("herdr is not installed")?;
         let out = crate::identity_env::command(bin)
             .args(["pane", "read", &self.pane, "--source", "visible"])

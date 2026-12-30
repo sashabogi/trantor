@@ -1,3 +1,5 @@
+#[path = "terminal_startup.rs"]
+mod startup;
 use crate::bounded::Bounded as _;
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use std::{
@@ -130,19 +132,16 @@ pub(crate) struct KillAllReport {
     pub(crate) all_reaped: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct TerminalManager {
-    next_sub: AtomicU64,
-    sessions: Mutex<HashMap<u64, Arc<TerminalSession>>>,
+    next_sub: Arc<AtomicU64>,
+    sessions: Arc<Mutex<HashMap<u64, Arc<TerminalSession>>>>,
     /// One attach per pane, #9811: herdr refuses a second `agent attach` for a pane with a live
     /// client ("already has an attached client"), so a second request for the same target must
     /// first kill the child this app itself registered. Keyed by the pane target string.
-    targets: Mutex<HashMap<String, u64>>,
-    /// Held per pane from the end of one client to the start of the next: a detach runs on its
-    /// own worker, and herdr refuses the new client while the old one is still leaving (#16846).
-    gates: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    targets: Arc<Mutex<HashMap<String, u64>>>,
     /// Detached children that are not reaped yet, so that a quit still ends them.
-    leaving: Mutex<Vec<Arc<TerminalSession>>>,
+    leaving: Arc<Mutex<Vec<Arc<TerminalSession>>>>,
 }
 
 /// The wait half of `detach`/`kill_all` (#14637): poll the `reaped` flag the waiter's waitpid
@@ -322,6 +321,9 @@ impl TerminalManager {
 
     pub(crate) fn resize(&self, sub: u64, cols: u16, rows: u16) -> Result<(), String> {
         let session = self.session(sub)?;
+        if session.reaped.load(Ordering::SeqCst) {
+            return Err("The terminal has disconnected.".into());
+        }
         let result = {
             let master = crate::lock_or_recover(&session.master);
             master
@@ -332,7 +334,7 @@ impl TerminalManager {
     }
 
     fn gate(&self, target: &str) -> Arc<Mutex<()>> {
-        Arc::clone(crate::lock_or_recover(&self.gates).entry(target.to_string()).or_default())
+        crate::pane_access::gate(target)
     }
 
     pub(crate) fn detach(&self, sub: u64) -> Result<DetachReport, String> {
@@ -566,16 +568,13 @@ pub async fn term_attach(
         command.args(local_attach_args(&target, orphan.as_deref()));
         command
     };
-    terminals
-        .attach_target(
-            &registry_target,
-            cmd,
-            pty_size(cols, rows),
-            Arc::new(move |bytes| {
-                let _ = on_bytes.send(bytes);
-            }),
-        )
-        .map(|outcome| outcome.sub)
+    let terminals = terminals.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || terminals.attach_checked(
+        &registry_target,
+        || cmd.clone(),
+        pty_size(cols, rows),
+        Arc::new(move |bytes| { let _ = on_bytes.send(bytes); }),
+    )).await.map_err(|_| "The terminal could not connect. Please try again.".to_string())?
 }
 
 #[tauri::command]

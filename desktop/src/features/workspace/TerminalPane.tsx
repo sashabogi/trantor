@@ -1,3 +1,4 @@
+import { onRedrawTerminals } from "./terminalRedraw";
 import { TerminalSelectionHint } from "./TerminalSelectionHint";
 import { TerminalScrollbar, trackScrollback, type PaneScroll, type TermScroll } from "./TerminalScrollbar";
 import { attachTerminalInteraction, copyTerminalSelection, terminalDataAllowed, TERMINAL_SELECTION_OPTIONS } from "./terminalInteraction";
@@ -312,6 +313,8 @@ function SeatTerminal({
   // A portal can move between equal-size slots without a ResizeObserver tick.
   useLayoutEffect(() => { viewportRef.current?.sync(); });
   const fitNow = useRef<() => void>(undefined);
+  const [attachAttempt, setAttachAttempt] = useState(0);
+  const [connectionFailed, setConnectionFailed] = useState(false);
   useLayoutEffect(() => { if (interactive) fitNow.current?.(); }, [interactive]);
   const acceptsInputRef = useRef(acceptsInput);
   const inputRef = useRef<ReturnType<typeof attachTerminalInput> | null>(null);
@@ -419,6 +422,7 @@ function SeatTerminal({
   useLayoutEffect(() => {
     if (!surface || !hostRef.current) return;
     subRef.current = null;
+    setConnectionFailed(false);
     const { session, release } = mountTerminal(hostRef.current, project, surface, agent,
       agent === "orchestrator" && !surfaceMachine, deps.createSession);
     const viewport = trackViewport(hostRef.current, session, surfaceMachine ? undefined : deps.termScroll, setPosition);
@@ -475,13 +479,14 @@ function SeatTerminal({
     };
 
     let attaching = false;
+    let failed = false;
     let resizing = false;
     let fitting = false;
     let pending = false;
     let resizeTimer: ReturnType<typeof setTimeout> | undefined;
     const fitAndSync = async () => {
       clearTimeout(resizeTimer);
-      if (!alive || attaching) return;
+      if (!alive || attaching || failed) return;
       if (resizing || fitting) {
         pending = true;
         return;
@@ -515,8 +520,12 @@ function SeatTerminal({
             attaching = false;
             fitAndSync();
           })
-          .catch(err => {
-            if (alive) session.writeln(`\r\nterminal attach failed: ${err instanceof Error ? err.message : String(err)}`);
+          .catch(error => {
+            attaching = false;
+            failed = true;
+            if (!alive) return;
+            if (String(error).includes("agent_not_found")) setAttachError("notAnAgent");
+            else setConnectionFailed(true);
           });
         return;
       }
@@ -540,10 +549,22 @@ function SeatTerminal({
     });
     ro.observe(hostRef.current);
     fitNow.current = fitAndSync;
+    const offRedraw = onRedrawTerminals(() => {
+      if (attaching) return;
+      const sub = subRef.current;
+      if (sub === null) {
+        setAttachAttempt(value => value + 1);
+      } else {
+        void deps.termResize(sub, session.cols, session.rows).catch(() => {
+          if (alive) setAttachAttempt(value => value + 1);
+        });
+      }
+    });
     fitAndSync();
 
     return () => {
       alive = false;
+      offRedraw();
       ro.disconnect();
       viewport?.dispose();
       viewportRef.current = undefined;
@@ -557,7 +578,7 @@ function SeatTerminal({
       if (sub !== null) input?.close(() => { void deps.termDetach(sub); });
       release();
     };
-  }, [project, agent, surface, surfaceMachine, deps]);
+  }, [project, agent, surface, surfaceMachine, deps, attachAttempt]);
 
   // Dropped files (#5949, leak fixed #5949-bounce): paths are written into the seat's terminal
   // shell-quoted and space-separated, through the same term_write path keystrokes use. "Over this
@@ -703,6 +724,10 @@ function SeatTerminal({
       <div id={hostId} ref={hostRef} className="h-full min-h-0 px-2 pt-1 [&_.xterm-viewport]:[scrollbar-width:none]" />
       {position && <TerminalScrollbar position={position} controls={hostId}
         seek={offset => viewportRef.current?.seek(offset)} />}
+      {connectionFailed && <div role="alert" className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-tr-panel text-tr-fg">
+        <p>The terminal could not connect. Please try again.</p>
+        <Button onClick={() => setAttachAttempt(value => value + 1)}>Try again</Button>
+      </div>}
       <TerminalSelectionHint />
       {latencyMs !== null && latencyMs >= SLOW_ECHO_MS && (
         <div className="v2-mono absolute right-2 top-1 text-v2-micro text-[var(--v2-faint,#90929A)]">

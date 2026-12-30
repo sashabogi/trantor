@@ -62,6 +62,35 @@ describe("TerminalPane", () => {
     host.remove();
   });
 
+  it("offers a clean retry when startup fails and redraw attaches again", async () => {
+    let attempts = 0;
+    const attach = d.deps.termAttach;
+    d.deps.termAttach = async (...args) => {
+      if (++attempts === 1) throw new Error("terminal attach failed: terminal t has a read in progress; retry");
+      return attach(...args);
+    };
+    await render(d);
+    await flush();
+    expect(host.textContent).toContain("Try again");
+    expect(host.textContent).not.toContain("has a read in progress");
+    await act(async () => window.dispatchEvent(new Event("trantor:redraw-terminal")));
+    await flush();
+    expect(attempts).toBe(2);
+    expect(d.attached).toEqual(["pane-1"]);
+  });
+
+  it("redraw replaces a dead subscription and leaves a live one attached", async () => {
+    await render(d);
+    await flush();
+    await act(async () => window.dispatchEvent(new Event("trantor:redraw-terminal")));
+    await flush();
+    expect(d.attached).toHaveLength(1);
+    d.deps.termResize = async () => { throw new Error("The terminal has disconnected."); };
+    await act(async () => window.dispatchEvent(new Event("trantor:redraw-terminal")));
+    await flush();
+    expect(d.attached).toHaveLength(2);
+  });
+
   it("attaches the selected herdr surface and streams bytes into xterm", async () => {
     await render(d);
     await flush();

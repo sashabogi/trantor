@@ -617,6 +617,8 @@ pub(crate) fn herdr_pane_alive(pane: &str) -> bool {
 
 /// The same question, with a herdr that is too slow told apart from a dead pane.
 pub(crate) fn herdr_pane_answers(pane: &str) -> std::io::Result<bool> {
+    let gate = crate::pane_access::gate(pane);
+    let _held = crate::lock_or_recover(&gate);
     if pane.trim().is_empty() || pane.contains('\0') { return Ok(false); }
     identity_env::command("herdr")
         .args(["pane", "read", pane, "--source", "recent-unwrapped"])
