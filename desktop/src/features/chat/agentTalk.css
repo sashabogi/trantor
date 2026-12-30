@@ -1,0 +1,11 @@
+/* #18959: a card wears the other project's colour (--talk). The shares keep every text at 4.5 to 1 or more on all eight
+   project colours; agentTalkColor.test.ts reads them from here. */
+.talk-card { border: 1px solid color-mix(in srgb, var(--talk) 60%, var(--v2-bg)); border-radius: 12px; background: color-mix(in srgb, var(--talk) 28%, var(--v2-bg)); }
+.talk-name { color: color-mix(in srgb, var(--talk) 70%, #FFFFFF); }
+.talk-said { border: 1px solid color-mix(in srgb, var(--talk) 60%, var(--v2-bg)); border-radius: 10px; background: var(--v2-bg); }
+.talk-card-line:hover { background: color-mix(in srgb, var(--talk) 34%, var(--v2-bg)); }
+.talk-card .v2-control:focus-visible, .talk-card-line:focus-visible { outline: 2px solid var(--v2-text); outline-offset: 2px; }
+.talk-ask, .talk-card.talk-ask { border: 3px solid var(--v2-warn); }
+.talk-face { position: absolute; right: -7px; bottom: -5px; display: inline-flex; border: 1px solid var(--v2-edge-2); border-radius: 999px; background: var(--v2-bg); padding: 1px; }
+/* A long chat has hundreds of these faces. They say who wrote, not what that agent does now, so they stand still. */
+.talk-still .v2-sa-box, .talk-still .v2-sa-box * { animation: none !important; transition: none !important; will-change: auto !important; }

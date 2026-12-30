@@ -97,9 +97,9 @@ describe("UserMessage", () => {
       label: "REPL", text: "Eval #14 finished · card #15696 added", icon: "harness",
     },
     {
-      name: "inbox delivery",
-      raw: `<trantor-inbox count="2">\n📬 2 new bus message(s) arrived while you were working:\n[codex-9:trantor] Gate finished.\n</trantor-inbox>`,
-      label: "Trantor inbox", text: "2 new bus messages", icon: "harness",
+      name: "lost place",
+      raw: `<trantor-inbox count="0">\n⚠️ A newer instance of this session has claimed the baton (instance supersession). Stand down.\n</trantor-inbox>`,
+      label: "Trantor inbox", text: "A newer session has taken over", icon: "harness",
     },
     {
       name: "system reminder",
@@ -130,14 +130,14 @@ describe("UserMessage", () => {
     expect(host.querySelector("[data-system-message-raw]")).toBeNull();
   });
 
-  it("uses the seat astronaut for a named sender and a provider's brand mark otherwise", async () => {
+  it("shows another session's words as its face and its words", async () => {
     const seat = `<cross-session-message from="kimi-13:trantor">Contract #16431 is ready.</cross-session-message>`;
     await show(<Transcript turns={[user(seat)]} results={{}} />);
-    expect(host.querySelector('[data-system-message][data-icon="seat"] [data-variant="compact"]')).not.toBeNull();
-    expect(host.textContent).toContain("kimi-13");
+    expect(host.querySelector('[data-talk-helper="kimi-13:trantor"] [data-variant="compact"]')).not.toBeNull();
+    expect(host.textContent).toContain("Contract #16431 is ready.");
     const provider = `<cross-session-message from="claude">Provider update.</cross-session-message>`;
     await show(<Transcript turns={[user(provider)]} results={{}} />);
-    expect(host.querySelector('[data-system-message][data-icon="brand"] [data-brand="Claude"]')).not.toBeNull();
+    expect(host.querySelector('[data-talk-helper="claude"] [data-variant="compact"]')).not.toBeNull();
   });
 
   it("supports all and hide without turning an envelope back into a bubble", async () => {

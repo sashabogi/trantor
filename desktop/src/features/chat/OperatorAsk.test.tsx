@@ -19,7 +19,7 @@ import { takeInboxItem } from "../../v2/shell/inboxIntent";
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const ORCH = "MacBook-Pro:trantor";
+const ORCH = "mac-studio:p";
 const QUESTION = "Push main to GitHub now?";
 
 /** What #17578 delivers: the ask keeps its stored addressee and carries the hub's open state. */
@@ -215,6 +215,20 @@ describe("OperatorAsk in Chat", () => {
   const wrote = (id: number, ts: number): Turn[] => [...prose(id), { role: "user", blocks: [{ kind: "text", text: "No, put it back" }], ts }];
 
   // #17760: a settled question kept "Yes, delete the two records" one click away for half an hour.
+  it("shows another project's question in that project's colour, and never folds it", async () => {
+    const hub = fakeHub([{ ...ask(52941), from: "mac-studio:asher", text: "May I start <b>one</b> simulator? https://x.test" }]);
+    await mount([{ role: "user", user_authored: true, blocks: [{ kind: "text", text: "Later." }], ts: Date.now() }]);
+    expect(card()?.getAttribute("data-other-project")).toBe("asher");
+    expect(card()?.hasAttribute("data-folded")).toBe(false);
+    expect(card()?.textContent).toContain("Asks you");
+    expect(card()?.textContent).toContain("May I start <b>one</b> simulator?");
+    expect(card()?.querySelector("a, b")).toBeNull();
+    await click(button("Push now"));
+    await settle();
+    expect(hub.sent).toEqual([{ from: "sasha@mac", to: "mac-studio:asher", text: "Push now", project: "p", re: 52941 }]);
+    expect(card()).toBeNull();
+  });
+
   it("folds once the operator has written in the chat, with no answer left to press by mistake", async () => {
     fakeHub([ask(52931)]);
     await mount(wrote(52931, Date.now()));

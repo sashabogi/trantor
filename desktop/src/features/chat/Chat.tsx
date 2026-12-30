@@ -23,6 +23,10 @@ import { Composer, EchoConversation, type Provenance } from "./Composer";
 import { dialModel, projectModelApi, useLiveSessionModel, type ConfiguredModel } from "./projectModel";
 import { MarkdownText } from "./MarkdownText";
 import { OperatorAsk } from "./OperatorAsk";
+import { keepLayout, layoutTalk, NO_TALK } from "./talkItems";
+import { AgentTalkMenu } from "./AgentTalkMenu";
+import { useChatTalk, useHelperWords } from "./agentTalkPrefs";
+import { useAgentTalk } from "./useAgentTalk";
 import { mayBeSettled, personWroteAt, sidecarAskCovered } from "./operatorAsks";
 import { useOpenAsks } from "../inbox/openAsks";
 import { MultiAskCard } from "./MultiAskCard";
@@ -1468,6 +1472,16 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
   // #14250: each prompt's reply line and worked time, on the same grouped list.
   const facts = promptFacts(grouped);
 
+  // #18959: the messages between this chat's agent and the others, by time beside the turns.
+  const between = useAgentTalk(project, memoryProject !== null);
+  const talkMode = useChatTalk(project), helpers = useHelperWords();
+  const lastLayout = useRef(NO_TALK);
+  const layout = useMemo(() => lastLayout.current = v2 ? keepLayout(lastLayout.current, layoutTalk(visible.turns, between.messages, helpers)) : NO_TALK,
+    [v2, visible.turns, between.messages, helpers]);
+  const talk = useMemo(() => layout.count ? { layout, project, hidden: talkMode === "hidden",
+    view: { me: between.me, agents: between.agents, start: talkMode === "open" ? "open" as const : "folded" as const } } : undefined,
+  [layout, project, talkMode, between.me, between.agents]);
+
   const assistantActivity = useMemo(() => assistantActivityKey(chat.turns), [chat.turns]);
   const headerState: ChatHeaderState = {
     title: sessionHeaderTitle({ project }),
@@ -1485,6 +1499,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
       onCancel: () => setHandoffConfirm(false),
     } : null,
     onBack: hosted && history ? onClose : null,
+    talk: talk && <AgentTalkMenu talk={layout} agents={between.agents} project={project} shown={talkMode !== "hidden"} />,
   };
 
   return (
@@ -1603,7 +1618,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
               : "Nothing said yet. Type below and it reaches the session exactly as if you had typed it in the terminal."}
           </div>
         )}
-        {v2 && <Transcript ref={content} turns={visible.turns} results={visible.results} working={working} scale={fontScale(fontStep)}>
+        {v2 && <Transcript ref={content} turns={visible.turns} results={visible.results} working={working} scale={fontScale(fontStep)} talk={talk}>
           {!history && <EchoConversation project={project} target={target} userTexts={userTexts} v2 working={working} onSent={sync}
             send={(text, target) => invokeFn("pane_send", { target, text })} />}
           {!history && (working || status === "blocked" || stopped) && (

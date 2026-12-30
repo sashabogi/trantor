@@ -141,7 +141,7 @@ export function sendMessage(ctx, auth, b, recorder, settleAs = "answered") {
   state.messages.push(msg); trimMessages(state);
   markDirty(); pushToStreams(msg);
   const refs = [...new Set((msg.text.match(/#(\d{1,7})(?![0-9])/g) || []).map(s => Number(s.slice(1))))].slice(0, 8);
-  const row = { msgId: msg.id, toSession: msg.to, text: msg.text.slice(0, 2000), refs };
+  const row = { msgId: msg.id, toSession: msg.to, text: msg.text.slice(0, 2000), refs, ...(kind && { kind }), ...(msg.wake === false && { wake: false }), ...(msg.text.length > 2000 && { cut: true }) };
   // What a receipt answers, so a seat can read back what it finished, also for a sender whose ledger it may not see.
   if (kind === "receipt" && re) Object.assign(row, { re, done: b.done === true, covers: (Array.isArray(b.covers) ? b.covers : []).map(Number).filter(Number.isInteger).slice(0, 50) });
   appendEvent("message", msg.project, msg.from, row);

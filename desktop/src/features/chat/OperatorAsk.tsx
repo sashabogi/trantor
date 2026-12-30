@@ -4,12 +4,16 @@
 // Inbox sends it (a reply with `re` set to the ask), so the hub, the Inbox and the phone see one answer.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Check, MessageCircleQuestion, X } from "lucide-react";
-import { HubClient, hubForProject, type Message } from "../../shared/api/client";
+import type { HubClient, Message } from "../../shared/api/client";
 import { useTasks } from "../../shared/tasks";
 import { ago } from "../../shared/time";
 import { markAnswered, markSeen, onSeenChange } from "../../shared/seen";
 import type { MessageItem } from "../inbox/needsYou";
 import { publishOpenAsks } from "../inbox/openAsks";
+import { useProjectClient } from "./useAgentTalk";
+import { projectOf } from "./talkItems";
+import { talkTime } from "./AgentTalk";
+import { talkName, talkStyle, TalkTile } from "./TalkFace";
 import { ANSWERED_NOTE_MS, asksWaitingIn, DISMISSED_TEXT, mayBeSettled } from "./operatorAsks";
 import { Linked } from "../../v2/chat/Linked";
 import { Button } from "../../v2/ui/Button";
@@ -17,19 +21,6 @@ import { Icon as UIIcon } from "../../v2/ui/Icon";
 import { IconButton } from "../../v2/ui/IconButton";
 import { seatLabel } from "../../v2/ui/identity";
 import { useInboxData } from "../../v2/screens/Inbox/useInboxData";
-
-function useProjectClient(project: string | null): HubClient | null {
-  const [resolved, setResolved] = useState<{ project: string; client: HubClient } | null>(null);
-  useEffect(() => {
-    if (!project) return;
-    let alive = true;
-    hubForProject(project)
-      .then(base => { if (alive && /^https?:\/\/\S+$/.test(base)) setResolved({ project, client: new HubClient(base) }); })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, [project]);
-  return project && resolved?.project === project ? resolved.client : null;
-}
 
 function AskCard({ item, settled, onAnswer, onDismiss, onOpened }: {
   item: MessageItem; settled: boolean; onAnswer: (text: string) => Promise<void>; onDismiss: () => Promise<void>;
@@ -45,7 +36,9 @@ function AskCard({ item, settled, onAnswer, onDismiss, onOpened }: {
   const [sending, setSending] = useState<string | null>(null);
   const [error, setError] = useState("");
   const message = item.message;
-  const who = seatLabel(message.from);
+  // #18959: an agent of another project asks in its own colour. That question never folds.
+  const other = message.from.includes(":") && projectOf(message.from).toLowerCase() !== item.project.toLowerCase() ? projectOf(message.from) : null;
+  const who = other ? talkName(message.from) : seatLabel(message.from);
   const reply = async (body: string) => {
     const trimmed = body.trim();
     if (!trimmed || busy) return;
@@ -63,7 +56,7 @@ function AskCard({ item, settled, onAnswer, onDismiss, onOpened }: {
   };
   const close = <IconButton label="Dismiss question" title="Dismiss without answering. It leaves the Inbox and your phone too." size={22}
     onClick={() => void dismiss()}><UIIcon icon={X} size={14} aria-hidden /></IconButton>;
-  if (settled && !unfolded) return (
+  if (settled && !unfolded && !other) return (
     <section data-testid="operator-ask" data-ask-id={message.id} data-folded aria-label={`Earlier question from ${who}`}
       className="flex flex-col gap-1 rounded-xl border border-[var(--v2-warn)] bg-[var(--v2-warn-panel)] px-3 py-2">
       <div className="flex items-center gap-3">
@@ -80,20 +73,29 @@ function AskCard({ item, settled, onAnswer, onDismiss, onOpened }: {
   );
   return (
     <section ref={opened} data-testid="operator-ask" data-ask-id={message.id} aria-label={`Question from ${who}`}
-      className="flex flex-col gap-2 rounded-xl border border-[var(--v2-warn-edge)] bg-[var(--v2-panel)] px-3 py-2.5">
-      <div className="flex items-center gap-2 text-v2-small text-[var(--v2-muted)]">
+      data-other-project={other ?? undefined} style={other ? talkStyle(other) : undefined}
+      className={`talk-ask flex flex-col gap-2 rounded-xl px-3 py-2.5 ${other ? "talk-card" : "bg-[var(--v2-panel)]"}`}>
+      {other ? <div className="flex min-w-0 items-center gap-2.5">
+        <TalkTile session={message.from} />
+        <div className="min-w-0 flex-1">
+          <div className="talk-name truncate text-v2-base font-semibold">{who}</div>
+          <div className="text-v2-small text-[var(--v2-text-2)]">to you · since {talkTime(item.ts)} · ask #{message.id}</div>
+        </div>
+        <span className="inline-flex shrink-0 items-center gap-1.5 text-v2-base font-semibold text-[var(--v2-warn)]"><UIIcon icon={MessageCircleQuestion} size={16} aria-hidden />Asks you</span>
+        {close}
+      </div> : <div className="flex items-center gap-2 text-v2-small text-[var(--v2-muted)]">
         <UIIcon icon={MessageCircleQuestion} size={14} aria-hidden className="shrink-0 text-[var(--v2-warn)]" />
         <span className="truncate">{who} asks · waiting on you</span>
         <span className="flex-1" />
         <span className="v2-mono shrink-0">ask #{message.id}</span>
         <span className="shrink-0">{ago(item.ts)}</span>
         {close}
-      </div>
-      <div className="whitespace-pre-wrap text-v2-base leading-[1.55] text-[var(--v2-text)] [overflow-wrap:anywhere]"><Linked text={message.text} /></div>
+      </div>}
+      <div className="whitespace-pre-wrap text-v2-base leading-[1.55] text-[var(--v2-text)] [overflow-wrap:anywhere]">{other ? message.text : <Linked text={message.text} />}</div>
       {!!message.options?.length && (
         <div role="group" aria-label="Quick answers" className="flex flex-wrap gap-1.5">
-          {message.options.map(answer => (
-            <Button key={answer} size="sm" disabled={busy} busy={sending === answer ? true : undefined} busyLabel="Sending…"
+          {message.options.map((answer, i) => (
+            <Button key={answer} size="sm" variant={other && i === 0 ? "primary" : "secondary"} disabled={busy} busy={sending === answer ? true : undefined} busyLabel="Sending…"
               onClick={() => void reply(answer)}>{answer}</Button>
           ))}
         </div>

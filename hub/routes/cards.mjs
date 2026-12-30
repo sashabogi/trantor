@@ -81,6 +81,20 @@ function missingChecklistEvidence(checklist) {
 
 /** The plain card: every /task that is not a rolling sub-agent or background-agent card, and
  *  every Capture ticket the owner files out of the hub intake. */
+/// #18959: one session's messages with all their words. The log keeps 2,000 characters of each; the bus still has the rest.
+/// The rows were already checked against the caller's key, and a message has the project of its row.
+function wholeMessages(rows, messages) {
+  const wanted = new Set(rows.map(row => row.msgId)), held = new Map();
+  for (const message of messages) if (wanted.has(message.id)) held.set(message.id, message);
+  return rows.map(row => {
+    const message = held.get(row.msgId);
+    if (!message || (message.project || "") !== (row.project || "")) return row;
+    const { cut, ...rest } = row;
+    const { text, kind, re, wake } = message;
+    return { ...rest, text, ...(kind && { kind }), ...(re && { re }), ...(wake === false && { wake }) };
+  });
+}
+
 export function fileCard(ctx, b, { project, status, ts, capture, signer = b.by }) {
   const { state, cleanChecklist, cleanDrill, appendTaskNote, appendCardEvent, subFp, now } = ctx;
   const t = { id: ++state.taskSeq, project, revision: 0, title: String(b.title||"").slice(0,200),
@@ -644,14 +658,17 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       const wants = String(q.type || "").split(",").map(s => s.trim()).filter(Boolean);
       const typeOk = (t) => !wants.length || wants.some(w => w.endsWith(".") ? String(t).startsWith(w) : t === w);
       const personFeed = q.audience === "person";
+      const talk = String(q.session || "");
       let out = filterReadable(auth, state.events, e => e.project || "").filter(e =>
         (!personFeed || isActivityEvent(e)) &&
         (!proj || canon(e.project) === proj) &&
         (!since || e.id > since) &&
         (taskId == null || e.taskId === taskId || (Array.isArray(e.refs) && e.refs.includes(taskId))) &&
         (!q.by || e.by === q.by) &&
+        (!talk || (e.type === "message" && (e.by === talk || e.toSession === talk))) &&
         typeOk(e.type));
       out = out.slice(-limit);
+      if (talk) out = wholeMessages(out, state.messages);
       if (personFeed) out = out.map(activityEvent);
       return json(res, 200, { events: out, cursor: out.length ? out[out.length - 1].id : since,
         latest: state.events.length ? state.events[state.events.length - 1].id : 0 });

@@ -67,7 +67,11 @@ export type HubEvent = {
   source?: string; needsApproval?: boolean;
   started?: boolean; tickets?: { intake_id: number; card: number }[];
   /** message events */
-  msgId?: number; text?: string; toSession?: string;
+  msgId?: number; text?: string; toSession?: string; re?: number; wake?: false;
+  /** A receipt names what it answers. */
+  covers?: number[];
+  /** The log holds only the start of a longer message. */
+  cut?: boolean;
   /** card events: created / moved / updated */
   from?: string; to?: string; status?: string; title?: string;
   /** file.claim / file.conflict / file.read */

@@ -261,7 +261,7 @@ export class HubClient {
   }
   capacity() { return this.request<SwitchCapacityReport>("GET", "/capacity"); }
   health() { return this.request<HubHealth>("GET", "/health"); }
-  events(opts: { project?: string; type?: string; since?: number; limit?: number; audience?: "person" } = {}) {
+  events(opts: { project?: string; type?: string; since?: number; limit?: number; audience?: "person"; /** Messages from and to this session, whole. */ session?: string } = {}) {
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(opts)) if (v !== undefined) q.set(k, String(v));
     const s = q.toString();

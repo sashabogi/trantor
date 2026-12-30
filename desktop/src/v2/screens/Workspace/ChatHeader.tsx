@@ -2,7 +2,7 @@ import { clearConversationTranscript } from "../../../features/chat/conversation
 import { BrandMark } from "../../../features/fleet/BrandMark";
 import { Icon as UIIcon } from "../../ui/Icon";
 // One header for the session identity, live controls and workspace actions.
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Clock, GitBranch, MoreHorizontal, Plus } from "lucide-react";
 import { brandFor } from "../../../shared/Avatar";
@@ -64,6 +64,8 @@ export type ChatHeaderState = {
   branch: string;
   text: string | null;
   tone: "doing" | "warn" | "ok" | "waiting";
+  /** #18959: "Agent messages 5", when there are some. */
+  talk?: ReactNode;
 };
 
 type HeaderActions = {
@@ -80,7 +82,7 @@ export function ChatHeader({ state, brand, actions }: {
   const avatarTitle = provider ? `Orchestrator · ${provider.label === "Claude" ? "Claude Code" : provider.label}` : "Orchestrator";
   const title = state.title.trim() || "New chat";
   return (
-    <header aria-label="Chat" className="flex min-w-0 shrink-0 items-center gap-1 bg-[var(--v2-raised)] px-3 py-2.5">
+    <header aria-label="Chat" className="@container flex min-w-0 shrink-0 items-center gap-1 bg-[var(--v2-raised)] px-3 py-2.5">
       {provider ? (
         <span role="img" aria-label={avatarTitle} title={avatarTitle} className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-[var(--v2-raised)] text-[var(--v2-text-2)]">
           <BrandMark brand={provider} size={16} />
@@ -96,6 +98,7 @@ export function ChatHeader({ state, brand, actions }: {
             <Chip mono title={`This chat's session works on branch ${state.branch}`} icon={<UIIcon icon={GitBranch} size={12} className="shrink-0" aria-hidden />}><span className="truncate">on {state.branch}</span></Chip>
           </button>
         : <span className="flex min-w-0 max-w-28 [&>span]:min-w-0 [&>span]:max-w-full"><Chip mono title={`This chat's session works on branch ${state.branch}`} icon={<UIIcon icon={GitBranch} size={12} className="shrink-0" aria-hidden />}><span className="truncate">on {state.branch}</span></Chip></span>)}
+      {state.talk}
       <StatusLine handoff={state.handoff} onBack={state.onBack} />
       {actions && <HeaderButtons {...actions} />}
     </header>

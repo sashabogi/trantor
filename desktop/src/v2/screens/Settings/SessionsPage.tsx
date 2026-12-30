@@ -1,5 +1,6 @@
 import { Toggle } from "../../ui/Toggle";
 import { terminalPromptsEnabled, saveTerminalPrompts, watchTerminalPrompts, systemMessageMode, saveSystemMessageMode, watchSystemMessageMode } from "../../../features/chat/prefs";
+import { saveHelperWords, saveTalkStart, useHelperWords, useTalkStart } from "../../../features/chat/agentTalkPrefs";
 import { useCallback, useState, useSyncExternalStore } from "react";
 import { Section } from "../../ui/Section";
 import { Select } from "../../ui/Select";
@@ -17,6 +18,7 @@ export const SESSION_WORDS = {
   review: "use review tabs for changes and commits center preview history file diff",
   memory: "remember per project session face chat terminal review target restore",
   system: "show system messages all compact hide chat envelopes harness raw",
+  talk: "agent messages in chat start folded open hidden show words from helpers too other projects",
   idleSeats: "hide seats idle longer than seat tabs strip overflow off 30m 1h 2h 4h",
   restore: `${settingText("resumeOnRestore")} interrupted orchestrators`,
   frozen: `${settingText("frozenProjects")} exclude automatic restore`,
@@ -40,6 +42,7 @@ export function SessionsPage({ query = "", projects, project, api = crewConfigAp
   const reviewPreviews = useSyncExternalStore(watchSessionPreferences, reviewPreviewsEnabled);
   const rememberProject = useSyncExternalStore(watchSessionPreferences, rememberProjectEnabled);
   const systemMessages = useSyncExternalStore(watchSystemMessageMode, systemMessageMode);
+  const talkStart = useTalkStart(), helpers = useHelperWords();
   const idleCutoff = useSeatIdleCutoff();
   const keep = useKeptRows(query, "Sessions and handoffs", SESSION_WORDS);
   const [picked, setPicked] = useState(project);
@@ -67,6 +70,14 @@ export function SessionsPage({ query = "", projects, project, api = crewConfigAp
         <option value="compact">Compact</option>
         <option value="hide">Hide</option>
       </Select>
+    </Section>}
+    {keep.has("talk") && <Section title="Agent messages" sub="What agents of other projects and your helpers write with the orchestrator, beside your chat. Folded shows the newest one, Open shows them all, Hidden leaves one line with their number. Each chat has its own switch above it.">
+      <Select label="Agent messages start" value={talkStart} onChange={event => saveTalkStart(event.target.value === "open" || event.target.value === "hidden" ? event.target.value : "folded")}>
+        <option value="folded">Folded</option>
+        <option value="open">Open</option>
+        <option value="hidden">Hidden</option>
+      </Select>
+      <Toggle label="Show words from helpers too" on={helpers} onToggle={() => saveHelperWords(!helpers)} />
     </Section>}
     {keep.has("idleSeats") && <Section title="Seat tabs" sub="Keep active seats within reach. Hidden seats remain in the +N menu and Branches and seats; this does not retire them.">
       <Select label="Hide seats idle longer than" value={idleCutoff} onChange={event => { if (isSeatIdleCutoff(event.target.value)) saveSeatIdleCutoff(event.target.value); }}>

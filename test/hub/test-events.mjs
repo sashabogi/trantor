@@ -196,5 +196,28 @@ try {
 } finally { await hubC.stop(); }
 ok("hub C clean stderr", !/TypeError|ReferenceError|not defined/.test(hubC.stderr), hubC.stderr.slice(0, 300));
 
+// ── Hub D: one session's own talk (#18959): in and out, all the words, and nobody else's ─────────
+const hubD = await spawnHub();
+try {
+  const D = mk(hubD.base), me = "studio-mac:evtD", other = "linuxbox:evtE";
+  await D.post("/register", { session: me, project: "evtD", status: "here" });
+  await D.post("/register", { session: other, project: "evtE", status: "here" });
+  const long = Array.from({ length: 300 }, (_, i) => `line ${i} of the report`).join("\n");
+  await D.post("/send", { from: other, to: me, project: "evtE", text: long, wake: false });
+  await D.post("/send", { from: me, to: other, project: "evtD", text: "Thank you.", re: 1 });
+  await D.post("/send", { from: "kimi-1:evtD", to: "all", project: "evtD", kind: "status", text: "ready" });
+  await D.post("/send", { from: "kimi-1:evtD", to: "codex-1:evtD", project: "evtD", text: "not for the orchestrator" });
+  await D.post("/task", { project: "evtD", title: "a card is not a message", by: me, status: "doing" });
+  const talk = (await D.get(`/events?session=${encodeURIComponent(me)}`)).events;
+  ok("a session's talk is what it got and what it sent, nothing else", talk.length === 2 && talk[0].by === other && talk[1].by === me, JSON.stringify(talk.map(e => [e.type, e.by, e.toSession])));
+  ok("both projects' messages are in it", talk[0]?.project === "evtE" && talk[1]?.project === "evtD");
+  ok("the words are whole", talk[0]?.text === long && !talk[0]?.cut);
+  ok("it says what needs no answer and what was answered", talk[0]?.wake === false && talk[1]?.re === 1 && !("wake" in (talk[1] ?? {})));
+  const log = (await D.get("/events?type=message&project=evtE")).events;
+  ok("the plain log still cuts, and says so", log[0]?.text.length === 2000 && log[0]?.cut === true);
+  ok("a status says that it is one", (await D.get("/events?type=message&by=kimi-1:evtD")).events[0]?.kind === "status");
+} finally { await hubD.stop(); }
+ok("hub D clean stderr", !/TypeError|ReferenceError|not defined/.test(hubD.stderr), hubD.stderr.slice(0, 300));
+
 console.log(`\n${fail === 0 ? "PASS" : "FAIL"} — ${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

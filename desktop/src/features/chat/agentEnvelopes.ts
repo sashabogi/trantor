@@ -10,6 +10,10 @@ export type AgentEnvelopeItem = {
   icon: "seat" | "brand" | "harness";
   sender?: string;
   at?: string;
+  /** Only says that mail waits on the bus. The chat shows the message itself (#18959). */
+  nudge?: boolean;
+  /** Words of a helper or another session, under this name. */
+  name?: string;
 };
 
 const BLOCK_RE = /<(teammate-message|agent-message|cross-session-message|task-notification)\b([^>]*)>([\s\S]*?)<\/\1\s*>/gi;
@@ -98,13 +102,31 @@ function taskItem(rawBody: string): AgentEnvelopeItem {
   return { who: "Background task", summary: summaryLine, body: body || summaryLine, icon: "brand", sender: "claude" };
 }
 
+// Duty's own nudge, the wake service's, and the hooks' lists of what came: they carry no message of their own.
+const NUDGE_RE = /^(?:Trantor delivery nudge\b|Duty delivery nudge\b|Your (?:Trantor )?bus inbox\b|You have \d+ unread (?:DIRECT )?(?:bus )?message)/i;
+const isNudgeText = (text: string) => NUDGE_RE.test(text);
+
+/** A text that is nothing but nudges, in any of the forms the hooks and the wake service have used. */
+export function isBusNudge(text: string): boolean {
+  let source = text.trim();
+  const inbox = /^<trantor-inbox\b[^>]*>([\s\S]*)<\/trantor-inbox\s*>$/i.exec(source);
+  // A session that lost its place is told so in the same envelope; that is no nudge.
+  if (inbox) return !/newer instance|supersession|newer session/i.test(inbox[1]);
+  const items = parseAgentEnvelopes(source);
+  if (items) return items.every(item => item.nudge);
+  const lines = source.replace(SYSTEM_REMINDER_TAG_RE, "").split("\n");
+  while (lines.length && (!lines[0].trim() || HARNESS_LEAD_OPENING_RE.test(lines[0].trim()))) lines.shift();
+  source = lines.join("\n").trim();
+  return isNudgeText(source);
+}
+
 function crossItem(attrs: Record<string, string>, body: string): AgentEnvelopeItem {
   const from = attrs.from ?? "";
   const fromName = attrs["from-name"] ?? "";
   const identity = fromName || from;
   const clean = messageBody(body);
   if (from === "trantor:wake") {
-    return { who: "Trantor wake", summary: "New message on the bus", body: clean || "New message on the bus", icon: "harness" };
+    return { who: "Trantor wake", summary: "New message on the bus", body: clean || "New message on the bus", icon: "harness", nudge: true };
   }
   const duty = /trantor-duty|duty seat/i.test(identity);
   const seat = duty || (from.includes(":") && !/sub-?agent/i.test(identity));
@@ -114,6 +136,7 @@ function crossItem(attrs: Record<string, string>, body: string): AgentEnvelopeIt
     body: clean || plainSummary(rawFallback(body)),
     icon: seat ? "seat" : "brand",
     sender: identity || undefined,
+    ...(duty || isNudgeText(clean) ? { nudge: true } : { name: identity || "another session" }),
   };
 }
 
@@ -126,7 +149,7 @@ function envelopeItem(tag: string, attrs: Record<string, string>, rawBody: strin
   if (tag === "teammate-message") {
     const id = (attrs.teammate_id ?? "").trim();
     const who = id ? (/^helper\b/i.test(id) ? id : `Helper ${id}`) : idle?.from ? `Helper ${idle.from}` : "Helper";
-    const item: AgentEnvelopeItem = { who, summary: plainSummary(clean) || "Helper update", body: clean || plainSummary(rawFallback(rawBody)), icon: "brand", sender: "claude" };
+    const item: AgentEnvelopeItem = { who, summary: plainSummary(clean) || "Helper update", body: clean || plainSummary(rawFallback(rawBody)), icon: "brand", sender: "claude", name: id || idle?.from || "helper" };
     if (at) item.at = at;
     return item;
   }
@@ -137,7 +160,9 @@ function envelopeItem(tag: string, attrs: Record<string, string>, rawBody: strin
     body: clean || plainSummary(rawFallback(rawBody)),
     icon: identity.includes(":") ? "seat" : "brand",
     sender: identity || undefined,
+    name: identity || "another session",
   };
+  if (isNudgeText(clean)) item.nudge = true;
   if (at) item.at = at;
   return item;
 }
@@ -161,6 +186,7 @@ export function parseAgentEnvelopes(text: string): AgentEnvelopeItem[] | null {
       body: clean || plainSummary(idle.result),
       icon: "brand",
       sender: "claude",
+      name: from ?? "helper",
     }];
   }
 
