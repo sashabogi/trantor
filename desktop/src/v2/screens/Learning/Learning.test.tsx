@@ -46,7 +46,7 @@ it("lists every global and agent lesson once, newest first, and opens full text 
   const detail = host.querySelector('[aria-label="Lesson details"]');
   expect(detail?.textContent).toContain(lessons[7].text);
   await act(async () => detail?.querySelector<HTMLButtonElement>("button")?.click());
-  expect(takeMessagesFocus()).toBe("codex:trantor");
+  expect(takeMessagesFocus()).toEqual({ session: "codex:trantor" });
   expect(navigate).toHaveBeenCalledWith("messages", "trantor");
 });
 it("combines text, project, author and inclusive date filters without leaving hidden details open", async () => {

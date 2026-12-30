@@ -8,6 +8,7 @@ import { HubClient } from "../../../shared/api/client";
 import { stubMemoryStorage } from "../../ui/memoryStorage.testkit";
 import { takeSettingsSection } from "../../shell/settingsIntent";
 import { SettingsScreen } from "./index";
+import { settingsConfigApi } from "./ConfigControls";
 import { filterSections } from "./sections";
 
 
@@ -148,4 +149,45 @@ it("lands a schema search hit on the matching control and highlights it briefly"
   expect(host.querySelector('[aria-current="page"]')?.getAttribute("data-section")).toBe("accounts");
   expect(host.querySelector('[data-settings-control="Low balance (USD)"]')).toBeNull();
   expect(control.classList.contains("ring-2")).toBe(true);
+});
+
+ it("scrolls again each time the same search result is clicked", async () => {
+  const scrolled = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
+  await render();
+  const search = host.querySelector<HTMLInputElement>("#settings-search")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, "Publish usage");
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const hit = host.querySelector<HTMLButtonElement>('[data-setting-hit="publishUsage"]')!;
+  await act(async () => hit.click());
+  scrolled.mockClear();
+  await act(async () => hit.click());
+  expect(scrolled.mock.instances).toContain(host.querySelector('[data-settings-key="publishUsage"]'));
+});
+
+it("waits for a slow setting read before scrolling to the selected control", async () => {
+  vi.useFakeTimers();
+  const get = settingsConfigApi.configGet;
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  vi.spyOn(settingsConfigApi, "configGet").mockImplementation(async key => {
+    if (key === "publishUsage") await pending;
+    return get(key);
+  });
+  const scrolled = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
+  try {
+    await render();
+    const search = host.querySelector<HTMLInputElement>("#settings-search")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, "Publish usage");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-setting-hit="publishUsage"]')!.click());
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    scrolled.mockClear();
+    await act(async () => { release(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(scrolled.mock.instances).toContain(host.querySelector('[data-settings-key="publishUsage"]'));
+  } finally { vi.useRealTimers(); }
 });

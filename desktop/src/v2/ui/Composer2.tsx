@@ -1,3 +1,4 @@
+import { pinLegend } from "./screenshotPinsModel";
 import { ScreenshotPins } from "./ScreenshotPins";
 import { useChatContextEnabled } from "./chatContextSettings";
 import type { AttachmentChip } from "../../features/chat/attachments";
@@ -336,10 +337,12 @@ export function Composer2(p: Composer2Props) {
         onSelect={e => setCursor(e.currentTarget.selectionStart)}
         onKeyDown={onKey} onPaste={att?.onPaste}
         className="v2-composer-field resize-none overflow-y-auto border-0 bg-transparent p-[2px] text-v2-base text-[var(--v2-text)] placeholder:text-[var(--v2-muted)]" />
-      {att && annotating && <ScreenshotPins key={annotating.id} chip={annotating} onClose={() => setAnnotating(null)} onApply={(path, legend) => {
+      {att && annotating && <ScreenshotPins key={annotating.id} chip={annotating} onClose={() => setAnnotating(null)} onApply={(path, legend, annotation) => {
         if (!att.chips.some(chip => chip.id === annotating.id)) return;
-        att.replaceImage?.(annotating.id, path);
-        p.onChange(p.value ? `${p.value}\n\n${legend}` : legend);
+        att.replaceImage?.(annotating.id, path, annotation);
+        const before = annotating.annotation;
+        const oldLegend = before ? pinLegend(before.name, before.pins) : null;
+        p.onChange(oldLegend && p.value.includes(oldLegend) ? p.value.replace(oldLegend, () => legend) : p.value ? `${p.value}\n\n${legend}` : legend);
       }} />}
       {att && <AttachmentRow chips={att.chips} onRemove={att.remove} onAnnotate={pinsEnabled && att.replaceImage ? setAnnotating : undefined} />}
       {att?.error && <div role="status" className="text-v2-small text-[var(--v2-warn)]">{att.error}</div>}

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import type { AttachmentInfo } from "../../shared/api/client";
-import type { AttachmentChip } from "../../features/chat/attachments";
+import type { AttachmentChip, ImageAnnotation } from "../../features/chat/attachments";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { drawScreenshotPins, pinAt, pinLegend, type ScreenshotPin } from "./screenshotPinsModel";
@@ -29,10 +30,10 @@ export const screenshotPinsApi: ScreenshotPinsApi = {
 };
 
 export function ScreenshotPins({ chip, onApply, onClose, api = screenshotPinsApi }: {
-  chip: AttachmentChip; onApply: (path: string, legend: string) => void; onClose: () => void; api?: ScreenshotPinsApi;
+  chip: AttachmentChip; onApply: (path: string, legend: string, annotation: ImageAnnotation) => void; onClose: () => void; api?: ScreenshotPinsApi;
 }) {
   const [src, setSrc] = useState<string | null>(null);
-  const [pins, setPins] = useState<ScreenshotPin[]>([]);
+  const [pins, setPins] = useState<ScreenshotPin[]>(chip.annotation?.pins ?? []);
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -40,19 +41,23 @@ export function ScreenshotPins({ chip, onApply, onClose, api = screenshotPinsApi
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
-    api.load(chip.path).then(value => { if (alive.current) setSrc(value); }, cause => { if (alive.current) setError(String(cause)); });
+    api.load(chip.annotation?.path ?? chip.path).then(value => { if (alive.current) setSrc(value); }, cause => { if (alive.current) setError(String(cause)); });
     return () => { alive.current = false; };
-  }, [api, chip.path]);
+  }, [api, chip.path, chip.annotation?.path]);
   const apply = async () => {
     if (!image.current || !ready || !pins.length || busy) return;
     setBusy(true); setError(null);
     try {
       const path = await api.save(image.current, pins);
-      if (alive.current) { onApply(path, pinLegend(chip.name, pins)); onClose(); }
+      if (alive.current) {
+        const name = chip.annotation?.name ?? chip.name;
+        onApply(path, pinLegend(name, pins), { path: chip.annotation?.path ?? chip.path, name, pins });
+        onClose();
+      }
     } catch (cause) { if (alive.current) setError(String(cause)); }
     finally { if (alive.current) setBusy(false); }
   };
-  return <Dialog title="Screenshot pins" size="wide" onClose={onClose} description="Click the screenshot to place numbered pins. Add a short description for each pin."
+  return createPortal(<div className="v2-root"><Dialog title="Screenshot pins" size="wide" onClose={onClose} description="Click the screenshot to place numbered pins. Add a short description for each pin."
     footer={<><Button onClick={onClose}>Cancel</Button><Button onClick={() => setPins(p => p.slice(0, -1))} disabledReason={busy ? "Saving screenshot" : !pins.length ? "Place a pin first" : null}>Undo pin</Button><Button variant="primary" busy={busy} onClick={() => void apply()} disabledReason={!ready || !pins.length ? "Place a pin to apply" : null}>Apply pins</Button></>}>
     {error && <p role="alert" className="text-v2-body text-[var(--v2-bad)]">{error}</p>}
     {!src && !error && <p role="status" className="text-v2-body text-[var(--v2-muted)]">Loading screenshot…</p>}
@@ -75,5 +80,5 @@ export function ScreenshotPins({ chip, onApply, onClose, api = screenshotPinsApi
       <input aria-label={`Pin ${index + 1} description`} value={pin.label} disabled={busy} className="min-w-0 flex-1 rounded border border-[var(--v2-control-edge)] bg-[var(--v2-panel)] px-2 py-1"
         onChange={event => setPins(p => p.map((entry, i) => i === index ? { ...entry, label: event.target.value } : entry))} />
     </label>)}</div>
-  </Dialog>;
+  </Dialog></div>, document.body);
 }

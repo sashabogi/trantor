@@ -1,3 +1,4 @@
+import type { MessagesFocus } from "../../v2/shell/messagesFocus";
 import { Icon as UIIcon } from "../../v2/ui/Icon";
 // MESSAGES: the fleet's conversations, Buzz/Slack-shaped, who-is-talking-to-whom on the left,
 // the back-and-forth on the right, live. Agent-to-agent DMs had no surface (Chat is per-project,
@@ -120,7 +121,7 @@ function PairAvatars({ parties }: { parties: string[] }) {
   );
 }
 
-export function Messages({ client, me, focus }: { client: HubClient; me: string; focus?: string | null }) {
+export function Messages({ client, me, focus }: { client: HubClient; me: string; focus?: MessagesFocus | null }) {
   const machineId = useOwnMachineId();
   const shortName = (session: string) => shortNameForMachine(session, machineId);
   const displayName = (session: string, llm?: string) => displayNameForMachine(session, llm, machineId);
@@ -160,27 +161,21 @@ export function Messages({ client, me, focus }: { client: HubClient; me: string;
   }), [client]);
 
   const threads = useMemo(() => buildThreads(msgs ?? []), [msgs]);
-  // an Inbox jump lands on the conversation with that sender — existing thread or a fresh compose
+  const appliedFocus = useRef<MessagesFocus | null>(null);
   useEffect(() => {
-    if (!focus) return;
-    const key = pairKey(me, focus);
-    setCompose({ picking: false, to: null });
-    setSel(key);
-  }, [focus, me]);
-  // selection is PINNED: pick the newest thread once at load, then never auto-switch — a live
-  // message reordering the list must not change what the user is reading or composing into
+    if (!focus || msgs === null || appliedFocus.current === focus) return;
+    const session = focus.session;
+    const thread = threads.find(t => t.msgs.some(m => m.id === focus.messageId));
+    const key = thread?.key ?? pairKey(me, session);
+    const exists = threads.some(t => t.key === key);
+    setCompose({ picking: false, to: exists ? null : session });
+    setSel(exists ? key : null);
+    appliedFocus.current = focus;
+  }, [focus, me, msgs, threads]);
   useEffect(() => {
+    if (focus) return;
     if (sel === null && !compose.to && threads.length) setSel(threads[0].key);
-  }, [sel, compose.to, threads]);
-  // a focus jump to a pair with no history yet: fall through to compose mode with that peer.
-  // Guarded on the log having LOADED — before that, threads is [] for every pair, and this
-  // fallback fired during loading, which is why "View conversation" landed on a blank screen.
-  useEffect(() => {
-    if (msgs !== null && focus && sel === pairKey(me, focus) && !threads.some(t => t.key === sel)) {
-      setCompose({ picking: false, to: focus });
-      setSel(null);
-    }
-  }, [msgs, focus, sel, threads, me]);
+  }, [focus, sel, compose.to, threads]);
   const open = threads.find(t => t.key === sel) ?? null;
 
   // A pair thread folds in the human's own exchanges with either party: the interjection and its

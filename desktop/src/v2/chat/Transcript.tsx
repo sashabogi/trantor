@@ -3,6 +3,7 @@
 // reply lands, and "Worked for" closes a finished answer. It only draws; scrolling, status and the
 // composer stay with the host.
 import { Fragment, memo, useMemo, useRef, useSyncExternalStore, type Ref, type ReactNode } from "react";
+import { isGeneratedHookFeedback } from "../../features/chat/startupMessages";
 import { keepSame } from "../../shared/keepSame";
 import { systemMessageMode, watchSystemMessageMode, type SystemMessageMode } from "../../features/chat/prefs";
 import { isBusNudge, parseAgentEnvelopes, type AgentEnvelopeItem } from "../../features/chat/agentEnvelopes";
@@ -106,17 +107,16 @@ const Turns = memo(function Turns({ turns, results, working, systemMode, helpers
   const drawTurn = (t: Turn, i: number) => {
           if (t.role === "system" && t.blocks.some(b => b.kind === "system_notice")) {
             if (systemMode === "hide") return null;
-            if (systemMode === "compact" && t.blocks.length > 1) {
-              const blocks = t.blocks.filter(b => !isBusNudge(b.text));
-              if (!blocks.length) return null;
-              if (blocks.length > 1) {
+            const blocks = t.blocks.filter(b => !isBusNudge(b.text) && !isGeneratedHookFeedback(b.text));
+            if (!blocks.length) return null;
+            if (systemMode === "compact" && blocks.length > 1) {
+              {
                 const message = { raw: blocks.map(b => b.text).join("\n\n"), tag: "notices",
                   label: "System", text: `${blocks.length} system messages`, icon: "harness" as const };
                 return <SystemMessage message={message} ts={t.ts} mode={systemMode} />;
               }
             }
-            return <div>{t.blocks.map((b, j) => {
-              if (isBusNudge(b.text)) return null;
+            return <div>{blocks.map((b, j) => {
               const envelopes = parseAgentEnvelopes(b.text);
               if (envelopes) return <Envelopes key={j} items={envelopes} ts={t.ts} mode={systemMode} helpers={helpers} />;
               const message = parseSystemMessage(b.text) ?? { raw: b.text, tag: "notice", label: "System", text: b.text, icon: "harness" as const };
@@ -132,13 +132,13 @@ const Turns = memo(function Turns({ turns, results, working, systemMode, helpers
           }
           if (t.role === "user") {
             // A turn that was only a nudge leaves no gap either.
-            if (!t.user_authored && t.blocks.every(b => b.kind === "text" && isBusNudge(b.text))) return null;
+            if (!t.user_authored && t.blocks.every(b => b.kind === "text" && (isBusNudge(b.text) || isGeneratedHookFeedback(b.text)))) return null;
             return (
               <div className="flex min-w-0 flex-col gap-2">
                 {t.blocks.map((b, j) => {
                   if (b.kind === "image") return <div key={j} className="text-v2-small text-[var(--v2-muted)]">[image]</div>;
                   if (b.kind !== "text") return null;
-                  if (!t.user_authored && isBusNudge(b.text)) return null;
+                  if (!t.user_authored && (isBusNudge(b.text) || isGeneratedHookFeedback(b.text))) return null;
                   const envelopes = t.user_authored ? null : parseAgentEnvelopes(b.text);
                   if (envelopes) {
                     return systemMode === "hide" ? null : (

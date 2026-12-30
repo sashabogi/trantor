@@ -3,7 +3,7 @@
 import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { useEffect, useLayoutEffect, useSyncExternalStore, type RefObject } from "react";
 import { prepareChatText, receiptFor, type PromptVerdict, type Turn } from "./streaming";
-import { addChips, makeChip, serializeForSend, type AttachmentChip } from "./attachments";
+import { addChips, makeChip, serializeForSend, type AttachmentChip, type ImageAnnotation } from "./attachments";
 import { unsavedDraft } from "./unsavedDraft";
 
 export type ChatBinding = {
@@ -315,9 +315,13 @@ export const draftSlots = {
 };
 
 /** The persisted shape of a draft: the project is the row key, a chip is its path and size. */
-type StoredPart = { text: string; chips: { path: string; size: number | null }[]; at?: number };
+type StoredPart = { text: string; chips: { path: string; size: number | null; annotation?: ImageAnnotation }[]; at?: number };
 type StoredDraft = StoredPart & { parts?: StoredPart[] };
-const storedPart = (d: DraftPart): StoredPart => ({ text: d.text, chips: d.chips.map(c => ({ path: c.path, size: c.size })), at: d.at });
+const storedPart = (d: DraftPart): StoredPart => ({ text: d.text, chips: d.chips.map(c => {
+  const chip: StoredPart["chips"][number] = { path: c.path, size: c.size };
+  if (c.annotation) chip.annotation = c.annotation;
+  return chip;
+}), at: d.at });
 
 export function toStored(d: ComposerDraft): StoredDraft | null {
   if (isEmptyDraft(d)) return null;
@@ -336,7 +340,14 @@ function partFrom(raw: JsonObject): DraftPart {
   if (Array.isArray(raw.chips)) {
     for (const c of raw.chips) {
       if (!isJsonObject(c) || !isJsonString(c.path) || !c.path) continue;
-      chips.push(makeChip(nextChipId(), c.path, isJsonNumber(c.size) ? c.size : null));
+      const chip = makeChip(nextChipId(), c.path, isJsonNumber(c.size) ? c.size : null);
+      const a = c.annotation;
+      if (isJsonObject(a) && isJsonString(a.path) && isJsonString(a.name) && Array.isArray(a.pins)) {
+        const pins = a.pins.filter(isJsonObject).flatMap(p => isJsonNumber(p.x) && p.x >= 0 && p.x <= 1
+          && isJsonNumber(p.y) && p.y >= 0 && p.y <= 1 && isJsonString(p.label) ? [{ x: p.x, y: p.y, label: p.label }] : []);
+        chip.annotation = { path: a.path, name: a.name, pins };
+      }
+      chips.push(chip);
     }
   }
   return { text: isJsonString(raw.text) ? raw.text : "", chips, at: isJsonNumber(raw.at) ? raw.at : undefined };

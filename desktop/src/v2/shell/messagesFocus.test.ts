@@ -7,7 +7,7 @@ describe("messagesFocus", () => {
     const stop = watchMessagesFocus(wake);
     openMessagesWith("codex-8:trantor");
     expect(wake).toHaveBeenCalledTimes(1);
-    expect(takeMessagesFocus()).toBe("codex-8:trantor");
+    expect(takeMessagesFocus()).toEqual({ session: "codex-8:trantor" });
     expect(takeMessagesFocus()).toBeNull();
     stop();
     openMessagesWith("glm-5:trantor");

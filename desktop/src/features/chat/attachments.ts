@@ -5,7 +5,10 @@
 
 export type AttachmentKind = "image" | "file";
 
+export type ImageAnnotation = { path: string; name: string; pins: { x: number; y: number; label: string }[] };
+
 export type AttachmentChip = {
+  annotation?: ImageAnnotation;
   /** Stable key for React + removal. Never derived from the path alone — a double-drop would fuse
    *  two removals into one. */
   id: string;

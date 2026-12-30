@@ -5,7 +5,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { attachmentInfo } from "../../shared/api/client";
 import { describeHit, dropPointToCss } from "../../shared/dropPoint";
 import { createDragTrace } from "../../shared/dragTrace";
-import { addChips, chipKind, makeChip, pastedImage, removeChip, serializeForSend, type AttachmentChip } from "../../features/chat/attachments";
+import { addChips, chipKind, makeChip, pastedImage, removeChip, serializeForSend, type AttachmentChip, type ImageAnnotation } from "../../features/chat/attachments";
 import { nextChipId } from "../../features/chat/composerDraft";
 import { composerTakesDrop } from "../../features/chat/Composer";
 
@@ -16,7 +16,7 @@ export type AttachmentsApi = {
   dropActive: boolean;
   addPath: (path: string) => void;
   remove: (id: string) => void;
-  replaceImage?: (id: string, path: string) => void;
+  replaceImage?: (id: string, path: string, annotation?: ImageAnnotation) => void;
   clear: () => void;
   /** Paperclip door: the picked image files become chips. */
   pick: (files: File[]) => void;
@@ -167,7 +167,7 @@ export function useAttachments(): AttachmentsApi {
   return {
     addPath: path => attach([path], null),
     chips, rootRef, dropActive, error, onPaste, pick: saveAll, restore: next => setChips(next),
-    replaceImage: (id, path) => setChips(cs => cs.map(c => c.id === id ? makeChip(id, path, null) : c)),
+    replaceImage: (id, path, annotation) => setChips(cs => cs.map(c => c.id === id ? { ...makeChip(id, path, null), annotation } : c)),
     remove: id => setChips(cs => removeChip(cs, id)),
     clear: () => setChips([]),
     serialize: draft => serializeForSend(chips, draft),

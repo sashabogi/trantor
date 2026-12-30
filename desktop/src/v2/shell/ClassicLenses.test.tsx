@@ -140,3 +140,16 @@ describe("MessagesLens focus (#14495)", () => {
     expect(host.querySelector("section")?.textContent).toContain("the glm thread");
   });
 });
+
+it("opens the question's thread when its sender also has a newer operator conversation", async () => {
+  const client = new HubClient("http://127.0.0.1:1");
+  vi.spyOn(client, "events").mockResolvedValue({ events: [
+    { id: 1, msgId: 71, ts: 1000, type: "message", by: "codex:trantor", toSession: "person:owner", text: "the inbox question", project: "trantor" },
+    { id: 2, msgId: 72, ts: 2000, type: "message", by: "codex:trantor", toSession: "operator", text: "another conversation", project: "trantor" },
+  ] });
+  vi.spyOn(client, "peers").mockResolvedValue([]);
+  vi.spyOn(client, "streamEvents").mockReturnValue(() => {});
+  openMessagesWith("codex:trantor", 71);
+  await act(async () => root.render(<MessagesLens client={client} me="operator" />));
+  expect(host.querySelector('button[aria-current="true"]')?.textContent).toContain("the inbox question");
+});

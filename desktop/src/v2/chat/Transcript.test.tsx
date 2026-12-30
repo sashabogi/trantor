@@ -509,13 +509,12 @@ describe("#18378 chat explains its steps", () => {
 
 describe("recorded system provenance", () => {
   const note = "Stop hook feedback: Read the handoff before recapping.";
-  it.each(["all", "compact", "hide"] as const)("respects %s for decoded notices", async mode => {
+  it.each(["all", "compact", "hide"] as const)("omits hook feedback in %s mode", async mode => {
     saveSystemMessageMode(mode);
     await show(<Transcript turns={[{ role: "system", blocks: [{ kind: "system_notice", text: note }] }]} results={{}} />);
     expect(host.querySelector("[data-prompt-id]")).toBeNull();
-    expect(host.querySelector("[data-system-message]") !== null).toBe(mode !== "hide");
-    if (mode === "hide") expect(host.textContent).not.toContain(note);
-    expect(host.querySelector("[data-system-message-raw]") !== null).toBe(mode === "all");
+    expect(host.querySelector("[data-system-message]")).toBeNull();
+    expect(host.textContent).not.toContain(note);
   });
   it("keeps explicitly personal envelope text in the person's bubble", async () => {
     const raw = "<system-reminder>These are my own words.</system-reminder>";
@@ -553,16 +552,24 @@ describe("consecutive system notices", () => {
 });
 
 
-it("renders the shared sequence's four personal messages and one folded run of three notes", async () => {
+it("renders the shared sequence's four personal messages without hook notes", async () => {
   const turns: Turn[] = machineSequence.expected.map(turn => ({
     role: turn.role === "user" ? "user" : "system", user_authored: turn.role === "user" || undefined,
     blocks: turn.blocks.map(block => ({ kind: block.kind === "text" ? "text" : "system_notice", text: block.text })),
   }));
   await show(<Transcript turns={turns} results={{}} />);
   expect(host.querySelectorAll("[data-prompt-id]")).toHaveLength(4);
-  expect(host.querySelectorAll("[data-system-message]")).toHaveLength(1);
-  expect(host.textContent).toContain("3 system messages");
-  await click(host.querySelector("[data-system-message] button"));
-  const raw = host.querySelector("[data-system-message-raw]")?.textContent;
-  for (const turn of turns.filter(turn => turn.role === "system")) expect(raw?.split(turn.blocks[0].text)).toHaveLength(2);
+  expect(host.querySelectorAll("[data-system-message]")).toHaveLength(0);
+});
+
+it("omits generated hook blocks while preserving other notices and personal quotes", async () => {
+  const hook = "Stop hook feedback: read the handoff.";
+  await show(<Transcript turns={[
+    { role: "system", blocks: [{ kind: "system_notice", text: hook }, { kind: "system_notice", text: "Session resumed" }] },
+    user(hook), { ...user(hook), user_authored: true },
+  ]} results={{}} />);
+  expect(host.querySelectorAll("[data-prompt-id]")).toHaveLength(1);
+  expect(host.querySelector("[data-prompt-id]")?.textContent).toContain(hook);
+  expect(host.querySelector("[data-system-message]")?.textContent).toContain("Session resumed");
+  expect(host.querySelector("[data-system-message]")?.textContent).not.toContain(hook);
 });

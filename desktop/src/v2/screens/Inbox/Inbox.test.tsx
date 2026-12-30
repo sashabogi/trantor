@@ -495,7 +495,7 @@ describe("InboxScreen", () => {
     const gone: string[] = [];
     await act(async () => { root.render(<InboxScreen client={client} project="" onNavigate={s => gone.push(s)} />); });
     await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Open the conversation"]')?.click(); });
-    expect(takeMessagesFocus()).toBe(sender);
+    expect(takeMessagesFocus()).toEqual({ session: sender, messageId: 7002 });
     expect(gone).toEqual(["messages"]);
     takeMessagesFocus();
   });

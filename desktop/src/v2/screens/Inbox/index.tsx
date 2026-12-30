@@ -129,7 +129,7 @@ export function InboxScreen({ client, onNavigate }: ScreenProps) {
             onApproved={() => void refreshNeedsYou(client)} onFiled={errors => { setFilingWarning(errors.join(" ")); return data.reload(); }} />
         ) : selected ? (
           <InboxDetail key={selected.key} client={client} item={selected} cards={cards} peers={data.peers}
-            onSettled={settle} onOpenConversation={session => { openMessagesWith(session); onNavigate("messages"); }}
+            onSettled={settle} onOpenConversation={(session, messageId) => { openMessagesWith(session, messageId); onNavigate("messages"); }}
             onOpenCard={() => onNavigate("board", selected.project || undefined)} />
         ) : <EmptyInboxDetail title={search || project || filter !== "needs" ? "No matching items" : undefined} />}
       </div>}

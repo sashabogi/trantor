@@ -39,7 +39,7 @@ export function SettingsScreen({ client, project, onNavigate, onStartProject }: 
   const setupHint = useSetupHint();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState<SectionId>(() => takeSettingsSection() ?? "general");
-  const [picked, setPicked] = useState<string>();
+  const [picked, setPicked] = useState<{ key?: string }>();
   const [notReady, setNotReady] = useNotReady(active === "machines");
   const [schema, setSchema] = useState<readonly ConfigMetadata[]>([]);
   const page = useRef<HTMLDivElement>(null);
@@ -68,33 +68,35 @@ export function SettingsScreen({ client, project, onNavigate, onStartProject }: 
     const root = page.current;
     if (!root || !query.trim() || !matches.some(section => section.id === active)) return;
     let highlighted: HTMLElement | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const clear = () => highlighted?.classList.remove("rounded-lg", "ring-2", "ring-[var(--v2-accent-solid)]");
     const highlight = () => {
       const controls = [...root.querySelectorAll<HTMLElement>("[data-settings-key]")];
       const registryTarget = controls.find(control => {
         const key = control.getAttribute("data-settings-key") ?? "";
-        if (picked) return sameConfigKey(picked, key);
+        if (picked?.key) return sameConfigKey(picked.key, key);
         return schema.some(entry => sameConfigKey(entry.key, key) && rowMatches(query, entry.key, settingLabel(entry.key), entry.doc));
       });
-      const target = registryTarget ?? root.querySelector<HTMLElement>("[data-settings-control]")
-        ?? root.querySelector<HTMLElement>("input, select, textarea, button");
+      const target = registryTarget ?? (picked?.key ? null : root.querySelector<HTMLElement>("[data-settings-control]")
+        ?? root.querySelector<HTMLElement>("input, select, textarea, button"));
       if (!target || target === highlighted) return;
       clear();
       highlighted = target;
       target.scrollIntoView?.({ block: "center", behavior: "smooth" });
       target.classList.add("rounded-lg", "ring-2", "ring-[var(--v2-accent-solid)]");
+      clearTimeout(timer);
+      timer = setTimeout(clear, 1600);
     };
     highlight();
     const observer = new MutationObserver(highlight);
     observer.observe(root, { childList: true, subtree: true });
-    const timer = setTimeout(() => { clear(); observer.disconnect(); }, 1600);
     return () => { clearTimeout(timer); observer.disconnect(); clear(); };
   }, [active, query, matches, schema, picked]);
   const def = SECTIONS.find(s => s.id === active);
 
   return (
     <div className="flex min-h-0 flex-1">
-      <SettingsNav sections={matches} active={active} query={query} notReady={notReady} setupMissing={setupHint.count} onQuery={q => { setPicked(undefined); setQuery(q); }} onPick={(id, key) => { setPicked(key); setActive(id); }} />
+      <SettingsNav sections={matches} active={active} query={query} notReady={notReady} setupMissing={setupHint.count} onQuery={q => { setPicked(undefined); setQuery(q); }} onPick={(id, key) => { setPicked({ key }); setActive(id); }} />
       <div data-settings-content className="v2-settings-content min-w-0 flex-1 overflow-auto">
         <div ref={page} data-settings-page className="v2-settings-page flex max-w-[860px] flex-col">
           {/* Machines draws its own header: a machine's page has its name there instead. */}

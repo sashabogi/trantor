@@ -12,10 +12,12 @@ import { addSelectionToChat, watchSelectionDraft } from "../screens/Workspace/se
 import { ChatContextRows } from "../screens/Settings/GeneralPages";
 import { setChatContextEnabled } from "./chatContextSettings";
 import { ScreenshotPins, screenshotPinsApi, type ScreenshotPinsApi } from "./ScreenshotPins";
+import { pageCovered } from "../screens/Workspace/browserCover";
 import { drawScreenshotPins, pinAt, pinLegend } from "./screenshotPinsModel";
 import { makeChip, serializeForSend } from "../../features/chat/attachments";
 import { AttachmentRow } from "./AttachmentRow";
 import { Composer2 } from "./Composer2";
+import { fromStored, toStored } from "../../features/chat/composerDraft";
 import { useAttachments } from "./useAttachments";
 
 // SAFETY: React's test flag is deliberately added to the global test fixture.
@@ -31,7 +33,7 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); clearMocks(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 async function click(text: string) {
-  const button = [...host.querySelectorAll("button")].find(b => b.textContent?.includes(text));
+  const button = [...document.querySelectorAll("button")].find(b => b.textContent?.includes(text));
   expect(button, text).toBeTruthy();
   await act(async () => button?.click());
 }
@@ -93,7 +95,7 @@ it("image chips offer annotation while ordinary files do not", async () => {
   const annotate = vi.fn(); const image = makeChip("image", "/shot.png", 100);
   await act(async () => root.render(<AttachmentRow chips={[image, makeChip("file", "/a.txt", 10)]} onRemove={() => {}} onAnnotate={annotate} />));
   await click("Add pins"); expect(annotate).toHaveBeenCalledWith(image);
-  expect([...host.querySelectorAll("button")].filter(b => b.textContent?.includes("Add pins"))).toHaveLength(1);
+  expect([...document.querySelectorAll("button")].filter(b => b.textContent?.includes("Add pins"))).toHaveLength(1);
 });
 
 it("two screenshot clicks save numbered pins and their legend without sending", async () => {
@@ -101,15 +103,15 @@ it("two screenshot clicks save numbered pins and their legend without sending", 
   const api: ScreenshotPinsApi = { load: async () => "data:image/png;base64,AAAA", save };
   const applied = vi.fn(); const close = vi.fn();
   await act(async () => root.render(<ScreenshotPins chip={makeChip("shot", "/shot.png", null)} api={api} onApply={applied} onClose={close} />));
-  const image = host.querySelector("img")!;
+  const image = document.querySelector("img")!;
   vi.spyOn(image, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 100));
   await act(async () => image.dispatchEvent(new Event("load")));
   await act(async () => image.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 40, clientY: 30 })));
   await act(async () => image.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 100, clientY: 80 })));
-  expect(host.querySelectorAll("input")).toHaveLength(2);
+  expect(document.querySelectorAll("input")).toHaveLength(2);
   await click("Apply pins");
   expect(save.mock.calls[0]).toEqual([image, [{ x: .2, y: .3, label: "" }, { x: .5, y: .8, label: "" }]]);
-  expect(applied).toHaveBeenCalledWith("/annotated.png", "Screenshot shot.png:\nPin 1: at 20%, 30%\nPin 2: at 50%, 80%");
+  expect(applied).toHaveBeenCalledWith("/annotated.png", "Screenshot shot.png:\nPin 1: at 20%, 30%\nPin 2: at 50%, 80%", { path: "/shot.png", name: "shot.png", pins: [{ x: .2, y: .3, label: "" }, { x: .5, y: .8, label: "" }] });
   expect(close).toHaveBeenCalledOnce();
 });
 
@@ -117,12 +119,12 @@ it("failed screenshot saving keeps the original attachment and permits retry", a
   const api: ScreenshotPinsApi = { load: async () => "data:image/png;base64,AAAA", save: async () => { throw new Error("disk full"); } };
   const applied = vi.fn();
   await act(async () => root.render(<ScreenshotPins chip={makeChip("shot", "/shot.png", null)} api={api} onApply={applied} onClose={() => {}} />));
-  const image = host.querySelector("img")!;
+  const image = document.querySelector("img")!;
   vi.spyOn(image, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 100));
   await act(async () => { image.dispatchEvent(new Event("load")); });
   await act(async () => image.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 50, clientY: 50 })));
   await click("Apply pins");
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain("disk full");
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("disk full");
   expect(applied).not.toHaveBeenCalled();
 });
 
@@ -173,7 +175,7 @@ it.each(["paste", "drop"])("%s screenshot is replaced by the annotated image and
   else Object.defineProperty(event, "dataTransfer", { value: { files: [file] } });
   await act(async () => { host.querySelector("textarea")?.dispatchEvent(event); });
   await click("Add pins");
-  const image = host.querySelector('[role="dialog"] img')!;
+  const image = document.querySelector('[role="dialog"] img')!;
   vi.spyOn(image, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 100));
   await act(async () => image.dispatchEvent(new Event("load")));
   await act(async () => image.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 20, clientY: 30 })));
@@ -182,6 +184,21 @@ it.each(["paste", "drop"])("%s screenshot is replaced by the annotated image and
   await click("Apply pins");
   expect(host.querySelector("textarea")?.value).toContain("Pin 2: at 70%, 80%");
   expect(sent).not.toHaveBeenCalled();
+  await click("Add pins");
+  expect(document.querySelectorAll('[role="dialog"] input')).toHaveLength(2);
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  await click("Cancel");
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Send"]')?.click());
   expect(sent).toHaveBeenCalledWith("/annotated.png Please check this\n\nScreenshot original.png:\nPin 1: at 20%, 30%\nPin 2: at 70%, 80%");
+});
+
+it("reopens a pinned attachment with its original image and editable pins above the browser", async () => {
+  const load = vi.fn(async () => "data:image/png;base64,AAAA");
+  const chip = { ...makeChip("shot", "/annotated.png", null), annotation: { path: "/original.png", name: "original.png", pins: [{ x: .2, y: .3, label: "wrong button" }] } };
+  await act(async () => root.render(<div style={{ transform: "translateX(-300px)", overflow: "hidden", width: 350 }}><ScreenshotPins chip={fromStored("trantor", JSON.parse(JSON.stringify(toStored({ project: "trantor", text: "", chips: [chip] }))))!.chips[0]} api={{ load, save: vi.fn() }} onApply={vi.fn()} onClose={vi.fn()} /></div>));
+  expect(load).toHaveBeenCalledWith("/original.png");
+  const dialog = document.querySelector('[role="dialog"]')!;
+  expect(host.contains(dialog)).toBe(false);
+  expect(dialog.querySelector<HTMLInputElement>('input[aria-label="Pin 1 description"]')?.value).toBe("wrong button");
+  expect(pageCovered(host)).toBe(true);
 });

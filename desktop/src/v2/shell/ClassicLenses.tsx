@@ -18,7 +18,7 @@ import { screenOf, type LensScreen, type Navigate } from "../routes";
 import { landingLens } from "./shellMode";
 import { setOpenIntent } from "./openIntent";
 import { setGraphBack } from "./graphBack";
-import { takeMessagesFocus, watchMessagesFocus } from "./messagesFocus";
+import { takeMessagesFocus, watchMessagesFocus, type MessagesFocus } from "./messagesFocus";
 
 export type ClassicLensProps = { client: HubClient; project: string; me: string; lens: Exclude<LensScreen, "workspace" | "board">; onNavigate: Navigate };
 
@@ -51,7 +51,7 @@ export function NotWired({ title, line }: { title: string; line: string }) {
 export function MessagesLens({ client, me }: { client: HubClient; me: string }) {
   // #14495: an Inbox jump names the sender; taken once on mount, and again whenever another
   // jump lands while Messages is already on screen.
-  const [focus, setFocus] = useState<string | null>(null);
+  const [focus, setFocus] = useState<MessagesFocus | null>(null);
   useEffect(() => {
     const update = () => {
       const next = takeMessagesFocus();
