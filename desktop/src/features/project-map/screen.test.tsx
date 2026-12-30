@@ -18,7 +18,7 @@ const NONE: MapStatus = { state: "none", map: null, estimate: { files: 2920, tok
 const READY: MapStatus = { ...NONE, state: "ready", map, estimate: null };
 let host: HTMLDivElement, root: Root, said: string[], logins: MachineLogins, exit: (code: number | null) => void;
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); host = document.createElement("div"); document.body.append(host); root = createRoot(host); said = [];
-  logins = createMachineLogins({ open: async (machine, agent, _bytes, ended) => { said.push(`sign in ${machine === HERE ? "here" : machine} ${agent}`); exit = ended; return { sub: 1, stop: async () => {} }; }, check: async (_machine, _agent, ended) => ended === 0 }); });
+  logins = createMachineLogins({ open: async (machine, agent, _bytes, ended) => { said.push(`sign in ${machine === HERE ? "here" : machine} ${agent}`); exit = ended; return { sub: 1, leave: () => {}, stop: async () => {} }; }, check: async (_machine, _agent, ended) => ended === 0 }); });
 afterEach(async () => { for (const agent of ["claude", "codex", "kimi"] as const) await logins.cancel(HERE, agent);
   act(() => root.unmount()); host.remove(); resetMapViewStates(); clearMocks(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 const fake = (answer: () => Promise<MapStatus>): MapApi => ({ show: answer, make: async (p, namer) => { said.push(["make", p, namer].filter(Boolean).join(" ")); }, update: async (p, namer) => { said.push(["update", p, namer].filter(Boolean).join(" ")); } });
@@ -258,6 +258,23 @@ describe("when a plan cannot do it", () => {
     await show(fake(async () => ({ ...READY, error: OUT, progress: { done: 0, total: 8, startedAt: "2020-01-01T00:00:00Z", phase: "finished" } })));
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("The update did not work. This is the map from before."); expect(host.textContent).not.toContain("not finished");
   });
+  describe("a map that Settings gives no agent", () => {
+    const NOBODY: MapStatus = { ...READY, saved: null, behind: { commits: 3, files: 4 }, estimate: INSIDE.estimate }, notice = () => host.querySelector(".pmap-notice");
+    const waits = async () => {
+      expect(host.querySelector("select")?.selectedOptions[0]?.textContent).toBe("Choose a plan"); expect(notice()?.textContent).toContain("No plan is chosen for this map.");
+      expect(button("Update the map")?.disabled).toBe(true); expect(said).toEqual([]); expect(host.querySelector('[data-part="server"]')).not.toBeNull();
+      await pick("claude"); await click("Update the map"); expect(said).toEqual(["update example-shop claude"]);
+    };
+    it("asks for one on Update, with nothing chosen for the person, and starts only then", async () => { await show(fake(async () => NOBODY)); expect(notice()).toBeNull(); await click("Update"); await waits(); });
+    it("asks the same when a run failed for want of one", async () => { await show(fake(async () => ({ ...NOBODY, error: "Choose a signed-in plan to update this map; the saved map has been kept." }))); await waits(); });
+    it("shows the plan from Settings, not the one of the last run, and keeps the one with the most left as it is", async () => {
+      let saved: MapStatus["saved"] = "codex";
+      await show(fake(async () => ({ ...NOBODY, saved, error: "It broke." }))); expect(host.querySelector("select")?.value).toBe("codex"); await click("Try again");
+      act(() => root.unmount()); root = createRoot(host); saved = "auto";
+      await show(fake(async () => ({ ...NOBODY, saved, error: "It broke." }))); expect(host.querySelector("select")?.value).toBe("claude"); await click("Try again");
+      expect(said).toEqual(["update example-shop", "update example-shop"]);
+    });
+  });
   it("does not lend one plan's tokens to another", async () => {
     await show(fake(async () => ({ ...NONE, estimate: { files: 4, tokens: 7_666, with: "claude", plan: "Claude plan" } }))); await pick("kimi");
     expect(host.textContent).toContain("How much of your Kimi Code plan that takes could not be worked out."); expect(host.textContent).not.toContain("7.7");
@@ -372,19 +389,23 @@ describe("the way to the engine", () => {
     estimate = { files: 9, tokens: 4000, with: null, plan: null };
     expect((await createMapApi("http://hub").show("example-shop")).estimate).toEqual(estimate);
   });
-  it("reads the saved plan itself when the engine names none", async () => {
+  it("reads what Settings says, also when the estimate names the plan of the last run", async () => {
     const asked: string[] = [];
-    let value = "claude", named: string | null = null;
+    let value = "claude";
     mockIPC((command, args) => {
       // SAFETY: the config command sends its words as "args".
       const words = (args as Call).args.join(" ");
       if (command === "config_command") { asked.push(words); return JSON.stringify({ value }); }
-      return JSON.stringify({ state: "none", map: null, estimate: { files: 9, tokens: 4000, with: named, plan: null } });
+      return JSON.stringify({ state: "none", map: null, estimate: { files: 9, tokens: 4000, with: "codex", plan: null } });
     });
     const api = createMapApi("http://hub");
     expect((await api.show("example-shop")).saved).toBe("claude"); expect(asked).toEqual(["--json -- get projects.example-shop.map.namer"]);
-    value = "auto"; expect((await api.show("example-shop")).saved).toBeNull();
-    named = "codex"; await api.show("example-shop"); expect(asked).toHaveLength(2);
+    value = "auto"; expect((await api.show("example-shop")).saved).toBe("auto");
+    value = ""; expect((await api.show("example-shop")).saved).toBeNull();
+  });
+  it.each([["is empty", () => null], ["fails", () => { throw new Error("no such setting"); }]])("shows the map when the answer about the setting %s", async (_, answer) => {
+    mockIPC(command => command === "config_command" ? answer() : JSON.stringify({ state: "ready", map }));
+    expect(await createMapApi("http://hub").show("example-shop")).toMatchObject({ state: "ready", saved: undefined, map: { project: "example-shop" } });
   });
   it("saves the plan somebody chose for this project before it starts", async () => {
     const ran: string[] = [];

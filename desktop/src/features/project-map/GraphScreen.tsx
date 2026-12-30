@@ -29,14 +29,17 @@ export function GraphScreen({ base, project, openFile, openCommit, ask, api, log
   api?: MapApi; logins?: MachineLogins;
 }) {
   const source = useMemo(() => api ?? createMapApi(base), [api, base]), { status, error, start, again, check, checking } = useProjectMap(source, project);
+  const [asked, setAsked] = useState("");
   const [ended, setEnded] = useState<MapNamer | null>(null), here = useSignInHere(agent => { setEnded(agent); check(); }, logins);
   if (!status) return error
     ? <ErrorState title="The map could not be read" detail={/unknown command|Unsupported/i.test(error) ? "Trantor's command line on this Mac is older than the app. Update it, then open this page again." : error} onRetry={again} />
     : <LoadingState loading label="Reading the map" />;
   const signIn = { ...here, ended, checking }, idle = status.here && status.state !== "making";
   // What the last sign-in came to is said until something is started.
-  const go = (what: "make" | "update", namer?: MapNamer) => { setEnded(null); return start(what, namer); };
+  const go = (what: "make" | "update", namer?: MapNamer) => { setEnded(null); setAsked(""); return start(what, namer); };
+  // With no agent in Settings an update would only fail: the choice comes first.
+  const update = () => { if (status.saved === null) setAsked(project); else void go("update"); }, choose = asked === project;
   if (!status.map) return <div className="pmap"><MapStart project={project} status={status} error={error} make={namer => go("make", namer)} signIn={signIn} />{here.dialog}</div>;
-  return <>{here.dialog}<ProjectMapView key={project} map={status.map} run={runOf(status)} age={<Age status={status} notice={idle && Boolean(error || status.error)} update={() => { void go("update"); }} />}
-    notice={<MapNotice status={status} error={error} start={namer => go("update", namer)} signIn={signIn} />} retry={idle ? () => { void go("update"); } : undefined} openFile={openFile} openCommit={openCommit} ask={ask} /></>;
+  return <>{here.dialog}<ProjectMapView key={project} map={status.map} run={runOf(status)} age={<Age status={status} notice={idle && (choose || Boolean(error || status.error))} update={update} />}
+    notice={<MapNotice status={status} error={error} asked={choose} start={namer => go("update", namer)} signIn={signIn} />} retry={idle ? update : undefined} openFile={openFile} openCommit={openCommit} ask={ask} /></>;
 }

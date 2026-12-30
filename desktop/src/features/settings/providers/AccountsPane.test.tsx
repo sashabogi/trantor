@@ -6,7 +6,7 @@ import { AccountsPane } from "./AccountsPane";
 import { createProviderAccountsApi, providerStatus, providerVerify, PROVIDER_STATES, type ProviderAccountsApi, type ProviderState, type ProviderStatus } from "./providerStatus";
 import { publishTrantorCliCompatibility } from "../../../shared/api/trantorCliCompatibility";
 import { createMachineLogins, type MachineLogins } from "../../machines/loginStore";
-import { stateLabel } from "./ProviderRow";
+import { stateLabel, stateReason } from "./ProviderRow";
 
 // SAFETY: React's act() reads this flag off globalThis; the cast adds the one key TS does not know.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -91,9 +91,9 @@ describe("Settings Accounts pane", () => {
       const rendered = host.querySelector(`[data-state="${status.state}"]`);
       expect(rendered).toBeTruthy();
       expect(rendered?.textContent).toContain(stateLabel(status.state));
-      expect(rendered?.textContent).toContain(status.reason);
+      expect(rendered?.textContent).toContain(stateReason(status));
       expect(rendered?.querySelector(`[aria-label="Re-check ${status.label}"]`)).toBeTruthy();
-      expect(rendered?.querySelector(`[aria-label="Remove ${status.label}"]`)).toBeTruthy();
+      expect(Boolean(rendered?.querySelector(`[aria-label="Remove ${status.label}"]`))).toBe(status.auth.present);
     }
     expect(host.querySelector('[data-state="connected"]')?.textContent).toContain("plan");
   });
@@ -216,22 +216,44 @@ describe("Settings Accounts pane", () => {
   });
 
   it("shows the next step and documentation inside every provider section", async () => {
-    const status = { ...row("not_installed", 1), provider: "codex", label: "Codex" };
+    const status = { ...row("not_installed", 1), provider: "codex", label: "Codex", connect: "cli-login" as const };
     await mount(apiFor([status]));
     const section = host.querySelector(`[data-provider="${status.provider}"]`);
-    expect(section?.textContent).toContain(status.reason);
+    expect(section?.textContent).toContain("Codex isn't installed on this Mac.");
     expect(section?.querySelector(`a[aria-label="${status.label} documentation"]`)).toBeTruthy();
   });
 
   it("opens the sign-in for Codex over the page and re-probes when it ends", async () => {
     const api = apiFor([row("connected")]);
     let exit: (code: number) => void = () => {};
-    const logins = createMachineLogins({ open: async (_machine, _agent, _bytes, ended) => { exit = ended; return { sub: 1, stop: async () => {} }; }, check: async (_machine, _agent, ended) => ended === 0 });
+    const logins = createMachineLogins({ open: async (_machine, _agent, _bytes, ended) => { exit = ended; return { sub: 1, leave: () => {}, stop: async () => {} }; }, check: async (_machine, _agent, ended) => ended === 0 });
     await mount(api, logins); await click(button("Add Account"));
     expect(host.querySelector('[role="dialog"]')?.textContent).toContain("Sign in to Codex on this Mac");
     expect(host.textContent).toContain("Finish signing in in the window."); expect(api.login).not.toHaveBeenCalled(); expect(api.status).toHaveBeenCalledTimes(1);
     await act(async () => { exit(0); });
     expect(host.querySelector('[role="dialog"]')).toBeNull(); expect(host.textContent).not.toContain("Finish signing in"); expect(api.status).toHaveBeenCalledTimes(2);
+  });
+
+  const raw = "no credential at ~/.claude/.credentials.json — run: claude auth login";
+  const signedOut = (provider: string, label: string, reason = raw, state: ProviderState = "not_logged_in"): ProviderStatus => ({ ...row(state), provider, label, reason, connect: "cli-login" });
+  const labels = (provider: string) => [...host.querySelectorAll(`[data-provider="${provider}"] button`)].map(b => b.textContent?.trim());
+  it("says in words that a plan is signed out, with Sign in beside Refresh and nothing to remove", async () => {
+    const kimi = "Kimi is signed out here (signed in on studio-mac; start a seat there: trantor up --machine studio-mac kimi; no token in ~/.kimi/x.json) — run: kimi login";
+    await mount(apiFor([signedOut("claude", "Claude"), signedOut("codex", "Codex"), signedOut("kimi", "Kimi Code", kimi), signedOut("qwen", "Qwen"), signedOutAgy]), createMachineLogins({ open: async () => ({ sub: 1, leave: () => {}, stop: async () => {} }), check: async () => false }));
+    for (const provider of ["claude", "codex", "kimi", "qwen", "agy"]) {
+      const text = host.querySelector(`[data-provider="${provider}"]`)?.textContent ?? "";
+      expect(text).toContain("Not signed in"); expect(text).not.toMatch(/run:|\.json/); expect(text).not.toContain("Remove");
+      expect(labels(provider)).toContain("Sign in"); expect(labels(provider)).toContain("Refresh");
+    }
+    expect(host.querySelector('[data-provider="kimi"]')?.textContent).toContain("It is signed in on studio-mac.");
+    await click(host.querySelector('[aria-label="Sign in to Claude"]'));
+    expect(host.querySelector('[role="dialog"]')?.textContent).toContain("Sign in to Claude on this Mac"); expect(labels("claude")).not.toContain("Sign in");
+    await click(button("Cancel sign-in"));
+  });
+  it("offers Sign in and Remove for a sign-in that ran out, and no Sign in for one that works or a key", async () => {
+    await mount(apiFor([{ ...signedOut("claude", "Claude", "login token rejected (401) — run: claude auth login", "expired"), auth: row("connected").auth }, row("connected"), { ...row("not_logged_in"), provider: "zai", label: "GLM" }]));
+    expect(labels("claude")).toEqual(expect.arrayContaining(["Sign in", "Remove login"])); expect(host.querySelector('[data-provider="claude"]')?.textContent).toContain("no longer accepted");
+    expect(labels("codex")).not.toContain("Sign in"); expect(labels("zai")).not.toContain("Sign in"); expect(host.querySelector('[data-provider="zai"]')?.textContent).toContain("No key is saved on this Mac.");
   });
 
   it("re-probes only after the provider login pane exits", async () => {

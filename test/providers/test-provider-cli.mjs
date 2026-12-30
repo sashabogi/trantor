@@ -109,6 +109,9 @@ writeFileSync(join(failingBin, "codex"), "#!/bin/sh\nexit 23\n");
 chmodSync(join(failingBin, "codex"), 0o755);
 const failedLogin = run("provider.mjs", ["login", "codex"], H7, { PATH: `${failingBin}:/usr/bin:/bin` });
 ok(failedLogin.status === 1, `provider login codex: failed native login exits 1 (got ${failedLogin.status})`);
+ok(failedLogin.stderr.includes("The sign-in did not finish.") && !failedLogin.stderr.includes("install"), "provider login codex: a sign-in that ended badly is not called missing");
+const missing = run("provider.mjs", ["login", "codex"], H7, { PATH: join(H7, "nothing") });
+ok(missing.status === 1 && missing.stderr.includes("codex is not installed — install it first"), "provider login codex: a missing program is named, with what to do");
 ok(!existsSync(join(H7, ".agent-bus", "profile.json")), "provider login codex: failed login does not declare a profile entry");
 
 console.log(fail ? `\n${fail} FAILED` : "\nALL PASS");

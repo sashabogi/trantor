@@ -30,7 +30,7 @@ function readsText(estimate: MapStatus["estimate"], plan: MapNamer): string {
 
 /** The one page a project without a map has: what a map is, what it takes, who writes it, and what to do when a run failed. */
 export function MapStart({ project, status, error, make, signIn }: { project: string; status: MapStatus; error: string; make: (namer?: MapNamer) => Promise<void>; signIn: PlanSignIn }) {
-  const choice = usePlan(status, error, signIn), { estimate } = status, { trouble, tokens, label } = choice, failed = trouble !== null && trouble.kind !== "other";
+  const choice = usePlan(status, error, signIn), plan = choice.plan ?? "codex", { estimate } = status, { trouble, tokens, label } = choice, failed = trouble !== null && trouble.kind !== "other";
   if (status.state === "making") return <div className="pmap-start"><Icon icon={MapIcon} size={20} /><h2>The map of {project} is being made</h2><MapProgress status={status} updating={false} /><p>You can go on working. It keeps going when you leave this page.</p></div>;
   return <div className="pmap-start"><Icon icon={MapIcon} size={20} />
     <h2>{failed ? `The map of ${project} could not be made` : `${project} has no map yet`}</h2>
@@ -41,8 +41,8 @@ export function MapStart({ project, status, error, make, signIn }: { project: st
       {trouble?.kind === "login" && <p>Sign in, or pick another plan. Then try again.</p>}
       {trouble?.kind === "limit" && <p>Pick another plan, or try again later.</p>}
       <PlanField choice={choice} />
-      {!trouble && choice.signedOut(choice.plan) && signIn.ended !== choice.plan && signIn.of(choice.plan)?.state !== "waiting" && <p>{choice.name} isn't signed in on this Mac. Sign in, or pick another plan.</p>}
-      <p>{readsText(estimate, choice.plan)} {tokens === null ? `How much of your ${label} that takes could not be worked out.`
+      {!trouble && choice.signedOut(plan) && signIn.ended !== plan && signIn.of(plan)?.state !== "waiting" && <p>{choice.name} isn't signed in on this Mac. Sign in, or pick another plan.</p>}
+      <p>{readsText(estimate, plan)} {tokens === null ? `How much of your ${label} that takes could not be worked out.`
         : `That takes ${tokens < 1000 ? "less than a thousand" : `about ${rough.format(tokens)}`} tokens of your ${label}.`} Later only changed files are read again.</p>
       <p>Your {label} reads the code and the notes; of data files it gets only their structure.</p>
       <PlanButtons choice={choice} label={failed || error ? "Try again" : trouble ? "Go on making the map" : "Make the map"} start={make} />

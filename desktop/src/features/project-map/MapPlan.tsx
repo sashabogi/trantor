@@ -22,31 +22,35 @@ export function readTrouble(error: string | null): { plan: MapNamer | null; kind
 /** Signing in, as the page needs it. `ended`: the plan whose sign-in was over while this page was open. */
 export type PlanSignIn = Pick<SignInHere, "of" | "open" | "cancel"> & { ended: MapNamer | null; checking: boolean };
 export type PlanChoice = ReturnType<typeof usePlan>;
-/** The plan in the field: picked here, else the saved one, else the one that failed, else one that can start. */
+/** The plan in the field: picked here, else the saved one, else the one that failed, else one that can start. Over a map that Settings gives no agent it stays empty until somebody chooses. */
 export function usePlan(status: MapStatus, error: string, signIn: PlanSignIn) {
   const [picked, pick] = useState<MapNamer | null>(null), { estimate } = status, told = readTrouble(error || status.error);
-  const { available, possible } = estimate ?? {}, saved = estimate?.with ?? status.saved ?? null;
-  const plan: MapNamer = picked ?? saved ?? told?.plan ?? available?.[0] ?? "codex";
+  const { available, possible } = estimate ?? {};
+  const saved = (status.saved === undefined || status.saved === "auto" ? estimate?.with : status.saved) ?? null, none = status.map !== null && status.saved === null;
+  const plan: MapNamer | null = picked ?? (none ? null : saved ?? told?.plan ?? available?.[0] ?? "codex");
   // Signed in after the run that failed for it: that reason is gone, whatever the last run wrote down.
   const since = (p: MapNamer) => { const row = signIn.of(p); return row?.state === "signed-in" && !(Date.parse(status.progress?.startedAt ?? "") >= (row.at ?? 0)); };
-  const trouble = told?.kind === "login" && since(told.plan ?? plan) ? null : told;
+  const trouble = told?.kind === "login" && [told.plan ?? plan].some(p => p !== null && since(p)) ? null : told;
   const missing = (p: MapNamer) => possible !== undefined && !possible.includes(p);
   const signedOut = (p: MapNamer) => !missing(p) && ((available !== undefined && !available.includes(p)) || (trouble?.kind === "login" && trouble.plan === p));
   // With no plan saved the engine's own total is counted for Codex.
-  const tokens = estimate?.byPlan?.[plan] ?? (estimate && (estimate.with === plan || (!estimate.with && (plan === "codex" || !estimate.byPlan))) ? estimate.tokens : null);
+  const tokens = (plan && estimate?.byPlan?.[plan]) ?? (estimate && (estimate.with === plan || (!estimate.with && (plan === "codex" || !estimate.byPlan))) ? estimate.tokens : null);
   // The saved plan is not saved again: "the plan with the most left" would turn into the one it chose today.
-  return { plan, pick, trouble, told, tokens, missing, signedOut, name: NAME[plan], signIn, given: plan === saved ? undefined : plan, label: PLANS.find(p => p.value === plan)?.label ?? NAME[plan] };
+  return { plan, pick, trouble, told, tokens, missing, signedOut, signIn, given: plan === saved ? undefined : plan ?? undefined, name: plan ? NAME[plan] : "", label: PLANS.find(p => p.value === plan)?.label ?? "" };
 }
 
 export function PlanField({ choice }: { choice: PlanChoice }) {
   const { plan, pick, missing, signedOut } = choice;
-  return <div className="pmap-namer"><Select label="Who names the parts" value={plan} onChange={e => pick(PLANS.find(p => p.value === e.target.value)?.value ?? null)}>
+  return <div className="pmap-namer"><Select label="Who names the parts" value={plan ?? ""} onChange={e => pick(PLANS.find(p => p.value === e.target.value)?.value ?? null)}>
+    {plan === null && <option value="" disabled>Choose a plan</option>}
     {PLANS.map(p => <option key={p.value} value={p.value}>{p.label}{missing(p.value) ? ", not installed" : signedOut(p.value) ? ", not signed in" : ""}</option>)}</Select></div>;
 }
 
 /** One press that starts, or first the sign-in when the plan needs that: open, checked, and how it went. */
 export function PlanButtons({ choice, label, start }: { choice: PlanChoice; label: string; start: (namer?: MapNamer) => Promise<void> }) {
-  const [busy, setBusy] = useState(false), { plan, name, signIn } = choice, out = choice.signedOut(plan), over = signIn.ended === plan;
+  const [busy, setBusy] = useState(false), { plan, name, signIn } = choice;
+  if (plan === null) return <div className="pmap-actions"><Button variant="primary" disabled>{label}</Button></div>;
+  const out = choice.signedOut(plan), over = signIn.ended === plan;
   if (signIn.of(plan)?.state === "waiting") return <><p role="status">Finish signing in to {name} in the window.</p>
     <div className="pmap-actions"><Button variant="primary" onClick={() => signIn.open(plan)}>Show the window</Button><Button onClick={() => signIn.cancel(plan)}>Cancel</Button></div></>;
   if (over && signIn.checking) return <p role="status">Checking the sign-in…</p>;
@@ -64,11 +68,12 @@ export function runOf({ state, map, progress, error }: MapStatus): MapRun {
   return state === "making" && ((own && progress?.phase !== "finished") || !map?.flows.length) ? "making" : own && error && !whole ? "stopped" : null;
 }
 
-/** Over a map that is there: what the last run could not do. The map under it stays as it was. */
-export function MapNotice({ status, error, start, signIn }: { status: MapStatus; error: string; start: (namer?: MapNamer) => Promise<void>; signIn: PlanSignIn }) {
+/** Over a map that is there: what the last run could not do, or, `asked` for an update that has no plan, which one. The map under it stays as it was. */
+export function MapNotice({ status, error, asked, start, signIn }: { status: MapStatus; error: string; asked: boolean; start: (namer?: MapNamer) => Promise<void>; signIn: PlanSignIn }) {
   const choice = usePlan(status, error, signIn), { trouble, told } = choice, own = status.map?.parts.filter(p => p.kind !== "outside") ?? [];
   const blank = own.length > 0 && own.every(p => !p.summary);
-  if (status.state === "making" || !status.here || (!told && !blank)) return null;
-  return <div className="pmap-notice"><p role="alert"><strong>{blank ? "The parts have no descriptions yet." : runOf(status) === "stopped" ? "The map is not finished. This is what is there so far." : status.error ? "The update did not work. This is the map from before." : "That did not work."}</strong> {trouble?.text ?? (blank ? "An agent can read the files and write them." : "")}</p>
-    <PlanField choice={choice} /><PlanButtons choice={choice} label={trouble || !told ? "Try again" : "Update the map"} start={start} /></div>;
+  if (status.state === "making" || !status.here || (!told && !blank && !asked)) return null;
+  const none = status.saved === null && (asked || (trouble?.kind === "other" && trouble.text.startsWith("Choose a signed-in plan")));
+  return <div className="pmap-notice"><p role="alert"><strong>{none ? "No plan is chosen for this map." : blank ? "The parts have no descriptions yet." : runOf(status) === "stopped" ? "The map is not finished. This is what is there so far." : status.error ? "The update did not work. This is the map from before." : "That did not work."}</strong> {none ? "Choose one to update it. Until then the map stays as it is." : trouble?.text ?? (blank ? "An agent can read the files and write them." : "")}</p>
+    <PlanField choice={choice} /><PlanButtons choice={choice} label={!none && (trouble || !told) ? "Try again" : "Update the map"} start={start} /></div>;
 }

@@ -17,7 +17,7 @@ function setup() {
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   let signed = false;
   const stop = vi.fn(async () => {}), dispose = vi.fn(), close = vi.fn();
-  const open = vi.fn(async () => ({ sub: 7, stop }));
+  const open = vi.fn(async () => ({ sub: 7, leave: () => {}, stop }));
   store = createMachineLogins({ open, check: async () => signed });
   const terminal: LoginTerminal = async () => dispose;
   const mount = () => act(async () => root!.render(<MachineLogin machine="dialog-fixture" name="Fixture" agent="codex" onClose={close} store={store} terminal={terminal} />));

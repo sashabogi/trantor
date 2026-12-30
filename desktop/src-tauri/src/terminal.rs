@@ -338,18 +338,22 @@ impl TerminalManager {
     }
 
     pub(crate) fn detach(&self, sub: u64) -> Result<DetachReport, String> {
-        let gate = self.session(sub)?.target.as_deref().map(|target| self.gate(target));
+        let gate = self.session(sub).ok().and_then(|session| session.target.as_deref().map(|target| self.gate(target)));
         let _held = gate.as_ref().map(|gate| crate::lock_or_recover(gate));
         self.end(sub)
     }
 
-    /// `detach` for a caller that holds the pane's gate.
+    /// `detach` for a caller that holds the pane's gate. One that was detached before is a success:
+    /// its command ended and was taken away, so nothing runs that could still be stopped.
     fn end(&self, sub: u64) -> Result<DetachReport, String> {
         let session = {
             let mut sessions = crate::lock_or_recover(&self.sessions);
-            let session = sessions
-                .remove(&sub)
-                .ok_or_else(|| format!("unknown terminal subscription {sub}"))?;
+            let Some(session) = sessions.remove(&sub) else {
+                if (1..=self.next_sub.load(Ordering::SeqCst)).contains(&sub) {
+                    return Ok(DetachReport { pid: None, reaped: true });
+                }
+                return Err(format!("unknown terminal subscription {sub}"));
+            };
             crate::lock_or_recover(&self.leaving).push(Arc::clone(&session));
             session
         };

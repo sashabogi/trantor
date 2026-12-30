@@ -43,6 +43,27 @@ fn alive(pid: Option<u32>) -> bool {
 /// A client that ignores the hangup and never reads what is typed.
 const DEAF: &str = "trap '' HUP; stty raw -echo; echo READY; exec sleep 600";
 
+/// A sign-in detaches itself when its command ends, and its window detaches once more (#19034).
+#[test]
+fn a_detach_after_the_end_does_no_harm() {
+    let manager = TerminalManager::default();
+    let (send, ended) = mpsc::channel();
+    let send = Mutex::new(send);
+    let end: EndSink = Arc::new(move |sub, code| {
+        let _ = send.lock().unwrap().send((sub, code));
+    });
+    let sub = manager.attach_shell(shell("exit 1"), Arc::new(|_| {}), end).unwrap();
+    assert_eq!(ended.recv_timeout(SOON).unwrap(), (sub, Some(1)));
+    assert!(manager.detach(sub).unwrap().reaped);
+    let again = manager.detach(sub).expect("already gone is a success");
+    assert!(again.reaped && again.pid.is_none());
+    assert!(manager.detach(sub + 1).is_err(), "one that never was is still refused");
+    // A running one is really ended.
+    let running = manager.attach_shell(shell("exec sleep 600"), Arc::new(|_| {}), Arc::new(|_, _| {})).unwrap();
+    let report = manager.detach(running).unwrap();
+    assert!(report.reaped && !alive(report.pid));
+}
+
 #[test]
 fn a_new_client_waits_until_the_old_one_has_left_the_pane() {
     let pane = std::env::temp_dir().join(format!("trantor-pane-{}", std::process::id()));

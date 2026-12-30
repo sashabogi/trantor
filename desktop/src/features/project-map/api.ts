@@ -17,8 +17,8 @@ export type MapStatus = {
   progress: { done: number; total: number; startedAt: string; phase?: string; pause?: { reason: string; retryAt: string | null } | null } | null;
   behind: { commits: number; files: number } | null;
   error: string | null;
-  /** The plan saved for this project when the estimate names none, because that plan isn't signed in. */
-  saved?: MapNamer | null;
+  /** What Settings says: a plan, the one with the most left, or null for no agent. The estimate's `with` can be the last run's. */
+  saved?: MapNamer | "auto" | null;
   /** False when the project isn't on this Mac, so nothing can be read or made here. */
   here: boolean;
 };
@@ -61,11 +61,12 @@ export function createMapApi(base: string): MapApi {
     if (namer) await configSet(`projects.${project}.map.namer`, namer);
     await run(project, [what, "--yes", "--background"]);
   };
-  // The engine names no plan while the saved one is signed out; the choice is still the person's.
-  const withSaved = async (project: string, status: MapStatus): Promise<MapStatus> => {
-    if (status.state === "making" || status.estimate?.with) return status;
-    const value = await configGet(`projects.${project}.map.namer`).then(entry => entry.value, () => null);
-    return { ...status, saved: PLANS.find(p => p.value === value)?.value ?? null };
+  // Without an answer the map is shown all the same; it is asked for beside the map, so nobody waits longer for it.
+  const setting = async (project: string): Promise<MapStatus["saved"]> => {
+    try {
+      const { value } = await configGet(`projects.${project}.map.namer`);
+      return value === "auto" ? value : PLANS.find(p => p.value === value)?.value ?? null;
+    } catch { return undefined; }
   };
   const copy = async (project: string): Promise<MapStatus> => {
     const answer = await invoke<{ status: number; body: string }>("hub_request", { base, method: "GET", path: `/project-map?${new URLSearchParams({ project })}`, body: null });
@@ -76,7 +77,8 @@ export function createMapApi(base: string): MapApi {
   };
   return {
     show: async project => {
-      try { return await withSaved(project, readStatus(await run(project, ["show"]))); }
+      const saved = setting(project);
+      try { return { ...readStatus(await run(project, ["show"])), saved: await saved }; }
       catch (error) {
         if (/No local checkout/.test(String(error))) return copy(project);
         throw error;

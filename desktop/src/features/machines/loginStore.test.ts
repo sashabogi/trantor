@@ -5,12 +5,12 @@ function fixture() {
   vi.useFakeTimers();
   let signedIn = false;
   let exit: (code: number | null) => void = () => {};
-  const stop = vi.fn(async () => {});
+  const stop = vi.fn(async () => {}), leave = vi.fn();
   const transport: LoginTransport = {
-    open: vi.fn(async (_machine, _agent, bytes, ended) => { exit = ended; bytes(new TextEncoder().encode("Browser approved. Waiting for confirmation.\n")); return { sub: 7, stop }; }),
+    open: vi.fn(async (_machine, _agent, bytes, ended) => { exit = ended; bytes(new TextEncoder().encode("Browser approved. Waiting for confirmation.\n")); return { sub: 7, leave, stop }; }),
     check: vi.fn(async () => signedIn),
   };
-  return { store: createMachineLogins(transport), transport, stop, exit: (code: number | null) => exit(code), signed: () => { signedIn = true; } };
+  return { store: createMachineLogins(transport), transport, stop, leave, exit: (code: number | null) => exit(code), signed: () => { signedIn = true; } };
 }
 it("keeps all three logins alive after the view closes and confirms six seconds later", async () => {
   for (const agent of ["claude", "codex", "kimi"] as const) {
@@ -63,6 +63,22 @@ it("Cancel stops the owned terminal and ignores a late check", async () => {
   expect(w.stop).toHaveBeenCalledOnce();
   expect(w.store.get("fixture", "claude")?.state).toBe("cancelled");
 });
+it.each([["here", HERE], ["on another machine", "fixture"]])("a command that ended %s has nothing left to stop: only the listener goes", async (_, machine) => {
+  for (const [code, state] of [[0, "signed-in"], [1, "failed"]] as const) {
+    const w = fixture(); w.stop.mockRejectedValue("unknown terminal subscription 7"); vi.mocked(w.transport.check).mockImplementation(async (_machine, _agent, ended) => ended === 0);
+    await w.store.start(machine, "claude"); w.exit(code); await vi.advanceTimersByTimeAsync(1);
+    expect(w.store.get(machine, "claude")?.state).toBe(state); expect(w.store.get(machine, "claude")?.error ?? "").not.toContain("could not be stopped");
+    expect(w.stop).not.toHaveBeenCalled(); expect(w.leave).toHaveBeenCalledOnce();
+  }
+});
+it("says when a cancelled sign-in could not be stopped, unless it ended meanwhile", async () => {
+  const w = fixture(); w.stop.mockRejectedValue("did not exit after detach");
+  await w.store.start("fixture", "claude"); await w.store.cancel("fixture", "claude");
+  expect(w.stop).toHaveBeenCalledOnce(); expect(w.store.get("fixture", "claude")).toMatchObject({ state: "failed", error: expect.stringContaining("could not be stopped") });
+  w.stop.mockImplementation(async () => { w.exit(null); throw new Error("did not exit after detach"); });
+  await w.store.start("fixture", "claude"); await w.store.cancel("fixture", "claude");
+  expect(w.store.get("fixture", "claude")).toMatchObject({ state: "cancelled", error: undefined });
+});
 it("a real fake login writes its credentials six seconds after its view closes", async () => {
   vi.useRealTimers();
   const { spawn } = await import("node:child_process");
@@ -82,7 +98,7 @@ it("a real fake login writes its credentials six seconds after its view closes",
       child.stdout.on("data", data => bytes(data));
       child.stderr.on("data", data => bytes(data));
       stop = async () => { if (child.exitCode === null) child.kill(); await exited; stopped = true; };
-      return { sub: 9, stop };
+      return { sub: 9, leave: () => {}, stop };
     },
   });
   try {

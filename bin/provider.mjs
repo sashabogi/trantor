@@ -263,7 +263,9 @@ function loginProvider(name) {
   console.log(`${C.dim}running:${C.off} ${p.loginRun.join(" ")}  ${C.dim}(the CLI's own login — sign in there)${C.off}`);
   const r = spawnSync(p.loginRun[0], p.loginRun.slice(1), { stdio: "inherit" });
   if (r.error || r.status !== 0) {
-    console.error(`\n${p.loginRun[0]} exited ${r.status ?? "?"} — install it first, then re-run: trantor provider login ${p.provider}`);
+    console.error(r.error?.code === "ENOENT"
+      ? `\n${p.loginRun[0]} is not installed — install it first, then re-run: trantor provider login ${p.provider}`
+      : "\nThe sign-in did not finish.");
     process.exit(1);
   }
   const profile = read(join(H, ".agent-bus", "profile.json"), { providers: {} });

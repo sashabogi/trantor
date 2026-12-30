@@ -20,6 +20,8 @@ When the plan takes no more questions for a while, the page says when it goes on
 
 If the plan isn't signed in on this Mac, the page says so. **Sign in** opens the plan's own sign-in in a window over the page. You can close that window while you finish in the browser: the page keeps **Show the window** and **Cancel**. When the sign-in ends, the page checks again and says whether the plan is signed in. You can also pick another plan. The plan you saved stays in the field while it is signed out.
 
+When Settings says **No agent** for a project that has a map, **Update** asks for a plan first and starts once you chose one. That plan is then saved for the project.
+
 When an update does not work, the map from before stays, with its date, with the reason above it and **Try again**. A first map that was cut off shows what is there so far. A map whose parts have no descriptions has the same button.
 
 A project that isn't on this Mac shows the map made on the machine that has it.

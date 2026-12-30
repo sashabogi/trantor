@@ -8,7 +8,8 @@ import type { AgentId } from "./onboardingTypes";
 export const HERE = "";
 /** `at`: when it ended, in milliseconds. */
 export type Login = { machine: string; agent: AgentId; state: "waiting" | "signed-in" | "failed" | "cancelled"; sub?: number; output: string; error?: string; at?: number };
-type Handle = { sub: number; stop: () => Promise<void> };
+/** `leave`: stop listening to a command that is through; `stop`: end one that still runs. */
+type Handle = { sub: number; leave: () => void; stop: () => Promise<void> };
 export type LoginTransport = {
   open: (machine: string, agent: AgentId, bytes: (bytes: Uint8Array) => void, ended: (code: number | null) => void) => Promise<Handle>;
   /** `ended`: the exit code once the sign-in command is through. */
@@ -40,8 +41,8 @@ export function createMachineLogins(transport: LoginTransport) {
       if (closed) return;
       closed = true; clearInterval(poll); clearTimeout(deadline);
       update({ state, error, at: Date.now() });
-      try { await handle?.stop(); }
-      catch { update({ state: "failed", error: "The sign-in terminal could not be stopped. Quit Trantor before trying again." }); }
+      try { if (ended === undefined) await handle?.stop(); else handle?.leave(); }
+      catch { if (ended === undefined) update({ state: "failed", error: "The sign-in terminal could not be stopped. Quit Trantor before trying again." }); }
       finally { running.delete(key); }
     };
     const check = async () => {
@@ -61,7 +62,7 @@ export function createMachineLogins(transport: LoginTransport) {
     running.set(key, { finish }); publish(row);
     try {
       handle = await transport.open(machine, agent, bytes => { if (!closed) update({ output: (row.output + decoder.decode(bytes, { stream: true })).slice(-32_768) }); }, code => { ended = code; void check(); });
-      if (closed) await handle.stop();
+      if (closed) { if (ended === undefined) await handle.stop(); else handle.leave(); }
       else { update({ sub: handle.sub }); void check(); }
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error);
@@ -88,7 +89,7 @@ const transport: LoginTransport = {
       sub = await invoke<number>("machine_login_open", { machine, agent, onBytes: new Channel<number[] | Uint8Array>(value => bytes(Uint8Array.from(value))) });
       if (exits.has(sub)) ended(exits.get(sub) ?? null);
       const id = sub;
-      return { sub, stop: async () => { unlisten(); await invoke("term_detach", { sub: id }); } };
+      return { sub, leave: unlisten, stop: async () => { try { await invoke("term_detach", { sub: id }); } finally { unlisten(); } } };
     } catch (error) { unlisten(); throw error; }
   },
 };
