@@ -7,7 +7,7 @@ import { settingLabel, settingText, settingsIn } from "./settingPlaces";
 
 export type SectionId =
   | "setup" | "live" | "chat" | "general" | "notifications" | "keyboard" | "accounts" | "phone" | "prompts"
-  | "sites" | "agents" | "autonomy" | "tickets" | "seats" | "sessions"
+  | "sites" | "graph" | "agents" | "autonomy" | "tickets" | "seats" | "sessions"
   | "machines" | "source" | "extensions" | "hub" | "identity" | "privacy" | "guardian" | "about";
 
 export type SectionDef = {
@@ -42,6 +42,7 @@ const PAGES: readonly SectionDef[] = [
   { id: "sessions", group: "Crew", label: "Sessions and handoffs", desc: "restore, context and handoff behavior", rows: [HISTORY_WORDS, "terminal prompts in chat questions permissions elicitations", "use review tabs for changes and commits center preview history file diff", "remember per project session face chat terminal review target restore memory", "show system messages all compact hide chat envelopes harness raw", "hide seats idle longer than seat tabs strip overflow off 30m 1h 2h 4h", "reboot", "off unattended sweep", "threshold percent warning", "tokens auto", "timeout seconds", "successor predecessor window", "list", "probes commands per project file path"] },
   { id: "sites", group: "Code and git", label: "Sites", desc: "Project settings · browser addresses and default mode", rows: ["projects sites production staging local dev browser wide column"] },
   { id: "source", group: "Code and git", label: "Source control", desc: "who may land and push in each mode", rows: ["git policy", "land", "push", "integrate", "orchestrator", "mixed", "developer", "override", "review-gated", "click"] },
+  { id: "graph", group: "Code and git", label: "Graph", desc: "who names the parts, keeping the map fresh", rows: ["map of the project parts who names the parts model plan codex claude kimi auto update the map by itself daily"] },
   { id: "extensions", group: "Code and git", label: "Extensions and tools", desc: "opens its own screen", rows: ["mcp", "open vsx"] },
   { id: "hub", group: "System", label: "Hub", desc: "Project connections", rows: ["hub", "pins", "reachable"] },
   { id: "machines", group: "System", label: "Machines", desc: "computers, projects, sign-ins", rows: ["projects add project copy", "sign in claude codex kimi", "rename machine name", "tailnet", "tailscale", "ssh", "add a machine", "publish runner this local hostname load meter refresh interval poll per core", "new agents start on where agents start this machine per project", "memory seats online leftovers stopped guardian not watched"] },

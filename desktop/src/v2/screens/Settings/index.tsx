@@ -2,6 +2,7 @@ import { SetupCheck } from "../../../features/setup-check/SetupCheck";
 import { useSetupHint } from "../../../features/setup-check/hint";
 import { LiveSettingsPage } from "../../../features/live/LiveSettingsPage";
 import { ChatPage } from "./ChatPage";
+import { GraphPage } from "./GraphPage";
 import { SitesPage } from "./SitesPage";
 // SETTINGS (#13994): artboard nav, the Autonomy page in full and classic panes re-skinned elsewhere.
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -135,6 +136,7 @@ function Page({ id, props, data, query, onNavigate, onNotReady }: PageProps) {
     case "seats": return <SeatsPage project={props.project} projects={data.projects} query={query} />;
     case "sessions": return <SessionsPage project={props.project} projects={data.projects} query={query} />;
     case "source": return <SourceControlPage client={props.client} project={props.project} query={query} />;
+    case "graph": return <GraphPage project={props.project} projects={data.projects} />;
     case "extensions": return (
       <div className="flex items-center gap-3">
         <span className="text-v2-base text-[var(--v2-muted)]">Extensions and tools open as their own screen.</span>

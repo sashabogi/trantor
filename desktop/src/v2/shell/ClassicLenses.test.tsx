@@ -10,7 +10,8 @@ import { AllProjects, ClassicLens, MessagesLens } from "./ClassicLenses";
 import { clearGraphBack, currentGraphBack } from "./graphBack";
 import { takeOpenIntent } from "./openIntent";
 import { openMessagesWith, takeMessagesFocus } from "./messagesFocus";
-import { SIX_NODE_GRAPH } from "../../features/code/graph/fixture";
+import shop from "../../../../test/fixtures/project-map.json";
+import { takeSavedPrompt } from "./savedPromptIntent";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { Screen } from "../routes";
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
@@ -87,32 +88,24 @@ describe("embedded classic lenses", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  // #14495: the file the graph opens must land in Code with the intent and the way back recorded.
-  it.each(["trantor", "other"])("a graph file sets its exact intent and Workspace destination for %s (#14495)", async project => {
-    mockIPC(command => {
-      if (command === "code_graph") return JSON.stringify(SIX_NODE_GRAPH);
-      if (command === "code_attribution") return JSON.stringify({ head: "abc", files: [], agents: [], coverage: { total: 0, rules: [] } });
-      if (command === "project_changes") return "[]";
-      if (command === "plugin:event|listen") return 1;
-      return null;
-    });
-    const client = new HubClient("http://127.0.0.1:1");
-    vi.spyOn(client, "peers").mockResolvedValue([]);
-    vi.spyOn(client, "events").mockResolvedValue({ events: [] });
-    vi.spyOn(client, "streamEvents").mockReturnValue(() => {});
-    const gone: [Screen, string | undefined][] = [];
-    act(() => root.render(<ClassicLens client={client} project={project} me="operator" lens="graph" onNavigate={(s, p) => gone.push([s, p])} />));
+  // #14495, #19034: what the map opens must land in the Workspace with the intent and the way back recorded.
+  it.each(["trantor", "other"])("the map's file, commit and question each reach the Workspace of %s", async project => {
+    mockIPC(command => command === "workspace_cli" ? JSON.stringify({ state: "ready", map: { ...shop, project } }) : null);
+    const gone: Screen[] = [];
+    act(() => root.render(<ClassicLens client={new HubClient("http://127.0.0.1:1")} project={project} me="operator" lens="graph" onNavigate={s => gone.push(s)} />));
     await act(async () => { await new Promise(r => setTimeout(r, 0)); });
-    // The districts view starts collapsed: open a cluster to surface its file nodes.
-    act(() => { host.querySelector('[data-graph-kind="cluster"]')?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
-    const file = host.querySelector('[data-graph-kind="file"]');
-    const path = file?.getAttribute("data-graph-node") ?? "";
-    expect(path).not.toBe("");
-    act(() => { file?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
-    expect(takeOpenIntent(project)).toEqual({ kind: "file", path, fromGraph: true });
-    expect(currentGraphBack()).toEqual({ project, path });
-    expect(gone).toEqual([["workspace", undefined]]);
-    expect(takeOpenIntent(project)).toBeUndefined();
+    const press = (text: string) => act(() => { [...host.querySelectorAll("button")].find(b => b.textContent?.includes(text))?.click(); });
+    press("What changed"); press("Sold-out treats"); press("The order book");
+    expect(takeOpenIntent(project)).toEqual({ kind: "file", path: "server/orders.mjs", fromGraph: true });
+    expect(currentGraphBack()).toEqual({ project, path: "server/orders.mjs" });
+    press("Commit 2222222");
+    expect(takeOpenIntent(project)).toEqual({ kind: "commit", sha: "2222222" });
+    press("The parts");
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="Ask about this project"]');
+    act(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "What is slow?"); input?.dispatchEvent(new Event("input", { bubbles: true })); });
+    act(() => { input?.form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    expect(takeSavedPrompt(project)?.text).toBe("On the project map: What is slow?");
+    expect(gone).toEqual(["workspace", "workspace", "workspace"]);
   });
 });
 

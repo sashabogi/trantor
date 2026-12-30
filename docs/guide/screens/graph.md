@@ -1,28 +1,40 @@
 # Graph
 
-The Graph tab draws a project's code as a map: which files import which. It opens collapsed, with one card per top-level folder and the number of files in it, joined by their dependency lines. Click a folder card to expand it in place and click a file to open it.
+The Graph tab shows what a project is made of, in plain words. Each part is a card with its name and what it does. Lines show which part uses which.
 
+## The first map
 
-## Choosing what to map
+A project starts without a map. The page says how many files an agent reads to make one, about how many tokens that takes and on which plan. If none is set, you pick the plan there. **Make the map** starts it. It keeps going when you leave the page, and the page shows how far it is.
 
-The row of tabs above the map picks the scope: **project** is your main checkout, and each `seat/<name>` tab is that seat's branch. Use a seat tab to see what a seat's work touches before it lands.
+Later only changed files are read again. The header says when the map was made and how many commits ago. **Update** brings it up to date.
 
-## Lenses
+A project that isn't on this Mac shows the map made on the machine that has it.
 
-The first group of buttons colours the same cards in different ways:
+## The parts
 
-- **clusters**: groups that belong together.
-- **activity**: what changed recently.
-- **cycles**: files that import each other in a loop.
-- **unread**: code the crew wrote that no person has looked at yet. A file counts as read once someone opens it. The header shows how many are unread.
-- **hotspots**: files that are both complex and change often. The header names the hottest one with its complexity and churn.
-- **Who**: which agent touched which files. Click an agent in the legend to show only its files, and click again to clear.
+- Click a card to see what the part is, what it uses, who uses it and what changed in it.
+- Open it to see its inner parts, or its files under plain names. A file opens in the Workspace, with a way back to the map.
+- The buttons at the top right make the cards smaller or larger. The middle one fits the map to the window.
+- A project with many parts opens with its main ones. A click shows the rest.
 
-## Layouts
+What could not be found out is said in words, next to the part it belongs to.
 
-- **flow**: the default left to right dependency layout.
-- **districts**: every file shown at once as blocks filling the pane, grouped by folder.
+## What happens when
 
-The header line counts files, edges, clusters, cycles and external imports. **refresh** rebuilds the graph from disk.
+Pick something people do with the project and walk through it step by step. The parts of each step light up on the map.
 
-The layout is the same every time for the same code, and cards can't be dragged.
+## What changed
+
+The last days in plain words, with the touched parts marked. Click a change to see its commits and files.
+
+## Find and ask
+
+**Find a part or a file** looks in names, purposes and paths. The box at the bottom of the side panel sends a question to the project's own chat, and says which part you were looking at.
+
+## Keys
+
+Arrow keys move between cards. Enter picks one, and Enter again opens it. Escape goes one step back.
+
+## Settings
+
+**Settings, Graph** sets for each project, which plan names the parts and whether the map updates once a day by itself.

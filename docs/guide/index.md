@@ -17,7 +17,7 @@ This guide describes how to install and use Trantor's desktop app, CLI, harness,
 Inside a project, five tabs sit under the top bar:
 
 - [Workspace](screens/workspace.md): seats, terminal, chat, browser and source control in one place.
-- [Graph](screens/graph.md): the code map of a project or a seat's branch.
+- [Graph](screens/graph.md): what a project is made of, as a map in plain words.
 - [Board](screens/board.md): cards in lanes, testing and drills.
 - [Feed](screens/feed.md): everything that happened, newest first.
 - [Bus](screens/bus.md): the project's conversation, threaded by card.

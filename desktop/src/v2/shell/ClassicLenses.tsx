@@ -1,11 +1,11 @@
 import { Icon as UIIcon } from "../ui/Icon";
-// Graph, Feed, Bus and Messages reuse the classic components inside 2.0 chrome until they get
+// Feed, Bus and Messages reuse the classic components inside 2.0 chrome until they get
 // their own screens; they are imported, never forked (#v2-F).
 import { StartCard } from "../screens/Projects/StartCard";
 import { useEffect, useState } from "react";
 import type { HubClient } from "../../shared/api/client";
 import type { Lens } from "../../features/project/ProjectHeader";
-import { GraphLens } from "../../features/code/graph/GraphLens";
+import { GraphScreen } from "../../features/project-map/GraphScreen";
 import { Feed } from "../../features/feed/Feed";
 import { Conversation } from "../../features/chat/Conversation";
 import { Messages } from "../../features/messages/Messages";
@@ -17,6 +17,7 @@ import { IconButton } from "../ui/IconButton";
 import { screenOf, type LensScreen, type Navigate } from "../routes";
 import { landingLens } from "./shellMode";
 import { setOpenIntent } from "./openIntent";
+import { runSavedPrompt } from "./savedPromptIntent";
 import { setGraphBack } from "./graphBack";
 import { takeMessagesFocus, watchMessagesFocus, type MessagesFocus } from "./messagesFocus";
 
@@ -29,14 +30,15 @@ export function ClassicLens(p: ClassicLensProps) {
 }
 
 function ClassicLensBody({ client, project, me, lens, onNavigate }: ClassicLensProps) {
-  const [seat, setSeat] = useState<string | null>(null);
   // #14619: the classic lens row still names Code; it lands on the Workspace like every Code link.
   const onLens = (l: Lens) => onNavigate(screenOf(l) ?? "workspace");
   if (lens === "graph") {
     // #14495: the file the graph opens lands in the Workspace on its own tab, with the origin recorded so
     // the document can offer the classic "back to graph" return.
-    return <GraphLens client={client} project={project} lens="graph" onLens={onLens} seat={seat} onSeat={setSeat}
-      onOpenFile={p => { setOpenIntent(project, { kind: "file", path: p, fromGraph: true }); setGraphBack({ project, path: p }); onNavigate("workspace"); }} />;
+    return <GraphScreen base={client.baseUrl} project={project}
+      ask={text => { runSavedPrompt(project, { id: "map-question", name: "Question on the map", text }); onNavigate("workspace"); }}
+      openCommit={sha => { setOpenIntent(project, { kind: "commit", sha }); onNavigate("workspace"); }}
+      openFile={p => { setOpenIntent(project, { kind: "file", path: p, fromGraph: true }); setGraphBack({ project, path: p }); onNavigate("workspace"); }} />;
   }
   if (lens === "feed") return <Feed client={client} project={project} lens="feed" onLens={onLens} />;
   // The Bus lens: it needs the signed identity before the conversation can be read.

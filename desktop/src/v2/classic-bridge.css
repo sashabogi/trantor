@@ -17,7 +17,7 @@
   font-family: var(--v2-font);
 }
 
-[data-v2-embed] :is(.tr-pane, [data-testid="graph-lens"]) {
+[data-v2-embed] .tr-pane {
   background: var(--v2-panel);
   color: var(--v2-text);
 }

@@ -113,6 +113,13 @@ Who may land and push in each workspace mode. There is one block per mode (**Orc
 
 Each row starts on **Default**, shows its effective value and hub revision, and saves overrides to the hub so the app, CLI, and orchestrator share the same policy. See [Modes](../window.md#modes).
 
+### Graph
+
+Each project has its own two settings:
+
+- **Who names the parts**: the plan whose agent reads the files and writes what each part of the [map](graph.md) does. Without one, parts keep their folder and file names. **Make the map** sets it to the plan you pick there.
+- **Update the map by itself**: only when you ask (the default), or once a day. Only a map that was made once, and only files that changed since.
+
 ### Extensions and tools
 
 Opens the [Extensions](extensions.md) screen.

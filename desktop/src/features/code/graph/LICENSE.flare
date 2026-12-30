@@ -1,5 +1,5 @@
-flowLayout.ts in this directory is vendored from Flare (src/graph/flowLayout.ts and the
-findCycles function of shared/graph.ts, commit 5adc94b) under the following license.
+../reviewTier.ts and parts of src-tauri/src/graft_cli.rs are ported from Flare (commit 5adc94b)
+under the following license.
 
 MIT License
 

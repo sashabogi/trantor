@@ -21,7 +21,7 @@ const flush = () => act(async () => { await new Promise(r => setTimeout(r, 10));
 let n = 0;
 const mount = async (path: string, response: Promise<CodeGraphResponse>, onOpenFile?: (p: string) => void) => {
   // A distinct project keeps the shared graph cache apart per test.
-  const api: GraphApi = { graph: () => response, changes: async () => [], fileChanges: () => () => undefined };
+  const api: GraphApi = { graph: () => response };
   await act(async () => { root.render(<ImportedBy project={`p${n++}`} scope={null} path={path} onOpenFile={onOpenFile} api={api} />); });
   await flush();
 };

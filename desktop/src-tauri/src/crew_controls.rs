@@ -13,6 +13,7 @@ fn allowed(args: &[String]) -> bool {
         ["up", seat, "--json", "--machine", machine, "--difficulty", difficulty] =>
             seat_arg(seat) && seat_arg(machine) && matches!(*difficulty, "easy" | "medium" | "hard"),
         ["swap", seat, replacement, "--json"] => seat_arg(seat) && seat_arg(replacement),
+        ["map", "show", "--json"] | ["map", "make" | "update", "--yes", "--background", "--json"] => true,
         _ => false,
     }
 }
@@ -75,6 +76,12 @@ mod tests {
     }
     #[test]
     fn only_scoped_crew_commands() {
+        assert!(accepts(&["map", "show", "--json"]));
+        assert!(accepts(&["map", "make", "--yes", "--background", "--json"]));
+        assert!(accepts(&["map", "update", "--yes", "--background", "--json"]));
+        assert!(!accepts(&["map", "make", "--json"]));
+        assert!(!accepts(&["map", "show", "--project", "other", "--json"]));
+        assert!(!accepts(&["map", "remove", "--yes", "--background", "--json"]));
         assert!(accepts(&["helper", "stop", "w1:p2", "--json"]));
         assert!(!accepts(&["helper", "run", "anything", "--json"]));
         assert!(!accepts(&["helper", "stop", "--all", "--json"]));

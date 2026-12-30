@@ -49,7 +49,7 @@ describe("S-review · the chip on the Changes strip", () => {
 
   it("blast 10 wears careful in tr-warn; the graph is read once per scope", async () => {
     let builds = 0;
-    const api: GraphApi = { graph: async () => { builds += 1; return TEN_DEPENDENTS; }, changes: async () => [], fileChanges: () => () => {} };
+    const api: GraphApi = { graph: async () => { builds += 1; return TEN_DEPENDENTS; } };
     const opened: string[] = [];
     act(() => root.render(<ReviewChip project="ten" seat={null} path="lib/core.ts" onOpenGraph={() => opened.push("graph")} api={api} />));
     expect(chip()?.dataset.tier, "positive control: the chip mounts before the graph lands").toBe("loading");
@@ -72,7 +72,7 @@ describe("S-review · the chip on the Changes strip", () => {
   });
 
   it("three dependents in a cycle read careful; a test reads skim; a config path is not in the graph", async () => {
-    const api: GraphApi = { graph: async () => SIX_NODE_GRAPH, changes: async () => [], fileChanges: () => () => {} };
+    const api: GraphApi = { graph: async () => SIX_NODE_GRAPH };
     for (const [path, text, tier] of [
       ["lib/a.ts", "careful · 3 dependents", "careful"],
       ["test/a.test.ts", "skim · 0 dependents", "skim"],
@@ -88,7 +88,7 @@ describe("S-review · the chip on the Changes strip", () => {
   });
 
   it("a missing graft says the graph is unavailable, never a tier", async () => {
-    const api: GraphApi = { graph: async () => ({ error: "graft not installed" }), changes: async () => [], fileChanges: () => () => {} };
+    const api: GraphApi = { graph: async () => ({ error: "graft not installed" }) };
     act(() => root.render(<ReviewChip project="none" seat={null} path="lib/a.ts" onOpenGraph={() => {}} api={api} />));
     await flush();
     await flush();

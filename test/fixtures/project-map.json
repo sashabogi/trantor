@@ -1,0 +1,151 @@
+{
+  "schema": "trantor/project-map@1",
+  "project": "example-shop",
+  "madeAt": "2026-12-29T18:00:00.000Z",
+  "commit": "1111111111111111111111111111111111111111",
+  "summary": "Example Shop is a small invented online shop for dog treats: a web page people order from, a server that takes the orders, and a monthly script that imports the supplier's price list. It is made up, so the map can be tested without touching a real project.",
+  "stats": { "files": 14, "lines": 1830, "routes": 7 },
+  "parts": [
+    {
+      "id": "app",
+      "name": "The shop page",
+      "kind": "app",
+      "summary": "What the customer sees: the product list, the basket and the checkout form.",
+      "short": "The page the customer orders from.",
+      "files": 5,
+      "lines": 640,
+      "languages": [{ "name": "JavaScript", "share": 0.7 }, { "name": "TypeScript", "share": 0.3 }],
+      "parent": null,
+      "changed": 1
+    },
+    {
+      "id": "server",
+      "name": "The order server",
+      "kind": "server",
+      "summary": "Takes the orders the page sends, checks them, stores them and asks the payment service to charge the card.",
+      "short": "Takes orders, checks stock and charges the card.",
+      "files": 5,
+      "lines": 950,
+      "languages": [{ "name": "JavaScript", "share": 1 }],
+      "parent": null,
+      "changed": 1
+    },
+    {
+      "id": "shared",
+      "name": "Shared order rules",
+      "kind": "library",
+      "summary": "Code both the page and the server use, like the list of treat sizes and the basket total.",
+      "short": "Rules both page and server use.",
+      "files": 2,
+      "lines": 150,
+      "languages": [{ "name": "TypeScript", "share": 1 }],
+      "parent": null,
+      "changed": 0
+    },
+    {
+      "id": "warehouse",
+      "name": "The stock room",
+      "kind": "library",
+      "summary": "Tracks how many bags of each treat are left, so the page can say \"sold out\".",
+      "short": "Counts the bags left of each treat.",
+      "files": 1,
+      "lines": 90,
+      "languages": [{ "name": "Rust", "share": 1 }],
+      "parent": "server",
+      "changed": 0
+    },
+    {
+      "id": "prices",
+      "name": "The price list",
+      "kind": "data",
+      "summary": "The supplier's prices, kept as a table the import script refreshes once a month.",
+      "short": "The supplier's prices as a table.",
+      "files": 1,
+      "lines": 60,
+      "languages": [{ "name": "Python", "share": 1 }],
+      "parent": null,
+      "changed": 0
+    },
+    {
+      "id": "import-script",
+      "name": "The price-list importer",
+      "kind": "tool",
+      "summary": "A small script run by hand once a month: it reads the supplier's file and rewrites the price list.",
+      "short": "Monthly refresh of the price table.",
+      "files": 1,
+      "lines": 30,
+      "languages": [{ "name": "Python", "share": 1 }],
+      "parent": null,
+      "changed": 0
+    },
+    {
+      "id": "payments-example",
+      "name": "The payment service",
+      "kind": "outside",
+      "summary": "A service run by another company that charges the customer's card; the shop only hears whether it worked.",
+      "short": "Charges the card, run by another company.",
+      "files": null,
+      "lines": null,
+      "languages": [],
+      "parent": null,
+      "changed": 0
+    }
+  ],
+  "files": [
+    { "path": "web/src/pages/catalog.jsx", "part": "app", "name": "The product list page", "summary": "Shows every treat with a price and an \"add to basket\" button." },
+    { "path": "web/src/pages/basket.jsx", "part": "app", "name": "The basket page", "summary": "Shows what is in the basket and the total." },
+    { "path": "web/src/pages/checkout.jsx", "part": "app", "name": "The checkout page", "summary": "The form for the address and card, and the button that places the order." },
+    { "path": "web/src/api.js", "part": "app", "name": "The page's line to the server", "summary": "Sends the order to the server and shows whether it worked." },
+    { "path": "web/src/styles.css", "part": "app", "name": "The shop's look", "summary": "Colours, fonts and spacing for the whole page." },
+    { "path": "server/index.mjs", "part": "server", "name": "The server's front door", "summary": "Listens for requests and hands each one to the right handler." },
+    { "path": "server/orders.mjs", "part": "server", "name": "The order book", "summary": "Takes an order, checks it, saves it and asks for the card to be charged." },
+    { "path": "server/payments.mjs", "part": "server", "name": "The card charges", "summary": "Talks to the payment service; never sees the card number itself." },
+    { "path": "server/email.mjs", "part": "server", "name": "The order emails", "summary": "Sends the \"your order is on its way\" email." },
+    { "path": "shared/cart.mjs", "part": "shared", "name": "The basket total", "summary": "Adds up the basket the same way on the page and in the server." },
+    { "path": "shared/treats.mjs", "part": "shared", "name": "The treat list", "summary": "The names, sizes and prices of every treat, in one place." },
+    { "path": "server/stock/src/lib.rs", "part": "warehouse", "name": "The stock room", "summary": "Counts the bags left of each treat and answers \"how many\" questions fast." },
+    { "path": "data/prices.py", "part": "prices", "name": "The price table", "summary": "The current supplier prices, one line per treat." },
+    { "path": "tools/import_prices.py", "part": "import-script", "name": "The price-list importer", "summary": "Reads the supplier's spreadsheet and rewrites the price table." }
+  ],
+  "links": [
+    { "from": "app", "to": "server", "kind": "uses", "count": 3, "examples": [{ "from": "web/src/api.js", "to": "server/orders.mjs", "line": 12 }] },
+    { "from": "app", "to": "shared", "kind": "uses", "count": 4, "examples": [{ "from": "web/src/pages/basket.jsx", "to": "shared/cart.mjs", "line": 3 }] },
+    { "from": "server", "to": "shared", "kind": "uses", "count": 2, "examples": [{ "from": "server/orders.mjs", "to": "shared/treats.mjs", "line": 5 }] },
+    { "from": "server", "to": "warehouse", "kind": "calls", "count": 2, "examples": [{ "from": "server/orders.mjs", "to": "server/stock/src/lib.rs", "line": 40 }] },
+    { "from": "server", "to": "payments-example", "kind": "uses", "count": 1, "examples": [{ "from": "server/payments.mjs", "to": "payments.example.test", "line": 8 }] },
+    { "from": "import-script", "to": "prices", "kind": "stores", "count": 1, "examples": [{ "from": "tools/import_prices.py", "to": "data/prices.py", "line": 21 }] }
+  ],
+  "flows": [
+    {
+      "id": "order",
+      "title": "Placing an order",
+      "steps": [
+        { "from": "app", "to": "server", "text": "The checkout page sends the order to the server." },
+        { "from": "server", "to": "warehouse", "text": "The server asks the stock room if enough bags are left." },
+        { "from": "server", "to": "payments-example", "text": "The server asks the payment service to charge the card." },
+        { "from": "server", "to": "server", "text": "The order is saved and a confirmation email is sent." }
+      ]
+    },
+    {
+      "id": "price-update",
+      "title": "Refreshing the prices",
+      "steps": [
+        { "from": "import-script", "to": "prices", "text": "Someone runs the importer by hand once a month." },
+        { "from": "import-script", "to": "prices", "text": "It reads the supplier's file and rewrites the price table." },
+        { "from": "prices", "to": "shared", "text": "The page and server read the new prices from the shared list." }
+      ]
+    }
+  ],
+  "recent": [
+    {
+      "title": "Sold-out treats",
+      "text": "The page now shows \"sold out\" when the stock room says nothing is left.",
+      "at": "2026-12-27T10:00:00.000Z",
+      "commits": ["2222222"],
+      "files": ["web/src/pages/catalog.jsx", "server/orders.mjs"]
+    }
+  ],
+  "missing": [
+    { "part": "app", "why": "The tests for the checkout form were not read: the test folder has no git history in the copy this map was made from." }
+  ]
+}
