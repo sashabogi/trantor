@@ -154,6 +154,9 @@ export function sendMessage(ctx, auth, b, recorder, settleAs = "answered") {
       text, message: msg.id, from: msg.from, by: recorder?.by });
   }
   ctx.duty?.wakeForAnswer?.(msg);
+  if (auth?.identity?.kind === "human" && !auth.warning && msg.project) {
+    ctx.live?.settleFromChat?.(msg.project, text, { by: msg.from, at: msg.ts, requestId: request });
+  }
   const result = { ok: true, id: msg.id };
   if (answers && b.to !== msg.to) result.to = msg.to;
   if (msg.to !== "all" && msg.wake !== false && (msg.kind === "contract" || hasContractText(msg.text))) {

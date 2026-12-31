@@ -46,13 +46,14 @@ function Stage({ item, entry, open, page }: { item: LiveItem; entry?: LiveEntry;
     {plays(entry) && <PlayBar player={player} name={entry.title} quiet={{ muted, change: setMuted }} />}</>;
 }
 type VersionsProps = { item: LiveItem; versions: LiveVersion[]; shown?: LiveVersion; api: LiveApi; form: string; pick: (version: LiveVersion) => void; compare: (version: LiveVersion) => void };
-function Versions({ item, versions, shown, api, form, pick, compare }: VersionsProps) {
+function Versions({ item, versions, shown, api, form, pick, compare, sectionRef }: VersionsProps & { sectionRef?: React.RefObject<HTMLElement | null> }) {
   const current = currentVersion(item, versions);
-  return <section className="live-versions" aria-label="Versions"><h3>Versions <span>{versions.length > 1 ? `${versions.length}, newest first` : versions.length}</span></h3>
+  return <section ref={sectionRef} className="live-versions" aria-label="Versions"><h3>Versions <span>{versions.length > 1 ? `${versions.length}, newest first` : versions.length}</span></h3>
     <ul>{versions.map(version => {
       const entry = inForm(version, form), has = item.inApp?.version === version.version;
+      const addedAfter = version.entries.some(e => e.afterApproval);
       return <li key={version.version} data-shown={version === shown || undefined}><button aria-pressed={version === shown} aria-label={`Show version ${version.version}`} onClick={() => pick(version)}><LiveThumb api={api} project={item.project} id={item.id} entry={entry} poster={entry && posterOf(item, entry)} kind={item.kind} /></button>
-        <div><p><strong>Version {version.version}</strong>{version === current && <em>Current</em>}<small>{dayTime(version.madeAt)}</small></p>
+        <div><p><strong>Version {version.version}</strong>{version === current && <em>Current</em>}<small>{dayTime(version.madeAt)}{addedAfter ? " · Added after your yes" : ""}</small></p>
           {(version.changed || entry) && <p>{version.changed || entry?.title}</p>}{item.inApp && <small>{has ? `In the app since build ${item.inApp.build}` : "Not in the app"}</small>}{version === current && <MarkText mark={item.mark} />}
           {version !== current && <button aria-label={`Compare version ${version.version} with version ${current.version}`} onClick={() => compare(version)}><Icon icon={Columns2} size={14} /> Compare</button>}</div></li>;
     })}</ul></section>;
@@ -63,9 +64,10 @@ function Parts({ item, api, open }: { item: LiveItem; api: LiveApi; open: OpenLa
   return <details className="live-parts" open={shown} onToggle={e => setShown(e.currentTarget.open)}><summary>Made from {countOf(parts.length, "file")}</summary>
     {shown && <ul>{parts.map(part => <li key={part.id}>{opensLarge(part) ? <button aria-label={`Open ${part.title} large`} aria-haspopup="dialog" onClick={e => open(part, e.currentTarget)}><LiveThumb api={api} project={item.project} id={item.id} entry={part} poster={posterOf(item, part)} /></button> : <div className="live-frame"><LiveAsset item={item} entry={part} /></div>}<span>{part.title}</span></li>)}</ul>}</details>;
 }
-export type ThingProps = { item: LiveItem; api: LiveApi; actions: LiveActions; project: string; library: boolean; reload: () => void; browser?: ReactNode; back?: () => void; widen: () => void };
-export function LiveThing({ item, api, actions, project, library, reload, browser, back, widen }: ThingProps) {
+export type ThingProps = { item: LiveItem; api: LiveApi; actions: LiveActions; project: string; library: boolean; reload: () => void; browser?: ReactNode; back?: () => void; backLabel?: string; widen: () => void };
+export function LiveThing({ item, api, actions, project, library, reload, browser, back, backLabel, widen }: ThingProps) {
   const body = useRef<HTMLDivElement>(null);
+  const versionsRef = useRef<HTMLElement>(null);
   const [picked, setPicked] = useState<number | null>(null), [form, setForm] = useState("wide"), [against, setAgainst] = useState<number | null>(null);
   const versions = versionsOf(item), current = currentVersion(item, versions), shown = versions.find(v => v.version === picked) ?? current;
   // Before there is a version, the newest file it is made from stands for it.
@@ -76,9 +78,10 @@ export function LiveThing({ item, api, actions, project, library, reload, browse
   const page = item.kind === "page" && newest && item.url ? <LivePage item={item}>{browser}</LivePage> : undefined;
   const show = (version: LiveVersion) => { setPicked(version === current ? null : version.version); body.current?.scrollTo?.({ top: 0 }); };
   const compare = (version: LiveVersion) => { setAgainst(version.version); widen(); };
+  const seeNew = () => { versionsRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" }); };
   const other = versions.find(v => v.version === against);
   if (other && current) return <LiveCompare item={item} versions={versions} current={current} other={other} form={form} setForm={setForm} actions={actions} answer={answer} library={library} back={() => setAgainst(null)} />;
-  return <div className="live-thing" data-page={!!page || undefined}>{large.view}<header className="live-heading">{back && <button className="live-back" onClick={back}><Icon icon={ChevronLeft} size={14} />Everything in {project}</button>}
+  return <div className="live-thing" data-page={!!page || undefined}>{large.view}<header className="live-heading">{back && <button className="live-back" onClick={back}><Icon icon={ChevronLeft} size={14} />{backLabel ?? `Everything in ${project}`}</button>}
       <h2>{item.title}</h2><State item={item} />
       {(shown && shown.entries.length > 1 || entry && opensLarge(entry)) && <div className="live-forms"><FormSwitch entries={shown?.entries ?? []} shown={entry} choose={setForm} />{entry && opensLarge(entry) && <button aria-label={`Open ${entry.title} large`} aria-haspopup="dialog" onClick={e => large.open(entry, e.currentTarget)}><Icon icon={Maximize2} size={14} /> Full screen</button>}</div>}</header>
     <div ref={body} className="live-thing-body"><NearView root={body}>
@@ -87,8 +90,8 @@ export function LiveThing({ item, api, actions, project, library, reload, browse
       <Stage item={item} entry={entry} open={large.open} page={page} />
       <div className="live-below">{item.problem && <div className="live-problem"><h3>{item.problem.title}</h3>{item.problem.lines.map((line, i) => <p key={i}>{line}</p>)}</div>}
       <div className="live-about">{changed && <div><small>What changed</small><p>{changed}</p></div>}{library && shown && item.inApp !== undefined && <div><small>In the app</small><p>{appState(item.inApp, shown.version)}</p></div>}
-        <AnswerButtons item={item} entry={entry} answer={answer} actions={actions}>{!newest && current && shown && <button onClick={() => compare(shown)}><Icon icon={Columns2} size={14} /> Compare with version {current.version}</button>}</AnswerButtons></div>
-      {!!versions.length && <Versions item={item} versions={versions} shown={shown} api={api} form={form} pick={show} compare={compare} />}
+        <AnswerButtons item={item} entry={entry} answer={answer} actions={actions} onSeeNew={versions.length ? seeNew : undefined}>{!newest && current && shown && <button onClick={() => compare(shown)}><Icon icon={Columns2} size={14} /> Compare with version {current.version}</button>}</AnswerButtons></div>
+      {!!versions.length && <Versions sectionRef={versionsRef} item={item} versions={versions} shown={shown} api={api} form={form} pick={show} compare={compare} />}
       <Parts item={item} api={api} open={large.open} /><Facts item={item} />{item.kind === "job" && <PlainLog item={item} api={api} />}</div>
     </NearView></div></div>;
 }

@@ -300,6 +300,8 @@ pub fn run() {
             card_code,
             open_code,
             project_icon,
+            project_logo,
+            project_logo_prepare,
             local_sessions,
             project_sessions,
             herdr_seats,

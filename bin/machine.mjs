@@ -60,6 +60,45 @@ try {
     result = machineSelf();
     if (args.includes("--check-data")) result.check = machineCheckData(projects());
   }
+  else if (action === "keeper") {
+    // #19113: the keeper's mode — off (old rules), advise (one line), on (it chooses); the owner's
+    // own command signs with the owner key (#19280 finding 7). #19284 finding 3 / #19300 finding 1:
+    // any agent session is refused before any key is looked at; only a person's own terminal, or
+    // the app, may ask. The CLI marks are the list lib/launch-env.mjs shares with lib/new-start.mjs,
+    // plus the relay and crew marks — one list, so the next CLI's session variable is added once.
+    const { AGENT_MARKS } = await import("../lib/launch-env.mjs");
+    const AGENT_SESSION = [...AGENT_MARKS, "RELAY_SESSION", "RELAY_AGENT", "CREW_PERSONA"];
+    const hit = AGENT_SESSION.find(name => process.env[name]);
+    if (hit) {
+      const who = process.env.TRANTOR_SEAT ? `seat ${process.env.TRANTOR_SEAT}`
+        : process.env.RELAY_SESSION ? `session ${process.env.RELAY_SESSION}`
+        : process.env.CREW_PERSONA ? `seat ${process.env.CREW_PERSONA}`
+        : process.env.RELAY_AGENT ? `agent session ${process.env.RELAY_AGENT}`
+        : `agent session (${hit})`;
+      throw new Error(`trantor machine keeper is the owner's own command — ${who} cannot read or change the keeper`);
+    }
+    const { relayUrl } = await import("../hooks/lib/api.mjs");
+    const { ownerKey } = await import("../lib/identity.mjs");
+    const { sfetchJson } = await import("../lib/signed-fetch.mjs");
+    const { clearKeeperModeCache } = await import("../lib/machine-placement.mjs");
+    const hub = relayUrl();
+    const ownerId = await ownerKey(hub);
+    const [keeperArg] = args.filter(arg => arg !== "--json");
+    const call = async (path, method, payload) => {
+      const r = await sfetchJson(`${hub}${path}`, { method, identity: ownerId, payload, signal: AbortSignal.timeout(10000) });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(body.error || `HTTP ${r.status}`);
+      return body;
+    };
+    if (!keeperArg) result = { mode: (await call("/machines/keeper", "GET"))?.mode ?? "off" };
+    else if (["off", "advise", "on"].includes(keeperArg)) {
+      result = { mode: (await call("/machines/keeper/mode", "POST", { mode: keeperArg })).mode };
+      // #19284 finding 2: a flip on this computer is remembered at once — the next start asks the
+      // hub instead of trusting a stale answer for the old mode.
+      clearKeeperModeCache();
+    }
+    else throw new Error("usage: trantor machine keeper [off|advise|on] — no argument prints the mode");
+  }
   else if (action === "check") {
     result = checkMachine(value("--ssh"), undefined, { projects: projects() });
     if (!args.includes("--json")) {
@@ -135,7 +174,7 @@ try {
       machines = refreshVersions(machines);
       result = { machines, local: machineSelf(config).machine };
     }
-  } else throw new Error("usage: trantor machine setup <label> [--project <name>] [--step <id>] [--json] | script [--account <name>] [--json] | invite --device <id> --name <name> [--account <existing-user>] [--json] | check --ssh <destination> [--project <name>] [--json] | test <label> --project <name> --agent claude|codex|kimi [--json] | add --name <name> --ssh <destination> | show <label> [--json] | projects [--for <label>] [--json] | add-projects <label> --project <name>... [--json] | rename <label> --name <name> [--json] | update <label> [--json] | list [--tailnet] | remove <label> | heartbeat install|status|uninstall");
+  } else throw new Error("usage: trantor machine setup <label> [--project <name>] [--step <id>] [--json] | script [--account <name>] [--json] | invite --device <id> --name <name> [--account <existing-user>] [--json] | check --ssh <destination> [--project <name>] [--json] | test <label> --project <name> --agent claude|codex|kimi [--json] | add --name <name> --ssh <destination> | show <label> [--json] | projects [--for <label>] [--json] | add-projects <label> --project <name>... [--json] | rename <label> --name <name> [--json] | update <label> [--json] | list [--tailnet] | remove <label> | keeper [off|advise|on] | heartbeat install|status|uninstall");
   if (!["invite", "setup", "test", "add-projects", "update"].includes(action) && (action !== "check" || args.includes("--json"))) console.log(JSON.stringify({ ok: true, ...result }));
 } catch (error) {
   const failure = { ok: false, reason: error.message };

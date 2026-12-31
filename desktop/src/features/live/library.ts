@@ -1,15 +1,23 @@
 /* eslint-disable anti-slop/no-runtime-typeof -- This decoder validates untrusted JSON at the signed hub boundary. */
 import type { JsonValue } from "../../shared/api/client";
-import { dayTime, displayEntries, markOf, numberOf, parseEntry, parseInApp, posterOf, record, textOf, type InApp, type LiveEntry, type LiveItem, type LiveMark } from "./model";
+import { dayTime, displayEntries, markOf, numberOf, parseChatAnswer, parseEntry, parseInApp, parsePutAway, posterOf, putAwayReasonOf, record, textOf, type InApp, type LiveChatAnswer, type LiveEntry, type LiveItem, type LiveMark, type LivePutAway, type PutAwayReason } from "./model";
 
 /** One thing in the library: what it is now, without its history. */
 export type LibraryItem = {
   id: string; title: string; by: string; kind: LiveItem["kind"]; state: LiveItem["state"]; group: string;
-  mark: LiveMark | null; updatedAt: number; versions: number; files: number; current: LiveEntry | null; poster: LiveEntry | null;
+  mark: LiveMark | null; markAt?: number; updatedAt: number; versions: number; files: number; current: LiveEntry | null; poster: LiveEntry | null;
   /** Undefined when the hub says nothing about the app. */
   inApp?: InApp | null;
+  putAway?: LivePutAway | null; chatAnswer?: LiveChatAnswer | null; waitReason?: string; newSinceApproval?: number; newSincePutAway?: number;
 };
-export type LibraryCounts = { groups: { name: string; count: number }[]; marks: Record<LiveMark, number> };
+export type LibraryCounts = { groups: { name: string; count: number }[]; marks: Record<LiveMark, number>; putAway?: number };
+export type TidyItem = {
+  project: string; id: string; title: string; by: string; kind: LiveItem["kind"];
+  updatedAt: number; endedAt: number | null; mark: LiveMark | null; markAt: number | null;
+  reason: PutAwayReason; reasonAt: number | null; detail: string; files: number;
+  current: LiveEntry | null; poster: LiveEntry | null;
+};
+export type TidyPreview = { items: TidyItem[]; total: number; projects: number };
 export type LibraryPage = { items: LibraryItem[]; page: number; pages: number; total: number; counts: LibraryCounts };
 export type LibraryFilter = { q: string; group: string; mark: LiveMark | ""; app: "" | "in" | "out"; all?: boolean };
 export const NO_FILTER: LibraryFilter = { q: "", group: "", mark: "", app: "", all: false };
@@ -23,16 +31,44 @@ function parseItem(value: JsonValue): LibraryItem | null {
   const v = record(value), kind = textOf(v.kind), state = textOf(v.state);
   if (!textOf(v.id) || (kind !== "model" && kind !== "job" && kind !== "media" && kind !== "page") || (state !== "running" && state !== "done" && state !== "stopped")) return null;
   const current = parseEntry(v.current ?? null);
-  return { id: textOf(v.id), title: textOf(v.title).trim() || current?.title || "Without a name", by: textOf(v.by), kind, state, group: textOf(v.group) || OTHER,
+  const item: LibraryItem = { id: textOf(v.id), title: textOf(v.title).trim() || current?.title || "Without a name", by: textOf(v.by), kind, state, group: textOf(v.group) || OTHER,
     mark: markOf(v.mark), updatedAt: numberOf(v.updatedAt), versions: numberOf(v.versions), files: numberOf(v.files), current, poster: parseEntry(v.poster ?? null), inApp: parseInApp(v.inApp) };
+  if (typeof v.markAt === "number") item.markAt = numberOf(v.markAt);
+  const putAway = parsePutAway(v.putAway);
+  if (putAway !== undefined) item.putAway = putAway;
+  const chatAnswer = parseChatAnswer(v.chatAnswer);
+  if (chatAnswer !== undefined) item.chatAnswer = chatAnswer;
+  if (v.waitReason !== undefined) item.waitReason = textOf(v.waitReason);
+  if (typeof v.newSinceApproval === "number") item.newSinceApproval = numberOf(v.newSinceApproval);
+  if (typeof v.newSincePutAway === "number") item.newSincePutAway = numberOf(v.newSincePutAway);
+  return item;
 }
 /** Null for an answer that is no library. */
 export function parseLibrary(value: JsonValue): LibraryPage | null {
   const v = record(value), counts = record(v.counts ?? null), marks = record(counts.marks ?? null);
   if (!Array.isArray(v.items) || typeof v.total !== "number") return null;
   const groups = Object.entries(record(counts.groups ?? null)).map(([name, count]) => ({ name, count: numberOf(count) })).filter(g => g.count > 0);
-  return { items: v.items.flatMap(item => parseItem(item) ?? []), page: Math.max(1, numberOf(v.page)), pages: Math.max(1, numberOf(v.pages)), total: v.total,
-    counts: { groups: groups.sort(byGroup), marks: { waits: numberOf(marks.waits), approved: numberOf(marks.approved), old: numberOf(marks.old) } } };
+  const parsedCounts: LibraryCounts = { groups: groups.sort(byGroup), marks: { waits: numberOf(marks.waits), approved: numberOf(marks.approved), old: numberOf(marks.old) } };
+  if (typeof counts.putAway === "number") parsedCounts.putAway = numberOf(counts.putAway);
+  return { items: v.items.flatMap(item => parseItem(item) ?? []), page: Math.max(1, numberOf(v.page)), pages: Math.max(1, numberOf(v.pages)), total: v.total, counts: parsedCounts };
+}
+export function parseTidyPreview(value: JsonValue): TidyPreview | null {
+  const v = record(value);
+  if (!Array.isArray(v.items) || typeof v.total !== "number") return null;
+  const items: TidyItem[] = [];
+  for (const raw of v.items) {
+    const r = record(raw);
+    const kind = textOf(r.kind), reason = putAwayReasonOf(r.reason);
+    if (!textOf(r.id) || !textOf(r.project) || !reason) continue;
+    if (kind !== "model" && kind !== "job" && kind !== "media" && kind !== "page") continue;
+    items.push({
+      project: textOf(r.project), id: textOf(r.id), title: textOf(r.title) || "Without a name", by: textOf(r.by), kind,
+      updatedAt: numberOf(r.updatedAt), endedAt: numberOf(r.endedAt) || null, mark: markOf(r.mark),
+      markAt: numberOf(r.markAt) || null, reason, reasonAt: numberOf(r.reasonAt) || null, detail: textOf(r.detail),
+      files: numberOf(r.files), current: parseEntry(r.current ?? null), poster: parseEntry(r.poster ?? null),
+    });
+  }
+  return { items, total: v.total, projects: typeof v.projects === "number" ? v.projects : new Set(items.map(i => i.project)).size };
 }
 
 export const filtered = (f: LibraryFilter) => !!(f.group || f.mark || f.app || f.q.trim() || f.all);

@@ -318,6 +318,7 @@ function pruneMachinesHealth() {
       markDirty();
       appendEvent("chat.prompt.queued", project, p.by, { promptId: p.id, kind: "answer", toolId, text: text.slice(0, EVENT_TEXT_MAX) });
       pushEventToStreams({ ts: p.ts, type: "chat.prompt", id: p.id, project });
+      ctx.live?.settleFromChat?.(project, text, { by: p.by, at: p.ts, requestId: String(b.requestId || "").slice(0, 120) });
       return json(res, 200, { id: p.id, status: "queued" });
     }
 
@@ -554,6 +555,9 @@ function pruneMachinesHealth() {
         { promptId: p.id, text: text.slice(0, EVENT_TEXT_MAX), attachments: p.attachments.length });
       else appendEvent("chat.prompt.queued", project, p.by, { promptId: p.id, text: text.slice(0, EVENT_TEXT_MAX) });
       pushEventToStreams({ ts: p.ts, type: "chat.prompt", id: p.id, project });
+      if (b.liveButton !== true) {
+        ctx.live?.settleFromChat?.(project, text, { by: p.by, at: p.ts, requestId: String(b.requestId || "").slice(0, 120) });
+      }
       return json(res, 200, { id: p.id, status: "queued" });
     }
 

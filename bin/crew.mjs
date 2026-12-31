@@ -21,12 +21,16 @@ import { epochMs, failedAgents, verifyCrew } from "./crew/verify.mjs";
 import { guardCrossProjectUp, noProjectLine } from "./crew/worktrees.mjs";
 import { preflightFirstSeat } from "./crew/preflight.mjs";
 import { resolveAgentLaunchSpecs } from "../lib/agent-preferences.mjs";
-import { machineSelf } from "../lib/machines.mjs";
+import { machineSelf, isLocalMachine } from "../lib/machines.mjs";
 import { machineLabel } from "../lib/machine-label.mjs";
-import { seatPlacement } from "../lib/seat-placement.mjs";
+import { seatPlacement, configuredMachine } from "../lib/seat-placement.mjs";
+import { keeperModeFromHealth, placeFromHub, refreshStaleBeat, reportPlacement } from "../lib/machine-placement.mjs";
+import { noneLine } from "../lib/run/place.mjs";
+
+const oneLine = text => String(text || "").replace(/\s+/g, " ").trim();
 import { busConfig } from "./crew/remote-down.mjs";
 import { namesElsewhere, takeMachine, upElsewhere, remoteOccupied } from "./crew/remote-up.mjs";
-import { seatLivingHere, seatsOn, upArgs, upThereOrHere } from "./crew/placed-up.mjs";
+import { seatLivingHere, seatsOn, upArgs, upThereOrHere, startThereAskedTwice } from "./crew/placed-up.mjs";
 import { checkSeatsHere } from "./crew/up-checks.mjs";
 import { readConfig, checkoutFor, hostId } from "../lib/project.mjs";
 import { JOBS } from "../lib/machine-test/run.mjs";
@@ -123,10 +127,11 @@ function connect() {
   call(process.execPath, [join(ctx.root, "bin/connect.mjs")], { env: ctx.env, cwd: ctx.dir });
 }
 
-// Names in use for this project, here and on the machines this one knows.
-async function namesInUse(options, mustKnowElsewhere) {
+// Names in use for this project, here and on the machines this one knows. {hereOnly}: names on
+// other machines do not occupy a local name — the hub's identity claim decides a real clash.
+async function namesInUse(options, mustKnowElsewhere, hereOnly = false) {
   const occupied = readRows(ctx).filter(row => row.project === ctx.project).map(row => row.persona);
-  if (ctx.dry) return occupied;
+  if (ctx.dry || hereOnly) return occupied;
   if (overSsh) return [...occupied, ...await remoteOccupied({ ...ctx, requested: options.persona })];
   try { return [...occupied, ...await namesElsewhere(ctx)]; }
   catch (error) {
@@ -136,7 +141,7 @@ async function namesInUse(options, mustKnowElsewhere) {
   }
 }
 
-async function runUp(options, { mustKnowElsewhere = false } = {}) {
+async function runUp(options, { mustKnowElsewhere = false, namesHereOnly = false } = {}) {
   options = normalizeUpSeat(options);
   const requested = resolveAgentLaunchSpecs(options.specs, readConfig());
   options.specs = requested.specs;
@@ -163,7 +168,7 @@ async function runUp(options, { mustKnowElsewhere = false } = {}) {
   if (noProject) console.log(noProject);
   // #7760: build once in the first seat's worktree before any seat gets a contract.
   const skipped = [], unresolved = [];
-  const occupied = await namesInUse(options, mustKnowElsewhere);
+  const occupied = await namesInUse(options, mustKnowElsewhere, namesHereOnly);
   const claimed = [];
   try {
     for (const spec of options.specs) {
@@ -237,6 +242,18 @@ async function startOnDefault(options, machine) {
   return { code: placed.ok ? 0 : 1, result: { ...jsonResult(placed.ok ? 0 : 1), ...placed } };
 }
 
+// #19113: a hub-chosen machine: the start either happens there or nowhere — never here as a fallback.
+async function startOnHubMachine(options, machine) {
+  const specs = resolveAgentLaunchSpecs(options.specs, readConfig()).specs;
+  if (!specs.length) return { ok: false, machine, reason: "no enabled agents in these specs" };
+  return upThereOrHere({
+    machine, specs, allowHere: false,
+    // fallback=true: the CLI is proven before the start goes out, and the other machine is ordered
+    // to refuse a signed-out agent instead of starting it (so the doubt is asked twice).
+    there: group => startThereAskedTwice(machine, upArgs({ ...options, specs: group }), (m, a) => startThere(m, a, true)),
+  });
+}
+
 function explainPlace(place, config, asked) {
   if (place.machine) console.log(`[crew] dry run: a live start would go to ${place.machine} (${place.why}); this prints the launch on this machine`);
   else if (place.meant) console.error(`[crew] starting here: ${place.why}`);
@@ -277,14 +294,231 @@ async function up(args) {
     return { code: 0, result: { ...result, seats: seatsOn(result.seat, asked.machine) } };
   }
   const config = busConfig(ctx);
+  // #19113: the hub states the keeper mode in /health (no identity); a 300 ms question on a cold
+  // cache, a five-minute memory after. #19281 finding 2: no question at all when the answer cannot
+  // matter — every pin below is the set upKeeper itself treats as pinned, so the legacy path it
+  // falls into is the same. A warm cache answers everything else without network.
+  const seatHere = seatLivingHere(ctx, options);
+  const earlyPlace = seatPlacement({ asked: asked.local ? "here" : "", env: ctx.env, project: ctx.project, config, seatHere });
+  const pinnedHere = !earlyPlace.machine && !earlyPlace.meant && /names this machine|TRANTOR_UP_HERE|already belongs/.test(earlyPlace.why);
+  const keeperMode = pinnedHere ? "off" : await keeperModeFromHealth({ project: ctx.project, hub: ctx.hub });
+  let hubFailed = "";
+  if (keeperMode === "on") {
+    const kept = await upKeeper(options, asked, config, reason => { hubFailed = reason; });
+    if (kept) return kept;
+  }
+  let result;
+  try {
+    result = await upLegacy(options, asked, config, hubFailed);
+  } finally {
+    // Advise: the old path decided and started first; only after it, one dry ask (1 s, nothing
+    // held) says what the keeper would have chosen — also when the start itself went wrong. No
+    // answer, no line — advice never reads as an error and never changes the start.
+    if (keeperMode === "advise" && !asked.local && !overSsh && ctx.env.TRANTOR_UP_HERE !== "1") await printSeatAdvice(options, config).catch(() => {});
+  }
+  return result;
+}
+
+// The pre-keeper path, verbatim: the default machine, else here, with the old lines.
+async function upLegacy(options, asked, config, hubFailed = "") {
   const place = seatPlacement({ asked: asked.local ? "here" : "", env: ctx.env, project: ctx.project, config, seatHere: seatLivingHere(ctx, options) });
+  if (hubFailed) console.error(`[crew] the hub could not place the seat: ${hubFailed}`);
   if (place.machine && !ctx.dry) return startOnDefault(options, place.machine);
   explainPlace(place, config, asked.local);
+  // A failed hub answer never lands the seat here by itself: only a person or the settings naming
+  // this computer starts it here; with no machine named anywhere, nothing starts and the line says so.
+  if (hubFailed && !ctx.dry && !place.machine && !/names this machine|TRANTOR_UP_HERE|already belongs/.test(place.why)) {
+    console.error(`[crew] nothing was started: ${place.why} — name a machine with --machine or set seatMachine`);
+    return { code: 1, result: { ...jsonResult(1), ok: false, reason: `the hub could not place the seat: ${hubFailed}; ${place.why}` } };
+  }
   const code = await runUp(options);
   if (code || ctx.dry) return { code };
   const placed = { seats: seatsOn(resultSeat, thisMachine()), why: place.why };
   if (place.meant) placed.fallbackReason = place.why;
   return { code, result: jsonResult(code, placed) };
+}
+
+// Advise: one dry ask per agent, answered within 1 s in all, holding nothing — a line per agent,
+// said only after the start the old rules already made. #19281 finding 4: the ask NAMES the agent,
+// so a machine that cannot run that agent is never proposed for it.
+async function printSeatAdvice(options, config) {
+  const specs = resolveAgentLaunchSpecs(options.specs, readConfig()).specs;
+  if (!specs.length) return;
+  const agentOf = spec => String(spec).split(":")[0];
+  const groups = [];
+  for (const spec of specs) {
+    const group = groups.find(one => one.agent === agentOf(spec));
+    if (group) group.specs.push(spec);
+    else groups.push({ agent: agentOf(spec), specs: [spec] });
+  }
+  const noneMachines = [];
+  const planByAgent = new Map();
+  await Promise.all(groups.map(async group => {
+    const answer = await placeFromHub(ctx.project, { kind: "seat", agent: group.agent, count: group.specs.length,
+      prefer: configuredMachine(ctx.project, config).machine, dry: true, timeoutMs: 1000 }).catch(() => null);
+    if (!answer?.ok) return;
+    const plan = answer.advisory ? answer.advice : answer;
+    planByAgent.set(group.agent, plan);
+    if (plan.none) noneMachines.push(...(plan.machines ?? []));
+  }));
+  if (!planByAgent.size) return;
+  // The i-th seat of an agent is the i-th placement for that agent — counted, not looked up:
+  // identical specs ("codex codex") are one string twice, and indexOf would find the first every
+  // time, naming one machine twice where the keeper spread two (#19284 finding 4).
+  const taken = new Map();
+  const parts = specs.map(spec => {
+    const agent = agentOf(spec);
+    const plan = planByAgent.get(agent);
+    const at = plan ? (taken.get(agent) ?? 0) : -1;
+    taken.set(agent, at + 1);
+    return `${agent} on ${plan?.placements?.[at]?.machine ?? "no machine"}`;
+  });
+  console.error(`[crew] the keeper would have chosen ${parts.join(", ")}${noneMachines.length ? ` (${noneLine(noneMachines)})` : ""} — nothing was held`);
+}
+
+// #19113 (mode "on" only): no machine named — the keeper chooses; the configured seatMachine is a
+// preference, and another machine refusing never starts the seat here silently. Pins (over ssh,
+// TRANTOR_UP_HERE=1, a seat already living here) start where they are, before the hub is asked.
+// Returns the outcome, or null when the keeper did not decide and the usual path below must run.
+async function upKeeper(options, asked, config, onHubFailed) {
+  const livingHere = seatLivingHere(ctx, options);
+  const pinned = asked.local || overSsh || livingHere || ctx.env.TRANTOR_UP_HERE === "1";
+  // #19274 L: a dry run says what the keeper would do, not "starting here". The ask carries
+  // {dry:true}, so it holds no slot; when the hub cannot answer, the usual dry-run line stands.
+  if (ctx.dry) {
+    if (pinned) return null;
+    const specs = resolveAgentLaunchSpecs(options.specs, readConfig()).specs;
+    const agent = String(specs[0] || "").split(":")[0];
+    if (specs.length && agent) {
+      const answer = await placeFromHub(ctx.project, { kind: "seat", agent, count: specs.length, prefer: configuredMachine(ctx.project, config).machine, dry: true })
+        .catch(() => null);
+      const planned = answer?.advisory ? answer.advice.placements : answer?.ok ? answer.placements : null;
+      if (planned?.length) {
+        console.error(`[crew] dry run: the keeper would start ${specs.map((spec, i) => `${String(spec).split(":")[0]} on ${planned[i]?.machine ?? "no machine"}`).join(", ")}; nothing starts`);
+        return { code: 0, result: { ...jsonResult(0), dryRun: true,
+          seats: specs.map((spec, i) => ({ seat: String(spec).split(":")[0], machine: planned[i]?.machine ?? "" })) } };
+      }
+    }
+    return null;
+  }
+  if (pinned) return null;
+  const prefer = configuredMachine(ctx.project, config).machine;
+  // The keeper only knows machines that beat: a configured default it reads as "away" is probed
+  // over SSH first (the old rules), the fresh sample posted as a beat — said with its reason.
+  const refreshed = await refreshStaleBeat(ctx.project, prefer).catch(() => ({ state: "unknown" }));
+  if (refreshed.state === "probed") console.error(`[crew] ${prefer} had no fresh heartbeat — probed over SSH: ${refreshed.now}; the keeper judges it on the fresh beat`);
+  else if (refreshed.state === "away" && refreshed.now) console.error(`[crew] ${prefer} has no fresh heartbeat — probed over SSH: ${refreshed.now}`);
+  // One placement per seat: spec i starts on placements[i].machine. A machine that refuses its
+  // seat never sees the rest (no twin of a seat that already runs), and the keeper is asked
+  // again for exactly the seats still waiting.
+  let remaining = resolveAgentLaunchSpecs(options.specs, readConfig()).specs;
+  const started = [];
+  const tried = [];
+  let answer = null;
+  let hubAnswered = false;
+  const agentOf = spec => String(spec).split(":")[0];
+  while (remaining.length) {
+    const agent = agentOf(remaining[0]);
+    // D of #19274: each agent is judged on its own — a machine that refuses claude still takes
+    // codex, and a refusal counts against the machine only for the agent it refused.
+    const group = remaining.filter(spec => agentOf(spec) === agent);
+    const rest = remaining.filter(spec => agentOf(spec) !== agent);
+    answer = await placeFromHub(ctx.project, { kind: "seat", agent, count: group.length, prefer, exclude: tried.filter(row => row.agent === agent).map(row => row.machine) });
+    if (!answer.ok) {
+      if (answer.failed) onHubFailed(answer.reason);   // the usual path below says it — a failed answer never starts a seat here by itself
+      return null;   // hub away (an older hub or no answer): the usual path below.
+    }
+    // An advisory answer to an on-mode ask (the mode flipped mid-flight): the usual path decides.
+    if (answer.advisory) return null;
+    hubAnswered = true;
+    const placements = answer.placements ?? [];
+    const nextGroup = [];
+    const localRuns = [];
+    let offered = 0;
+    for (let i = 0; i < group.length; i += 1) {
+      const spec = group[i];
+      const p = placements[i];
+      if (!p) { nextGroup.push(spec); continue; }
+      if (tried.some(row => row.machine === p.machine && row.agent === agent)) { nextGroup.push(spec); continue; }
+      offered += 1;
+      if (isLocalMachine(p.machine, config)) {
+        console.log(`[crew] the hub chose this machine (${p.machine})`);
+        localRuns.push({ spec, reservation: p.reservation });
+        continue;
+      }
+      const result = await startOnHubMachine({ ...options, specs: [spec] }, p.machine)
+        .catch(error => ({ ok: false, reason: error.message, nothingStarted: error.nothingStarted === true }));
+      if (result.ok) {
+        started.push(...seatsOn(result.seat, p.machine));
+        await reportPlacement(ctx.project, p.reservation?.id).catch(() => {});
+        continue;
+      }
+      // A seat may have started there: stop everything — never a next machine, never here.
+      // The seats not yet tried keep no slot: their reservations go back at once (#19274 K).
+      if (result.uncertain) {
+        await Promise.all(placements.slice(i + 1).map(rest => reportPlacement(ctx.project, rest.reservation?.id, { failed: true, reason: "the start broke off" }))).catch(() => {});
+        return { code: 1, result: { ...jsonResult(1), ok: false, seat: started.map(row => row.seat).join(","), reason: `${p.machine}: ${result.reason || "the start gave no answer; a seat may be running there"}` } };
+      }
+      if (result.nothingStarted !== true && !Array.isArray(result.refused)) {
+        await Promise.all(placements.slice(i + 1).map(rest => reportPlacement(ctx.project, rest.reservation?.id, { failed: true, reason: "the start broke off" }))).catch(() => {});
+        return { code: 1, result: { ...jsonResult(1), ok: false, seat: started.map(row => row.seat).join(","), reason: `${p.machine}: ${result.reason || "the start gave no answer; a seat may be running there"}` } };
+      }
+      // A partial start (a seat already runs there) never continues on another machine: the
+      // rest would twin it. The untried seats' reservations go back at once (#19274 K).
+      if (Array.isArray(result.seats) && result.seats.length) {
+        await reportPlacement(ctx.project, p.reservation?.id).catch(() => {});
+        await Promise.all(placements.slice(i + 1).map(rest => reportPlacement(ctx.project, rest.reservation?.id, { failed: true, reason: "the start broke off" }))).catch(() => {});
+        const all = [...started, ...result.seats];
+        return { code: 1, result: { ...jsonResult(1), ok: false, seat: all.map(row => row.seat).join(","), reason: `${p.machine}: started ${result.seats.map(row => row.seat).join(", ")}, but the start broke off; nothing else was started anywhere` } };
+      }
+      tried.push({ machine: p.machine, agent, reason: oneLine(result.reason) || "it gave no reason" });
+      await reportPlacement(ctx.project, p.reservation?.id, { failed: true, reason: tried.at(-1).reason }).catch(() => {});
+      nextGroup.push(spec);
+    }
+    if (localRuns.length) {
+      let code = 0;
+      try { code = await runUp({ ...options, specs: localRuns.map(one => one.spec) }, { namesHereOnly: true }); }
+      catch (error) {
+        const report = mayHaveStarted ? {} : { failed: true, reason: error.message };
+        await Promise.all(localRuns.map(one => reportPlacement(ctx.project, one.reservation?.id, report))).catch(() => {});
+        throw error;
+      }
+      if (code === 0) {
+        started.push(...seatsOn(resultSeat, thisMachine()));
+        await Promise.all(localRuns.map(one => reportPlacement(ctx.project, one.reservation?.id))).catch(() => {});
+      } else {
+        const report = mayHaveStarted ? {} : { failed: true, reason: "the start here did not finish" };
+        await Promise.all(localRuns.map(one => reportPlacement(ctx.project, one.reservation?.id, report))).catch(() => {});
+        return { code, result: { ...jsonResult(code), seats: started } };
+      }
+    }
+    if (!offered) {
+      if (rest.length) { remaining = [...rest, ...nextGroup]; continue; }   // judge the next agent on its own
+      remaining = nextGroup;
+      break;   // the keeper has nothing more to offer
+    }
+    remaining = [...nextGroup, ...rest];
+  }
+  if (hubAnswered) {
+    if (!remaining.length) return { code: 0, result: { ...jsonResult(0), seats: started } };
+    // The keeper knows nothing (a hub restart before any beat landed): every machine reads
+    // "away", so its "no" is ignorance, not refusal — today's rules decide, said in one line.
+    // A machine with a fresh beat that says full or refused is a real no: it stands.
+    const listed = answer?.machines ?? [];
+    if (!started.length && !listed.some(m => m.state !== "away")) {
+      console.error(`[crew] no fresh heartbeat for any machine — the keeper knows nothing yet; using the usual rules`);
+    } else {
+      const line = tried.length ? tried.map(row => `${row.machine}: ${row.reason}`).join("; ") : noneLine(answer?.machines ?? []);
+      const missed = remaining.map(spec => String(spec).split(":")[0]);
+      const reason = started.length
+        ? `started ${started.map(row => row.seat).join(", ")}; not started: ${missed.join(", ")} (${line})`
+        : `no machine could take it — nothing started (${line})`;
+      console.error(`[crew] ${reason}`);
+      return { code: 1, result: { ...jsonResult(1), ok: false, seat: started.map(row => row.seat).join(","), reason } };
+    }
+  }
+  // Hub away or know-nothing (said above): the usual path decides.
+  return null;
 }
 
 function spawnReplacement(context, seat) {

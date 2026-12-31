@@ -14,7 +14,7 @@ export type ProjectTileProps = {
 /** A project wears its own face when its repo ships one (an app icon, logo or touch icon, found by
  *  the Rust project_icon command); otherwise the gradient monogram. */
 export function ProjectTile({ name, size = 26, dot }: ProjectTileProps) {
-  const { src, broken } = useProjectIcon(name);
+  const { src, broken, mark } = useProjectIcon(name);
   const radius = Math.round(size * 0.27);
   return (
     <span aria-hidden data-project-tile={name} data-art={src ? "repo" : "monogram"}
@@ -26,6 +26,9 @@ export function ProjectTile({ name, size = 26, dot }: ProjectTileProps) {
         ? <img src={src} alt="" draggable={false} onError={broken}
             style={{ width: size, height: size, borderRadius: radius, objectFit: "cover" }} />
         : <span className="rounded-sm bg-[var(--v2-bg)] px-0.5">{monogram(name)}</span>}
+      {src && mark && <span data-logo-mark={mark} className="absolute rounded-sm font-bold"
+        style={{ bottom: -2, left: -2, minWidth: 12, padding: "0 2px", fontSize: 8, lineHeight: "12px",
+          color: "var(--v2-text)", background: "var(--v2-chrome)", border: `1px solid ${projectColor(name)}` }}>{mark}</span>}
       {dot && (
         <span data-dot={dot} className="absolute rounded-full"
           style={{ width: 12, height: 12, top: -3, right: -3, background: "var(--v2-chrome)", border: "1px solid var(--v2-chrome)" }}><StatusGlyph size={12} status={dot === "needs-you" ? "needs" : dot === "ready" ? "done" : dot === "offline" ? "idle" : "working"} /></span>

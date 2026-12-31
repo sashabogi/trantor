@@ -7,7 +7,7 @@ import { settingLabel, settingText, settingsIn } from "./settingPlaces";
 
 export type SectionId =
   | "setup" | "live" | "chat" | "general" | "notifications" | "keyboard" | "accounts" | "phone" | "prompts"
-  | "sites" | "graph" | "agents" | "autonomy" | "tickets" | "seats" | "sessions"
+  | "logos" | "sites" | "graph" | "agents" | "autonomy" | "tickets" | "seats" | "sessions"
   | "machines" | "source" | "extensions" | "hub" | "identity" | "privacy" | "guardian" | "about";
 
 export type SectionDef = {
@@ -40,6 +40,7 @@ const PAGES: readonly SectionDef[] = [
   { id: "tickets", group: "Crew", label: "Tickets", desc: "approve new tickets automatically, or stop and ask you", rows: ["capture tickets approval approve automatically stop and ask me per project recorder people"] },
   { id: "seats", group: "Crew", label: "Seats", desc: "retirement, commit authors, environment and limits", rows: ["idle hours", "name email git", "per-seat env files", "runner limits token budget turn time timeout per machine TRANTOR_CARD_TOKEN_BUDGET TRANTOR_CARD_CONTEXT_CAP TRANTOR_CARD_CAP_MIN_STEPS TRANTOR_CARD_CAP_MAX_HANDOFFS TRANTOR_TURN_MAX_MS TRANTOR_TURN_CEILING_MS TRANTOR_TURN_WATCHDOG_MS"] },
   { id: "sessions", group: "Crew", label: "Sessions and handoffs", desc: "restore, context and handoff behavior", rows: [HISTORY_WORDS, "terminal prompts in chat questions permissions elicitations", "use review tabs for changes and commits center preview history file diff", "remember per project session face chat terminal review target restore memory", "show system messages all compact hide chat envelopes harness raw", "hide seats idle longer than seat tabs strip overflow off 30m 1h 2h 4h", "reboot", "off unattended sweep", "threshold percent warning", "tokens auto", "timeout seconds", "successor predecessor window", "list", "probes commands per project file path"] },
+  { id: "logos", group: "Code and git", label: "Project logos", desc: "a picture for each project", rows: ["logo picture icon choose automatic reset sidebar letters"] },
   { id: "sites", group: "Code and git", label: "Sites", desc: "Project settings · browser addresses and default mode", rows: ["projects sites production staging local dev browser wide column"] },
   { id: "source", group: "Code and git", label: "Source control", desc: "who may land and push in each mode", rows: ["git policy", "land", "push", "integrate", "orchestrator", "mixed", "developer", "override", "review-gated", "click"] },
   { id: "graph", group: "Code and git", label: "Graph", desc: "who names the parts of a project", rows: ["map of the project parts who names the parts model plan codex claude kimi auto"] },

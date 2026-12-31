@@ -49,6 +49,7 @@ public struct ProjectsView: View {
     @State private var listSelection: String?
     @State private var searching = false
     @State private var composing = false
+    @State private var showingLive = false
     @State private var order: [String] = []
     @State private var atTop = true
 
@@ -87,6 +88,10 @@ public struct ProjectsView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
+                        Button { showingLive = true } label: { Label("Live", systemImage: "eye") }
+                            .accessibilityIdentifier("projects.live")
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
                         Button {
                             searching.toggle()
                             if !searching { query = ""; filter = .all }
@@ -96,6 +101,7 @@ public struct ProjectsView: View {
                         Button { composing = true } label: { Label("New conversation", systemImage: "plus") }
                     }
                 }
+                .navigationDestination(isPresented: $showingLive) { LiveView() }
                 .navigationDestination(item: Binding(
                     get: { model.openProject },
                     set: { value in

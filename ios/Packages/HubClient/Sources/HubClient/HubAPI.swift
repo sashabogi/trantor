@@ -51,6 +51,7 @@ public protocol HubServing: Sendable {
     func chat(project: String, after: Int) async throws -> ChatSnapshot
     func sendPrompt(project: String, text: String, attachments: [PromptAttachment]) async throws -> PromptStatus
     func sendPrompt(project: String, session: String, text: String, attachments: [PromptAttachment]) async throws -> PromptStatus
+    func sendLiveApprovalNote(project: String, text: String) async throws -> PromptStatus
     func answer(project: String, session: String, toolId: String, answers: [QuestionAnswer]) async throws -> PromptStatus
     func answer(project: String, session: String, promptId: String, choice: String) async throws -> PromptStatus
     func cancelPrompt(id: String) async throws -> PromptStatus
@@ -90,6 +91,17 @@ public protocol HubServing: Sendable {
     func unregisterLiveActivity(activityId: String, pushToken: String) async throws
     func registerDevice(apnsToken: String, environment: String, bundleId: String,
                         name: String, mutedProjects: Set<String>, previewMode: String) async throws
+    func liveAll() async throws -> [LiveItem]?
+    func liveList(project: String) async throws -> [LiveItem]?
+    func liveItem(project: String, id: String) async throws -> LiveItem?
+    func liveDone(query: String) async throws -> LiveDoneResponse?
+    func liveTidyPreview() async throws -> LiveTidyPreview?
+    func liveMark(project: String, id: String, mark: String) async throws -> LiveItem?
+    func livePutAway(project: String, id: String, reason: LivePutAwayReason) async throws -> LiveItem?
+    func liveBringBack(project: String, id: String) async throws -> LiveItem?
+    func liveTidyApply(keep: [(project: String, id: String)]) async throws -> LiveTidyApplyResult?
+    func liveTidyUndo(batchId: String) async throws -> LiveTidyUndoResult?
+    func liveSeen(project: String, id: String, rev: Int) async throws
 }
 
 public enum ProjectPermissions: String, Codable, Sendable, CaseIterable {
@@ -191,12 +203,17 @@ public final class HubAPI: HubServing, @unchecked Sendable {
     }
 
     public func sendPrompt(project: String, session: String, text: String, attachments: [PromptAttachment]) async throws -> PromptStatus {
-        try await postPrompt(project: project, session: session, text: text, attachments: attachments)
+        try await postPrompt(project: project, session: session, text: text, attachments: attachments, liveButton: false)
     }
 
-    private func postPrompt(project: String, session: String?, text: String, attachments: [PromptAttachment]) async throws -> PromptStatus {
+    public func sendLiveApprovalNote(project: String, text: String) async throws -> PromptStatus {
+        try await postPrompt(project: project, session: nil, text: text, attachments: [], liveButton: true)
+    }
+
+    private func postPrompt(project: String, session: String?, text: String, attachments: [PromptAttachment], liveButton: Bool = false) async throws -> PromptStatus {
         var fields: [String: JSONValue] = ["project": .string(project), "text": .string(text)]
         if let session { fields["session"] = .string(session) }
+        if liveButton { fields["liveButton"] = .bool(true) }
         if !attachments.isEmpty {
             fields["attachments"] = .array(attachments.map {
                 .object(["name": .string($0.name), "data": .string($0.dataBase64)])
@@ -417,6 +434,95 @@ public final class HubAPI: HubServing, @unchecked Sendable {
         ])
     }
 
+    // MARK: Live
+
+    public func liveAll() async throws -> [LiveItem]? {
+        do {
+            let res = try await get(LiveAllResponse.self, "/live/all", ["unseen": "1"])
+            return res.off == true ? [] : res.items
+        } catch HubError.notFound { return nil }
+    }
+
+    public func liveList(project: String) async throws -> [LiveItem]? {
+        do {
+            let res = try await get(LiveAllResponse.self, "/live", ["project": project])
+            return res.off == true ? [] : res.items
+        } catch HubError.notFound { return nil }
+    }
+
+    public func liveItem(project: String, id: String) async throws -> LiveItem? {
+        do {
+            return try await get(LiveItemResponse.self, "/live/item", ["project": project, "id": id]).item
+        } catch HubError.notFound { return nil }
+    }
+
+    public func liveDone(query: String) async throws -> LiveDoneResponse? {
+        do {
+            var q: [String: String] = [:]
+            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { q["q"] = trimmed }
+            return try await get(LiveDoneResponse.self, "/live/done", q)
+        } catch HubError.notFound { return nil }
+    }
+
+    public func liveTidyPreview() async throws -> LiveTidyPreview? {
+        do { return try await get(LiveTidyPreview.self, "/live/tidy") }
+        catch HubError.notFound { return nil }
+    }
+
+    public func liveMark(project: String, id: String, mark: String) async throws -> LiveItem? {
+        do {
+            let data = try await post("/live/mark", [
+                "project": .string(project), "id": .string(id), "mark": .string(mark),
+            ])
+            return try decode(LiveItemResponse.self, data).item
+        } catch HubError.notFound { return nil }
+    }
+
+    public func livePutAway(project: String, id: String, reason: LivePutAwayReason) async throws -> LiveItem? {
+        do {
+            let data = try await post("/live/put-away", [
+                "project": .string(project), "id": .string(id), "reason": .string(reason.rawValue),
+            ])
+            return try decode(LiveItemResponse.self, data).item
+        } catch HubError.notFound { return nil }
+    }
+
+    public func liveBringBack(project: String, id: String) async throws -> LiveItem? {
+        do {
+            let data = try await post("/live/bring-back", [
+                "project": .string(project), "id": .string(id),
+            ])
+            return try decode(LiveItemResponse.self, data).item
+        } catch HubError.notFound { return nil }
+    }
+
+    public func liveTidyApply(keep: [(project: String, id: String)]) async throws -> LiveTidyApplyResult? {
+        do {
+            var body: [String: JSONValue] = [:]
+            if !keep.isEmpty {
+                body["keep"] = .array(keep.map { .object(["project": .string($0.project), "id": .string($0.id)]) })
+            }
+            let data = try await post("/live/tidy", body)
+            return try decode(LiveTidyApplyResult.self, data)
+        } catch HubError.notFound { return nil }
+    }
+
+    public func liveTidyUndo(batchId: String) async throws -> LiveTidyUndoResult? {
+        do {
+            let data = try await post("/live/tidy/undo", ["batchId": .string(batchId)])
+            return try decode(LiveTidyUndoResult.self, data)
+        } catch HubError.notFound { return nil }
+    }
+
+    public func liveSeen(project: String, id: String, rev: Int) async throws {
+        do {
+            _ = try await post("/live/seen", [
+                "project": .string(project), "id": .string(id), "rev": .number(Double(rev)),
+            ])
+        } catch HubError.notFound { /* old hub */ }
+    }
+
     // MARK: Transport
 
     private func get<T: Decodable>(_ type: T.Type, _ path: String, _ query: [String: String] = [:]) async throws -> T {
@@ -553,6 +659,22 @@ public extension HubServing {
     func sendPrompt(project: String, text: String) async throws -> PromptStatus {
         try await sendPrompt(project: project, text: text, attachments: [])
     }
+
+    func sendLiveApprovalNote(project: String, text: String) async throws -> PromptStatus {
+        try await sendPrompt(project: project, text: text)
+    }
+
+    func liveAll() async throws -> [LiveItem]? { nil }
+    func liveList(project: String) async throws -> [LiveItem]? { nil }
+    func liveItem(project: String, id: String) async throws -> LiveItem? { nil }
+    func liveDone(query: String) async throws -> LiveDoneResponse? { nil }
+    func liveTidyPreview() async throws -> LiveTidyPreview? { nil }
+    func liveMark(project: String, id: String, mark: String) async throws -> LiveItem? { nil }
+    func livePutAway(project: String, id: String, reason: LivePutAwayReason) async throws -> LiveItem? { nil }
+    func liveBringBack(project: String, id: String) async throws -> LiveItem? { nil }
+    func liveTidyApply(keep: [(project: String, id: String)]) async throws -> LiveTidyApplyResult? { nil }
+    func liveTidyUndo(batchId: String) async throws -> LiveTidyUndoResult? { nil }
+    func liveSeen(project: String, id: String, rev: Int) async throws {}
 }
 
 private extension String {

@@ -10,7 +10,7 @@ const output = join(root, '.agent-bus-out');
 mkdirSync(output, { recursive: true });
 const fixture = mkdtempSync(join(output, 'hub-startup-config-'));
 after(() => rmSync(fixture, { recursive: true, force: true }));
-for (const path of ['hub.mjs', 'hub', 'lib', 'bin', 'engine', 'configs']) {
+for (const path of ['hub.mjs', 'hub', 'lib', 'bin', 'engine', 'configs', 'hooks']) {
   cpSync(join(root, path), join(fixture, path), { recursive: true });
 }
 symlinkSync(join(root, 'node_modules'), join(fixture, 'node_modules'), 'dir');

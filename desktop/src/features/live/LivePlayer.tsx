@@ -125,7 +125,7 @@ export function PlayBar({ player, name, quiet, children }: { player: Player; nam
       <Icon icon={LoaderCircle} size={16} className="live-spin" />
       <span className="live-playbar-text">Loading… {load.percent}%</span>
       <progress value={load.percent} max={100} aria-label={`Loading ${name}`} />
-      {load.index === "end" && <small>Index at the end — plays when loaded</small>}
+      {load.index === "end" && <small>Index at the end, plays when loaded</small>}
       {load.index === "none" && <small>Plays when loaded</small>}
     </div>;
   }

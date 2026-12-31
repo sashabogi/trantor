@@ -28,6 +28,10 @@ export const ACCESS = Object.freeze([
   get("/live", "read", "declared"),
   get("/live/references", "read", "declared"),
   get("/live/all", "read", "none", byRoute),
+  get("/live/done", "read", "none", byRoute),
+  get("/live/tidy", "read", "none", byRoute),
+  post("/live/tidy", "read", "none", { ...byRoute, person: "tidy up Live" }),
+  post("/live/tidy/undo", "read", "none", { ...byRoute, person: "undo a Live tidy up" }),
   get("/live/finished", "read", "none", byRoute),
   post("/live/seen", "approver", "declared", { person: "mark a Live item seen" }),
   get("/live/item", "read", "declared"),
@@ -37,6 +41,10 @@ export const ACCESS = Object.freeze([
   post("/live/remove", "write", "declared", { person: "remove a Live item" }),
   get("/live/library", "read", "declared"),
   post("/live/mark", "read", "declared"), // the route decides: approved/current a person's key alone, waits/old maker, orchestrator or person
+  post("/live/put-away", "read", "declared"), // person or orchestrator; agents only their own unasked items
+  post("/live/bring-back", "read", "declared"), // person, orchestrator, or the agent that put it away
+  post("/live/answered", "read", "declared"), // person or project orchestrator records an answer from the chat
+  post("/live/chat-sent", "read", "declared", person), // person notifies the hub at the moment they send a typed chat line
   post("/live/build", "write", "declared"),
   post("/live/move-file", "write", "declared"), // the route asks the maker/orchestrator/owner for both items
   get("/needs-you", "read", "declared", byRoute),
@@ -86,6 +94,8 @@ export const ACCESS = Object.freeze([
   get("/review", "read", "declared"),
   post("/review/snapshot", "write", "declared", { by: "route" }),
   post("/review/decision", "approver", "declared", { by: "route", ...approves }),
+  get("/project-logo", "read", "declared"),
+  post("/project-logo", "write", "declared"),
   get("/project-map", "read", "declared"),
   post("/project-map", "write", "declared"),
   get("/worktree-status", "read", "declared"),
@@ -153,6 +163,11 @@ export const ACCESS = Object.freeze([
   post("/crew/command", "write", "declared", byRoute),
   get("/machines/health", "read", "declared", shared),
   post("/machines/health", "write", "declared"),
+  get("/machines/keeper", "read", "declared", shared),
+  post("/machines/place", "write", "declared"),
+  post("/machines/place/report", "write", "declared"),
+  post("/machines/keeper/drain", "owner", "none"),
+  post("/machines/keeper/mode", "owner", "none"),
   get("/capacity", "read", "declared", byRoute),
   // rented machines
   get("/rentals", "read", "declared", byRoute), // without a project: every one the caller may read

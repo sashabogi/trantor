@@ -3,6 +3,7 @@ import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } f
 import { isDeepStrictEqual } from "node:util";
 import { randomBytes } from "node:crypto";
 import { basename, dirname, join } from "node:path";
+import { createLogoStore } from "./logo-store.mjs";
 import { createPersistHealth } from "../lib/persist-health.mjs";
 import { DEFAULT_ORG } from "../lib/store-contract.mjs";
 import { createDispatcherOperations } from "../lib/dispatcher/operations.mjs";
@@ -25,7 +26,7 @@ export function snapshotInstances(instances, previous = {}) {
 
 export async function createStoreRuntime({ STORE_KIND, PG_URL, ORG_ID, DATA, diagnostics = null, readOnly = false }) {
 function emptyState() {
-  return { stateVersion: 0, stateReadableFrom: 0, messages: [], peers: {}, seq: 0, tasks: [], taskSeq: 0, projectMeta: {}, lessons: [], events: [], cardEventsBackfilled: false, aliases: {}, phaseMeta: {}, verifyGates: [], verifyGateSeq: 0, proposals: [], proposalSeq: 0, requests: [], requestSeq: 0, balances: { ts: 0, by: "", entries: [] }, balancesByMachine: {}, rentProviders: {}, subagentCostReset: false, handoffLog: [], identities: {}, devices: [], notificationRefs: [], liveActivities: [], inviteTokens: {}, focus: {}, orgPolicy: {}, overseerState: {}, instances: {}, dutySession: "", contractReap: {}, eventSeq: 0, sessionPrompts: [], sessionPromptSeq: 0, capturePeople: [], captureIntake: emptyIntake(), sendIds: [] };
+  return { stateVersion: 0, stateReadableFrom: 0, messages: [], peers: {}, seq: 0, tasks: [], taskSeq: 0, projectMeta: {}, lessons: [], events: [], cardEventsBackfilled: false, aliases: {}, phaseMeta: {}, verifyGates: [], verifyGateSeq: 0, proposals: [], proposalSeq: 0, requests: [], requestSeq: 0, balances: { ts: 0, by: "", entries: [] }, balancesByMachine: {}, rentProviders: {}, subagentCostReset: false, handoffLog: [], identities: {}, devices: [], notificationRefs: [], liveActivities: [], inviteTokens: {}, focus: {}, orgPolicy: {}, overseerState: {}, instances: {}, dutySession: "", contractReap: {}, eventSeq: 0, sessionPrompts: [], sessionPromptSeq: 0, capturePeople: [], captureIntake: emptyIntake(), sendIds: [], keeperDrains: {}, keeperMode: "off", keeperReservations: [] };
 }
 
 const CARD_LOG_MAX = 40;
@@ -147,6 +148,12 @@ function normalizeState(loaded = {}) {
   s.capturePeople = Array.isArray(loaded.capturePeople) ? loaded.capturePeople : [];
   s.captureIntake = normalizeIntake(loaded.captureIntake);
   s.sendIds = Array.isArray(loaded.sendIds) ? loaded.sendIds : [];
+  // #19113: machine-keeper drains survive a hub restart.
+  s.keeperDrains = loaded.keeperDrains && typeof loaded.keeperDrains === "object" ? loaded.keeperDrains : {};
+  // #19113: the keeper mode (off/advise/on) survives a hub restart.
+  s.keeperMode = loaded.keeperMode === "advise" || loaded.keeperMode === "on" ? loaded.keeperMode : "off";
+  // #19274 I: live reservations survive a hub restart, so a slot is never given out twice.
+  s.keeperReservations = Array.isArray(loaded.keeperReservations) ? loaded.keeperReservations : [];
   // #12129: the phone's prompt queue survives a hub restart (JSON store); the id high-water mark
   // is rebuilt from the rows so a reloaded queue never mints a colliding id.
   s.chatHosts = loaded.chatHosts || {};
@@ -393,6 +400,8 @@ const HUB_SRC = `hub-${process.pid}-${randomBytes(4).toString("hex")}`;
 // writes ONLY the difference — it never deletes rows it has not seen, so a second writer's rows
 // survive our persist ticks (the old saveSnapshot wholesale delete+rewrite destroyed them).
 let lastPersisted = durableStore ? snapshotState() : null;
+const projectLogos = createLogoStore({ pool: durableStore?.pool, orgId: ORG_ID, directory: DATA + ".logos", readOnly });
+if (await projectLogos.migrate(state.projectMeta)) dirty = true;
 if (!readOnly) trackMessageIds(state, `${DATA}.ids`);
 if (pendingStateSteps(state).length) {
   // Snapshots share rows, so without copies a step's edits would look already saved.
@@ -530,6 +539,7 @@ setInterval(persist, persistTickMs).unref?.();
           replaceState(fresh);
           // What the database holds, not the bound this hub would like to reserve: that is still to be saved.
           lastPersisted = { ...snapshotState(), seq: held };
+          if (await projectLogos.migrate(state.projectMeta)) markDirty();
           loaded = true;
           missed = 0;
           onReload();
@@ -605,7 +615,7 @@ setInterval(persist, persistTickMs).unref?.();
       if (previous !== -1) lastPersisted.tasks[previous] = task;
       return task;
     },
-    state, durableStore, persist, flush, stored, ready: () => gate, persistHealth, markDirty, copyTask, copyMessage, reload, startChangeSubscription,
+    state, durableStore, projectLogos, persist, flush, stored, ready: () => gate, persistHealth, markDirty, copyTask, copyMessage, reload, startChangeSubscription,
     turnTelemetry, HUB_SRC, appendTaskLog, appendTaskNote, cleanChecklist, cleanChecklistNote, cleanDrill, hasDrillLine, stripNulText,
   };
 }

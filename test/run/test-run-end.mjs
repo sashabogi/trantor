@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // #18253: however a job ends, on either machine, nothing it started is left, and two jobs do not meet.
 import assert from "node:assert/strict";
-import { rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { gone, runWorld, stayer } from "../lib/run-world.mjs";
 import { eventually } from "../lib/waits.mjs";
@@ -100,7 +101,32 @@ test("two runs of one checkout take turns, each with its own files", async t => 
   await eventually(() => /waiting for another run of this checkout/.test(second.seen.err), "the second run to wait");
   writeFileSync(go, "");
   assert.equal((await first.done).out, "up\nfirst");
+  // #19113: without --get the first run's copy stays for the sweep's day, so its untracked
+  // leftovers are still there; tracked files sync anew.
   assert.equal((await second.done).out, "secondmine\n");
+});
+
+test("a run copy stays for the next run; only the sweep (a day of no use) removes it", async t => {
+  const world = runWorld(t);
+  world.put("project/f.txt", "");
+  const tree = () => join(world.folder(), "tree");
+  // No --get: the copy stays (a later run or the sweep, a day of no use, removes it).
+  const first = await world.start(sh("echo x > out.txt")).done;
+  assert.equal(first.code, 0, first.err);
+  assert.ok(existsSync(join(tree(), "out.txt")), "without --get the copy stays");
+  // A mistyped --get keeps the copy and says so.
+  const typo = await world.start(["--get", "out.tx", ...sh("true")]).done;
+  assert.equal(typo.code, 1);
+  assert.match(typo.err, /found nothing/);
+  assert.ok(existsSync(tree()), "a name that came back missing keeps the copy");
+  // Every --get back: the results travel — and the copy still stays, its packages and caches
+  // serving the next run (#19274 G); the sweep, not the fetch, removes it.
+  const got = await world.start(["--get", "out.txt", ...sh("echo x > out.txt")]).done;
+  assert.equal(got.code, 0, got.err);
+  assert.ok(existsSync(tree()), "the copy stays even after every --get file came back");
+  const next = await world.start(sh("test -e out.txt && echo cache-kept || echo cache-GONE")).done;
+  assert.equal(next.code, 0, next.err);
+  assert.equal(next.out, "cache-kept\n", "the next run sees the previous copy's files");
 });
 
 test("Ctrl+C while waiting for the other run leaves that one alone", async t => {

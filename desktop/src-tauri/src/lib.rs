@@ -80,6 +80,8 @@ mod file_ops;
 mod settings;
 mod remote;
 mod phone_publish;
+mod icon_image;
+mod icon_find;
 mod icons;
 mod local_sessions;
 mod subagents;

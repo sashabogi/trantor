@@ -24,6 +24,7 @@ struct ProjectSheet: View {
                 case .crew, .seats:
                     CrewView(store: model.crew(project: project), seatsOnly: selected == .seats,
                              expanded: !compact || detent == .large)
+                case .live: LiveView(project: project)
                 case .settings: SettingsView().stage()
                 }
             }
@@ -46,6 +47,7 @@ struct ProjectSheet: View {
             Label("Changes", systemImage: "plusminus").foregroundStyle(.secondary).accessibilityValue("Unavailable")
             Label("Files", systemImage: "doc").foregroundStyle(.secondary).accessibilityValue("Unavailable")
             action(.board, "Board", "text.alignleft", waiting > 0 ? "\(waiting) need you" : "")
+            action(.live, "Live", "eye", "")
             action(.crew, "Crew", "person.2", "\(seats) seats")
             action(.settings, "Settings", "gearshape", "")
         }

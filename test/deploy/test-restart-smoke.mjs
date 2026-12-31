@@ -90,7 +90,7 @@ pgTest("a restart smoke reads Postgres and writes nothing, whatever steps are wa
       unit: at => `Environment=\nEnvironmentFiles=${at("pg.env")} (ignore_errors=no)\n`,
     });
     assert.equal(status, 0, output);
-    assert.match(output, /hub smoke ok \(store: pg, \d database steps run at the start\)/);
+    assert.match(output, /hub smoke ok \(store: pg, \d+ database steps run at the start\)/);
     assert.match(calls, /restart trantor-hub/);
     assert.deepEqual(await everything(pool), before, name);
   }

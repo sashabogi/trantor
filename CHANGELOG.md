@@ -4,6 +4,23 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.187 (2026-12-31)
+
+- Your projects show their own logo in the sidebar. Trantor finds it in the project, whether it's a Mac, iPhone or web app. Settings has a Project logos page where you can pick another picture or go back to the one it found.
+- Two projects with the same logo get a small letter in the corner, so you can tell them apart when the sidebar is collapsed.
+- Live tidies itself. What you've approved, what a newer round replaced and what belongs to a finished card moves to Done at the bottom. It stays there as long as you keep finished things, and Bring back puts it in the list again.
+- Put away takes something out of the list without sending the agent a message. Tidy up shows what could go in all your projects, and you choose what to keep.
+- "Looks good" and the exact name, typed in the chat, counts for the thing in Live too. What still waits for you stays in the list until you answer it or look at its newer round.
+- Live no longer deletes a thing that waits for you, even if you keep finished things for only a week.
+- This needs CLI 0.18.306.
+
+## CLI 0.18.306 (2026-12-31)
+
+- A project can name its own logo with `.trantor/logo.png`. Otherwise Trantor finds the app icon or logo by itself.
+- `trantor live` can put a new round in the place of an older one. A thing that's approved stays approved when its maker adds files, unless the maker asks for another look and says why.
+- `trantor machine keeper` can let the hub choose the machine for each job. It's switched off, and only the owner can turn it on.
+- This version also needs the hub to be updated.
+
 ## Trantor 2.1.186 (2026-12-31)
 
 - Settings, Machines now shows where you can rent a graphics card, what's left in each account and what the cheapest card costs. It's there even when nothing is rented.

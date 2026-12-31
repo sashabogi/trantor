@@ -43,6 +43,7 @@ beforeEach(() => {
     if (command === "hub_request" && args && "path" in args && "body" in args) {
       const path = String(args.path);
       if (path === "/needs-you") return { status, body: JSON.stringify(status === 200 ? view : { error: "unavailable" }) };
+      if (args.method === "GET" && path.split("?")[0] === "/project-logo") return { status: 200, body: JSON.stringify({ logo: null }) };
       const body = JSON.parse(String(args.body)); writes.push({ path, body });
       if (writeStatus !== 200) return { status: writeStatus, body: JSON.stringify({ error: "Please retry" }) };
       if (path === "/task/try-answer") view = { ...view, toTry: view.toTry.filter(r => r.answer.body.id !== body.id), counts: { ...view.counts, toTry: view.counts.toTry - 1 } };

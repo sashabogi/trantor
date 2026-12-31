@@ -17,6 +17,11 @@ test("the command line", () => {
   assert.deepEqual(got.command, ["npm", "test", "--", "--json"]);
   assert.deepEqual([got.machine, got.get, got.limitMs, got.env, got.json], ["buildbox", ["a", "b"], 90_000, { TOKEN: "x" }, true]);
   assert.equal(parseRunArgs(["--", "true"]).limitMs, 30 * 60_000);
+  // #19113: --wait bounds how long a run waits for a free machine; 0s refuses at once.
+  assert.equal(parseRunArgs(["--", "true"]).waitMs, 600_000);
+  assert.equal(parseRunArgs(["--wait", "0s", "--", "true"]).waitMs, 0);
+  assert.equal(parseRunArgs(["--wait", "1h", "--", "true"]).waitMs, 3_600_000);
+  assert.throws(() => parseRunArgs(["--wait", "later", "--", "true"], {}), /--wait takes a time/);
   for (const [args, message] of [
     [["npm", "test"], /put the command after --, for example: trantor run -- npm test/], [["--"], /no command/], [["--fast", "--", "x"], /unknown flag '--fast'/],
     [["--get", "--", "x"], /--get needs a value/], [["--env", "A=b", "--", "x"], /never its value/], [["--env", "NOT_SET", "--", "x"], /not set here/],

@@ -456,6 +456,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       // move a budget-held seat was told releases it; the event says so, a note or summary does not.
       const reMove = eventType === "updated" && b.status && b.status === t.status ? { status: b.status } : {};
       appendCardEvent(eventType, t, b.by, eventFrom, eventTo, blast ? { blast, ...reMove } : reMove, auth);
+      if (eventType === "moved" && eventTo === "done") ctx.live?.onCardDone?.(t, { by: auth?.identity?.name || b.by || "hub" });
       t.updated = now(); markDirty(); return json(res, 200, { ok: true, task: t });
     }
     // #5624: toggle ONE acceptance item. Index-addressed against the card's current checklist —

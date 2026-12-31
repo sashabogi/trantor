@@ -8,17 +8,17 @@ import { createAuthRuntime } from "../../hub/auth.mjs";
 const FILE = fileURLToPath(new URL("../fixtures/access-answers.json", import.meta.url));
 export const frozen = () => JSON.parse(readFileSync(FILE, "utf8"));
 
-const GET = ["/live/settings", "/live", "/live/all", "/live/finished", "/live/references", "/live/item", "/live/library", "/live/file", "/", "/ui", "/health", "/_op", "/balances", "/capacity", "/capture/status", "/card", "/catchup", "/claims", "/contracts", "/contracts/transfer",
+const GET = ["/project-logo", "/live/settings", "/live", "/live/all", "/live/done", "/live/tidy", "/live/finished", "/live/references", "/live/item", "/live/library", "/live/file", "/", "/ui", "/health", "/_op", "/balances", "/capacity", "/capture/status", "/card", "/catchup", "/claims", "/contracts", "/contracts/transfer",
   "/crew/roster", "/devices", "/dispatch/a1", "/dispatch/a1/top-up", "/dispatcher/account-binding-repairs/r1", "/dispatcher/pacing",
   "/dispatcher/policy", "/dispatcher/rollout", "/economics", "/events", "/focus", "/grants", "/handoffs", "/history", "/holds",
-  "/inbox", "/intake", "/keys/usage", "/learning", "/lessons", "/machines/health", "/needs-you", "/notification/resolve", "/orchestrator/lease",
+  "/inbox", "/intake", "/keys/usage", "/learning", "/lessons", "/machines/health", "/machines/keeper", "/needs-you", "/notification/resolve", "/orchestrator/lease",
   "/overseer/context", "/overseer/status", "/peer", "/peers", "/people", "/person-requests", "/phases", "/phone/changes", "/phone/changes/diff",
   "/phone/history", "/phone/preview/snapshot", "/phone/preview/targets", "/policy", "/poll", "/project-map", "/projects", "/projects/:project/checks",
   "/projects/:project/git-policy", "/proposals", "/recent", "/requests", "/review", "/session/attachment", "/session/chat",
   "/session/prompt", "/session/prompts", "/session/prompts/status", "/stream", "/tasks", "/telemetry/attempts", "/telemetry/turns",
   "/verify-gates", "/worktree-status", "/rentals", "/rentals/providers"];
 const PUT = ["/projects/:project/checks", "/projects/:project/git-policy"];
-const POST = ["/live/settings", "/live/item", "/live/file", "/live/remove", "/live/seen", "/live/mark", "/live/build", "/live/move-file", "/enroll", "/invite", "/advise", "/balances", "/capture/approve", "/capture/ask", "/capture/reply", "/claim",
+const POST = ["/live/chat-sent", "/project-logo", "/live/settings", "/live/item", "/live/file", "/live/remove", "/live/seen", "/live/mark", "/live/put-away", "/live/bring-back", "/live/answered", "/live/tidy", "/live/tidy/undo", "/live/build", "/live/move-file", "/enroll", "/invite", "/advise", "/balances", "/capture/approve", "/capture/ask", "/capture/reply", "/claim",
   "/contracts/transfer", "/crew/command", "/crew/roster", "/delivered", "/device/live-activity/register",
   "/device/live-activity/unregister", "/device/register", "/device/unregister", "/dispatch", "/dispatch/a1/acceptance",
   "/dispatch/a1/events", "/dispatch/a1/heartbeat", "/dispatch/a1/stop", "/dispatch/a1/top-ups/t1/decision", "/dispatch/a1/verify",
@@ -28,7 +28,7 @@ const POST = ["/live/settings", "/live/item", "/live/file", "/live/remove", "/li
   "/dispatcher/rollout/rating", "/dispatcher/rollout/shadow", "/dispatcher/shadow-grants", "/dispatcher/verification-jobs/claim",
   "/dispatcher/verification-jobs/j1/heartbeat", "/dispatcher/verifiers", "/duty/failure", "/focus", "/handoff", "/hold/check",
   "/hold/decide", "/instance/supersede", "/instance/unretire", "/intake", "/intake/announce", "/intake/file", "/lesson",
-  "/lesson/update", "/machines/health", "/needs-you/defer", "/orchestrator/lease", "/orchestrator/switch-progress", "/overseer/duty",
+  "/lesson/update", "/machines/health", "/machines/keeper/drain", "/machines/keeper/mode", "/machines/place", "/machines/place/report", "/needs-you/defer", "/orchestrator/lease", "/orchestrator/switch-progress", "/overseer/duty",
   "/overseer/narrate", "/people", "/person-requests/answer", "/phase", "/phone/changes",
   "/phone/history", "/phone/history/answer", "/phone/history/claim", "/phone/preview/snapshot", "/phone/preview/stop",
   "/phone/preview/target", "/policy", "/project", "/project/delete", "/project/merge", "/project/start",

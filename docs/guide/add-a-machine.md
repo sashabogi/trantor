@@ -194,9 +194,9 @@ If the default machine doesn't answer or is short of memory, the command runs he
 
 - **Files.** Git decides what travels: every file in the checkout that git doesn't ignore. Environment files such as `.env` never travel, even if git tracks them. Pass a single variable with `--env NAME`. The folder there has no git history, so a command that asks git for something needs `--machine here`.
 - **Packages.** With a lockfile for pnpm, npm or yarn, packages are installed on the first run and again when the lockfile or the Node version changes. `node_modules` and caches stay for the next run.
-- **Results.** `--get <path>` brings a file or folder back to the same place here, also after a failure. After a failed command you only get files that this run wrote. If a command succeeds but a named result is missing, the exit code is 1.
+- **Results.** `--get <path>` brings a file or folder back to the same place here, also after a failure. After a failed command you only get files that this run wrote. If a command succeeds but a named result is missing, the exit code is 1 and the machine keeps its copy of the checkout, so a mistyped name loses nothing. The copy also goes only when every named result came back — a run without `--get` leaves its copy there until the sweep takes it.
 - **Two runs at once.** Runs of the same checkout take turns, because they share one folder. Different checkouts run side by side, as many as the machine has [heavy job slots](harness.md).
-- **Old folders.** They sit in `runs` in the other machine's bus folder. The next run removes those that nobody used for 14 days.
+- **Old folders.** They sit in `runs` in the other machine's bus folder. With the machine keeper off (the default), the next run removes those that nobody used for two weeks. With the keeper choosing machines (`trantor machine keeper on`), a hub-placed run's copy goes after a day of no use, so the keeper's picks don't pile up.
 
 The other machine needs rsync and Node. Its Trantor version doesn't matter, because the part that runs the job is copied with your files. How much free memory it needs is the setting `runMinFreeMb` (2048). A Mac doesn't report its free memory in a usable way, so there the check is skipped.
 

@@ -184,7 +184,7 @@ export function createNotifier({ diagnostics, state, markDirty, canRead, transpo
     // push. Alert + content-available still uses push type alert / priority 10.
     const aps = delivery.badge !== undefined ? { badge: delivery.badge, "content-available": 1 } : delivery.silent
       ? { "content-available": 1 }
-      : { alert: { title: delivery.title, body: privatePreview ? "Open Trantor" : delivery.body || delivery.project }, sound: "default", "content-available": 1 };
+      : { alert: { title: delivery.title, body: privatePreview ? "Open Trantor" : (delivery.body || delivery.project) }, sound: "default", "content-available": 1 };
     if (delivery.category) aps.category = delivery.category;
     const body = { v: 2, ref, aps, kind: delivery.kind, id: delivery.id };
     if (!privatePreview) {

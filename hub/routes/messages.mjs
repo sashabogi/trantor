@@ -1,3 +1,4 @@
+import { keeperMode } from "../machine-keeper.mjs";
 import { sendCaptureMessage, sendMessage } from "../send-message.mjs";
 import { redirectRequest } from "../request-redirect.mjs";
 import { projectOrchestrator } from "../project-lead.mjs";
@@ -176,6 +177,10 @@ function routeMessageViews({ req, res, q, P, auth, ctx }) {
     if (P === "/health") return json(res, 200, { ok: true, authMode: AUTH_MODE, peers: Object.values(state.peers).filter(v => (v.lastSeen || 0) >= now() - PEER_TTL_MS).length, messages: state.messages.length, streams: streams.length,
       persist: persistHealth.view(),
       sendIds: true,   // a runner repeats a message only to a hub that says this
+      // #19113 (the #19280 redesign): the keeper mode is stated here, in an answer that needs no
+      // identity. A client reads it once per command: anything missing, unreadable, slow or "off"
+      // runs its pre-keeper path unchanged.
+      keeperMode: keeperMode(),
       telemetry: turnTelemetry.health(),
       // v1.4: the public front door, empty when RELAY_PUBLIC_URL is unset — pairing hands it out.
       publicUrl: PUBLIC_URL,

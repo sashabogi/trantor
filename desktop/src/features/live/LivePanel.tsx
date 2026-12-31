@@ -42,20 +42,44 @@ export function LivePanel({ items, api, area, change, close, browser, actions, p
   const files = scope?.api === api ? scope.files : null, visible = useDocumentVisible();
   // Parts and the large view play without the common player.
   useEffect(() => { if (!visible) document.querySelectorAll<HTMLMediaElement>(".live-panel video, .live-panel audio, .live-large video").forEach(node => node.pause()); }, [visible]);
+  const [selectedContext, setSelectedContext] = useState<{ id: string; project: string; fromDone?: boolean } | null>(null);
+  const [subview, setSubview] = useState<"list" | "done" | "tidy">("list");
+  const [undo, setUndo] = useState<{ batchId: string; count: number } | null>(null);
+  useEffect(() => { if (allPress > 0) setSubview("list"); }, [allPress]);
+  useEffect(() => { if (!area.open) setUndo(null); }, [area.open]);
+  const selectedProject = selectedContext && selectedContext.id === area.selected ? selectedContext.project : project;
+  const fromDone = Boolean(selectedContext && selectedContext.id === area.selected && selectedContext.fromDone);
   const library = useLibrary(api, project, items, !area.selected, visible, allPress), old = library.supported === false;
-  const row = items.find(i => i.id === area.selected) ?? (old && items.length === 1 ? items[0] : undefined);
-  const thing = useLiveThing(api, project, area.selected, row, !old, visible), item = thing.item;
+  const row = items.find(i => i.id === area.selected && i.project === selectedProject) ?? (old && items.length === 1 ? items[0] : undefined);
+  const thing = useLiveThing(api, selectedProject, area.selected, row, !old, visible), item = thing.item;
   const [gone, setGone] = useState(false);
-  useEffect(() => { if (thing.gone) { setGone(true); change({ selected: undefined }); } }, [thing.gone]);
-  const choose = (selected: string) => { setGone(false); change({ selected }); };
+  useEffect(() => {
+    if (thing.gone) {
+      setGone(true);
+      setSubview(fromDone ? "done" : "list");
+      setSelectedContext(null);
+      change({ selected: undefined });
+    }
+  }, [thing.gone]);
+  const choose = (selected: string, itemProject?: string, openedFromDone?: boolean) => {
+    setGone(false);
+    setSelectedContext(itemProject || openedFromDone ? { id: selected, project: itemProject ?? project, fromDone: openedFromDone } : null);
+    change({ selected });
+  };
+  const goBack = () => {
+    const returnToDone = fromDone;
+    setSelectedContext(null);
+    setSubview(returnToDone ? "done" : "list");
+    change({ selected: undefined });
+  };
   const looked = useLooked({ api, area, change }, item);
   return <LiveFilesContext.Provider value={files}><section className={`live-panel ${area.placement === "wide" ? "live-wide" : ""}`} aria-label="Live">
     <SideSwitch view="live" placement={area.placement} onView={view => change({ view })} onPlacement={placement => change({ placement })} onClose={close} />
     {looked}{thing.failed && <p role="alert" className="live-error">The hub does not answer. {item ? "What you see may be old." : "This could not open."} <button onClick={thing.again}>Try again</button></p>}
-    {item ? <LiveThing key={item.id} item={item} api={api} actions={actions} project={project} library={library.supported === true || !!item.versions} reload={thing.again} widen={() => change({ placement: "wide" })} browser={browser} back={!old || items.length > 1 ? () => change({ selected: undefined }) : undefined} />
-      : area.selected && !old ? <p className="live-empty" role="status">{thing.failed ? "" : "Loading…"} <button onClick={() => change({ selected: undefined })}>Everything in {project}</button></p>
-        : old ? <LiveOverview items={items} choose={choose} />
-          : <LiveLibrary library={library} notice={gone ? "That is no longer in Live. Here is everything that is." : undefined} api={api} project={project} items={items} wide={area.placement === "wide"} choose={choose} />}
+    {item ? <LiveThing key={`${item.project}:${item.id}`} item={item} api={api} actions={actions} project={selectedProject} library={library.supported === true || !!item.versions} reload={thing.again} widen={() => change({ placement: "wide" })} browser={browser} back={!old || items.length > 1 ? goBack : undefined} backLabel={fromDone ? `Done · ${selectedProject}` : undefined} />
+      : area.selected && !old ? <p className="live-empty" role="status">{thing.failed ? "" : "Loading…"} <button onClick={goBack}>{fromDone ? "Done" : `Everything in ${project}`}</button></p>
+        : old ? <LiveOverview items={items} choose={id => choose(id)} />
+          : <LiveLibrary library={library} notice={gone ? "That is no longer in Live. Here is everything that is." : undefined} api={api} project={project} items={items} wide={area.placement === "wide"} choose={choose} subview={subview} onSubview={setSubview} undo={undo} onUndoChange={setUndo} />}
   </section></LiveFilesContext.Provider>;
 }
 /** The list of a hub that has no library yet. */

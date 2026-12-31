@@ -24,12 +24,16 @@ const DAY = 86400e3;
 export function all(core, canRead, person, includeUnseen = false) {
   const { state, now } = core;
   if (includeUnseen) firstLook(core, person);
-  return state.liveItems.filter(row => canRead(row.project) && (row.state === 'running' || (row.state === 'done' && now() - row.endedAt < 3600e3) ||
+  return state.liveItems.filter(row => !row.putAway && canRead(row.project) && (row.state === 'running' || row.mark === 'waits' ||
+    (row.state === 'done' && now() - row.endedAt < 3600e3) ||
     (includeUnseen && now() - row.endedAt < DAY && !countsAsSeen(core, row, person))))
-    .map(row => ({ project: row.project, id: row.id, title: row.title, state: row.state, step: row.step, progress: row.progress,
-      kind: row.kind, rev: row.rev, endedAt: row.endedAt, seen: countsAsSeen(core, row, person), quietSince: quietSince(row, now()),
+    .map(row => ({ project: row.project, id: row.id, title: row.title, by: row.by, state: row.state, step: row.step, progress: row.progress,
+      kind: row.kind, rev: row.rev, endedAt: row.endedAt, updatedAt: row.updatedAt,
+      mark: row.mark ?? null, markAt: row.markAt ?? null, markBy: row.markBy ?? '', waitReason: row.waitReason || '',
+      putAway: null, files: (row.entries || []).length,
+      seen: countsAsSeen(core, row, person), quietSince: quietSince(row, now()),
       ...includeUnseen && { startedAt: row.startedAt },
-      entries: row.entries.filter(e => e.type === 'image').slice(-1).map(({ _upload, ...entry }) => entry),
+      entries: row.entries.filter(e => e.type === 'image').slice(-1).map(({ _upload, _afterApproval, _afterPutAway, ...entry }) => entry),
       poster: row.entries.findLast(e => e.type === 'image')?.id || null }));
 }
 
@@ -46,6 +50,7 @@ export function markSeen(core, project, id, person, rev) {
   row._seen = [...seen, { person, rev: row.rev }];
   core.markDirty();
   core.emit({ type: 'live.updated', project, id, rev: row.rev, state: row.state });
+  core.reconcileReplacement?.(row, person);
   return { ok: true, seen: true };
 }
 

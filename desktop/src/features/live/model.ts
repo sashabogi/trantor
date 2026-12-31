@@ -4,9 +4,12 @@ export type JsonRecord = { [key: string]: JsonValue };
 export type LiveWireEvent = { type: string; project?: string; id?: string | number; state?: string };
 export type LiveEntry = { id: string; type: "image" | "model" | "film" | "sound"; title: string; at: number; name: string; mime: string; size: number; sha256: string; poster: string | null;
   /** The library's fields; an older hub sends none of them. */
-  role?: "version" | "part"; madeAt?: number; changed?: string; format?: "tall" | "wide" | null };
+  role?: "version" | "part"; madeAt?: number; changed?: string; format?: "tall" | "wide" | null; afterApproval?: boolean };
 export type LiveVersion = { version: number; madeAt: number; changed: string; entries: LiveEntry[] };
 export type LiveMark = "waits" | "approved" | "old";
+export type PutAwayReason = "approved" | "chat" | "put_away" | "newer_round" | "card_done";
+export type LivePutAway = { by: string; at: number; reason: PutAwayReason; detail: string };
+export type LiveChatAnswer = { text: string; at: number; by: string };
 /** The newest build that has this thing, and the version in it. */
 export type InApp = { build: string; since: number; version: number };
 export type LiveItem = {
@@ -18,7 +21,8 @@ export type LiveItem = {
   url: string; log: string[]; entries: LiveEntry[]; rev: number; seen?: boolean;
   /** When the last news came, if the hub calls the item quiet. It is still running. */
   quietSince?: number | null;
-  versions?: LiveVersion[]; parts?: LiveEntry[]; mark?: LiveMark | null; markAt?: number; current?: string | null; inApp?: InApp | null;
+  versions?: LiveVersion[]; parts?: LiveEntry[]; group?: string; mark?: LiveMark | null; markAt?: number; current?: string | null; inApp?: InApp | null;
+  putAway?: LivePutAway | null; chatAnswer?: LiveChatAnswer | null; waitReason?: string; newSinceApproval?: number; newSincePutAway?: number;
 };
 export const record = (v: JsonValue): JsonRecord => v !== null && typeof v === "object" && !Array.isArray(v) ? v : {};
 const str = (v: JsonValue | undefined) => typeof v === "string" ? v : "";
@@ -32,12 +36,34 @@ export function parseEntry(value: JsonValue): LiveEntry | null {
   const v = record(value);
   if (!str(v.id) || !["image", "model", "film", "sound"].includes(str(v.type))) return null;
   // SAFETY: entry type is checked against the four supported wire values above.
-  return { id: str(v.id), type: v.type as LiveEntry["type"], title: str(v.title).trim() || readableName(str(v.name)), at: num(v.at), name: str(v.name), mime: str(v.mime), size: num(v.size), sha256: str(v.sha256), poster: str(v.poster) || null,
-    ...(v.role === "part" || v.role === "version") && { role: v.role }, ...num(v.madeAt) > 0 && { madeAt: num(v.madeAt) }, ...str(v.changed) && { changed: str(v.changed) },
-    ...(v.format === "tall" || v.format === "wide") && { format: v.format } };
+  const entry: LiveEntry = { id: str(v.id), type: v.type as LiveEntry["type"], title: str(v.title).trim() || readableName(str(v.name)), at: num(v.at), name: str(v.name), mime: str(v.mime), size: num(v.size), sha256: str(v.sha256), poster: str(v.poster) || null };
+  if (v.role === "part" || v.role === "version") entry.role = v.role;
+  if (num(v.madeAt) > 0) entry.madeAt = num(v.madeAt);
+  if (str(v.changed)) entry.changed = str(v.changed);
+  if (v.format === "tall" || v.format === "wide") entry.format = v.format;
+  if (v.afterApproval === true) entry.afterApproval = true;
+  return entry;
 }
 const entriesOf = (v: JsonValue | undefined) => Array.isArray(v) ? v.flatMap(e => parseEntry(e) ?? []) : [];
 export const markOf = (v: JsonValue | undefined): LiveMark | null => v === "waits" || v === "approved" || v === "old" ? v : null;
+export function putAwayReasonOf(v: JsonValue | undefined): PutAwayReason | null {
+  return v === "approved" || v === "chat" || v === "put_away" || v === "newer_round" || v === "card_done" ? v : null;
+}
+export function parsePutAway(value: JsonValue | undefined): LivePutAway | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  const v = record(value);
+  const reason = putAwayReasonOf(v.reason);
+  if (!reason) return null;
+  return { by: str(v.by), at: num(v.at), reason, detail: str(v.detail) };
+}
+export function parseChatAnswer(value: JsonValue | undefined): LiveChatAnswer | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  const v = record(value);
+  if (!str(v.text)) return null;
+  return { text: str(v.text), at: num(v.at), by: str(v.by) };
+}
 /** Null only when the hub says null: not in the app. An answer without the field says nothing about the app. */
 export function parseInApp(value: JsonValue | undefined): InApp | null | undefined {
   if (value === null) return null;
@@ -58,9 +84,19 @@ function fromNumbers(v: JsonRecord) {
   return { versions: [...versions.values()].sort((a, b) => a.version - b.version), parts };
 }
 /** Undefined when the hub has no library, so an older hub's items keep their form. */
-function libraryFields(v: JsonRecord): Pick<LiveItem, "versions" | "parts" | "mark" | "markAt" | "current" | "inApp"> {
+function libraryFields(v: JsonRecord): Pick<LiveItem, "versions" | "parts" | "group" | "mark" | "markAt" | "current" | "inApp" | "putAway" | "chatAnswer" | "waitReason" | "newSinceApproval" | "newSincePutAway"> {
   if (v.mark === undefined && !Array.isArray(v.versions)) return {};
-  const known = { mark: markOf(v.mark), markAt: num(v.markAt), current: str(v.current) || null, inApp: parseInApp(v.inApp) };
+  const known: Pick<LiveItem, "group" | "mark" | "markAt" | "current" | "inApp" | "putAway" | "chatAnswer" | "waitReason" | "newSinceApproval" | "newSincePutAway"> = {
+    mark: markOf(v.mark), markAt: num(v.markAt), current: str(v.current) || null, inApp: parseInApp(v.inApp),
+  };
+  if (str(v.group)) known.group = str(v.group);
+  const putAway = parsePutAway(v.putAway);
+  if (putAway !== undefined) known.putAway = putAway;
+  const chatAnswer = parseChatAnswer(v.chatAnswer);
+  if (chatAnswer !== undefined) known.chatAnswer = chatAnswer;
+  if (v.waitReason !== undefined) known.waitReason = str(v.waitReason);
+  if (typeof v.newSinceApproval === "number") known.newSinceApproval = num(v.newSinceApproval);
+  if (typeof v.newSincePutAway === "number") known.newSincePutAway = num(v.newSincePutAway);
   if (!Array.isArray(v.versions)) return { ...fromNumbers(v), ...known };
   const versions = v.versions.map(value => { const row = record(value); return { version: num(row.version), madeAt: num(row.madeAt), changed: str(row.changed), entries: entriesOf(row.entries) }; });
   return { versions, parts: entriesOf(v.parts), ...known };
@@ -101,6 +137,20 @@ export function versionsOf(item: LiveItem): LiveVersion[] {
 /** What the person chose, else the newest. */
 export const currentVersion = (item: LiveItem, versions = versionsOf(item)) => versions.find(v => v.entries.some(e => e.id === item.current)) ?? versions[0];
 export const timeOf = (at: number) => new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+export function putAwayReasonText(reason: PutAwayReason, at?: number | null): string {
+  if (reason === "approved") return at ? `You said yes at ${timeOf(at)}` : "You said yes";
+  if (reason === "chat") return at ? `You answered in the chat, ${timeOf(at)}` : "You answered in the chat";
+  if (reason === "newer_round") return "A newer round replaced it";
+  if (reason === "card_done") return "Its card is finished";
+  return at ? `Put away, ${dayTime(at)}` : "Put away";
+}
+export function tidyReasonText(reason: PutAwayReason, at?: number | null): string {
+  if (reason === "approved") return at ? `you said yes at ${timeOf(at)}` : "you said yes";
+  if (reason === "chat") return at ? `you answered in the chat, ${timeOf(at)}` : "you answered in the chat";
+  if (reason === "newer_round") return "a newer round replaced it";
+  if (reason === "card_done") return "its card is finished";
+  return "put away";
+}
 /** "today 3:30 PM", "yesterday 11:58 PM", "Dec 12, 3:30 PM". */
 export function dayTime(at: number, now = Date.now()) {
   const day = new Date(at), today = new Date(now), yesterday = new Date(now);

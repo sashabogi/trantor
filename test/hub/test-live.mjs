@@ -57,19 +57,19 @@ async function unfinishedBody(base, key, read) {
 
 async function settingsChecks(request, dir, owner, phone, writer, restart) {
   const get = () => request(phone, '/live/settings');
-  assert.deepEqual(await get(), { status: 200, enabled: true, keepDays: 30, phone: true });
+  assert.deepEqual(await get(), { status: 200, enabled: true, keepDays: 30, phone: true, autoPutAway: true });
   assert.equal((await request(null, '/live/settings')).status, 401);
   assert.equal((await request(writer, '/live/settings', { enabled: false })).status, 403);
-  for (const input of [{ enabled: 'false' }, { keepDays: 1 }, { keepDays: null }, { phone: 0 }]) {
+  for (const input of [{ enabled: 'false' }, { keepDays: 1 }, { keepDays: null }, { phone: 0 }, { autoPutAway: 'yes' }]) {
     assert.equal((await request(owner, '/live/settings', input)).status, 400);
-    assert.deepEqual(await get(), { status: 200, enabled: true, keepDays: 30, phone: true });
+    assert.deepEqual(await get(), { status: 200, enabled: true, keepDays: 30, phone: true, autoPutAway: true });
   }
   writeFileSync(join(dir, '.agent-bus/config.json'), JSON.stringify({ live: { enabled: false, phone: false, keepDays: 7 } }));
   assert.equal((await request(phone, '/live?project=alpha', undefined, true)).status, 200);
   const running = await request(writer, '/live/item', { project: 'alpha', title: 'Running' });
   const before = (await request(phone, '/live?project=alpha')).items.length;
-  const off = await request(owner, '/live/settings', { enabled: false, keepDays: 7, phone: false });
-  assert.deepEqual(off, { status: 200, enabled: false, keepDays: 7, phone: false });
+  const off = await request(owner, '/live/settings', { enabled: false, keepDays: 7, phone: false, autoPutAway: false });
+  assert.deepEqual(off, { status: 200, enabled: false, keepDays: 7, phone: false, autoPutAway: false });
   assert.equal((await request(phone, `/live/item?project=alpha&id=${running.item.id}`)).item.state, 'done');
   for (const path of ['/live?project=alpha', '/live/all', '/live/settings', `/live/item?project=alpha&id=${running.item.id}`, '/live/file?project=alpha&item=missing&entry=missing']) {
     assert.deepEqual(await request(phone, path, undefined, true), { status: 200, off: true, items: [] });
@@ -79,12 +79,12 @@ async function settingsChecks(request, dir, owner, phone, writer, restart) {
   }
   assert.equal((await request(phone, '/live?project=alpha')).items.length, before);
   await restart();
-  assert.deepEqual(await get(), { status: 200, enabled: false, keepDays: 7, phone: false });
+  assert.deepEqual(await get(), { status: 200, enabled: false, keepDays: 7, phone: false, autoPutAway: false });
   assert.equal((await request(owner, '/project/delete', { project: 'alpha' })).status, 200);
-  assert.deepEqual(await get(), { status: 200, enabled: false, keepDays: 7, phone: false });
-  assert.deepEqual(await request(owner, '/live/settings', { enabled: true, keepDays: 0, phone: true }), { status: 200, enabled: true, keepDays: 0, phone: true });
+  assert.deepEqual(await get(), { status: 200, enabled: false, keepDays: 7, phone: false, autoPutAway: false });
+  assert.deepEqual(await request(owner, '/live/settings', { enabled: true, keepDays: 0, phone: true, autoPutAway: true }), { status: 200, enabled: true, keepDays: 0, phone: true, autoPutAway: true });
   await restart();
-  assert.deepEqual(await get(), { status: 200, enabled: true, keepDays: 0, phone: true });
+  assert.deepEqual(await get(), { status: 200, enabled: true, keepDays: 0, phone: true, autoPutAway: true });
 }
 
 async function exercise(store, connection = '') {

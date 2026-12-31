@@ -15,6 +15,7 @@ public final class AppModel {
     public let fleet: FleetStore
     public let cost: CostStore
     public let usage: UsageStore
+    public let live: LiveStore
     public let push = PushRegistration()
 
     /// The visible destination: one of the four phone tabs, or the matching sidebar row on iPad.
@@ -82,6 +83,7 @@ public final class AppModel {
         inbox = InboxStore(cache: cache)
         fleet = FleetStore(cache: cache)
         cost = CostStore(cache: cache); usage = UsageStore(cache: cache)
+        live = LiveStore()
         if settings.isPaired { destination = .projects; connect() }
     }
 
@@ -94,7 +96,7 @@ public final class AppModel {
         settings = SettingsStore(defaults: UserDefaults(suiteName: "preview-\(UUID().uuidString)") ?? .standard, keyStore: InMemoryKeyStore())
         cache = StoreCache(directory: nil)
         decisions = DecisionsStore(cache: cache, authenticator: authenticator); projects = ProjectsStore(cache: cache); board = BoardStore(cache: cache)
-        feed = FeedStore(cache: cache); inbox = InboxStore(cache: cache); fleet = FleetStore(cache: cache); cost = CostStore(cache: cache); usage = UsageStore(cache: cache)
+        feed = FeedStore(cache: cache); inbox = InboxStore(cache: cache); fleet = FleetStore(cache: cache); cost = CostStore(cache: cache); usage = UsageStore(cache: cache); live = LiveStore()
         decisions.requiresAuthentication = { [weak settings] in settings?.requireBiometrics ?? true }
         bind(hub, identity: identity)
     }
@@ -115,6 +117,7 @@ public final class AppModel {
         fleet.api = api
         cost.api = api
         usage.api = api
+        live.api = api
         for chat in chats.values { chat.api = api; chat.hubURL = settings.hubURL }
         for crew in crews.values { crew.api = api }
     }
@@ -307,7 +310,8 @@ public final class AppModel {
         async let e: Void = cost.refresh()
         async let f: Void = feed.refresh()
         async let g: Void = usage.refresh()
-        _ = await (a, b, c, d, e, f, g)
+        async let h: Void = live.refresh()
+        _ = await (a, b, c, d, e, f, g, h)
         await refreshPrompts()
     }
 
@@ -391,7 +395,7 @@ public final class AppModel {
         for crew in crews.values { crew.disconnect() }
         crews.removeAll()
         decisions.api = nil; projects.api = nil; board.api = nil; feed.api = nil
-        inbox.api = nil; fleet.api = nil; cost.api = nil
+        inbox.api = nil; fleet.api = nil; cost.api = nil; live.api = nil
         cache.clear()
         WidgetSnapshotStore().clearAndReload()
     }

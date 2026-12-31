@@ -68,3 +68,27 @@ it("shows Live although the CLI doesn't know the opening choice, and comes back 
     expect(prefs.supported).toBe(true); expect(prefs.value.autoOpen).toBe(true); expect(prefs.canManage).toBe(false);
   } finally { await act(async () => root.unmount()); vi.useRealTimers(); }
 });
+it("hides the Finished things leave Live by themselves switch on an older hub without autoPutAway", async () => {
+  const oldApi = createLiveApi("http://old-hub.test", async args => ({
+    status: 200,
+    body: JSON.stringify(args.path === "/keys/usage" ? {} : { enabled: true, keepDays: 30, phone: true }),
+  }));
+  const newApi = createLiveApi("http://new-hub.test", async args => ({
+    status: 200,
+    body: JSON.stringify(args.path === "/keys/usage" ? {} : { enabled: true, keepDays: 30, phone: true, autoPutAway: true }),
+  }));
+  mockIPC(() => JSON.stringify({ value: "self" }));
+  const host = document.createElement("div"), root = createRoot(host);
+  function Harness({ api }: { api: ReturnType<typeof createLiveApi> }) {
+    const prefs = useLivePreferences(undefined, api);
+    return prefs.loaded ? <LiveSettings value={prefs.value} save={prefs.save} canManage={prefs.canManage} showAutoPutAway={prefs.autoPutAwaySupported} browse={() => {}} /> : null;
+  }
+  try {
+    await act(async () => root.render(<Harness api={oldApi} />));
+    expect(host.querySelector('[aria-label="Finished things leave Live by themselves"]')).toBeNull();
+    expect(host.textContent).not.toContain("Finished things leave Live by themselves");
+
+    await act(async () => root.render(<Harness api={newApi} />));
+    expect(host.querySelector('[aria-label="Finished things leave Live by themselves"]')).not.toBeNull();
+  } finally { await act(async () => root.unmount()); }
+});

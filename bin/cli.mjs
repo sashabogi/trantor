@@ -23,7 +23,7 @@ const WRITERS = {
   relay: "trantor relay [run|install|status|uninstall] [--json]",
   secrets: "trantor secrets <list|set|remove|migrate> [--json] [--dry-run]",
   keys: "trantor keys <status|migrate|prune> [--json] [--dry-run] [--include-tests] [--apply] [--idle-days N]",
-  machine: "trantor machine <self|check|invite|setup|test|add|list|remove> [options] | heartbeat install [--project <name>] | heartbeat status | heartbeat uninstall",
+  machine: "trantor machine <self|check|invite|setup|test|add|list|remove> [options] | keeper [off|advise|on] — the hub's machine keeper | heartbeat install [--project <name>] | heartbeat status | heartbeat uninstall",
   history: "trantor history list|show|search|forget --project <name> [--chat <id>] [--query <words>] [--around <turn>] [--limit n] [--before cursor] [--exclude-seats] --json",
   memory: "trantor memory check [--project <dir>] [--json] [--strict] | pin <note> | --all [--dry-run]",
   advise: "trantor advise [--demo] [--json] [--card N] [--snapshot ID] [--policy V]",

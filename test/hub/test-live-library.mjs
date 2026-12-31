@@ -107,11 +107,12 @@ async function exercise(store, connection = '') {
     assert.equal(chosen.status, 200);
     assert.equal(chosen.item.current, v1);
     assert.equal((await request(phone, '/live/mark', { project: 'alpha', id: filmId, current: 'missing' }, true)).status, 400);
-    // A new version of an approved thing waits again.
+    // A new version of an approved thing stays approved and counts what arrived after the yes.
     const after = await piece(filmId, 'after-approval', { madeAt: 6000 }, mp4);
     assert.equal(after.status, 200);
     item = (await request(writer, `/live/item?project=alpha&id=${filmId}`)).item;
-    assert.equal(item.mark, 'waits');
+    assert.equal(item.mark, 'approved');
+    assert.equal(item.newSinceApproval, 1);
     assert.equal(item.versions.at(-1).entries.at(-1).id, after.entry.id);
     // The person-chosen current stays put.
     assert.equal((await request(phone, '/live/mark', { project: 'alpha', id: filmId, mark: 'approved' }, true)).status, 200);

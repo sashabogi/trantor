@@ -255,3 +255,5 @@ Governance & QA:  trantor autonomy | carry | policy | proposals | gate | gates |
 ## License
 
 [MIT](./LICENSE) © 2026 Sasha Bogojevic
+
+Trantor finds a project’s app icon or logo automatically and shares its small picture with project members across devices. To name your own, put `.trantor/logo.png` (or `.svg`) in the project, or use **Settings → Project logos → Choose picture**.

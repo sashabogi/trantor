@@ -11,7 +11,8 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_LOW, DEFAULT_LOW_QUOTA_PCT } from "../../lib/balances.mjs";
-import { recordMachineBeat, machineHealthRows, CAPACITY_STALE_MS } from "../../lib/capacity-machines.mjs";
+import { machineHealthRows, CAPACITY_STALE_MS } from "../../lib/capacity-machines.mjs";
+import { recordBeatAndFeed } from "../machine-keeper.mjs";
 import { budgetsView, burnView, seatsView, machinesView } from "../../lib/capacity.mjs";
 import { readScroogeLedger, scroogeReceipts } from "../../lib/dispatcher/spend.mjs";
 
@@ -44,7 +45,7 @@ export async function routeCapacity({ req, res, P, auth, ctx }) {
 
   if (req.method === "POST" && P === "/machines/health") {
     const b = await body(req);
-    if (b) recordMachineBeat(b, now());
+    if (b) recordBeatAndFeed(b, now());
     return false;
   }
   if (req.method !== "GET" || P !== "/capacity") return false;

@@ -8,7 +8,7 @@ import { hostId } from '../lib/project.mjs';
 export function parseLiveArgs(argv) {
   const [action, ...rest] = argv, args = { action };
   const flags = new Set(['id', 'kind', 'steps', 'place', 'url', 'n', 'left', 'title', 'poster', 'saved', 'line', 'offer', 'quiet-after', 'has',
-    'group', 'version-of', 'made', 'changed', 'format', 'to', 'app']);
+    'group', 'version-of', 'made', 'changed', 'format', 'to', 'app', 'reason', 'card', 'replaces']);
   for (let i = 0; i < rest.length; i++) {
     const word = rest[i];
     if (word === '--quiet' || word === '--json') continue;
@@ -20,7 +20,7 @@ export function parseLiveArgs(argv) {
     const field = key.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
     if (key === 'line' || key === 'offer' || key === 'has') (args[key === 'line' ? 'lines' : key === 'offer' ? 'offers' : 'has'] ||= []).push(value);
     else if (key === 'quiet-after') args.quietAfter = Number(value);
-    else args[field] = ['n', 'steps'].includes(key) ? Number(value) : value;
+    else args[field] = ['n', 'steps', 'card'].includes(key) ? Number(value) : value;
   }
   return args;
 }

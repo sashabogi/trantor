@@ -23,7 +23,7 @@ export function LiveChatSign({ project }: { project: string }) {
   return <LiveFilesContext.Provider value={held && held.api === api ? held.files : null}><div className="live-sign-row">
     <button className="live-sign" onClick={() => live.open(item.id)}>
       <span className="live-sign-picture"><LivePicture item={item} entry={displayEntries(item).slice(-1)[0]} /></span>
-      <span><small><Icon icon={Eye} size={12} /> Live</small><strong>{item.title}</strong><small>{running ? quietText(item) || item.step : item.state === "done" ? "Finished" : "Stopped"}</small></span>
+      <span><small><Icon icon={Eye} size={12} /> Live</small><strong title={item.title}>{item.title}</strong><small>{running ? quietText(item) || item.step : item.state === "done" ? "Finished" : "Stopped"}</small></span>
       <span>{live.shown ? "Showing in Live" : isActive(item) ? "Watch" : "Look"}</span>
     </button>
     <button className="live-sign-close" aria-label={`Close ${item.title}`} title="Close. You still find it in Live." onClick={() => live.dismiss(item.id)}><Icon icon={X} size={14} /></button>

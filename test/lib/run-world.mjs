@@ -17,7 +17,7 @@ const world = ${"WORLD"}, args = process.argv.slice(2);
 while (args[0]?.startsWith("-")) args.splice(0, args[0] === "-o" ? 2 : 1);
 const [host, ...command] = args;
 fs.appendFileSync(world + "/ssh.log", process.pid + " " + process.argv.slice(2).join(" ") + "\\n");
-if (fs.existsSync(world + "/down")) { console.error("ssh: connect to host " + host + " port 22: Connection refused"); process.exit(255); }
+if (host === "attic" || fs.existsSync(world + "/down")) { console.error("ssh: connect to host " + host + " port 22: Connection refused"); process.exit(255); }
 const env = { ...process.env, HOME: world + "/there", SHELL: world + "/bin/login" };
 for (const name of ["AGENT_BUS_DIR", "RELAY_DATA_DIR", "TRANTOR_RUN_MARKS", "SECRET_FOR_JOB"]) delete env[name];
 const child = spawn("/bin/sh", ["-c", command.join(" ")], { cwd: env.HOME, env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
@@ -41,13 +41,15 @@ export function runWorld(t, { freePct = 50, slots = 4, config = {} } = {}) {
   put("bin/ssh", SSH.replace("WORLD", JSON.stringify(dir)), 0o755);
   // A login shell that is chatty, as some are.
   put("bin/login", '#!/bin/sh\necho "welcome to buildbox"\nshift\nexec /bin/sh -c "$1"\n', 0o755);
-  put("bin/trantor", `#!/bin/sh\ncat '${at("self.json")}'\n`, 0o755);
+  put("bin/trantor", `#!/bin/sh\nif [ "$HOME" = '${at("there")}' ]; then cat '${at("self.json")}'; else cat '${at("self-here.json")}'; fi\n`, 0o755);
   put("bin/uname", "#!/bin/sh\necho Linux\n", 0o755);
   put("self.json", `${JSON.stringify({ ok: true, machine: "buildbox", health: { machine: "buildbox", memTotal: 16 * GB, memPressurePct: 100 - freePct } })}\n`);
+  put("self-here.json", `${JSON.stringify({ ok: true, machine: "laptop", health: { machine: "laptop", memTotal: 16 * GB, memPressurePct: 20 } })}\n`);
   put("here/.agent-bus/config.json", JSON.stringify({ machineLabel: "laptop", seatMachine: "buildbox", heavyGateSlots: slots,
     machines: { buildbox: { name: "Build box", ssh: "buildbox" } }, ...config }));
   put("there/.agent-bus/config.json", JSON.stringify({ machineLabel: "buildbox", heavyGateSlots: slots }));
   const env = drillEnv({ HOME: at("here"), AGENT_BUS_DIR: at("here/.agent-bus"), RELAY_DATA_DIR: at("here/.agent-bus"), RELAY_PROJECT: "demo",
+    RELAY_URL: "http://127.0.0.1:1",   // inert unless a test points CREW_HUB/RELAY_URL at a stub
     PATH: `${at("bin")}:${dirname(process.execPath)}:${process.env.PATH}`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" });
   delete env.TRANTOR_HEAVY_GATE_HELD;
   delete env.TRANTOR_HEAVY_GATE_BUS_DIR;

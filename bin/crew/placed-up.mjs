@@ -52,6 +52,20 @@ function describe(refused) {
 const oneLine = text => String(text || "it gave no reason").replace(/\s+/g, " ").trim();
 const names = seats => seats.map(row => row.seat).join(",");
 
+// #19113: a machine answers a sign-in check in a moment of doubt (a token refresh) — the doubt is
+// asked twice, and only a second no is believed. A first no never starts anything: the check runs
+// before any seat spawns.
+export const SIGNIN_DOUBT = /signed out|not signed in/i;
+export async function startThereAskedTwice(machine, args, startThere, { say = console.error, pause = ms => new Promise(done => setTimeout(done, ms)), pauseMs = 5000 } = {}) {
+  let result = await startThere(machine, args);
+  if (result.ok || !SIGNIN_DOUBT.test(String(result.reason || ""))) return result;
+  say(`[crew] ${machine} answered "${oneLine(result.reason)}" — asking again to be sure`);
+  await pause(pauseMs);
+  result = await startThere(machine, args);
+  if (!result.ok) result = { ...result, reason: `${result.reason} (asked twice, same answer)` };
+  return result;
+}
+
 /** All seats in one start first. When that starts nothing and names no machine-wide cause, one by one, so a
  *  seat that can run there does. `uncertain` stops everything: a second start could double a seat. */
 async function startThere(machine, specs, there) {
@@ -69,14 +83,18 @@ async function startThere(machine, specs, there) {
   return { seats, refused };
 }
 
-export async function upThereOrHere({ machine, specs, there, here, say = console.error }) {
+export async function upThereOrHere({ machine, specs, there, here, say = console.error, allowHere = true }) {
   const { seats, refused, uncertain } = await startThere(machine, specs, there);
   if (uncertain) {
     const rest = refused.length ? ` Not started anywhere: ${describe(refused)}.` : "";
-    return { ok: false, machine, seat: uncertain.seat || names(seats), seats, reason: `${uncertain.reason || "The remote start gave no reason."}${rest}` };
+    return { ok: false, machine, uncertain: true, seat: uncertain.seat || names(seats), seats, reason: `${uncertain.reason || "The remote start gave no reason."}${rest}` };
   }
   if (!refused.length) return { ok: true, machine, seat: names(seats), seats };
   const fallbackReason = describe(refused);
+  // #19113: a hub-chosen machine refusing never starts the seat here by the back door.
+  if (!allowHere || !here) {
+    return { ok: false, machine, seat: names(seats), seats, refused, reason: `meant for ${machine}: ${fallbackReason}`, fallbackReason };
+  }
   say(`[crew] meant for ${machine}, starting here instead: ${fallbackReason}`);
   try {
     const local = await here(refused.map(row => row.spec));

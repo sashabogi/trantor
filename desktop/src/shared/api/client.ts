@@ -5,6 +5,7 @@
 import type { Card, HubEvent, IntakeResult, IntakeTicket } from "./cardTypes";
 export type { CaptureOrigin, Card, HubEvent, IntakeResult, IntakeTicket } from "./cardTypes";
 import { createNeedsYouApi } from "./needsYou";
+import { createProjectLogoApi } from "./projectLogo";
 import { createRentalsApi } from "./rentals";
 import type { SwitchCapacityReport } from "./capacity";
 import { describeTransportFailure } from "./transport-errors";
@@ -183,6 +184,7 @@ export type GitPolicyOverrides = Partial<Record<"orchestrator" | "mixed" | "deve
 export type CaptureMode = "ask" | "auto" | "roster";
 
 export class HubClient {
+  readonly logos = createProjectLogoApi(this.request.bind(this));
   readonly needsYou = createNeedsYouApi(this.request.bind(this));
   readonly rentals = createRentalsApi(this.request.bind(this));
   private taskSnapshots = new Map<string, { rev?: string; tasks: Card[] }>();

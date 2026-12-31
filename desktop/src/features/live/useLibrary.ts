@@ -83,11 +83,18 @@ export function useSamples(api: LiveApi, project: string, library: Library, most
   const missing = home && more ? named.filter(g => g.held < Math.min(g.count, g.key === "waits" ? g.count : most) && asked.current.get(g.key) !== g.count) : [];
   const wanted = missing.map(g => `${g.key} ${g.count}`).join("\n");
   useEffect(() => {
+    if (!more) { asked.current.clear(); setExtra({}); }
+  }, [more, project]);
+  useEffect(() => {
     if (!visible) return;
     for (const { key, ask, count } of missing) {
       asked.current.set(key, count);
       void api.library(project, ask).then(answer => { if (answer && asked.current.get(key) === count) setExtra(now => ({ ...now, [key]: answer.items })); }).catch(() => { asked.current.delete(key); });
     }
   }, [api, project, wanted, visible]);
-  return (key: string) => mergeFirst(all.filter(i => key === "waits" ? i.mark === "waits" : i.group === key), (extra[key] ?? []).filter(i => !all.some(a => a.id === i.id)));
+  return (key: string) => {
+    const fromPage = all.filter(i => key === "waits" ? i.mark === "waits" : i.group === key);
+    if (!more) return fromPage;
+    return mergeFirst(fromPage, (extra[key] ?? []).filter(i => !all.some(a => a.id === i.id)));
+  };
 }

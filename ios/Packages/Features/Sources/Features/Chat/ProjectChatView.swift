@@ -5,7 +5,7 @@ import TrantorDesign
 import TrantorStore
 
 enum ProjectPanel: String, Identifiable {
-    case board, crew, seats, actions, settings
+    case board, crew, seats, live, actions, settings
     var id: String { rawValue }
 }
 

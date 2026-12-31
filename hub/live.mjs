@@ -10,6 +10,7 @@ const text = max => z.string().max(max).refine(v => !v.includes('\0'));
 const identifier = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/).refine(v => v !== '.' && v !== '..');
 const kinds = ['model', 'job', 'media', 'page'];
 const types = ['image', 'model', 'film', 'sound'];
+export const PUT_AWAY_REASONS = Object.freeze(['approved', 'chat', 'put_away', 'newer_round', 'card_done']);
 const page = text(2000).refine(value => {
   try { const u = new URL(value); return ['http:', 'https:'].includes(u.protocol) && ['localhost', '[::1]', '127.0.0.1'].includes(u.hostname) && !u.username && !u.password; }
   catch { return false; }
@@ -21,6 +22,8 @@ const patch = z.object({ title: text(200).optional(), machine: text(120).optiona
   note: text(500).optional(), problem: z.object({ title: text(200), lines: z.array(text(200)).max(5) }).nullable().optional(),
   offers: z.array(text(80)).max(2).optional(), savedIn: text(120).optional(), url: page.optional(),
   group: text(40).nullable().optional(),
+  card: z.number().int().positive().nullable().optional(),
+  replaces: identifier.optional(),
   log: z.array(text(200)).max(500).optional(), quietAfter: z.number().int().positive().max(7 * 24 * 60).optional(),
 });
 const fileInput = z.object({ upload: identifier, name: text(255).min(1).refine(v => !/[\\/\r\n]/.test(v) && v !== '.' && v !== '..'),
@@ -96,13 +99,19 @@ const currentEntry = (row, info) => {
   if (row.current) { const chosen = (row.entries || []).find(entry => entry.id === row.current); if (chosen && !posters.has(chosen.id)) return chosen; }
   return info.ordered.at(-1)?.entries.at(-1) || null;
 };
+const isAfterApproval = (row, entry) => row.mark === 'approved' && Boolean(entry._afterApproval || (row.markAt && entry.at > row.markAt));
+const countNewSinceApproval = (row, posters = posterIds(row)) => row.mark === 'approved'
+  ? (row.entries || []).filter(entry => !posters.has(entry.id) && isAfterApproval(row, entry)).length : 0;
+const isAfterPutAway = (row, entry) => Boolean(row.putAway && row.mark !== 'approved' && (entry._afterPutAway || (row.putAway.at && entry.at > row.putAway.at)));
+const countNewSincePutAway = (row, posters = posterIds(row)) => row.putAway && row.mark !== 'approved'
+  ? (row.entries || []).filter(entry => !posters.has(entry.id) && isAfterPutAway(row, entry)).length : 0;
 export const LIBRARY_PAGE = 100;
 // The way back to today's version (a9b7dde): strip every new field, keep every file, entry, log
 // and title. New-shape rows come out exactly as the base wrote them, so nothing reads wrong after.
 export function downgradeLiveState(state) {
-  const stripEntry = entry => { const { role, madeAt, changed, format, versionKey, ...rest } = entry; return rest; };
+  const stripEntry = entry => { const { role, madeAt, changed, format, versionKey, _afterApproval, _afterPutAway, ...rest } = entry; return rest; };
   state.liveItems = (state.liveItems || []).map(row => {
-    const { group, mark, markAt, markBy, current, ...rest } = row;
+    const { group, mark, markAt, markBy, waitReason, askedAt, broughtBackAt, putAway, chatAnswer, card, replaces, replacedBy, current, ...rest } = row;
     return { ...rest, entries: (row.entries || []).map(stripEntry) };
   });
   delete state.liveBuilds;
@@ -111,7 +120,7 @@ export function downgradeLiveState(state) {
 // GET /live/library: the project's things without logs. Counts per group and per mark follow the
 // search words only, so the facets stay put while one of them is chosen.
 const libraryQuery = z.object({ q: z.string().optional(), group: z.string().optional(),
-  mark: z.string().optional(), app: z.string().optional() }).passthrough();
+  mark: z.string().optional(), app: z.string().optional(), shelf: z.enum(['active', 'done', 'all']).optional() }).passthrough();
 function library(core, project, rawQuery = {}) {
   const { state, inApp } = core;
   parse(identifier, project);
@@ -121,34 +130,46 @@ function library(core, project, rawQuery = {}) {
   const mark = ['waits', 'approved', 'old'].includes(query.mark) ? query.mark : '';
   // ?app=in keeps only what an app already has, ?app=out what no build has yet.
   const app = query.app === 'in' || query.app === 'out' ? query.app : '';
+  const shelf = query.shelf || 'active';
   const summary = row => {
     const info = versionInfo(row);
+    const posters = posterIds(row);
     const current = currentEntry(row, info);
-    const strip = entry => { const { _upload, ...rest } = entry;
+    const strip = entry => { const { _upload, _afterApproval, _afterPutAway, ...rest } = entry;
       return { role: 'version', madeAt: entry.at, changed: '', format: null, ...rest }; };
     // The poster as the Mac can show it: the entry itself, not another read per row.
     const posterEntry = current?.poster ? (row.entries || []).find(entry => entry.id === current.poster) : null;
     return { id: row.id, title: row.title, by: row.by, kind: row.kind, state: row.state, group: derivedGroup(row),
-      mark: row.mark ?? null, markAt: row.markAt ?? null, markBy: row.markBy ?? '', updatedAt: row.updatedAt,
+      mark: row.mark ?? null, markAt: row.markAt ?? null, markBy: row.markBy ?? '', waitReason: row.waitReason || '',
+      newSinceApproval: countNewSinceApproval(row, posters), newSincePutAway: countNewSincePutAway(row, posters),
+      putAway: row.putAway ? structuredClone(row.putAway) : null,
+      chatAnswer: row.chatAnswer ? structuredClone(row.chatAnswer) : null,
+      card: row.card ?? null, replaces: row.replaces ?? null, replacedBy: row.replacedBy ?? null,
+      updatedAt: row.updatedAt,
       versions: info.ordered.length, files: (row.entries || []).length, current: current ? strip(current) : null,
       poster: posterEntry ? { id: posterEntry.id, size: posterEntry.size, sha256: posterEntry.sha256, mime: posterEntry.mime, type: posterEntry.type, name: posterEntry.name } : null,
       inApp: inApp(row) };
   };
   const searched = state.liveItems.filter(row => row.project === project &&
     (!q || row.title.toLowerCase().includes(q) || row.id.toLowerCase().includes(q) || (row.by || '').toLowerCase().includes(q)));
-  const counts = { groups: {}, marks: { waits: 0, approved: 0, old: 0 } };
+  const counts = { groups: {}, marks: { waits: 0, approved: 0, old: 0 }, putAway: 0 };
   for (const row of searched) {
+    if (row.putAway) {
+      counts.putAway += 1;
+      continue;
+    }
     const g = derivedGroup(row);
     if (g) counts.groups[g] = (counts.groups[g] || 0) + 1;
     if (row.mark) counts.marks[row.mark] = (counts.marks[row.mark] || 0) + 1;
   }
   const chosen = searched.filter(row => (!group || derivedGroup(row) === group) && (!mark || (row.mark ?? null) === mark) &&
-    (!app || (app === 'in') === Boolean(inApp(row))));
+    (!app || (app === 'in') === Boolean(inApp(row))) &&
+    (shelf === 'all' || (shelf === 'done' ? Boolean(row.putAway) : !row.putAway)));
   chosen.sort((a, b) => b.updatedAt - a.updatedAt);
   const page = Math.max(1, Math.floor(Number(query.page)) || 1);
   return { items: chosen.slice((page - 1) * LIBRARY_PAGE, page * LIBRARY_PAGE).map(summary), page, perPage: LIBRARY_PAGE,
     total: chosen.length, pages: Math.max(1, Math.ceil(chosen.length / LIBRARY_PAGE)), counts,
-    now: searched.filter(row => row.state === 'running').slice(0, LIBRARY_PAGE).map(summary) };
+    now: searched.filter(row => row.state === 'running' && !row.putAway).slice(0, LIBRARY_PAGE).map(summary) };
 }
 
 export function liveFormat(bytes) {
@@ -180,10 +201,34 @@ function changed(core, row) {
   emit({ type: 'live.updated', project: row.project, id: row.id, rev: row.rev, state: row.state });
 }
 
+const seenByPerson = row => Boolean(row?._seen?.length || row?.mark === 'approved' || row?.chatAnswer);
+const replacementReady = row => Boolean(
+  row &&
+  row.state === 'done' &&
+  (row.entries || []).length > 0 &&
+  (seenByPerson(row) || (row.mark === 'waits' && !row.putAway))
+);
+function reconcileReplacement(core, newer, actorName = 'hub') {
+  if (!newer?.replaces) return;
+  const prior = core.find(newer.project, newer.replaces);
+  if (!prior) return;
+  if (replacementReady(newer)) {
+    if (!prior.putAway && !prior.broughtBackAt && prior.state !== 'running' && core.settings().autoPutAway !== false) {
+      prior.putAway = { by: actorName || 'hub', at: core.now(), reason: 'newer_round', detail: (newer.title || newer.id).slice(0, 200), replacedBy: newer.id };
+      core.changed(prior);
+    }
+  } else if (prior.putAway?.reason === 'newer_round' && (!prior.putAway.replacedBy || prior.putAway.replacedBy === newer.id)) {
+    delete prior.putAway;
+    core.changed(prior);
+  }
+}
+
 function remove(core, project, id) {
   const { state, folder, find, changed } = core;
   const row = find(project, id);
   if (!row) return;
+  const prior = row.replaces ? find(project, row.replaces) : null;
+  const unseen = !seenByPerson(row);
   state.liveItems = state.liveItems.filter(item => item !== row);
   state.liveUploads = state.liveUploads.filter(up => up.project !== project || up.item !== id);
   // The item leaves its builds. What else a build has stays known, and a build left empty goes.
@@ -193,6 +238,13 @@ function remove(core, project, id) {
     return has.length ? [{ ...build, has }] : [];
   });
   rmSync(folder(row), { recursive: true, force: true }); changed(row);
+  if (prior) {
+    if (prior.replacedBy === id) delete prior.replacedBy;
+    if (unseen && prior.putAway?.reason === 'newer_round' && (!prior.putAway.replacedBy || prior.putAway.replacedBy === id)) {
+      delete prior.putAway;
+    }
+    changed(prior);
+  }
 }
 
 function forget(core, project) {
@@ -200,6 +252,8 @@ function forget(core, project) {
   for (const item of state.liveItems.filter(item => item.project === project)) remove(project, item.id);
   state.liveBuilds = (state.liveBuilds || []).filter(build => build.project !== project);
 }
+
+const settledAt = row => row.putAway?.at || (row.mark === 'approved' ? row.markAt : null) || row.chatAnswer?.at || row.endedAt;
 
 function sweep(core) {
   const { state, markDirty, now, settings, partial, disk, find, changed, remove } = core;
@@ -216,7 +270,11 @@ function sweep(core) {
       row.state = 'stopped'; row.endedAt = now(); row.step = 'The agent stopped without saying how it ended.'; changed(row);
     }
     tellQuiet(core, row);
-    if (days && row.endedAt !== null && now() - row.endedAt >= days * 86400e3) remove(row.project, row.id);
+    // Never delete a waiting item or one brought back by hand; retention counts from settlement.
+    const since = settledAt(row);
+    if (days && row.endedAt !== null && row.mark !== 'waits' && !row.broughtBackAt && since !== null && now() - since >= days * 86400e3) {
+      remove(row.project, row.id);
+    }
   }
 }
 
@@ -224,6 +282,36 @@ function item(core, project, id) {
   const { find } = core;
   parse(identifier, project); parse(identifier, id);
   const row = find(project, id); if (!row) fail(404, 'This Live item is no longer here.'); return row;
+}
+
+function itemMatchesCard(row, card) {
+  if (!card || row.project !== card.project) return false;
+  if (row.card && row.card === card.id) return true;
+  if (new RegExp(`(?:^|[^0-9])#${card.id}(?![0-9])`).test(row.title || '')) return true;
+  if (row.id && row.id.length >= 8) {
+    if (String(card.checked || '').includes(row.id)) return true;
+    if (Array.isArray(card.notes) && card.notes.some(n => String(n?.text || '').includes(row.id))) return true;
+    if (Array.isArray(card.checklist) && card.checklist.some(c => String(c?.evidence || '').includes(row.id))) return true;
+  }
+  return false;
+}
+
+function matchingDoneCard(state, row) {
+  return (state.tasks || []).find(t => t.status === 'done' && itemMatchesCard(row, t)) || null;
+}
+
+function onCardDone(core, card, actor = {}) {
+  const { state, now, changed, settings } = core;
+  if (!card || card.status !== 'done' || settings().autoPutAway === false) return [];
+  const shelved = [];
+  for (const row of state.liveItems) {
+    if (row.putAway || row.state === 'running' || row.mark === 'waits' || !itemMatchesCard(row, card)) continue;
+    if (row.broughtBackAt && (card.updated ?? 0) <= row.broughtBackAt) continue;
+    row.putAway = { by: actor.by || 'hub', at: now(), reason: 'card_done', detail: `#${card.id}` };
+    changed(row);
+    shelved.push(row.id);
+  }
+  return shelved;
 }
 
 function update(core, project, input, actor) {
@@ -234,6 +322,14 @@ function update(core, project, input, actor) {
   const fields = parse(patch, input);
   if (kinds.includes(input.kind)) fields.kind = input.kind;
   if ((fields.url || row?.url) && (fields.kind || row?.kind || 'job') !== 'page') fail(400, 'Only a page can have a Live URL.');
+  let prior = null;
+  if (fields.replaces) {
+    prior = find(project, fields.replaces);
+    if (!prior || prior === row) fail(400, 'replaces must name another existing Live item in this project.');
+    if (!actor.mayReplaceAny && prior._key && actor.key && prior._key !== actor.key) {
+      fail(403, 'Only the same maker, project orchestrator or owner can replace this Live item.');
+    }
+  }
   if (!row) {
     if (!fields.title?.trim()) fail(400, 'Give the new Live item a nonblank title in the title field.');
     fields.title = fields.title.trim();
@@ -245,8 +341,29 @@ function update(core, project, input, actor) {
   const log = fields.log; delete fields.log;
   Object.assign(row, fields);
   if (log) row.log = [...row.log, ...log].slice(-500);
-  if (row.state !== 'running') row.endedAt ??= now(); else row.endedAt = null;
-  changed(row); return { item: view(row) };
+  if (row.state !== 'running') {
+    row.endedAt ??= now();
+    if (!row.putAway && !row.broughtBackAt && core.settings().autoPutAway !== false) {
+      if (row.mark === 'approved') row.putAway = { by: row.markBy || actor.name || '', at: now(), reason: 'approved', detail: '' };
+      else if (row.chatAnswer && row.mark !== 'waits') row.putAway = { by: row.chatAnswer.by || actor.name || '', at: now(), reason: 'chat', detail: row.chatAnswer.text.slice(0, 200) };
+      else if (row.replacedBy) {
+        const newer = find(project, row.replacedBy);
+        if (replacementReady(newer)) {
+          row.putAway = { by: actor.name || 'hub', at: now(), reason: 'newer_round', detail: (newer?.title || row.replacedBy).slice(0, 200), replacedBy: newer.id };
+        }
+      } else if (row.mark !== 'waits') {
+        const doneCard = matchingDoneCard(state, row);
+        if (doneCard) row.putAway = { by: actor.name || 'hub', at: now(), reason: 'card_done', detail: `#${doneCard.id}` };
+      }
+    }
+  } else row.endedAt = null;
+  if (prior) {
+    prior.replacedBy = row.id;
+    changed(prior);
+  }
+  changed(row);
+  if (row.replaces) reconcileReplacement(core, row, actor.name || 'hub');
+  return { item: view(row) };
 }
 
 function usage(core, project) {
@@ -297,7 +414,7 @@ function reserve(core, row, b, type) {
   return up;
 }
 
-function finish(core, row, up, path, actor = {}) {
+function finish(core, row, up, path) {
   const { state, markDirty, now, limits, disk, view, changed } = core;
   const bytes = readFileSync(path), format = liveFormat(bytes);
   if (hash(bytes) !== up.sha256 || !format || (up.type && format[0] !== up.type)) {
@@ -327,10 +444,12 @@ function finish(core, row, up, path, actor = {}) {
     size: up.size, sha256: up.sha256, poster: up.poster || null, _upload: up.upload,
     role, madeAt, changed: up.changed?.trim() || '', format: up.format || null, versionKey: role === 'version' ? (versionKey || undefined) : undefined };
   if (entry.versionKey === undefined) delete entry.versionKey;
+  // Adding files to an approved or put-away thing keeps it settled and counts what arrived after.
+  if (row.mark === 'approved') entry._afterApproval = true;
+  else if (row.putAway) entry._afterPutAway = true;
   row.entries.push(entry);
-  // A new version of an approved thing waits again: someone must look at it.
-  if (versionOf(entry) && row.mark === 'approved') { row.mark = 'waits'; row.markAt = now(); row.markBy = actor.name || row.markBy || ''; }
   state.liveUploads = state.liveUploads.filter(v => v !== up); changed(row);
+  if (row.replaces) reconcileReplacement(core, row, row.by || 'hub');
   return { entry: view(row).entries.find(e => e.id === entry.id), offset: up.size, complete: true };
 }
 
@@ -393,21 +512,154 @@ function build(core, project, input, actor) {
 }
 
 function mark(core, project, input, actor) {
-  const { find, now, changed } = core;
+  const { find, now, changed, settings } = core;
   parse(identifier, project);
   const row = find(project, input.id || input.item || '');
   if (!row) fail(404, 'This Live item is no longer here.');
-  const fields = parse(z.object({ mark: z.enum(['waits', 'approved', 'old']).nullable().optional(), current: identifier.nullable().optional() }), input);
+  const fields = parse(z.object({ mark: z.enum(['waits', 'approved', 'old']).nullable().optional(), reason: text(200).optional(), current: identifier.nullable().optional() }), input);
   if ('mark' in fields) {
-    if (fields.mark === null) { row.mark = null; row.markAt = null; row.markBy = ''; }
-    else { row.mark = fields.mark; row.markAt = now(); row.markBy = actor.name || ''; }
+    for (const entry of row.entries || []) { delete entry._afterApproval; delete entry._afterPutAway; }
+    if (fields.mark === null) {
+      row.mark = null; row.markAt = null; row.markBy = ''; delete row.waitReason;
+      if (row.putAway?.reason === 'approved') delete row.putAway;
+    } else {
+      row.mark = fields.mark; row.markAt = now(); row.markBy = actor.name || '';
+      const why = fields.mark === 'waits' ? (fields.reason?.trim() || '') : '';
+      if (why) row.waitReason = why; else delete row.waitReason;
+      if (fields.mark === 'approved') {
+        delete row.chatAnswer;
+        delete row.broughtBackAt;
+        if (row.state !== 'running' && settings().autoPutAway !== false) {
+          row.putAway = { by: actor.name || '', at: now(), reason: 'approved', detail: '' };
+        }
+      } else if (fields.mark === 'waits') {
+        row.askedAt = row.markAt;
+        delete row.chatAnswer;
+        delete row.broughtBackAt;
+        delete row.putAway;
+      }
+    }
   }
   if ('current' in fields) {
     if (fields.current !== null && !row.entries.some(e => e.id === fields.current)) fail(400, 'current must name an entry of this item.');
     row.current = fields.current;
   }
   changed(row);
+  if (row.replaces) reconcileReplacement(core, row, actor.name || 'hub');
   return { item: core.view(row) };
+}
+
+function putAway(core, project, input, actor) {
+  const { find, now, changed } = core;
+  parse(identifier, project);
+  const row = find(project, input.id || input.item || '');
+  if (!row) fail(404, 'This Live item is no longer here.');
+  const fields = parse(z.object({ reason: z.enum(PUT_AWAY_REASONS).default('put_away'), detail: text(200).optional() }), input);
+  for (const entry of row.entries || []) delete entry._afterPutAway;
+  delete row.broughtBackAt;
+  row.putAway = { by: actor.name || '', at: now(), reason: fields.reason, detail: fields.detail?.trim() || '' };
+  changed(row);
+  if (row.replaces) reconcileReplacement(core, row, actor.name || 'hub');
+  return { item: core.view(row) };
+}
+
+function bringBack(core, project, input) {
+  const { find, now, changed } = core;
+  parse(identifier, project);
+  const row = find(project, input.id || input.item || '');
+  if (!row) fail(404, 'This Live item is no longer here.');
+  for (const entry of row.entries || []) delete entry._afterPutAway;
+  delete row.putAway;
+  row.broughtBackAt = now();
+  changed(row);
+  if (row.replaces) reconcileReplacement(core, row, 'hub');
+  return { item: core.view(row) };
+}
+
+function answered(core, project, input, actor = {}) {
+  const { find, now, changed, settings } = core;
+  parse(identifier, project);
+  const row = find(project, input.id || input.item || '');
+  if (!row) fail(404, 'This Live item is no longer here.');
+  const fields = parse(z.object({
+    text: text(500).refine(v => v.trim().length > 0),
+    at: z.number().int().positive().optional(),
+    by: text(120).optional(),
+  }), input);
+  const words = fields.text.trim();
+  const when = fields.at ?? now();
+  const who = fields.by?.trim() || actor.name || '';
+  row.chatAnswer = { text: words, at: when, by: who };
+  delete row.waitReason;
+  delete row.broughtBackAt;
+  if (row.mark === 'waits') { row.mark = null; row.markAt = null; row.markBy = ''; }
+  if (row.state !== 'running' && settings().autoPutAway !== false) {
+    row.putAway = { by: actor.name || who || 'hub', at: now(), reason: 'chat', detail: words.slice(0, 200) };
+  }
+  changed(row);
+  if (row.replaces) reconcileReplacement(core, row, actor.name || who || 'hub');
+  return { item: core.view(row) };
+}
+
+const CHAT_YES = /^\s*looks\s+good\s*:\s*([^\r\n]+?)\s*$/i;
+const SEEN_REQUESTS_CAP = 2000;
+
+function chatLineNewerThan(row, lineAt) {
+  const created = Number(row.startedAt) || 0;
+  const lastAsk = Math.max(Number(row.askedAt) || 0, row.mark === 'waits' ? (Number(row.markAt) || 0) : 0);
+  const broughtBack = Number(row.broughtBackAt) || 0;
+  return lineAt > Math.max(created, lastAsk, broughtBack);
+}
+
+const isSettledRow = row => Boolean(row.putAway || row.mark === 'approved' || row.chatAnswer);
+
+// Called ONLY at the moment a person sends a typed line (app /live/chat-sent, phone prompt, hub send).
+// Transcripts never settle anything; retries with the same requestId count once.
+function settleFromChat(core, project, rawText, { by = '', at, requestId = '' } = {}) {
+  const lineAt = Number(at);
+  if (!Number.isFinite(lineAt) || lineAt <= 0) return [];
+  const reqId = String(requestId || '').trim();
+  if (reqId) {
+    if (core.seenRequests.has(reqId)) return [];
+    core.seenRequests.add(reqId);
+    if (core.seenRequests.size > SEEN_REQUESTS_CAP) core.seenRequests.delete(core.seenRequests.values().next().value);
+  }
+  const trimmedRaw = String(rawText || '').trim();
+  const match = CHAT_YES.exec(trimmedRaw);
+  if (!match) return [];
+  const rest = match[1].trim();
+  if (!rest) return [];
+  const exactNeedle = rest.toLowerCase();
+  const bareNeedle = rest.replace(/[.!]$/, '').trim().toLowerCase();
+  const exact = core.state.liveItems.filter(row => {
+    if (row.project !== project) return false;
+    const cleanTitle = String(row.title || '').trim().toLowerCase();
+    return cleanTitle.length >= 2 && (cleanTitle === exactNeedle || cleanTitle === bareNeedle);
+  });
+  const chosen = exact
+    .filter(row => !isSettledRow(row) && chatLineNewerThan(row, lineAt))
+    .sort((a, b) => Number(b.mark === 'waits') - Number(a.mark === 'waits') || b.updatedAt - a.updatedAt)[0] || null;
+  if (!chosen) return [];
+  return [answered(core, project, { id: chosen.id, text: trimmedRaw.slice(0, 500), at: Math.round(lineAt), by }, { name: by || 'chat' }).item];
+}
+
+function done(core, canRead, person, rawQuery = {}) {
+  const { state, view } = core;
+  const query = parse(z.object({ q: z.string().optional(), project: z.string().optional(), limit: z.union([z.number(), z.string()]).optional() }).passthrough(), rawQuery);
+  const q = query.q?.trim().toLowerCase() || '';
+  const onlyProject = query.project?.trim() || '';
+  const limit = Math.min(200, Math.max(1, Math.floor(Number(query.limit)) || 100));
+  const rows = state.liveItems.filter(row => {
+    if (!row.putAway || !canRead(row.project)) return false;
+    if (onlyProject && row.project !== onlyProject) return false;
+    if (!q) return true;
+    return row.title.toLowerCase().includes(q) || row.id.toLowerCase().includes(q) ||
+      (row.by || '').toLowerCase().includes(q) || row.project.toLowerCase().includes(q) ||
+      (row.putAway.reason || '').toLowerCase().includes(q) || (row.putAway.detail || '').toLowerCase().includes(q);
+  });
+  rows.sort((a, b) => (b.putAway?.at ?? b.updatedAt) - (a.putAway?.at ?? a.updatedAt) || a.id.localeCompare(b.id));
+  const hasNew = rows.some(row => (countNewSinceApproval(row) > 0 || countNewSincePutAway(row) > 0) && !countsAsSeen(core, row, person));
+  return { items: rows.slice(0, limit).map(row => view(row, false, person, false)), total: rows.length, hasNew };
 }
 
 function moveFile(core, project, input, actor, mayChange = () => true) {
@@ -467,12 +719,12 @@ function read(core, row, query) {
   return { data: bytes.toString('base64'), offset, size: entry.size, sha256: entry.sha256 };
 }
 
-const settingsPatch = z.object({ enabled: z.boolean().optional(), keepDays: z.union([z.literal(0), z.literal(7), z.literal(30)]).optional(), phone: z.boolean().optional() });
+const settingsPatch = z.object({ enabled: z.boolean().optional(), keepDays: z.union([z.literal(0), z.literal(7), z.literal(30)]).optional(), phone: z.boolean().optional(), autoPutAway: z.boolean().optional() });
 const buildInput = z.object({ name: text(40).min(1), app: text(40).optional(), has: z.array(z.object({ id: identifier, version: z.number().int().positive().optional() })).max(10000).default([]) });
 function setSettings(core, input) {
   const { state, markDirty, emit, now, changed } = core;
   const next = parse(settingsPatch, input);
-  state.liveSettings = { ...state.liveSettings, ...next };
+  state.liveSettings = { enabled: true, keepDays: 30, phone: true, autoPutAway: true, ...state.liveSettings, ...next };
   if (!state.liveSettings.enabled) {
     for (const row of state.liveItems) {
       if (row.state !== 'running') continue;
@@ -483,12 +735,112 @@ function setSettings(core, input) {
   return { ...state.liveSettings };
 }
 
-const operations = { changed, remove, forget, sweep, item, update, usage, uploadInput, matchPiece, reserve, finish, upload, read, mark, build, moveFile, setSettings };
+function tidyReasonFor(core, row) {
+  const { state, find } = core;
+  if (row.mark === 'waits') return null;
+  if (row.mark === 'approved') return { reason: 'approved', reasonAt: row.markAt ?? row.updatedAt, detail: '' };
+  if (row.chatAnswer) return { reason: 'chat', reasonAt: row.chatAnswer.at ?? row.updatedAt, detail: row.chatAnswer.text.slice(0, 200) };
+  if (row.replacedBy) {
+    const newer = find(row.project, row.replacedBy);
+    if (replacementReady(newer)) {
+      return { reason: 'newer_round', reasonAt: row.markAt ?? row.updatedAt, detail: (newer?.title || row.replacedBy || '').slice(0, 200) };
+    }
+  }
+  if (row.mark === 'old') {
+    return { reason: 'newer_round', reasonAt: row.markAt ?? row.updatedAt, detail: '' };
+  }
+  const doneCard = matchingDoneCard(state, row);
+  if (doneCard) return { reason: 'card_done', reasonAt: doneCard.updated ?? row.updatedAt, detail: `#${doneCard.id}` };
+  return null;
+}
+
+function tidyCandidates(core, canRead) {
+  const { state } = core;
+  const rows = [];
+  for (const row of state.liveItems) {
+    if (row.putAway || row.state === 'running' || !canRead(row.project)) continue;
+    const hit = tidyReasonFor(core, row);
+    if (hit) rows.push({ row, ...hit });
+  }
+  rows.sort((a, b) => a.row.project.localeCompare(b.row.project) || b.row.updatedAt - a.row.updatedAt || a.row.id.localeCompare(b.row.id));
+  return rows;
+}
+
+function tidyPreview(core, canRead) {
+  const candidates = tidyCandidates(core, canRead);
+  const items = candidates.map(({ row, reason, reasonAt, detail }) => {
+    const info = versionInfo(row);
+    const posters = posterIds(row);
+    const current = currentEntry(row, info) || info.byTime.filter(e => !posters.has(e.id)).at(-1) || null;
+    const posterEntry = current?.poster ? (row.entries || []).find(entry => entry.id === current.poster) : null;
+    const strip = entry => { const { _upload, _afterApproval, _afterPutAway, ...rest } = entry;
+      return { role: 'version', madeAt: entry.at, changed: '', format: null, ...rest }; };
+    return {
+      project: row.project, id: row.id, title: row.title, by: row.by, kind: row.kind,
+      updatedAt: row.updatedAt, endedAt: row.endedAt,
+      mark: row.mark ?? null, markAt: row.markAt ?? null, markBy: row.markBy ?? '',
+      reason, reasonAt, detail,
+      files: (row.entries || []).length,
+      current: current ? strip(current) : null,
+      poster: posterEntry ? { id: posterEntry.id, size: posterEntry.size, sha256: posterEntry.sha256, mime: posterEntry.mime, type: posterEntry.type, name: posterEntry.name } : null,
+    };
+  });
+  return { items, total: items.length, projects: new Set(items.map(i => i.project)).size };
+}
+
+const refPair = z.object({ project: identifier, id: identifier });
+function tidyApply(core, canRead, input = {}, actor = {}) {
+  const { now, changed } = core;
+  const fields = parse(z.object({ keep: z.array(refPair).max(1000).optional(), items: z.array(refPair).max(1000).optional() }), input || {});
+  const key = (project, id) => `${project}\0${id}`;
+  const keepSet = new Set((fields.keep || []).map(p => key(p.project, p.id)));
+  const onlySet = fields.items ? new Set(fields.items.map(p => key(p.project, p.id))) : null;
+  const candidates = tidyCandidates(core, canRead).filter(({ row }) => {
+    const k = key(row.project, row.id);
+    if (keepSet.has(k)) return false;
+    if (onlySet && !onlySet.has(k)) return false;
+    return true;
+  });
+  const batchId = randomUUID();
+  const moved = [];
+  for (const { row, reason, detail } of candidates) {
+    delete row.broughtBackAt;
+    row.putAway = { by: actor.name || '', at: now(), reason, detail, batchId };
+    changed(row);
+    moved.push({ project: row.project, id: row.id, title: row.title, reason });
+  }
+  return { ok: true, batchId, count: moved.length, items: moved };
+}
+
+function tidyUndo(core, canRead, input = {}, actor = {}) {
+  const { state, now, changed } = core;
+  const fields = parse(z.object({ batchId: identifier.optional() }), input || {});
+  let batchId = fields.batchId || '';
+  if (!batchId) {
+    const latest = state.liveItems
+      .filter(row => row.putAway?.batchId && canRead(row.project) && (!actor.name || row.putAway.by === actor.name))
+      .sort((a, b) => (b.putAway?.at ?? 0) - (a.putAway?.at ?? 0))[0];
+    batchId = latest?.putAway?.batchId || '';
+  }
+  if (!batchId) return { ok: true, batchId: '', count: 0, items: [] };
+  const restored = [];
+  for (const row of state.liveItems) {
+    if (!canRead(row.project) || row.putAway?.batchId !== batchId) continue;
+    for (const entry of row.entries || []) delete entry._afterPutAway;
+    delete row.putAway;
+    row.broughtBackAt = now();
+    changed(row);
+    restored.push({ project: row.project, id: row.id, title: row.title });
+  }
+  return { ok: true, batchId, count: restored.length, items: restored };
+}
+
+const operations = { changed, remove, forget, sweep, item, update, usage, uploadInput, matchPiece, reserve, finish, upload, read, mark, putAway, bringBack, answered, settleFromChat, onCardDone, reconcileReplacement, build, moveFile, setSettings };
 
 export function createLive({ state, dir, markDirty, stored, emit = () => {}, now = Date.now, limits = LIVE_LIMITS }) {
   state.liveItems ||= []; state.liveUploads ||= []; state.liveReaders ||= {};
-  state.liveSettings ||= { enabled: true, keepDays: 30, phone: true };
-  const settings = () => ({ ...state.liveSettings });
+  state.liveSettings ||= { enabled: true, keepDays: 30, phone: true, autoPutAway: true };
+  const settings = () => ({ enabled: true, keepDays: 30, phone: true, autoPutAway: true, ...state.liveSettings });
   state.liveBuilds ||= [];
   // The newest build of this project that has this item answers as its inApp.
   const inApp = row => {
@@ -507,23 +859,28 @@ export function createLive({ state, dir, markDirty, stored, emit = () => {}, now
     const { _key, _seen, ...item } = row;
     const info = versionInfo(row);
     const posters = posterIds(row);
-    const clean = entry => { const { _upload, ...rest } = entry;
-      return { role: 'version', madeAt: entry.at, changed: '', format: null, ...rest }; };
+    const clean = entry => { const { _upload, _afterApproval, _afterPutAway, ...rest } = entry;
+      return { role: 'version', madeAt: entry.at, changed: '', format: null, afterApproval: isAfterApproval(row, entry), ...rest }; };
     const entries = info.byTime.map(entry => ({ ...clean(entry), version: info.versionOfEntry.get(entry.id) ?? null }));
     const versions = info.ordered.map(group => ({ version: group.version, madeAt: group.madeAt,
       changed: [...group.entries].reverse().find(entry => entry.changed)?.changed || '',
       entries: group.entries.map(entry => ({ ...clean(entry), version: group.version })) }));
     const parts = info.byTime.filter(entry => !versionOf(entry) && !posters.has(entry.id)).map(entry => ({ ...clean(entry), version: null }));
     const result = { ...item, entries, versions, parts, group: derivedGroup(row), mark: row.mark ?? null, markAt: row.markAt ?? null, markBy: row.markBy ?? '',
+      waitReason: row.waitReason || '', newSinceApproval: countNewSinceApproval(row, posters),
+      newSincePutAway: countNewSincePutAway(row, posters),
+      putAway: row.putAway ? structuredClone(row.putAway) : null,
+      chatAnswer: row.chatAnswer ? structuredClone(row.chatAnswer) : null,
+      card: row.card ?? null, replaces: row.replaces ?? null, replacedBy: row.replacedBy ?? null,
       current: row.current ?? null, inApp: inApp(row), seen: countsAsSeen(core, row, person), quietSince: quietSince(row, now()) };
     // The lists carry each entry once; versions and parts answer only on the item itself.
     if (!detail) { delete result.versions; delete result.parts; }
     if (!log) delete result.log;
     return structuredClone(result);
   };
-  const core = { told: new WeakMap(), state, dir, markDirty, stored, emit, now, settings, limits, folder, partial, disk, find, view, inApp };
+  const core = { told: new WeakMap(), seenRequests: new Set(), state, dir, markDirty, stored, emit, now, settings, limits, folder, partial, disk, find, view, inApp };
   for (const [name, operation] of Object.entries(operations)) core[name] = (...args) => operation(core, ...args);
-  const { remove, forget, sweep, item, update, upload, read, mark, build, moveFile, setSettings } = core;
+  const { remove, forget, sweep, item, update, upload, read, mark, putAway, bringBack, answered, settleFromChat, onCardDone, build, moveFile, setSettings } = core;
   const queues = new Map();
   function serial(project, fn) {
     const result = (queues.get(project) || Promise.resolve()).then(async () => {
@@ -532,7 +889,11 @@ export function createLive({ state, dir, markDirty, stored, emit = () => {}, now
     const settled = result.catch(() => {}).finally(() => { if (queues.get(project) === settled) queues.delete(project); });
     queues.set(project, settled); return result;
   }
-  return { setSettings, item, update, upload, read, remove, forget, sweep, serial, view, settings, lookup: find, mark, build, moveFile, inApp, library: (project, query) => library(core, project, query),
+  return { setSettings, item, update, upload, read, remove, forget, sweep, serial, view, settings, lookup: find, mark, putAway, bringBack, answered, settleFromChat, onCardDone, build, moveFile, inApp, library: (project, query) => library(core, project, query),
+    done: (canRead, person, query) => done(core, canRead, person, query),
+    tidyPreview: canRead => tidyPreview(core, canRead),
+    tidyApply: (canRead, input, actor) => tidyApply(core, canRead, input, actor),
+    tidyUndo: (canRead, input, actor) => tidyUndo(core, canRead, input, actor),
     seen: (...args) => markSeen(core, ...args),
     finished: (...args) => finished(core, ...args),
     list: (project, person) => state.liveItems.filter(row => row.project === project).sort((a, b) => b.startedAt - a.startedAt).map(row => view(row, false, person, false)),

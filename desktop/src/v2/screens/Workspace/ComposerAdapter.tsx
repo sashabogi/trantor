@@ -1,4 +1,4 @@
-import { LiveChatSign } from "../../../features/live/LiveChatSign";
+import { LiveChatContext, LiveChatSign } from "../../../features/live/LiveChatSign";
 import { registerLiveSender } from "../../../features/live/actions";
 import { createPortal } from "react-dom";
 import { useAgentSwitch } from "../../../features/chat/switch/useAgentSwitch";
@@ -255,6 +255,12 @@ function SessionComposer(p: ClassicProps & {
   useEffect(() => {
     p.onSwitchState?.({ project: p.project, runs: switching.runs, switching: switching.switching });
   }, [p.project, p.onSwitchState, switching.runs, switching.switching]);
+  const liveChat = useContext(LiveChatContext);
+  const notifyLiveSent = (text: string) => {
+    if (liveChat?.project === p.project && /^\s*looks\s+good\s*:/i.test(text)) {
+      void liveChat.api.chatSent(p.project, text, crypto.randomUUID()).catch(() => {});
+    }
+  };
   const queueing = useRef(false);
   const send = (raw: string) => {
     // #14488: the draft goes only to the project it was written for, refused here the classic way.
@@ -265,6 +271,7 @@ function SessionComposer(p: ClassicProps & {
     if (switching.switching) {
       if (queueing.current) return;
       queueing.current = true;
+      notifyLiveSent(text);
       const sentChips = new Set(attachments.chips.map(chip => chip.id));
       void switching.enqueue(text).then(() => {
         setCurrent(c => ({ ...c, text: c.text === raw ? "" : c.text, chips: c.chips.filter(chip => !sentChips.has(chip.id)) }));
@@ -274,6 +281,7 @@ function SessionComposer(p: ClassicProps & {
       return;
     }
     if (!p.target || disabledReason) return;
+    notifyLiveSent(text);
     void sendEcho(text, p.project, p.target, p.userTexts, () => line(text), undefined, p.working).then(() => { p.onSent(); mode.read(); });
     setCurrent(emptyDraft(slot));
     attachments.clear();
@@ -295,6 +303,7 @@ function SessionComposer(p: ClassicProps & {
     if ((!switching.switching && (!p.target || disabledReason)) || !ready()) return;
     const text = prepareChatText(p.suggestion);
     if (!text) return;
+    notifyLiveSent(text);
     if (switching.switching) { void switching.enqueue(text).catch(e => setNote(String(e))); }
     else if (p.target) void sendEcho(text, p.project, p.target, p.userTexts, () => line(text), undefined, p.working).then(p.onSent);
     p.onSuggestionHandled?.();

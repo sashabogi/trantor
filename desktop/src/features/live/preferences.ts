@@ -8,7 +8,7 @@ const changed = "trantor:live-settings";
 export const RETRY_MS = 5_000;
 export function useLivePreferences(client?: HubClient, supplied?: LiveApi) {
   const api = useMemo(() => supplied ?? (client ? createLiveApi(client.baseUrl) : null), [client, supplied]);
-  const [state, setState] = useState({ api, value: DEFAULT_LIVE_PREFERENCES, error: "", loaded: false, supported: false, canManage: false });
+  const [state, setState] = useState({ api, value: DEFAULT_LIVE_PREFERENCES, error: "", loaded: false, supported: false, autoPutAwaySupported: false, canManage: false });
   useEffect(() => {
     let alive = true, generation = 0, again: ReturnType<typeof setTimeout> | undefined;
     const read = async () => {
@@ -18,7 +18,7 @@ export function useLivePreferences(client?: HubClient, supplied?: LiveApi) {
       try {
         // Only the hub decides whether there is Live. A CLI that doesn't know live.open yet means the default.
         const [hub, open, canManage] = await Promise.all([api.settings(), configGet("live.open").catch(() => null), api.canManage().catch(() => false)]);
-        if (alive && run === generation) setState({ api, value: hub ? { ...hub, keepDays: hub.keepDays || null, autoOpen: open?.value !== "sign" } : DEFAULT_LIVE_PREFERENCES, loaded: true, error: "", supported: hub !== null, canManage });
+        if (alive && run === generation) setState({ api, value: hub ? { ...hub, keepDays: hub.keepDays || null, autoOpen: open?.value !== "sign", autoPutAway: hub.autoPutAway ?? true } : DEFAULT_LIVE_PREFERENCES, loaded: true, error: "", supported: hub !== null, autoPutAwaySupported: hub?.autoPutAway !== undefined, canManage });
       } catch {
         if (!alive || run !== generation) return;
         // What was read before stays: one lost answer must not take Live away.
@@ -37,6 +37,7 @@ export function useLivePreferences(client?: HubClient, supplied?: LiveApi) {
     if (next.enabled !== state.value.enabled) patch.enabled = next.enabled;
     if (next.phone !== state.value.phone) patch.phone = next.phone;
     if (next.keepDays !== state.value.keepDays) patch.keepDays = next.keepDays ?? 0;
+    if (state.autoPutAwaySupported && next.autoPutAway !== state.value.autoPutAway) patch.autoPutAway = next.autoPutAway;
     try {
       if (Object.keys(patch).length) {
         if (!state.canManage) throw new Error("Only the hub owner can change these settings.");
@@ -45,7 +46,7 @@ export function useLivePreferences(client?: HubClient, supplied?: LiveApi) {
       if (next.autoOpen !== state.value.autoOpen) await configSet("live.open", next.autoOpen ? "self" : "sign");
     } finally { window.dispatchEvent(new Event(changed)); }
   };
-  return { ...state, loaded: state.api === api && state.loaded, supported: state.api === api && state.supported, save };
+  return { ...state, loaded: state.api === api && state.loaded, supported: state.api === api && state.supported, autoPutAwaySupported: state.api === api && state.autoPutAwaySupported, save };
 }
 
 const FOLDED_KEY = "trantor.live.folded", foldedChanged = "trantor:live-folded";

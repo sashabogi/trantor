@@ -13,6 +13,12 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 async function fixture(t, options) {
   const w = await enrollWorld(t, options);
   writeFileSync(join(w.seatBus, "config.json"), JSON.stringify({ enrollSocket: resolve(w.socket) }));
+  // The keeper is asked before names are claimed; its route needs an enrolled machine identity.
+  // A fixed host id keeps the signer name deterministic, and enrolling it (write scope on demo)
+  // models a real machine: placement auth passes and the keeper's off mode 404s like an old hub.
+  const hostKey = seatKey("enroll-host:demo", "agent");
+  writeFileSync(keyFile(join(w.seatBus, "keys"), hostKey.name), JSON.stringify(hostKey), { mode: 0o600 });
+  await w.takeAsOwner(hostKey, "demo", "write");
   const bin = join(w.dir, "bin"), launch = join(w.dir, "launch.log");
   mkdirSync(bin);
   for (const name of ["codex", "tmux", "herdr", "osascript", "ssh"]) {
@@ -27,7 +33,7 @@ cp.spawnSync = (cmd, args, opts) => {
   return original(cmd, args, opts);
 }; syncBuiltinESMExports();`);
   const env = drillEnv({ HOME: w.dir, AGENT_BUS_DIR: w.seatBus, RELAY_PROJECT: "demo", CREW_HUB: w.hub.base,
-    RELAY_URL: w.hub.base, CREW_MUX: "tmux", CREW_NO_PROC_KILL: "1", TRANTOR_NO_KEYCHAIN: "1",
+    RELAY_URL: w.hub.base, RELAY_HOST_ID: "enroll-host", CREW_MUX: "tmux", CREW_NO_PROC_KILL: "1", TRANTOR_NO_KEYCHAIN: "1",
     PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`, NODE_OPTIONS: "", GIT_CEILING_DIRECTORIES: w.dir });
   const run = (...args) => new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ["--import", preload, join(root, "bin/crew.mjs"), "up", "--json", ...args], { env, cwd: w.dir });

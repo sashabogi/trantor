@@ -15,7 +15,7 @@ export async function sendLiveMessage(project: string, text: string) {
 }
 export async function liveDraft(api: LiveApi, item: LiveItem, entry?: LiveEntry) {
   const picture = posterOf(item, entry);
-  const text = `About ${item.title}${entry ? ` — ${entry.title}` : ""}: `;
+  const text = `About ${item.title}${entry ? `, ${entry.title}` : ""}: `;
   if (!picture) return { project: item.project, text };
   const files = new LiveFiles(api.file);
   try {

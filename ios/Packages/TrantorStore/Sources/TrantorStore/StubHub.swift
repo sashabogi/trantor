@@ -25,6 +25,10 @@ public final class StubHub: HubServing, @unchecked Sendable {
     private var _gates: [VerifyGate] = []
     private var _proposals: [Proposal] = []
     private var _balances: [BalanceEntry] = []
+    private var _liveItems: [LiveItem] = []
+    private var _liveTidyUnsupported = false
+    private var _liveBatchSeq = 0
+    private var _liveBatchMap: [String: [(project: String, id: String)]] = [:]
     private var _usage: [UsageProvider] = []
     private var _usageSeats: [UsageSeat] = []
     private var _capacityError: HubError?
@@ -64,6 +68,8 @@ public final class StubHub: HubServing, @unchecked Sendable {
     public var usageData: [UsageProvider] { get { locked { _usage } } set { locked { _usage = newValue } } }
     public var usageSeatsData: [UsageSeat] { get { locked { _usageSeats } } set { locked { _usageSeats = newValue } } }
     public var balancesData: [BalanceEntry] { get { locked { _balances } } set { locked { _balances = newValue } } }
+    public var liveItemsData: [LiveItem] { get { locked { _liveItems } } set { locked { _liveItems = newValue } } }
+    public var liveTidyUnsupported: Bool { get { locked { _liveTidyUnsupported } } set { locked { _liveTidyUnsupported = newValue } } }
     public var calls: [String] { locked { _calls } }
     /// Thrown by every write until cleared.
     public var writeError: HubError? { get { locked { _writeError } } set { locked { _writeError = newValue } } }
@@ -276,5 +282,177 @@ public final class StubHub: HubServing, @unchecked Sendable {
         record("reconcile:\(op)")
         if let o = outcome { return o }
         return try JSONDecoder().decode(OpOutcome.self, from: Data(#"{"status":"unknown"}"#.utf8))
+    }
+
+    // MARK: Live
+
+    public func liveAll() async throws -> [LiveItem]? {
+        try await read("liveAll", liveItemsData.filter { $0.putAway == nil })
+    }
+
+    public func liveList(project: String) async throws -> [LiveItem]? {
+        try await read("liveList:\(project)", liveItemsData.filter { $0.project == project })
+    }
+
+    public func liveItem(project: String, id: String) async throws -> LiveItem? {
+        try await read("liveItem:\(project):\(id)", liveItemsData.first { $0.project == project && $0.id == id })
+    }
+
+    private var _liveDonePageLimit = 100
+    public var liveDonePageLimit: Int {
+        get { locked { _liveDonePageLimit } }
+        set { locked { _liveDonePageLimit = newValue } }
+    }
+
+    public func liveDone(query: String) async throws -> LiveDoneResponse? {
+        if liveTidyUnsupported { record("liveDone:unsupported"); return nil }
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let rows = liveItemsData.filter { item in
+            guard item.putAway != nil else { return false }
+            return q.isEmpty || item.title.lowercased().contains(q) || item.project.lowercased().contains(q)
+        }
+        let limit = max(1, liveDonePageLimit)
+        let hasNew = rows.contains { ($0.newSinceApproval > 0 || $0.newSincePutAway > 0) && !$0.seen }
+        return try await read("liveDone:\(q)", LiveDoneResponse(items: Array(rows.prefix(limit)), total: rows.count, hasNew: hasNew))
+    }
+
+    public func liveSeen(project: String, id: String, rev: Int) async throws {
+        try await write("liveSeen:\(project):\(id):\(rev)")
+        locked {
+            guard let idx = _liveItems.firstIndex(where: { $0.project == project && $0.id == id && $0.rev == rev }) else { return }
+            let row = _liveItems[idx]
+            _liveItems[idx] = LiveItem(id: row.id, project: row.project, title: row.title, by: row.by, kind: row.kind,
+                                       state: row.state, step: row.step, progress: row.progress, startedAt: row.startedAt,
+                                       updatedAt: row.updatedAt, endedAt: row.endedAt, note: row.note, entries: row.entries,
+                                       rev: row.rev, seen: true, mark: row.mark, markAt: row.markAt, markBy: row.markBy,
+                                       waitReason: row.waitReason, newSinceApproval: row.newSinceApproval,
+                                       newSincePutAway: row.newSincePutAway, putAway: row.putAway,
+                                       chatAnswer: row.chatAnswer, files: row.files)
+        }
+    }
+
+    public func liveTidyPreview() async throws -> LiveTidyPreview? {
+        if liveTidyUnsupported { record("liveTidyPreview:unsupported"); return nil }
+        let items: [LiveTidyItem] = liveItemsData.compactMap { row in
+            guard row.putAway == nil, !row.isRunning, !row.isWaiting else { return nil }
+            let reason: LivePutAwayReason?
+            if row.mark == "approved" { reason = .approved }
+            else if row.chatAnswer != nil { reason = .chat }
+            else if row.mark == "old" { reason = .newerRound }
+            else { reason = nil }
+            guard let reason else { return nil }
+            return LiveTidyItem(project: row.project, id: row.id, title: row.title, by: row.by,
+                                kind: row.kind, updatedAt: row.updatedAt, reason: reason,
+                                reasonAt: row.markAt ?? row.chatAnswer?.at ?? row.updatedAt)
+        }
+        return try await read("liveTidyPreview", LiveTidyPreview(items: items))
+    }
+
+    public func liveMark(project: String, id: String, mark: String) async throws -> LiveItem? {
+        try await write("liveMark:\(project):\(id):\(mark)")
+        return locked {
+            guard let idx = _liveItems.firstIndex(where: { $0.project == project && $0.id == id }) else { return nil }
+            let old = _liveItems[idx]
+            let now = Date().timeIntervalSince1970 * 1000
+            let putAway: LivePutAway? = mark == "approved" && !_liveTidyUnsupported && !old.isRunning
+                ? LivePutAway(by: "phone", at: now, reason: .approved)
+                : mark == "waits" ? nil : old.putAway
+            let chatAnswer = (mark == "waits" || mark == "approved") ? nil : old.chatAnswer
+            let updated = LiveItem(id: old.id, project: old.project, title: old.title, by: old.by, kind: old.kind,
+                                   state: old.state, step: old.step, progress: old.progress, startedAt: old.startedAt,
+                                   updatedAt: now, endedAt: old.endedAt, note: old.note, entries: old.entries,
+                                   rev: old.rev + 1, seen: true, mark: mark, markAt: now, markBy: "phone",
+                                   waitReason: "", newSinceApproval: 0, putAway: putAway, chatAnswer: chatAnswer,
+                                   files: old.files)
+            _liveItems[idx] = updated
+            return updated
+        }
+    }
+
+    public func livePutAway(project: String, id: String, reason: LivePutAwayReason) async throws -> LiveItem? {
+        if liveTidyUnsupported { return nil }
+        try await write("livePutAway:\(project):\(id):\(reason.rawValue)")
+        return locked {
+            guard let idx = _liveItems.firstIndex(where: { $0.project == project && $0.id == id }) else { return nil }
+            let old = _liveItems[idx]
+            let now = Date().timeIntervalSince1970 * 1000
+            let updated = LiveItem(id: old.id, project: old.project, title: old.title, by: old.by, kind: old.kind,
+                                   state: old.state, step: old.step, progress: old.progress, startedAt: old.startedAt,
+                                   updatedAt: now, endedAt: old.endedAt, note: old.note, entries: old.entries,
+                                   rev: old.rev + 1, seen: true, mark: old.mark, markAt: old.markAt, markBy: old.markBy,
+                                   waitReason: old.waitReason, newSinceApproval: old.newSinceApproval,
+                                   putAway: LivePutAway(by: "phone", at: now, reason: reason),
+                                   chatAnswer: old.chatAnswer, files: old.files)
+            _liveItems[idx] = updated
+            return updated
+        }
+    }
+
+    public func liveBringBack(project: String, id: String) async throws -> LiveItem? {
+        if liveTidyUnsupported { return nil }
+        try await write("liveBringBack:\(project):\(id)")
+        return locked {
+            guard let idx = _liveItems.firstIndex(where: { $0.project == project && $0.id == id }) else { return nil }
+            let old = _liveItems[idx]
+            let now = Date().timeIntervalSince1970 * 1000
+            let updated = LiveItem(id: old.id, project: old.project, title: old.title, by: old.by, kind: old.kind,
+                                   state: old.state, step: old.step, progress: old.progress, startedAt: old.startedAt,
+                                   updatedAt: now, endedAt: old.endedAt, note: old.note, entries: old.entries,
+                                   rev: old.rev + 1, seen: true, mark: old.mark, markAt: old.markAt, markBy: old.markBy,
+                                   waitReason: old.waitReason, newSinceApproval: old.newSinceApproval,
+                                   putAway: nil, chatAnswer: old.chatAnswer, files: old.files)
+            _liveItems[idx] = updated
+            return updated
+        }
+    }
+
+    public func liveTidyApply(keep: [(project: String, id: String)]) async throws -> LiveTidyApplyResult? {
+        if liveTidyUnsupported { return nil }
+        try await write("liveTidyApply:keep=\(keep.count)")
+        let keepSet = Set(keep.map { "\($0.project):\($0.id)" })
+        return locked {
+            _liveBatchSeq += 1
+            let batchId = "stub-batch-\(_liveBatchSeq)"
+            let now = Date().timeIntervalSince1970 * 1000
+            var moved: [(project: String, id: String)] = []
+            for idx in _liveItems.indices {
+                let row = _liveItems[idx]
+                guard row.putAway == nil, !row.isRunning, !keepSet.contains("\(row.project):\(row.id)") else { continue }
+                let reason: LivePutAwayReason? = row.mark == "approved" ? .approved : row.chatAnswer != nil ? .chat : row.mark == "old" ? .newerRound : nil
+                guard let reason else { continue }
+                _liveItems[idx] = LiveItem(id: row.id, project: row.project, title: row.title, by: row.by, kind: row.kind,
+                                           state: row.state, step: row.step, progress: row.progress, startedAt: row.startedAt,
+                                           updatedAt: now, endedAt: row.endedAt, note: row.note, entries: row.entries,
+                                           rev: row.rev + 1, seen: true, mark: row.mark, markAt: row.markAt, markBy: row.markBy,
+                                           waitReason: row.waitReason, newSinceApproval: row.newSinceApproval,
+                                           putAway: LivePutAway(by: "phone", at: now, reason: reason),
+                                           chatAnswer: row.chatAnswer, files: row.files)
+                moved.append((row.project, row.id))
+            }
+            _liveBatchMap[batchId] = moved
+            return LiveTidyApplyResult(batchId: batchId, count: moved.count)
+        }
+    }
+
+    public func liveTidyUndo(batchId: String) async throws -> LiveTidyUndoResult? {
+        if liveTidyUnsupported { return nil }
+        try await write("liveTidyUndo:\(batchId)")
+        return locked {
+            let pairs = _liveBatchMap.removeValue(forKey: batchId) ?? []
+            var count = 0
+            for pair in pairs {
+                if let idx = _liveItems.firstIndex(where: { $0.project == pair.project && $0.id == pair.id }) {
+                    let row = _liveItems[idx]
+                    _liveItems[idx] = LiveItem(id: row.id, project: row.project, title: row.title, by: row.by, kind: row.kind,
+                                               state: row.state, step: row.step, progress: row.progress, startedAt: row.startedAt,
+                                               updatedAt: row.updatedAt, endedAt: row.endedAt, note: row.note, entries: row.entries,
+                                               rev: row.rev + 1, seen: row.seen, mark: row.mark, markAt: row.markAt, markBy: row.markBy,
+                                               waitReason: row.waitReason, newSinceApproval: row.newSinceApproval,
+                                               putAway: nil, chatAnswer: row.chatAnswer, files: row.files)
+                    count += 1
+                }
+            }
+            return LiveTidyUndoResult(count: count)
+        }
     }
 }

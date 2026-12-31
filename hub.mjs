@@ -43,6 +43,7 @@ import { routeDevices } from "./hub/routes/devices.mjs";
 import { createSessionRuntime } from "./hub/routes/session.mjs";
 import { createPhonePreviewRuntime } from "./hub/routes/phone-preview.mjs";
 import { routeWorktreeStatus } from "./hub/routes/worktree-status.mjs";
+import { routeProjectLogo } from "./hub/routes/project-logo.mjs";
 import { routeProjectMap } from "./hub/routes/project-map.mjs";
 import { routeUnmerged } from "./hub/routes/unmerged.mjs";
 import { routeDispatcher } from "./hub/routes/dispatcher.mjs";
@@ -51,6 +52,7 @@ import { routePeople } from "./hub/people.mjs";
 import { routeIntake } from "./hub/routes/intake.mjs";
 import { routeRentals } from "./hub/routes/rentals.mjs";
 import { routeCapacity } from "./hub/routes/capacity.mjs";   // #14653: registered ahead of sessionChat so the /machines/health mirror runs first
+import { routeMachineKeeper, restoreKeeperDrains, restoreKeeperMode, restoreKeeperReservations } from "./hub/machine-keeper.mjs";   // #19113: machine states and /machines/place
 import { createNotifier } from "./hub/notifier.mjs";
 import { createHubDiagnostics } from "./lib/hub-diagnostics.mjs";
 import { createRelayMeter, toolFor, cardOf, seatOf, skipHuman } from "./hub/relay-meter.mjs";
@@ -139,6 +141,10 @@ const mergeSubagentCards = () => {
   if (mergeFinishedSubagents(store.state, authRuntime.subFp)) store.markDirty();
 };
 mergeSubagentCards();
+// #19113: machine-keeper drains are hub state; the keeper's map is their live cache.
+restoreKeeperDrains(store.state.keeperDrains);
+restoreKeeperMode(store.state.keeperMode);
+restoreKeeperReservations(store.state.keeperReservations);
 setInterval(mergeSubagentCards, Number(process.env.RELAY_SUBAGENT_MERGE_MS || 3_600_000)).unref();
 await store.persist();
 const duty = createDuty({
@@ -239,7 +245,7 @@ context.live = createLive({ state: store.state, dir: join(DATA_DIR, 'live'), mar
 setInterval(measuredJob(diagnostics, "liveSweep", () => {
   try { context.live.sweep(); } catch (error) { console.error(`[trantor] Live upkeep: ${error.message}`); }
 }), 60_000).unref();
-const routes = [routeProjectMap, routeLive, routeRentals, needsYou.route, phonePreview.route, routeLease, routeLiveActivities, routeNotifications, routeGitPolicy, routeSeatChecks, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeUnmerged, routeDevices, routeAdmin, routePeople, routeIntake, routeTryAnswer, routeRequests, routeProposals, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
+const routes = [routeProjectLogo, routeProjectMap, routeLive, routeRentals, needsYou.route, phonePreview.route, routeLease, routeLiveActivities, routeNotifications, routeGitPolicy, routeSeatChecks, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeUnmerged, routeDevices, routeAdmin, routePeople, routeIntake, routeTryAnswer, routeRequests, routeProposals, routeCards, routeInsights, routeMessages, routeReviews, routeMachineKeeper, routeCapacity, sessionChat.route];
 
 const publicAuth = createAuthRuntime({
   state: store.state, markDirty: store.markDirty, AUTH_MODE: "enforce", SUPERSEDE_GRACE_MS,

@@ -2376,7 +2376,7 @@ async function endedBy(error) {
     // A throw while building the payload must never reach the process: an unhandled rejection
     // here took a seat runner down on 0.18.131.
     const beat = () => {
-      try { return api("/machines/health", { ...healthPayload(defaultOs, MACHINE_LABEL), project: PROJ }).catch(() => {}); }
+      try { return api("/machines/health", { ...healthPayload(defaultOs, MACHINE_LABEL, Date.now, hostId(), process.platform), project: PROJ }).catch(() => {}); }
       catch { return Promise.resolve(); }
     };
     beat();

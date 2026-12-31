@@ -210,8 +210,9 @@ describe("Open projects (#14589)", () => {
     expect(rowNames()).toEqual(["alpha", "gamma"]);
     expect(onNavigate).toHaveBeenCalledWith("workspace", "gamma");
     expect(onWake).not.toHaveBeenCalled();
-    // Reading a setting stops nothing.
-    expect(invoke.mock.calls.filter(([command]) => command !== "config_command")).toEqual([]);
+    // Only setting reads and logo hub lookups are allowed; closing must not stop or write.
+    const allowedReads = ["config_command", "hub_for_project"];
+    expect(invoke.mock.calls.filter(([command]) => !allowedReads.includes(command))).toEqual([]);
     expect(JSON.parse(localStorage.getItem(OPEN_KEY) ?? "[]")).toEqual(["alpha", "gamma"]);
   });
 
