@@ -4,6 +4,23 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.185 (2026-12-31)
+
+- Your machines are always in view: under the file list in the workspace, each with its load and memory. The button at the top right makes them small and puts them into the bar at the bottom. Settings, General has the same choice.
+- A chat stays with its session. If Trantor can't reach it for a moment, the chat says so, keeps trying and catches up by itself.
+- Live shows a picture for everything that has one, and says how many more things a group holds. What you've approved comes first.
+- A big film says that it's loading and how far it is, instead of looking broken.
+- This needs CLI 0.18.303.
+
+## CLI 0.18.303 (2026-12-31)
+
+- The disk cleaner never deletes films, pictures of yours, sounds, 3D files or documents. Before its first run it tells each project what it would remove and waits a day. After a task it clears only what can be built again.
+- An agent that hears "too many requests" waits a few minutes and goes on by itself, as long as its plan has room.
+- A long message to an agent no longer loses its middle.
+- Gemini: finished work counts as finished, and its tokens are counted.
+- A new session hears at its start which machines and plans are free.
+- This version also needs the hub to be updated.
+
 ## Trantor 2.1.184 (2026-12-30)
 
 - The list behind the eye folds per project, and it stays folded after a restart. What you've already opened stays within reach under "Seen before".
