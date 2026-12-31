@@ -1,3 +1,4 @@
+import { machineHealthRows } from "../../lib/capacity-machines.mjs";
 import { chatNeedsYou } from '../needs-you.mjs';
 import { createChatActivityRecorder } from "../project-activity.mjs";
 import { queueMarker, retryMeta, retryTurn } from "../chat-retry.mjs";
@@ -469,8 +470,13 @@ function pruneMachinesHealth() {
 
     if (req.method === "GET" && isMachinesHealth) {
       pruneMachinesHealth();
+      // #19119: the disk and the share of memory in use come from the mirror that keeps the whole beat.
+      const beats = new Map(machineHealthRows(now()).map(row => [row.machine, row]));
       const machines = [...machinesHealth.values()]
-        .map(h => ({ ...h, stale: now() - h.ts > HEALTH_STALE_MS }))
+        .map(h => {
+          const { diskFree = null, diskTotal = null, memPressurePct = null } = beats.get(h.machine) ?? {};
+          return { ...h, diskFree, diskTotal, memPressurePct, stale: now() - h.ts > HEALTH_STALE_MS };
+        })
         .sort((a, b) => a.machine.localeCompare(b.machine));
       return json(res, 200, { machines, staleAfterMs: HEALTH_STALE_MS });
     }

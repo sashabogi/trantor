@@ -252,7 +252,7 @@ pub(crate) fn pane_agent(pane: String) -> Result<Option<String>, String> {
         answer => answer.unwrap_or_default().0,
     };
     if kind.as_deref() != Some("opencode") { return Ok(kind); }
-    Ok(herdr::chat_session(&pane)
+    Ok(herdr::chat_session(&pane).ok()
         .filter(|(_, harness, _)| harness == "opencode")
         .and_then(|(id, _, cwd)| sessions::open_code_pane_agent(&desktop_bus_dir(), &id, cwd.as_deref())))
 }

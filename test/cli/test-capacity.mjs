@@ -76,13 +76,13 @@ try {
   ok(/24h: 1 turns · 4\.2k tokens/.test(human.out), "the burn rate prints turns and tokens");
   ok(/remotehost\s+· beat/.test(human.out) && /load 34% on 16 cores/.test(human.out) && /swap 1\.0 GiB\/4\.0 GiB/.test(human.out),
     "the beat machine prints load, cores and swap");
-  ok(/macbook\s+· no beat/.test(human.out) && /load unknown/.test(human.out), "a machine without a beat prints unknown");
+  ok(!/macbook\s+· no beat/.test(human.out), "a machine without a heartbeat is not offered");
   ok(/glm-5:proj\s+online · glm-5\.3 · last turn/.test(human.out), "the seat row prints liveness, model and last turn");
 
   const json = await runCli(env, ["--json"]);
   ok(json.code === 0, "the JSON run exits zero");
   const ledger = JSON.parse(json.out);
-  ok(ledger.ts > 0 && Array.isArray(ledger.machines) && ledger.machines.length === 2, "the JSON ledger round-trips");
+  ok(ledger.ts > 0 && Array.isArray(ledger.machines) && ledger.machines.length === 1, "the JSON ledger round-trips");
   ok(ledger.budgets?.providers?.some((p) => p.provider === "claude" && p.windows?.length === 2), "the JSON carries the windows");
   const fable = ledger.budgets?.providers?.find(p => p.provider === "claude")?.windows?.find(w => w.name === "Fable");
   ok(fable?.observedAt === now - 31 * 60_000 && fable.ageMs >= 31 * 60_000 && fable.stale === true && fable.scoped === true,

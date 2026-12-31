@@ -5,10 +5,14 @@ import type { CapacityMachine } from "../../../shared/api/capacity";
 import { memoryLine } from "../../../features/machines/machineState";
 import { Chip } from "../../ui/Chip";
 import { Icon } from "../../ui/Icon";
+import { machineState } from "../../../features/fleet/machineCondition";
+import { MachineDisk } from "../../ui/MachineDisk";
 import { MachineLoad } from "../../ui/MachineLoad";
 
-export function StandingChip({ standing }: { standing: Standing | null }) {
+/** "Ready" beside a machine that is full or away would contradict its state word, so then the state alone speaks. */
+export function StandingChip({ standing, report }: { standing: Standing | null; report?: CapacityMachine }) {
   if (!standing) return null;
+  if (standing === "ready" && report?.ts && !["free", "busy"].includes(machineState(report, undefined))) return null;
   const { tone, word } = STANDING[standing];
   return <Chip tone={tone}>{word}</Chip>;
 }
@@ -32,5 +36,6 @@ export function MachineMeters({ report }: { report?: CapacityMachine }) {
       </span>
       <span className="tabular-nums">{memoryLine(report)}</span>
     </div>}
+    <div className="w-[230px]"><MachineDisk machine={report} /></div>
   </div>;
 }

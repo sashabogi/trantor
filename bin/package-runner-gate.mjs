@@ -4,12 +4,14 @@ import { constants } from "node:os";
 import { join, resolve } from "node:path";
 import { startedByAgentCli } from "../lib/heavy-gate.mjs";
 
+import { LIGHT_PACKAGE_COMMANDS } from "../lib/heavy-command.mjs";
+
 const [tool, ...args] = process.argv.slice(2);
 const shimDir = resolve(import.meta.dirname, "heavy-gate-shim");
 const path = (process.env.PATH || "").split(":").filter(entry => resolve(entry) !== shimDir).join(":");
 const env = { ...process.env, PATH: path };
 // Package scripts can hide any build tool; gate executions, including custom script names.
-const light = new Set(["--version", "-v", "--help", "-h", "help", "config", "list", "ls", "view", "info", "why", "outdated", "root", "bin"]);
+const light = LIGHT_PACKAGE_COMMANDS;
 // #18930: a long-lived MCP server is spawned by the agent CLI itself, not through the CLI's shell
 // tool — it never takes a build slot.
 const mcpServer = args.length > 0 && !light.has(args[0]) && startedByAgentCli();

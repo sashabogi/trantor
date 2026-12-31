@@ -146,7 +146,8 @@ pub(crate) fn spawn_chat_watcher(
             let has_rows = matches!(&batch, Ok((_, lines, _)) if !lines.is_empty());
             if has_rows || checked.elapsed() >= Duration::from_secs(2) {
                 checked = Instant::now();
-                if binding.as_ref().is_some_and(|b| !b.current()) {
+                if let Some(reason) = binding.as_ref().and_then(ChatBinding::lost) {
+                    app_trace(&format!("chat let go of session={session_id} project={project} generation={generation}: {reason}"));
                     // Invalidate writes before telling the view to subscribe again.
                     stop.store(true, Ordering::SeqCst);
                     let _ = window.emit("chat-session-changed", ChatSessionChangedPayload {
@@ -526,8 +527,8 @@ pub(crate) fn chat_watch(
             (id, path, None)
         }
         None => {
-            let binding = ChatBinding::resolve(&project, seat, machine.as_deref())
-                .ok_or("No verified live Chat session")?;
+            let binding = ChatBinding::resolve_checked(&project, seat, machine.as_deref())
+                .map_err(|reason| format!("No verified live Chat session: {reason}"))?;
             (binding.session_id.clone(), binding.path(), Some(binding))
         }
     };

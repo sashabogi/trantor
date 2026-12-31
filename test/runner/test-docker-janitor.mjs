@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { cardOverForSeat } from "../../lib/seat-output-cleanup.mjs";
 // #9778 drill — the stale-resource janitor's docker half. Every docker interaction is an injected
 // exec: this test never starts a real container and never calls the real docker.
 import { mkdtempSync, mkdirSync, readFileSync, existsSync, writeFileSync } from "node:fs";
@@ -158,7 +159,10 @@ console.log("\n## the runner and the down path are wired");
   ok("the runner snapshots docker at turn start and end", (runner.match(/listContainers\(\)/g) || []).length >= 2);
   ok("new containers are recorded against the seat's card", /recordContainers\(\{ path: DOCKERF, card: sessionCard \|\| 0/.test(runner));
   ok("turn snapshots record only this seat's labelled containers", runner.includes("newContainers(dockerBefore, listContainers(), `${PERSONA}:${PROJ}`)"));
-  ok("a card reaching testing/done sweeps its containers", /task\.status === "testing" \|\| task\.status === "done"/.test(runner));
+  ok("a card reaching testing/done sweeps its containers",
+    /if \(cardOverForSeat\(task, SESSION\)\) await janitorStop\(/.test(runner)
+    && ["testing", "done"].every(status => cardOverForSeat({ status, assignee: "worker:demo" }, "worker:demo"))
+    && !cardOverForSeat({ status: "doing", assignee: "worker:demo" }, "worker:demo"));
   ok("a park sweeps the seat's containers with its ownership label", /janitorStop\(`seat parked/.test(runner) && /dockerSweep\(\{ path: DOCKERF, card, owner: DOCKER_SEAT \}\)/.test(runner));
   ok("the crew RULES carry the stop-before-testing line", /stop them before moving your card to testing and name them in the note/.test(seatRules({ session: "codex:demo", turnDir: "/srv/demo", proj: "demo" })));
   const down = readFileSync(join(root, "bin", "crew", "state.mjs"), "utf8");

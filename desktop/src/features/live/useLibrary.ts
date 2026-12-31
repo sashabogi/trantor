@@ -11,9 +11,15 @@ const SEARCH_WAIT = 250;
 
 export type Library = ReturnType<typeof useLibrary>;
 /** The things of a project, page by page. `news` is the list the event stream renews; a new one means something happened. */
-export function useLibrary(api: LiveApi, project: string, news: LiveItem[], active: boolean, visible: boolean) {
+export function useLibrary(api: LiveApi, project: string, news: LiveItem[], active: boolean, visible: boolean, allPress = 0) {
   const [supported, setSupported] = useState<boolean | null>(null);
-  const [filter, setFilter] = useState<LibraryFilter>(NO_FILTER);
+  const [filter, setFilter] = useState<LibraryFilter>(() => allPress > 0 ? { ...NO_FILTER, all: true } : NO_FILTER);
+  const lastAll = useRef(allPress);
+  useEffect(() => {
+    if (allPress === lastAll.current) return;
+    lastAll.current = allPress;
+    if (allPress > 0) { scroll.current = 0; setFilter({ ...NO_FILTER, all: true }); }
+  }, [allPress]);
   const [asked, setAsked] = useState("");
   const [busy, setBusy] = useState(false);
   const { group, mark, app } = filter, key = JSON.stringify([project, group, mark, app, asked]);

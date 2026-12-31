@@ -7,6 +7,7 @@
 // balances (same sources `trantor balances` reads) and says it is local-only — machines, seats and
 // burn rate print unknown, never a guess.
 // Usage: trantor capacity [--json] [--version 1 [--snapshot <id>]]
+import { recentMachine } from "../lib/work-runs.mjs";
 import { guardianLine } from "../lib/guardian/summary.mjs";
 import { signedGet, sessionContext, relayUrl } from "../hooks/lib/api.mjs";
 import { fetchBalances, fmtBalance, keptReadingExpired } from "../lib/balances.mjs";
@@ -67,6 +68,7 @@ if (!response.ok) {
 }
 
 const ledger = response.json || {};
+if (Array.isArray(ledger.machines)) ledger.machines = ledger.machines.filter(m => recentMachine(m));
 if (asJson) { console.log(JSON.stringify(ledger, null, 2)); process.exit(0); }
 
 const budgets = ledger.budgets || {};
@@ -117,7 +119,7 @@ for (const [name, w] of Object.entries(burn)) {
 }
 
 console.log("\nMACHINES");
-const machines = ledger.machines || [];
+const machines = (ledger.machines || []).filter(m => recentMachine(m));
 if (!machines.length) console.log("  unknown — no machine beats and no seat machines on the hub");
 for (const m of machines) {
   const beat = m.heartbeat ? `beat ${fmtAge(m.ageMs)}${m.stale ? " (STALE)" : ""}` : "no beat";

@@ -196,7 +196,9 @@ describe("truthful shell metrics", () => {
     spinning={false} onRefresh={vi.fn()} onOpenUsage={vi.fn()} {...overrides} />));
   const machine = (ts: number, cpuPct = 23, memTotal = 16 * 2 ** 30) => ({ machine: "linuxbox", ts, cpuPct, memUsed: 8 * 2 ** 30, memTotal });
   const openMachines = () => {
-    if (!host.querySelector('[data-popover="machines"]')) act(() => { host.querySelector<HTMLButtonElement>("[data-bar-hosts]")?.click(); });
+    if (!host.querySelector('[data-popover="machines"]')) {
+      act(() => { (host.querySelector<HTMLButtonElement>("[data-bar-machine]") ?? host.querySelector<HTMLButtonElement>("[data-bar-hosts]"))?.click(); });
+    }
   };
   const expandMachine = (name: string) => {
     const btn = host.querySelector<HTMLButtonElement>(`[data-machine-row="${name}"] button`);
@@ -226,7 +228,7 @@ describe("truthful shell metrics", () => {
   });
   it("retains stale values as offline rather than manufacturing a fresh sample", () => {
     renderBar({ machines: { machines: [machine(now - 120000)], staleAfterMs: 90000 } });
-    expect(host.querySelector("[data-bar-warning]")?.textContent).toContain("linuxbox offline");
+    expect(host.querySelector('[data-bar-machine="linuxbox"]')?.textContent).toContain("offline");
     openMachines();
     expandMachine("linuxbox");
     expect(host.querySelector("polyline")).toBeNull();

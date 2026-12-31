@@ -76,7 +76,7 @@ describe("PlansBar", () => {
     },
   );
 
-  it("fits 3 machines on one 26px line with a single hosts item and no per-machine rows or provider names in the bar", () => {
+  it("fits 3 machines on one 26px line as small signs in place of hosts and warning summaries", () => {
     const now = Date.now();
     const multi: PlansReport = {
       ts: now,
@@ -115,8 +115,10 @@ describe("PlansBar", () => {
     expect(footer?.className).not.toContain("v2-mono");
     expect(footer?.querySelector('[data-chip="claude"] .tabular-nums')).not.toBeNull();
     expect(footer?.querySelector("[data-machine]")).toBeNull();
-    expect(footer?.querySelector("[data-bar-hosts]")?.textContent).toContain("3 hosts");
-    expect(footer?.querySelector("[data-bar-warning]")).toBeNull();
+    expect(footer?.querySelector("[data-bar-hosts]")).toBeNull();
+    expect([...(footer?.querySelectorAll("[data-bar-machine]") ?? [])].map(el => el.getAttribute("data-bar-machine")))
+      .toEqual(["studio-mac", "linuxbox", "mini-box"]);
+    expect(footer?.querySelector("[data-bar-machine-metric]")).toBeNull();
     expect(footer?.querySelector('[data-bar-meter="claude"]')).not.toBeNull();
     expect(footer?.querySelector('[data-bar-meter="deepseek"]')).toBeNull();
     expect(footer?.textContent).not.toContain("Claude");
@@ -178,7 +180,29 @@ describe("PlansBar", () => {
         onOpenUsage={() => {}}
       />,
     ));
-    expect(host.querySelector("[data-bar-warning]")?.textContent).toContain("studio-mac 142%");
+    expect(host.querySelector('[data-bar-machine="studio-mac"]')?.textContent).toContain("142%");
+  });
+
+  it("marks any machine whose disk is under 7%, before load, memory and silence (#19119)", () => {
+    const now = Date.now();
+    const box = (machine: string, freePct: number, over = {}) =>
+      ({ machine, cpuPct: 12, memUsed: 10 * GiB, memTotal: 64 * GiB, diskFree: freePct * GiB, diskTotal: 100 * GiB, ts: now, ...over });
+    const bar = (...machines: MachinesHealthReport["machines"]): MachinesHealthReport => ({ staleAfterMs: 90_000, machines });
+
+    expect(machineWarning(bar(box("linuxbox", 7), box("studio-mac", 12)), now)).toBeNull();
+    expect(machineWarning(bar(box("linuxbox", 50, { cpuPct: 300 }), box("studio-mac", 4)), now))
+      .toEqual({ full: true, label: "studio-mac disk 4% free", title: "studio-mac disk: 4.0 GB free, 4%, linuxbox load 300%" });
+    expect(machineWarning(bar(box("linuxbox", 3, { ts: now - 120_000 })), now)?.label).toBe("linuxbox disk 3% free");
+    expect(machineWarning(bar(box("linuxbox", 3), box("studio-mac", 4)), now)?.label).toBe("2 disks almost full");
+    expect(machineWarning(bar(box("linuxbox", 3, { ts: now - 25 * 3_600_000 })), now)).toBeNull();
+
+    act(() => root.render(<PlansBar report={report()} failure={null} refreshError={null} machines={bar(box("studio-mac", 4))} spinning={false} onRefresh={() => {}} onOpenUsage={() => {}} />));
+    const mark = host.querySelector<HTMLButtonElement>('[data-bar-machine="studio-mac"]');
+    expect(mark?.querySelector<HTMLElement>("[data-bar-machine-metric]")?.style.color).toBe("var(--v2-bad)");
+    act(() => mark?.click());
+    const row = host.querySelector('[data-machine-row="studio-mac"]');
+    expect(row?.querySelector("[data-machine-disk]")?.textContent).toContain("4.0 GB free, 4%");
+    expect(row?.querySelector("[data-machine-state]")?.textContent).toBe("full");
   });
 
   it("opens Usage popover worst-first, expands/collapses rows, links to Usage and costs, and closes on Escape/outside click", () => {
@@ -284,8 +308,8 @@ describe("PlansBar", () => {
       <PlansBar report={report()} failure={null} refreshError={null} machines={second} spinning={false} onRefresh={() => {}} onOpenUsage={() => {}} peers={peers} machineList={machineList} />,
     ));
 
-    const hostsBtn = host.querySelector<HTMLButtonElement>("[data-bar-hosts]");
-    act(() => hostsBtn?.click());
+    const signBtn = host.querySelector<HTMLButtonElement>('[data-bar-machine="linuxbox"]');
+    act(() => signBtn?.click());
     const pop = host.querySelector('[data-popover="machines"]');
     expect(pop).not.toBeNull();
     const rowIds = [...pop!.querySelectorAll("[data-machine-row]")].map(el => el.getAttribute("data-machine-row"));
@@ -307,10 +331,20 @@ describe("PlansBar", () => {
     act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
     expect(host.querySelector('[data-popover="machines"]')).toBeNull();
 
-    act(() => host.querySelector<HTMLButtonElement>("[data-bar-warning]")?.click());
+    act(() => host.querySelector<HTMLButtonElement>('[data-bar-machine="studio-mac"]')?.click());
     expect(host.querySelector('[data-popover="machines"]')).not.toBeNull();
     act(() => host.querySelector<HTMLElement>('[data-popover-backdrop="machines"]')?.click());
     expect(host.querySelector('[data-popover="machines"]')).toBeNull();
+  });
+
+  it("lists the machine that is away last, however busy it was", () => {
+    const now = Date.now();
+    const beat = (machine: string, cpuPct: number, ts: number) => ({ machine, cpuPct, memUsed: 10 * GiB, memTotal: 32 * GiB, ts });
+    const machines: MachinesHealthReport = { staleAfterMs: 90_000,
+      machines: [beat("old-mac", 99, now - 600_000), beat("studio-mac", 12, now), beat("linuxbox", 45, now)] };
+    act(() => root.render(<PlansBar report={report()} failure={null} refreshError={null} machines={machines} spinning={false} onRefresh={() => {}} onOpenUsage={() => {}} />));
+    act(() => host.querySelector<HTMLButtonElement>("[data-bar-machine]")?.click());
+    expect([...host.querySelectorAll("[data-machine-row]")].map(el => el.getAttribute("data-machine-row"))).toEqual(["linuxbox", "studio-mac", "old-mac"]);
   });
 
   it("says when usage is unavailable instead of inventing numbers", () => {
@@ -406,7 +440,7 @@ describe("BottomBar wiring", () => {
     expect(paths).toContain("/balances?machine=studio-mac");
     expect(paths).toContain("/machines/health");
     expect(host.querySelector('[data-chip="deepseek"]')?.textContent).toContain("$14");
-    expect(host.querySelector("[data-bar-hosts]")?.textContent).toContain("1 host");
+    expect(host.querySelector('[data-bar-machine="linuxbox"]')?.textContent).toContain("linuxbox");
   });
 
   it("keeps the balances_refresh failure and shows it when the mount refetch fails", async () => {
@@ -574,13 +608,13 @@ describe("waiting item in bottom bar (#16258)", () => {
       />,
     ));
     const btn = host.querySelector<HTMLButtonElement>("[data-bar-waiting]");
-    const hosts = host.querySelector<HTMLButtonElement>("[data-bar-hosts]");
+    const sign = host.querySelector<HTMLButtonElement>("[data-bar-machine]");
     expect(btn).not.toBeNull();
     expect(btn?.textContent).toBe("2 waiting");
     expect(btn?.querySelector("svg")).not.toBeNull();
     expect(btn?.style.color).toBe("var(--v2-warn)");
-    expect(hosts).not.toBeNull();
-    expect(Boolean(btn && hosts && (btn.compareDocumentPosition(hosts) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+    expect(sign).not.toBeNull();
+    expect(Boolean(btn && sign && (btn.compareDocumentPosition(sign) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
 
     act(() => btn?.click());
     expect(onFocusSeat).toHaveBeenCalledWith("proj-b", "codex-8:proj-b");
@@ -643,5 +677,96 @@ describe("fleet Inbox waiting source (#16266)", () => {
     act(() => button?.click());
     expect(onFocusSeat).not.toHaveBeenCalled();
     expect(onOpenInbox).toHaveBeenCalledWith(kind === "question" ? "message-162661" : "proposal-other-project-162663");
+  });
+});
+
+describe("long machine and rented project names in bottom bar (#19203)", () => {
+  it("truncates long computer and rented project names without cutting metrics and plans from shortened widths", () => {
+    const now = Date.now();
+    const longMachine = "linuxbox-with-a-machine-name-that-overflows-the-available-popover-width";
+    const longProject = "trantor-desktop-with-a-project-name-that-overflows-the-available-rail-width";
+    const machines: MachinesHealthReport = {
+      staleAfterMs: 90_000,
+      machines: [
+        { machine: longMachine, cpuPct: 140, memUsed: 16 * GiB, memTotal: 32 * GiB, ts: now },
+        { machine: "quiet-box", cpuPct: 18, memUsed: 8 * GiB, memTotal: 32 * GiB, ts: now },
+      ],
+    };
+    const rented = {
+      id: "rented-long-1",
+      type: "L40S",
+      project: longProject,
+      minutes: 12,
+      spentUsd: 0.22,
+      todayUsd: 0.22,
+      limitUsd: 5,
+    };
+
+    // Simulate a 1100px bar where the raw text elements report full untruncated widths (440px / 420px):
+    // BottomBar must measure the shortened widths (140px / 120px cap) so neither sign collapses needlessly.
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      let width = 0;
+      if (this.tagName === "FOOTER") width = 1100;
+      else if (this.hasAttribute("data-bar-chips")) width = 460;
+      else if (this.getAttribute("aria-label") === "Refresh plans and balances") width = 18;
+      else if (this.hasAttribute("data-bar-hub")) width = 42;
+      else if (this.hasAttribute("data-bar-rented-project")) width = 420;
+      else if (this.hasAttribute("data-bar-rented")) width = this.getAttribute("data-bar-mode") === "dot" ? 14 : 580;
+      else if (this.hasAttribute("data-bar-machine-name")) {
+        width = this.textContent === longMachine ? 440 : 58;
+      } else if (this.hasAttribute("data-bar-machine-bars")) width = 26;
+      else if (this.hasAttribute("data-bar-machine")) {
+        const id = this.getAttribute("data-bar-machine");
+        const mode = this.getAttribute("data-bar-mode");
+        if (mode === "dot") width = 14;
+        else if (id === longMachine) width = mode === "compact" ? 500 : 532;
+        else width = mode === "compact" ? 72 : 104;
+      }
+      // SAFETY: partial DOMRect fields are sufficient for width measurement in happy-dom.
+      return { width, height: 26, top: 0, left: 0, right: width, bottom: 26, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+    });
+
+    act(() => root.render(
+      <PlansBar
+        report={report()}
+        failure={null}
+        refreshError={null}
+        machines={machines}
+        rentedMachines={[rented]}
+        spinning={false}
+        onRefresh={() => {}}
+        onOpenUsage={() => {}}
+      />,
+    ));
+
+    // With shortened widths (rented 280px + longMachine compact 200px + quiet-box dot 14px + 12px gaps = 506px <= 516px budget),
+    // both the rented sign and the long-name busy sign stay expanded with their numbers intact.
+    const rentedBtn = host.querySelector<HTMLElement>('[data-bar-rented="rented-long-1"]');
+    const expectedRentedTitle = `Rented L40S, ${longProject}, 12 minutes, $0.22 so far, today $0.22 of $5`;
+    expect(rentedBtn?.getAttribute("data-bar-mode")).toBe("wide");
+    expect(rentedBtn?.getAttribute("title")).toBe(expectedRentedTitle);
+    expect(rentedBtn?.getAttribute("aria-label")).toBe(expectedRentedTitle);
+    const rentedProj = rentedBtn?.querySelector<HTMLElement>("[data-bar-rented-project]");
+    expect(rentedProj?.className).toContain("truncate");
+    expect(rentedProj?.className).toContain("max-w-[120px]");
+    expect(rentedProj?.getAttribute("title")).toBe(expectedRentedTitle);
+    expect(rentedBtn?.textContent).toContain("12 min");
+    expect(rentedBtn?.textContent).toContain("$0.22");
+
+    const machineBtn = host.querySelector<HTMLElement>(`[data-bar-machine="${longMachine}"]`);
+    const expectedMachineTitle = `${longMachine}, very busy, load 140 percent, memory 50 percent`;
+    expect(machineBtn?.getAttribute("data-bar-mode")).toBe("compact");
+    expect(machineBtn?.getAttribute("title")).toBe(expectedMachineTitle);
+    expect(machineBtn?.getAttribute("aria-label")).toBe(expectedMachineTitle);
+    const nameEl = machineBtn?.querySelector<HTMLElement>("[data-bar-machine-name]");
+    expect(nameEl?.className).toContain("truncate");
+    expect(nameEl?.className).toContain("max-w-[140px]");
+    expect(nameEl?.getAttribute("title")).toBe(expectedMachineTitle);
+    const metricEl = machineBtn?.querySelector<HTMLElement>("[data-bar-machine-metric]");
+    expect(metricEl?.textContent).toBe("140%");
+    expect(metricEl?.className).toContain("shrink-0");
+
+    expect(host.querySelector('[data-bar-machine="quiet-box"]')?.getAttribute("data-bar-machine-dot")).toBe("true");
+    rectSpy.mockRestore();
   });
 });

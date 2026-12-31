@@ -18,7 +18,7 @@ export function SideSwitch({ view, placement, onView, onPlacement, onClose }: Pi
   return <header className="live-toolbar"><div role="group" aria-label="Side area" className="live-segment"><button aria-pressed={view === "live"} onClick={() => onView("live")}><Icon icon={Eye} size={14} />Live</button><button aria-pressed={view === "browser"} onClick={() => onView("browser")}><Icon icon={Globe} size={14} />Browser</button></div><span className="live-grow" />
     <button aria-label={`Side ${view === "live" ? "Live" : "browser"}`} aria-pressed={placement === "side"} onClick={() => onPlacement("side")}>Side</button><button aria-label={`Wide ${view === "live" ? "Live" : "browser"}`} aria-pressed={placement === "wide"} onClick={() => onPlacement("wide")}>Wide</button><button aria-label={view === "live" ? "Close Live" : "Close browser"} className="live-quiet" onClick={onClose}><Icon icon={X} size={14} /></button></header>;
 }
-type PanelProps = { items: LiveItem[]; api: LiveApi; area: SideArea; change: (patch: Partial<SideArea>) => void; close: () => void; browser?: ReactNode; actions: LiveActions; project?: string };
+type PanelProps = { items: LiveItem[]; api: LiveApi; area: SideArea; change: (patch: Partial<SideArea>) => void; close: () => void; browser?: ReactNode; actions: LiveActions; project?: string; allPress?: number };
 /** A finished thing that is open counts as looked at. */
 function useLooked({ api, area, change }: Pick<PanelProps, "api" | "area" | "change">, item?: LiveItem) {
   const visible = useDocumentVisible();
@@ -36,13 +36,13 @@ function useLooked({ api, area, change }: Pick<PanelProps, "api" | "area" | "cha
   }, [api, ended?.project, ended?.id, ended?.rev, visible, area.open, area.view, retry]);
   return error && <p role="alert" className="live-error">{error} <button onClick={() => setRetry(v => v + 1)}>Try again</button></p>;
 }
-export function LivePanel({ items, api, area, change, close, browser, actions, project = items[0]?.project ?? "this project" }: PanelProps) {
+export function LivePanel({ items, api, area, change, close, browser, actions, project = items[0]?.project ?? "this project", allPress = 0 }: PanelProps) {
   const [scope, setScope] = useState<{ api: LiveApi; files: LiveFiles } | null>(null);
   useEffect(() => { const files = new LiveFiles(api.file, undefined, whenInSight); setScope({ api, files }); return () => files.dispose(); }, [api, area.selected]);
   const files = scope?.api === api ? scope.files : null, visible = useDocumentVisible();
   // Parts and the large view play without the common player.
   useEffect(() => { if (!visible) document.querySelectorAll<HTMLMediaElement>(".live-panel video, .live-panel audio, .live-large video").forEach(node => node.pause()); }, [visible]);
-  const library = useLibrary(api, project, items, !area.selected, visible), old = library.supported === false;
+  const library = useLibrary(api, project, items, !area.selected, visible, allPress), old = library.supported === false;
   const row = items.find(i => i.id === area.selected) ?? (old && items.length === 1 ? items[0] : undefined);
   const thing = useLiveThing(api, project, area.selected, row, !old, visible), item = thing.item;
   const [gone, setGone] = useState(false);

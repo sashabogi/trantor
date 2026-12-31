@@ -3,11 +3,13 @@ import { spawnSync } from "node:child_process";
 import { constants } from "node:os";
 import { join, resolve } from "node:path";
 
+import { heavyCargo } from "../lib/heavy-command.mjs";
+
 const args = process.argv.slice(2);
 const shimDir = resolve(import.meta.dirname, "heavy-gate-shim");
 const path = (process.env.PATH || "").split(":").filter(entry => resolve(entry) !== shimDir).join(":");
 const env = { ...process.env, PATH: path };
-const heavy = args.includes("test") || args.includes("build");
+const heavy = heavyCargo(args);
 const result = heavy
   ? spawnSync(process.execPath, [join(import.meta.dirname, "heavy-gate.mjs"), "--", "cargo", ...args], { env, stdio: "inherit" })
   : spawnSync("cargo", args, { env, stdio: "inherit" });

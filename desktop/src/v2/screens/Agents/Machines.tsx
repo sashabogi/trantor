@@ -1,7 +1,10 @@
+import { MachineDisk } from "../../ui/MachineDisk";
 import { MachineLoad } from "../../ui/MachineLoad";
+import { MachineStateWord } from "../../ui/MachineStateWord";
 import { MachineName } from "../../../features/machines/MachineName";
-// Machines (CPU and memory from the health heartbeat, seat avatars) and Elsewhere (#13992).
+// Machines (load, memory and free disk from the health heartbeat, seat avatars) and Elsewhere (#13992).
 import { machineHealthLine, machineStale } from "../../../features/fleet/MachineHealth";
+import { machinesOfToday } from "../../../features/fleet/machineCondition";
 import type { MachineHealthRow, MachinesHealthReport } from "../../../shared/api/client";
 import { ago } from "../../../shared/presence";
 import { Avatar, seatLabel } from "../../index";
@@ -14,7 +17,7 @@ function Gauge({ label, pct }: { label: string; pct: number }) {
   const p = Math.max(0, Math.min(100, Math.round(pct)));
   return (
     <div className="flex items-center gap-2 text-v2-small text-[var(--v2-muted)]">
-      <span className="w-12">{label}</span>
+      <span className="w-12 shrink-0">{label}</span>
       <span role="meter" aria-label={label} aria-valuenow={p} aria-valuemin={0} aria-valuemax={100} className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--v2-track)]">
         <span className="block h-full" style={{ width: `${p}%`, background: p >= 85 ? "var(--v2-warn)" : "var(--v2-accent)" }} />
       </span>
@@ -33,25 +36,15 @@ function machineOf(v: SeatView, own: string | undefined): string {
   return own && host.toLowerCase() === own.toLowerCase() ? own : "";
 }
 
-export type MachineRow = { machine: string; health: MachineHealthRow | null; seats: SeatView[] };
+export type MachineRow = { machine: string; health: MachineHealthRow; seats: SeatView[] };
 
-/** #14823: every machine the fleet runs on, not only the ones beating health. The heartbeat is
- * opt-in per machine (config.json healthHeartbeat), so listing only beats dropped the operator's
- * Mac while seats ran there. Rows: health beats, machines named by live seats, and this machine. */
+/** #19119: the machines that sent a heartbeat within the last day, each with the live seats on it.
+ * Every machine sends one by default, so a machine without any is gone or has it switched off. */
 export function machineRows(report: MachinesHealthReport | null, views: SeatView[], own: string | undefined): MachineRow[] {
-  const rows = new Map<string, MachineRow>();
-  const row = (name: string) => {
-    const key = name.toLowerCase();
-    let r = rows.get(key);
-    if (!r) { r = { machine: name, health: null, seats: [] }; rows.set(key, r); }
-    return r;
-  };
-  for (const m of report?.machines ?? []) row(m.machine).health = m;
-  if (own) row(own);
+  const rows = new Map<string, MachineRow>(
+    machinesOfToday(report).map(m => [m.machine.toLowerCase(), { machine: m.machine, health: m, seats: [] }]));
   for (const v of views) {
-    if (v.presence === "offline") continue;
-    const name = machineOf(v, own);
-    if (name) row(name).seats.push(v);
+    if (v.presence !== "offline") rows.get(machineOf(v, own).toLowerCase())?.seats.push(v);
   }
   return [...rows.values()].sort((a, b) => a.machine.localeCompare(b.machine));
 }
@@ -63,26 +56,20 @@ export function Machines({ report, views }: { report: MachinesHealthReport | nul
   return (
     <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-2.5">
       {rows.map(({ machine, health: m, seats }) => {
-        const stale = m ? machineStale(m, report?.staleAfterMs) : false;
+        const stale = machineStale(m, report?.staleAfterMs);
         return (
           <div key={machine} data-machine={machine} className={`rounded-xl border border-[var(--v2-edge)] bg-[var(--v2-panel)] p-3 ${stale ? "opacity-55" : ""}`}>
             <div className="flex items-center gap-2">
-              <span className="flex-1 text-v2-base font-semibold"><MachineName label={machine} />{stale ? " · stale" : ""}</span>
+              <span className="flex-1 text-v2-base font-semibold"><MachineName label={machine} /></span>
+              <MachineStateWord machine={m} staleAfterMs={report?.staleAfterMs} />
               <span className="flex -space-x-1">{seats.map(v => <Avatar key={v.peer.session} name={v.peer.session} size={18} surface="var(--v2-panel)" />)}</span>
             </div>
-            {m ? (
-              <>
-                <div className="mt-2 flex flex-col gap-1.5">
-                  <MachineLoad pct={m.cpuPct} />
-                  <Gauge label="memory" pct={m.memTotal ? (m.memUsed / m.memTotal) * 100 : 0} />
-                </div>
-                <div className="mt-1.5 text-v2-small text-[var(--v2-muted)]">{machineHealthLine(m)} · last report {ago(m.ts)} ago</div>
-              </>
-            ) : (
-              <div className="mt-2 text-v2-small text-[var(--v2-muted)]">
-                No health report from this machine. {seats.length} live seat{seats.length === 1 ? "" : "s"}.
-              </div>
-            )}
+            <div className="mt-2 flex flex-col gap-1.5">
+              <MachineLoad pct={m.cpuPct} />
+              <Gauge label="Memory" pct={m.memTotal ? (m.memUsed / m.memTotal) * 100 : 0} />
+              <MachineDisk machine={m} />
+            </div>
+            <div className="mt-1.5 text-v2-small text-[var(--v2-muted)]">{machineHealthLine(m)} · last report {ago(m.ts)} ago</div>
           </div>
         );
       })}

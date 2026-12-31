@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import * as fs from "node:fs";
+import { DiskProgress, DiskScanYield } from "../lib/disk-progress.mjs";
 import { serviceSpec } from "../lib/service-catalog.mjs";
 // --daily and --weekly are retained for existing launchers. The timer controls cadence.
 import { spawnSync } from "node:child_process";
@@ -6,6 +8,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir, platform, userInfo } from "node:os";
+import { readDiskCache, writeDiskCache, refreshDiskCache, DISK_CACHE_MAX_AGE } from "../lib/disk-cache.mjs";
 import { runDisk, formatHuman, launchdPlist, diskLauncherBody } from "../lib/disk.mjs";
 import { reloadLaunchAgent, writeServiceLauncher } from "../lib/launchd.mjs";
 import { busDir } from "../lib/project.mjs";
@@ -14,7 +17,19 @@ import { diskJobStatus, installDiskTimer } from "../lib/disk-schedule.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
+function cleanupPausedUntil() {
+  try {
+    const until = Number(fs.readFileSync(join(busDir(), 'disk-heartbeat-run.at'), 'utf8'));
+    return until > Date.now() ? until : 0;
+  } catch { return 0; }
+}
+
 async function install() {
+  const paused = cleanupPausedUntil();
+  if (paused) {
+    console.log(`Automatic disk cleanup remains paused until ${new Date(paused).toISOString()}; timer installation skipped.`);
+    return;
+  }
   if (platform() === "linux") {
     const system = userInfo().uid === 0;
     const dir = installDiskTimer({ scriptPath: join(ROOT, "bin", "disk.mjs"), system });
@@ -59,12 +74,13 @@ if (args.includes("--help") || args.includes("-h") || args[0] === "help") {
   trantor disk --dry-run    the same report, explicit — never cleans
   trantor disk --clean      keep seat worktrees intact. Trim owned broken simulators, build
                             output (DerivedData, *.xcresult, target/) idle 2+ days, stale
-                            scratch (.agent-bus-out/.scratch entries idle 2+ days) and build
+                            reproducible scratch output (.agent-bus-out/.scratch) and build
                             dirs in seat worktrees with no live turn, a live seat's idle
                             .agent-bus-out build output with no process in it, seat opencode
-                            sessions idle >14 days, stale Trantor cargo targets, trantor run
-                            results idle >3 days (newest per project stays) and declared excess
-                            builds.
+                            sessions idle >14 days, stale Trantor cargo targets and declared excess
+                            builds. Personal artifacts and run copies with unknown fetch status stay.
+                            The first automatic cleanup notifies projects and waits 24 hours,
+                            unless less than 3% of the disk is free.
   trantor disk --json       machine-readable report
   trantor disk install      hourly launchd job or Linux systemd timer
                             (system timer as root, user timer otherwise)
@@ -92,8 +108,55 @@ if (args[0] === "job") {
 // Old agents invoke the same policy.
 const periodic = ["--hourly", "--daily", "--weekly"].some(flag => args.includes(flag));
 const dryRun = args.includes("--dry-run");
+const pausedUntil = cleanupPausedUntil();
+if (pausedUntil && !dryRun && (periodic || args.includes('--pressure'))) {
+  const result = { paused: true, pausedUntil: new Date(pausedUntil).toISOString(), results: [] };
+  console.log(args.includes('--json') ? JSON.stringify(result) : `Automatic disk cleanup paused until ${result.pausedUntil}.`);
+  process.exit(0);
+}
 const passArgs = periodic && !dryRun ? [...args, "--clean"] : args;
-const { report, results, json } = await runDisk({ args: passArgs });
+if (!periodic && !args.includes("--clean") && !args.includes("--refresh-cache")) {
+  const cached = readDiskCache(homedir());
+  if (!cached || cached.partial || Date.now() - Date.parse(cached.generated) > DISK_CACHE_MAX_AGE) refreshDiskCache(homedir());
+  if (args.includes("--json")) console.log(JSON.stringify({ report: cached, results: [], cached: true, refreshing: !cached || cached.partial || Date.now() - Date.parse(cached.generated) > DISK_CACHE_MAX_AGE }));
+  else if (cached) console.log(`Measured ${cached.generated}; sizes refresh in the background. Cleanup rechecks every folder.\n${formatHuman(cached)}`);
+  else console.log("Measuring disk use in the background; run trantor disk again shortly. No files changed.");
+  process.exit(0);
+}
+// Preview and guardian share checkpoints; only one process may advance them.
+const scanLock = join(homedir(), ".agent-bus", "disk-scan.lock");
+fs.mkdirSync(dirname(scanLock), { recursive: true });
+try {
+  const pid = Number(fs.readFileSync(scanLock, "utf8"));
+  try { process.kill(pid, 0); } catch (error) { if (error.code === "ESRCH") fs.unlinkSync(scanLock); }
+} catch {}
+try { fs.writeFileSync(scanLock, String(process.pid), { flag: "wx", mode: 0o600 }); }
+catch (error) {
+  if (error.code !== "EEXIST") throw error;
+  console.log("Disk measurement already running; completed folders remain available in trantor disk.");
+  process.exit(0);
+}
+process.once("exit", () => { try { if (fs.readFileSync(scanLock, "utf8") === String(process.pid)) fs.unlinkSync(scanLock); } catch {} });
+const checkpoint = new DiskProgress({ fs, home: homedir() });
+if (checkpoint.state.complete) {
+  fs.unlinkSync(checkpoint.path);
+  checkpoint.reset();
+}
+let outcome;
+try {
+  outcome = await runDisk({ args: passArgs, automatic: periodic || args.includes("--pressure"), checkpoint });
+  if (outcome.report.partial) checkpoint.save();
+  else checkpoint.finish();
+} catch (error) {
+  if (!(error instanceof DiskScanYield)) throw error;
+  const partial = checkpoint.partial();
+  writeDiskCache(homedir(), partial);
+  if (!args.includes("--refresh-cache")) console.log(args.includes("--json") ? JSON.stringify({ report: partial, results: [] }) : formatHuman(partial));
+  process.exit(0);
+}
+const { report, results, json } = outcome;
+writeDiskCache(homedir(), report);
+if (args.includes("--refresh-cache")) process.exit(0);
 if (json) {
   process.stdout.write(`${JSON.stringify({ report, results }, null, 2)}\n`);
 } else {

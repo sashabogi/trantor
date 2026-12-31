@@ -28,7 +28,7 @@ console.log("\n## the default is the pinned full contract, byte for byte");
 {
   // The hash of the full RULES for this neutral sample seat. A RULES or fixture-path edit must
   // update it on purpose.
-  ok("the full RULES text matches the pinned neutral-seat contract", sha(RULES) === "4ad07700fa54bbd654f4d4e5b3b87d5d4bc976b3c4fc5e48e5f97ed879e3684b", sha(RULES));
+  ok("the full RULES text matches the pinned neutral-seat contract", sha(RULES) === "5e1db7e39137d8bacbf9d3617c078e56c2e6e797c092a712ccbd660ccb63c7cb", sha(RULES));
   for (const value of [undefined, "", "0", "off", "false", "no", "full", "codex-2"]) {
     ok(`TRANTOR_LEAN_CONTRACT=${JSON.stringify(value)} is the full contract for claude-3`, contractVariant(value, { persona: "claude-3", agent: "claude" }) === "full");
   }

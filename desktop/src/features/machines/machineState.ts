@@ -1,11 +1,12 @@
 // What Settings, Machines says about each computer: its last heartbeat in a few plain lines (#18233).
 import type { CapacityMachine } from "../../shared/api/capacity";
+import { seenToday } from "../fleet/machineCondition";
 import type { Machine } from "./api";
 
 export type MachineState = { label: string; name: string; here: boolean; added?: Machine; report?: CapacityMachine };
 
-/** This machine first, then the added ones, then any other that reports to the hub. */
-export function machineStates(added: Machine[], local: string, reports: readonly CapacityMachine[]): MachineState[] {
+/** This machine first, then the added ones, then any other that reported to the hub within a day. */
+export function machineStates(added: Machine[], local: string, reports: readonly CapacityMachine[], now = Date.now()): MachineState[] {
   const rows = new Map<string, MachineState>();
   if (local) rows.set(local.toLowerCase(), { label: local, name: "This machine", here: true });
   for (const machine of added) {
@@ -14,6 +15,7 @@ export function machineStates(added: Machine[], local: string, reports: readonly
   }
   for (const report of reports) {
     const key = report.machine.toLowerCase();
+    if (!rows.has(key) && !seenToday(report, now)) continue;
     rows.set(key, { ...(rows.get(key) ?? { label: report.machine, name: report.machine, here: false }), report });
   }
   return [...rows.values()];

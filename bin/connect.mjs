@@ -38,7 +38,7 @@ const report = (cli, status, detail = "") => out.push({ cli, status, detail });
 function patchJson(path, mutate) {
   const exists = existsSync(path);
   let d, raw = "";
-  try { raw = exists ? readFileSync(path, "utf8") : ""; d = exists ? parseJsonc(raw) : {}; }
+  try { raw = exists ? readFileSync(path, "utf8") : ""; d = exists && raw.trim() ? parseJsonc(raw) : {}; }
   catch { return "unparseable, skipped (left untouched)"; }
   const before = JSON.stringify(d);
   mutate(d);
@@ -46,7 +46,7 @@ function patchJson(path, mutate) {
   // A JSONC file (comments, trailing commas) would lose its comments if rewritten as JSON:
   // leave it as the user wrote it and say what to add.
   let strict = true;
-  try { if (exists) JSON.parse(raw); } catch { strict = false; }
+  try { if (exists && raw.trim()) JSON.parse(raw); } catch { strict = false; }
   if (!strict) {
     // Name the keys only: the file can hold the user's own secrets, so no values are printed.
     const was = parseJsonc(raw);

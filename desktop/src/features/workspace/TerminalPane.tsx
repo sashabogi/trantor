@@ -706,7 +706,7 @@ function SeatTerminal({
   }
   return (
     <div
-      className={`relative min-h-0 flex-1 bg-[var(--v2-terminal,#0F1015)] transition-shadow ${dragOver ? "ring-1 ring-inset ring-[var(--v2-accent,#9BA1FF)]" : ""}`}
+      className={`relative flex min-h-0 flex-1 flex-col bg-[var(--v2-terminal,#0F1015)] transition-shadow ${dragOver ? "ring-1 ring-inset ring-[var(--v2-accent,#9BA1FF)]" : ""}`}
       onPointerDownCapture={() => inputRef.current?.focus()}
       onFocusCapture={() => inputRef.current?.focus()}
       data-pane={surface}
@@ -721,7 +721,7 @@ function SeatTerminal({
       {selectionEnabled && selectedText && <div className="absolute right-2 top-2 z-10">
         <Button onPointerDown={event => event.preventDefault()} onClick={() => addSelectionToChat(project, selectionContext(`Terminal ${agent} · pane ${surface}${surfaceMachine ? ` · ${surfaceMachine}` : ""}`, selectedText))}>Add to chat</Button>
       </div>}
-      <div id={hostId} ref={hostRef} className="h-full min-h-0 px-2 pt-1 [&_.xterm-viewport]:[scrollbar-width:none]" />
+      <div id={hostId} ref={hostRef} className="min-h-0 flex-1 px-2 pt-1 [&_.xterm-viewport]:[scrollbar-width:none]" />
       {position && <TerminalScrollbar position={position} controls={hostId}
         seek={offset => viewportRef.current?.seek(offset)} />}
       {connectionFailed && <div role="alert" className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-tr-panel text-tr-fg">

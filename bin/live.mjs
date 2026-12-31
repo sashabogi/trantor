@@ -55,6 +55,7 @@ export async function runLive(argv, { client, output = console.log, error = cons
     if (result?.off) return 0;
     if (args.action === 'start') output(result.item.id);
     else if (args.action === 'show' || argv.includes('--json')) output(JSON.stringify(result));
+    else if (args.action === 'add' && result?.hint) output(result.hint);
     return 0;
   } catch (cause) { error(`Live: ${cause.message.replace(/[\r\n]+/g, ' ')}`); return argv.includes('--quiet') ? 0 : 1; }
 }

@@ -32,7 +32,7 @@ function useFinished(base: string | undefined, items: RingItem[], open: boolean)
   return held.base === base ? held.rows : [];
 }
 
-type Props = { items: RingItem[]; expanded: boolean; onOpen: (item: RingItem) => void; onProject?: (project: string) => void; project?: string; base?: string };
+type Props = { items: RingItem[]; expanded: boolean; onOpen: (item: RingItem) => void; onProject?: (project: string, all?: boolean) => void; project?: string; base?: string };
 export function LiveRailButton({ items, expanded, onOpen, onProject = () => {}, project, base }: Props) {
   const rows = ringItems(items), id = useId();
   const button = useRef<HTMLButtonElement>(null), list = useRef<HTMLDivElement>(null);
@@ -70,7 +70,7 @@ export function LiveRailButton({ items, expanded, onOpen, onProject = () => {}, 
     </button>
     {position && createPortal(<div ref={list} id={id} role="region" aria-label="Live items" className="live-rail-list" style={position} tabIndex={-1}
       onPointerEnter={cancel} onPointerLeave={leave} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget) && event.relatedTarget !== button.current) close(); }}>
-      <LiveRailList groups={groups} base={base} actions={{ open: item => { close(); onOpen(item); }, project: name => { close(); onProject(name); },
+      <LiveRailList groups={groups} base={base} actions={{ open: item => { close(); onOpen(item); }, project: (name, all) => { close(); onProject(name, all); },
         // The pressed button goes with its row, so the list itself keeps the focus.
         seen: rows => { list.current?.focus({ preventScroll: true }); return markSeen(base, rows); } }} />
     </div>, document.body)}

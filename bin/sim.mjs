@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 const AXE_INSTALL = `bash ${join(dirname(fileURLToPath(import.meta.url)), "install-axe.sh")}`;
-import { recordSimulator } from "../lib/disk-sims.mjs";
+import { recordSimulator, sharedSimulator, finishCardSimulators } from "../lib/disk-sims.mjs";
 import { diskFullRefusal } from "../lib/disk.mjs";
 import { homedir } from "node:os";
 const [, , verb, ...args] = process.argv;
@@ -58,18 +58,18 @@ function saveRegistry(value) {
 function recordUse(device) {
   try {
     recordSimulator({ fs: { readFileSync, writeFileSync, renameSync }, home: homedir() }, {
-      udid: device.udid, name: device.name,
+      udid: device.udid, name: device.name, deviceType: device.deviceTypeIdentifier, runtime: device.runtime,
       project: process.env.RELAY_PROJECT || "", seat: process.env.RELAY_SESSION || "",
       card: process.env.TRANTOR_CARD || process.env.RELAY_CARD || null,
     });
-  } catch { /* the boot is not the place to fail on bookkeeping */ }
+  } catch (error) { console.error(`Warning: cannot claim simulator: ${error.message}`); }
 }
 
 function simulators() {
   let list;
   try { list = JSON.parse(command("xcrun", ["simctl", "list", "devices", "--json"])); }
   catch (error) { fail(`could not read Simulator devices: ${error.message}`); }
-  return Object.values(list.devices || {}).flat();
+  return Object.entries(list.devices || {}).flatMap(([runtime, devices]) => devices.map(device => ({ ...device, runtime })));
 }
 
 function selected() {
@@ -165,19 +165,34 @@ try {
     if (refusal) fail(refusal);
     if (args.length !== 1 || !args[0]) fail("usage: trantor sim boot <device-name-or-udid>");
     const devices = simulators();
-    const target = resolveDevice(args[0], devices);
+    let target = resolveDevice(args[0], devices);
+    const project = process.env.RELAY_PROJECT;
+    if (project && target.deviceTypeIdentifier && target.runtime) {
+      const recorded = sharedSimulator({ fs: { readFileSync }, home: homedir() }, { project,
+        deviceType: target.deviceTypeIdentifier, runtime: target.runtime });
+      const reused = recorded && devices.find(device => device.udid === recorded.udid && device.isAvailable !== false);
+      if (reused) target = reused;
+      else {
+        const udid = command("xcrun", ["simctl", "create", `Trantor ${project} ${target.name}`, target.deviceTypeIdentifier, target.runtime]).trim();
+        target = { ...target, udid, name: `Trantor ${project} ${target.name}`, state: "Shutdown" };
+        mkdirSync(join(homedir(), ".agent-bus"), { recursive: true });
+        recordSimulator({ fs: { readFileSync, writeFileSync, renameSync }, home: homedir() }, {
+          udid, name: target.name, project, seat: process.env.RELAY_SESSION || "", card: process.env.TRANTOR_CARD || process.env.RELAY_CARD,
+          createdByAgent: true, deviceType: target.deviceTypeIdentifier, runtime: target.runtime });
+      }
+    }
     const shared = registry();
     const anotherOwner = Object.entries(shared.owners).find(([key, value]) => key !== ownerId && value.udid === target.udid);
-    if (anotherOwner) fail(`simulator ${target.name} is owned by another agent session`);
+    if (anotherOwner && anotherOwner[1].project !== project) fail(`simulator ${target.name} is owned by another agent session`);
     const bootedElsewhere = devices.find((device) => device.state === "Booted" && device.udid !== target.udid);
     if (bootedElsewhere) fail(`another simulator is already booted (${bootedElsewhere.name}, ${bootedElsewhere.udid}); shut it down before booting ${target.name}`);
+    recordUse(target);
     if (target.state !== "Booted") {
       command("xcrun", ["simctl", "boot", target.udid]);
       command("xcrun", ["simctl", "bootstatus", target.udid, "-b"]);
     }
-    shared.owners[ownerId] = { udid: target.udid, name: target.name, startedAt: new Date().toISOString() };
+    shared.owners[ownerId] = { project, udid: target.udid, name: target.name, startedAt: new Date().toISOString() };
     saveRegistry(shared);
-    recordUse(target);
     emit({ verb, udid: target.udid, device: target.name, reused: target.state === "Booted", state: "Booted" });
   } else if (verb === "install") {
     if (args.length !== 1) fail("usage: trantor sim install <app-path>");
@@ -241,10 +256,14 @@ try {
     if (!owned) { emit({ verb, shutdown: false, reason: "this session owns no simulator" }); }
     else {
       const device = simulators().find((item) => item.udid === owned.udid);
-      if (device?.state === "Booted") command("xcrun", ["simctl", "shutdown", owned.udid]);
+      const claimedElsewhere = Object.entries(shared.owners).some(([key, value]) => key !== ownerId && value.udid === owned.udid);
+      if (device?.state === "Booted" && !claimedElsewhere) command("xcrun", ["simctl", "shutdown", owned.udid]);
+      if (process.env.RELAY_PROJECT) finishCardSimulators({ fs: { readFileSync, writeFileSync, renameSync }, home: homedir(),
+        exec: (file, args) => spawnSync(file, args, { encoding: "utf8", timeout: 5000 }) }, {
+        project: process.env.RELAY_PROJECT, seat: process.env.RELAY_SESSION || "", card: Number(process.env.TRANTOR_CARD || process.env.RELAY_CARD) || null });
       delete shared.owners[ownerId];
       saveRegistry(shared);
-      emit({ verb, udid: owned.udid, shutdown: device?.state === "Booted", alreadyShutdown: device?.state !== "Booted" });
+      emit({ verb, udid: owned.udid, shutdown: device?.state === "Booted" && !claimedElsewhere, shared: claimedElsewhere, alreadyShutdown: device?.state !== "Booted" });
     }
   } else {
     fail("usage: trantor sim <boot|install|launch|screen|tap|swipe|type|shutdown>");

@@ -9,7 +9,7 @@ const guardian = { mode: "enforcing" as const, leftovers: 3, leftoverBytes: 1.5 
 
 it("lists every added machine and this one, also without a report", () => {
   const added = [{ label: "buildbox", name: "Build server", ssh: "b" }, { label: "studio", name: "Studio", ssh: "s" }];
-  const states = machineStates(added, "Laptop", [row(), row({ machine: "laptop" }), row({ machine: "someone-else" })]);
+  const states = machineStates(added, "Laptop", [row(), row({ machine: "laptop" }), row({ machine: "someone-else" }), row({ machine: "gone", ts: NOW - 25 * 3_600_000 }), row({ machine: "never", ts: null })], NOW);
   expect(states.map(state => [state.label, state.name, state.here, !!state.report])).toEqual([
     ["Laptop", "This machine", true, true], ["buildbox", "Build server", false, true], ["studio", "Studio", false, false], ["someone-else", "someone-else", false, true],
   ]);

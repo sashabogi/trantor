@@ -155,6 +155,16 @@
             "timeout": 30
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ${CLAUDE_PLUGIN_ROOT}/hooks/work-reminder.mjs",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "PermissionRequest": [

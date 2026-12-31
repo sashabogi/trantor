@@ -14,7 +14,7 @@ import { OpenWakeTerminal } from "../Projects/WakeStatus";
 const APPEAR_MS = 20_000;
 const TONE = { muted: "text-[var(--v2-muted)]", ok: "text-[var(--v2-ok)]", danger: "text-[var(--v2-bad)]" } as const;
 
-export function StartOrchestrator({ project, wake, onNavigate }: { project: string; wake: WakeApi; onNavigate: Navigate }) {
+export function StartOrchestrator({ project, wake, onNavigate, compact = false }: { project: string; wake: WakeApi; onNavigate: Navigate; compact?: boolean }) {
   const { switching } = useSwitchRuns(project, true);
   const provider = useWorkspaceProvider();
   const state = wake.wakes.get(project);
@@ -43,9 +43,11 @@ export function StartOrchestrator({ project, wake, onNavigate }: { project: stri
     </div>
   );
   return (
-    <div className="flex flex-col items-start gap-2.5 rounded-lg border border-dashed border-[var(--v2-edge-2)] px-4 py-3.5">
+    <div className={compact
+      ? "flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-[var(--v2-edge-2)] px-3 py-2"
+      : "flex flex-col items-start gap-2.5 rounded-lg border border-dashed border-[var(--v2-edge-2)] px-4 py-3.5"}>
       <p className="m-0 text-v2-base text-[var(--v2-muted)]">No orchestrator is running for this project.</p>
-      <Button variant="primary" icon={<UIIcon icon={Play} size={14} aria-hidden />} onClick={() => wake.start(project)}
+      <Button variant="primary" size={compact ? "sm" : undefined} icon={<UIIcon icon={Play} size={14} aria-hidden />} onClick={() => wake.start(project)}
         disabledReason={flying ? "The orchestrator is starting" : null}>
         {flying ? "Starting…" : "Start orchestrator"}
       </Button>

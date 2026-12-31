@@ -674,6 +674,24 @@ fn recorded_orchestrator(bus: &Path, project: &str) -> Option<(String, String, O
     Some((id, agent, path))
 }
 
+/// The record names a session, and its transcript is surely not there. An empty id is an agent that is just
+/// starting, and a file nobody may look at is no proof.
+fn never_written((id, agent, path): &(String, String, Option<PathBuf>), worktree: &Path) -> bool {
+    let path = path.clone().or_else(|| (agent == "claude").then(|| chat_transcript_path(worktree, id)));
+    !id.is_empty() && path.is_some_and(|path| matches!(path.try_exists(), Ok(false)))
+}
+
+/// One line when a wrong record is passed over, not one for each look every two seconds.
+fn passed_over(project: &str, wrong: Option<String>, log: impl FnOnce(&str)) {
+    static NAMED: std::sync::Mutex<BTreeMap<String, String>> = std::sync::Mutex::new(BTreeMap::new());
+    let mut named = lock_or_recover(&NAMED);
+    match wrong {
+        None => { named.remove(project); }
+        Some(line) if named.get(project) == Some(&line) => {}
+        Some(line) => { log(&line); named.insert(project.into(), line); }
+    }
+}
+
 fn chat_transcript_path(dir: &Path, sid: &str) -> PathBuf {
     let slug: String = dir
         .to_string_lossy()
@@ -704,22 +722,37 @@ pub(crate) struct ChatBinding {
 
 impl ChatBinding {
     pub(crate) fn resolve(project: &str, seat: &str, machine: Option<&str>) -> Option<Self> {
-        let local = Self::local_machine(own_machine_names(), machine)?;
+        Self::resolve_checked(project, seat, machine).ok()
+    }
+
+    /// `resolve`, with the check that failed, so the trace can name it (#19157).
+    pub(crate) fn resolve_checked(project: &str, seat: &str, machine: Option<&str>) -> Result<Self, String> {
+        let local = Self::local_machine(own_machine_names(), machine).ok_or("the session is on another machine")?;
         let bus = desktop_bus_dir();
-        let rows = std::fs::read_to_string(bus.join("crew-windows.txt")).ok()?;
+        let rows = std::fs::read_to_string(bus.join("crew-windows.txt")).map_err(|e| format!("crew-windows.txt: {e}"))?;
         let seats = local_sessions::parse_herdr_seats(&rows);
-        let row = seats.iter().find(|r| r.project == project && r.agent == seat)?;
+        let row = seats.iter().find(|r| r.project == project && r.agent == seat).ok_or("no pane is recorded for this seat")?;
         if seats.iter().filter(|r| r.surface == row.surface).count() != 1 {
-            return None;
+            return Err(format!("pane {} is recorded for more than one seat", row.surface));
         }
         let dir = match row.kind.as_str() {
-            "orch" => project_dir(project)?,
-            "herdr" => git_panel::seat_worktree(&bus, project, seat).ok()?,
-            _ => return None,
+            "orch" => project_dir(project).ok_or("the project has no folder")?,
+            "herdr" => git_panel::seat_worktree(&bus, project, seat).map_err(|_| "the seat has no worktree")?,
+            _ => return Err(format!("the pane is of kind {}", row.kind)),
         };
         let (session_id, harness, cwd) = herdr::chat_session(&row.surface)?;
-        let worktree = dir.canonicalize().ok()?;
-        let (agent, transcript) = Self::source(&bus, project, &worktree, &session_id, &harness, row.kind == "orch")?;
+        let worktree = dir.canonicalize().map_err(|e| format!("the project folder: {e}"))?;
+        let orchestrator = row.kind == "orch";
+        let (agent, transcript) = Self::source(&bus, project, &worktree, &session_id, &harness, orchestrator).ok_or_else(|| {
+            let recorded = recorded_orchestrator(&bus, project).filter(|_| orchestrator);
+            let recorded = recorded.map_or_else(|| "none".into(), |(id, kind, _)| format!("{id} ({kind})"));
+            format!("no transcript fits: the pane reports {session_id} ({harness}), recorded is {recorded}")
+        })?;
+        if orchestrator {
+            let wrong = recorded_orchestrator(&bus, project).filter(|(id, _, _)| *id != session_id);
+            passed_over(project, wrong.map(|(id, kind, _)| format!(
+                "chat record wrong project={project}: orch-sessions.txt names {id} ({kind}), which has no transcript; using {session_id} from pane {}", row.surface)), app_trace);
+        }
         let binding = Self {
             project: project.to_string(),
             machine: local,
@@ -732,17 +765,35 @@ impl ChatBinding {
         };
         // A new conversation may have no transcript until the first prompt.
         // Older herdr replies without cwd need the worktree-specific file.
-        binding.matches_worktree(cwd.as_deref()).then_some(binding)
+        if !binding.matches_worktree(cwd.as_deref()) {
+            return Err(format!("the pane works in {}, not in the project folder", cwd.as_deref().unwrap_or(Path::new("an unknown folder")).display()));
+        }
+        Ok(binding)
     }
 
     fn source(bus: &Path, project: &str, worktree: &Path, session_id: &str, harness: &str, orchestrator: bool) -> Option<(String, PathBuf)> {
+        Self::source_with(bus, project, worktree, session_id, harness, orchestrator, |agent| match agent {
+            "claude" => Some(chat_transcript_path(worktree, session_id)).filter(|path| path.is_file()),
+            _ => sessions::live_transcript_path(worktree, session_id, agent),
+        })
+    }
+
+    /// `written` finds the transcript the pane's own session has in this project's folder.
+    fn source_with(
+        bus: &Path, project: &str, worktree: &Path, session_id: &str, harness: &str, orchestrator: bool,
+        written: impl Fn(&str) -> Option<PathBuf>,
+    ) -> Option<(String, PathBuf)> {
         let agent = if harness == "opencode" {
             sessions::open_code_pane_agent(bus, session_id, Some(worktree))?
         } else {
             harness.to_string()
         };
         let transcript = if orchestrator {
-            match recorded_orchestrator(bus, project) {
+            let recorded = recorded_orchestrator(bus, project);
+            // #19157: a record nobody ever wrote a line for doesn't outweigh the session the pane reports.
+            let own = recorded.as_ref().filter(|record| never_written(record, worktree)).and_then(|_| written(&agent));
+            match recorded {
+                _ if own.is_some() => own?,
                 Some((id, kind, path)) => {
                     if id != session_id || kind != agent { return None; }
                     path.or_else(|| (agent == "claude").then(|| chat_transcript_path(worktree, session_id)))?
@@ -787,6 +838,22 @@ impl ChatBinding {
 
     pub(crate) fn current(&self) -> bool {
         Self::resolve(&self.project, &self.seat, Some(&self.machine)).as_ref() == Some(self)
+    }
+
+    /// Why a view must let go of this session, or None to stay with it.
+    pub(crate) fn lost(&self) -> Option<String> {
+        self.lost_after(Self::resolve_checked(&self.project, &self.seat, Some(&self.machine)))
+    }
+
+    /// A herdr that answers too late says nothing about the session (#19157): the view stays. What it
+    /// sends is checked again by `current` at that moment.
+    fn lost_after(&self, now: Result<Self, String>) -> Option<String> {
+        match now {
+            Ok(found) if found == *self => None,
+            Ok(found) => Some(format!("now session {} in pane {}", found.session_id, found.pane)),
+            Err(error) if herdr::is_late(&error) => None,
+            Err(error) => Some(error),
+        }
     }
 
     pub(crate) fn matches_request(&self, project: &str, pane: &str, session: Option<&str>) -> bool {
@@ -1559,7 +1626,7 @@ pub(crate) fn orchestrator_chat(project: String, after: usize, session_id: Optio
                 return Err("Chat session changed".into());
             }
             let snapshot = read_chat_path(&binding.path(), after)?;
-            if !binding.current() {
+            if binding.lost().is_some() {
                 return Err("Chat session changed".into());
             }
             live_chat_binding(g)?;
@@ -1967,3 +2034,58 @@ mod code_mode_tests;
 #[cfg(test)]
 #[path = "chat_queue_tests.rs"]
 mod queue_tests;
+
+#[cfg(test)]
+mod lost_session_tests {
+    use super::*;
+
+    /// #19157: orch-sessions.txt named "preview-1", which never existed, and Chat refused the living session for hours.
+    #[test]
+    fn a_record_without_a_transcript_gives_way_to_the_session_in_the_pane() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.agent-bus-out").join(format!("record-19157-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let living = root.join("living.jsonl");
+        std::fs::write(&living, format!("{}\n", serde_json::json!({"type":"user","sessionId":"living","cwd":root}))).unwrap();
+        let record = |row: String| std::fs::write(root.join("orch-sessions.txt"), row).unwrap();
+        let source = |written: Option<PathBuf>| ChatBinding::source_with(&root, "p", &root, "living", "claude", true, |_| written.clone());
+        let found = Some(("claude".to_string(), living.clone()));
+
+        record(format!("p\tpreview-1\tclaude\t{}\n", root.join("preview-1.jsonl").display()));
+        assert_eq!(source(Some(living.clone())), found);
+        assert_eq!(source(None), None, "the pane's session has no transcript either");
+        // Another conversation that was really written still counts, and so does one that is just starting.
+        std::fs::write(root.join("other.jsonl"), "{}\n").unwrap();
+        record(format!("p\tother\tclaude\t{}\n", root.join("other.jsonl").display()));
+        assert_eq!(source(Some(living.clone())), None);
+        record("p\t\tcodex\t\n".into());
+        assert_eq!(source(Some(living.clone())), None);
+        record(format!("p\tliving\tclaude\t{}\n", living.display()));
+        assert_eq!(source(None), found, "a right record works as before");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_wrong_record_is_named_once_until_it_is_right_again() {
+        let lines = std::cell::RefCell::new(Vec::new());
+        let look = |wrong: Option<&str>| passed_over("passed-over-test", wrong.map(String::from), |line| lines.borrow_mut().push(line.to_string()));
+        look(Some("preview-1")); look(Some("preview-1")); look(Some("preview-2")); look(None); look(Some("preview-2"));
+        assert_eq!(*lines.borrow(), ["preview-1", "preview-2", "preview-2"]);
+    }
+
+    /// #19157: a herdr too busy to answer in time made the chat let go of a session that was still there.
+    #[test]
+    fn a_late_answer_keeps_the_session_and_a_real_change_names_its_reason() {
+        let here = ChatBinding {
+            project: "p".into(), machine: "mac".into(), seat: "orchestrator".into(), pane: "w1:p1".into(),
+            session_id: "before".into(), worktree: PathBuf::from("/projects/p"), agent: "claude".into(),
+            transcript: PathBuf::from("/missing/before.jsonl"),
+        };
+        assert_eq!(here.lost_after(Ok(here.clone())), None);
+        assert_eq!(here.lost_after(Err("herdr socket read failed: Resource temporarily unavailable (os error 35)".into())), None);
+        let next = ChatBinding { session_id: "after".into(), ..here.clone() };
+        assert_eq!(here.lost_after(Ok(next)).as_deref(), Some("now session after in pane w1:p1"));
+        let gone = "herdr names no single session for pane w1:p1";
+        assert_eq!(here.lost_after(Err(gone.into())).as_deref(), Some(gone));
+    }
+}

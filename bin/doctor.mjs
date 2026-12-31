@@ -45,6 +45,7 @@ import { wakeIdentity } from "../lib/setup-wake.mjs";
 import { requireOwnerAccount } from "../lib/identity.mjs";
 import { setupArgs, setupCli } from "../lib/setup-check/cli.mjs";
 import { checkSetup, renderSetup } from "../lib/setup-check/index.mjs";
+import { agyEnv } from "../lib/agy-cli.mjs";
 if (setupArgs(process.argv.slice(2))) {
   if (["--fix", "--allow", "--undo"].some(flag => process.argv.includes(flag))) {
     try { requireOwnerAccount(); } catch (error) {
@@ -450,7 +451,7 @@ const kimiMachines = has("kimi") && !kimiAuth.signedIn
   ? await fetchKimiSignedInMachines({ hub: hubUp ? HUB : "", home: H, env: process.env, project: PROJECT })
   : undefined;
 const configuredProviders = new Set();
-const agyLogin = has("agy") ? spawnSync("agy", ["login", "--status"], { stdio: "ignore", timeout: 8000 }) : null;
+const agyLogin = has("agy") ? spawnSync("agy", ["login", "--status"], { stdio: "ignore", timeout: 8000, env: agyEnv() }) : null;
 const CLIS = [
   { name: "gemini (Antigravity)", bin: "agy", wired: () => !!read(join(H, ".gemini", "config", "mcp_config.json"))?.mcpServers?.relay,
     auth: () => agyLogin?.status === 0, login: "agy login (Google's own sign-in)" },

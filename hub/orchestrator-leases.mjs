@@ -119,7 +119,8 @@ export function createLeases({ policies, store: records, now = Date.now }) {
         return { status: 200, body: leaseView(released, at) };
       }
       if (renewing && (!same || row.generation !== input.generation)) {
-        return { status: 409, body: { ...stale, holder: leaseView(row, at) } };
+        // `own` tells a relay whose answer got lost that it holds the lease itself, and no second copy does.
+        return { status: 409, body: { ...stale, holder: { ...leaseView(row, at), ...(same && { own: true }) } } };
       }
       const reconnect = active(row, at) && matches(row, auth);
       const currentRank = hosts.findIndex(h => h.pubkey === row?.pubkey);
@@ -147,7 +148,9 @@ export async function routeLease({ req, res, q, P, auth, ctx }) {
   if (captureApproval(ctx.state, project, leases) !== "ask") return ctx.json(res, 409, { error: "ask policy required" });
   const result = await leases.acquire(project, auth, input);
   // A displaced relay asks again each minute with the holder's generation. That is a retry, not another loss.
-  const retry = result.body.holder?.state === "held" && result.body.holder.generation === input.generation;
+  // Nor is a lease this very relay holds under a newer generation.
+  const { holder } = result.body;
+  const retry = holder?.state === "held" && (holder.own || holder.generation === input.generation);
   if (result.status !== 200 && input.generation !== undefined && !retry) {
     ctx.appendEvent?.("orchestrator.lease_lost", project, auth.identity?.name || "", {
       machine: input.machine, generation: input.generation, error: result.body.error,

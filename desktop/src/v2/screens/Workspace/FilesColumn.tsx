@@ -1,9 +1,14 @@
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Icon as UIIcon } from "../../ui/Icon";
 import type { ReviewMessage } from "../../ui/ScmSidebar/reviewScope";
 // The source control sidebar on the left of the Workspace (#14044): Changes, Files and Recent
 // commits fed by useScopeGit, collapsible to a rail, resizable (#13987 drill). #14047: a Branches
 // and seats row click selects that seat in the strip, and the main checkout row selects the orchestrator.
 import { Files } from "lucide-react";
+import type { HubClient, MachinesHealthReport } from "../../../shared/api/client";
+import type { Machine } from "../../../features/machines/api";
+import { useMachinesHealth } from "../../../features/fleet/MachineHealth";
+import { buildComputerEntries, type RentedMachine } from "../../../features/fleet/machinesViewModel";
 import type { SeatInfo } from "../Code/model";
 import { useScopeGit } from "../Code/useScopeGit";
 import type { Navigate } from "../../routes";
@@ -14,7 +19,14 @@ import type { DirectAgent } from "../../ui/ScmSidebar/useDirectAgents";
 import type { LandClient } from "../../ui/ScmSidebar/landSeat";
 import type { GitAiClient } from "../../ui/ScmSidebar/GitAiAction";
 import { RAIL } from "../../ui/layoutAllocator";
+import {
+  requestMachinesPopover,
+  setMachinesPlacement,
+  useMachinesPlacement,
+  useRegisterWorkspaceMachinesPanel,
+} from "../../shell/machinesPlacement";
 import { SideColumn, type ColumnFrame } from "./SideColumn";
+import { WorkspaceMachinesBlock } from "./WorkspaceMachinesBlock";
 
 const LABELS = {
   rail: "Files rail", column: "Source control", drawer: "Source control drawer", resize: "Resize files",
@@ -53,19 +65,113 @@ export type FilesColumnProps = {
   reviewReader?: ReviewReader;
   landClient?: LandClient;
   aiClient?: GitAiClient;
+  /** #19203: hub client for the shared useMachinesHealth reading (no second poll). */
+  client?: HubClient;
+  /** #19203: optional direct health report for isolated tests. */
+  machines?: MachinesHealthReport | null;
+  machineList?: readonly Machine[];
+  rentedMachines?: readonly RentedMachine[];
 };
+
+function usePanelHeight(ref: RefObject<HTMLDivElement | null>): number {
+  const [height, setHeight] = useState(0);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const next = Math.round(el.getBoundingClientRect().height || el.clientHeight || 0);
+      setHeight(cur => (cur === next ? cur : next));
+    };
+    measure();
+    if (!("ResizeObserver" in globalThis)) return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [ref]);
+  return height;
+}
+
+function MachinesFooterView({ report, machineList, rentedMachines, panelOpen, panelHeightPx }: {
+  report: MachinesHealthReport | null;
+  machineList?: readonly Machine[];
+  rentedMachines?: readonly RentedMachine[];
+  panelOpen: boolean;
+  panelHeightPx: number;
+}) {
+  const placement = useMachinesPlacement();
+  const rented = rentedMachines ?? [];
+  const hasEntries = rented.length > 0 || buildComputerEntries(report, machineList).length > 0;
+  const active = panelOpen && placement === "workspace" && hasEntries;
+  useRegisterWorkspaceMachinesPanel(active);
+  if (!active) return null;
+  return (
+    <WorkspaceMachinesBlock
+      report={report}
+      machineList={machineList}
+      rented={rented}
+      panelHeightPx={panelHeightPx}
+      onMinimize={() => { setMachinesPlacement("bar"); }}
+      onOpenDetails={machine => requestMachinesPopover(machine)}
+    />
+  );
+}
+
+function ClientMachinesFooter({ client, machines, machineList, rentedMachines, panelOpen, panelHeightPx }: {
+  client: HubClient;
+  machines?: MachinesHealthReport | null;
+  machineList?: readonly Machine[];
+  rentedMachines?: readonly RentedMachine[];
+  panelOpen: boolean;
+  panelHeightPx: number;
+}) {
+  const live = useMachinesHealth(client);
+  return (
+    <MachinesFooterView
+      report={machines !== undefined ? machines : live}
+      machineList={machineList}
+      rentedMachines={rentedMachines}
+      panelOpen={panelOpen}
+      panelHeightPx={panelHeightPx}
+    />
+  );
+}
 
 /** The open column: the shared sidebar with this scope's git state (#14512: the top bar's left toggle collapses it). */
 function ScmColumn(p: FilesColumnProps) {
   const { state, refresh } = useScopeGit(p.project, p.scope, "changes");
+  const columnRef = useRef<HTMLDivElement | null>(null);
+  const panelHeightPx = usePanelHeight(columnRef);
+  const panelOpen = p.frame.placement !== "rail";
   return (
-    <ScmSidebar project={p.project} scope={p.scope} scopeName={p.scopeName} state={state} seats={p.seats} onPickScope={p.onPickScope}
-      directAgents={p.directAgents}
-      onOpenRemoteFile={p.onOpenRemoteFile}
-      onMutated={refresh} onOpenFile={p.onOpenFile} onOpenChange={p.onOpenChange} onOpenCommit={p.onOpenCommit} onShownScope={p.onShownScope}
-      onReviewMessage={p.onReviewMessage} canAskOrchestrator={p.canAskOrchestrator}
-      selectedPath={p.selectedPath} onOpenConflict={p.onOpenConflict} onNavigate={p.onNavigate}
-      view={p.view} onView={p.onView} explorerKey={p.explorerKey} reviewReader={p.reviewReader} landClient={p.landClient} aiClient={p.aiClient} />
+    <div ref={columnRef} data-files-column-body className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div data-files-list-region className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <ScmSidebar project={p.project} scope={p.scope} scopeName={p.scopeName} state={state} seats={p.seats} onPickScope={p.onPickScope}
+          directAgents={p.directAgents}
+          onOpenRemoteFile={p.onOpenRemoteFile}
+          onMutated={refresh} onOpenFile={p.onOpenFile} onOpenChange={p.onOpenChange} onOpenCommit={p.onOpenCommit} onShownScope={p.onShownScope}
+          onReviewMessage={p.onReviewMessage} canAskOrchestrator={p.canAskOrchestrator}
+          selectedPath={p.selectedPath} onOpenConflict={p.onOpenConflict} onNavigate={p.onNavigate}
+          view={p.view} onView={p.onView} explorerKey={p.explorerKey} reviewReader={p.reviewReader} landClient={p.landClient} aiClient={p.aiClient} />
+      </div>
+      {p.client ? (
+        <ClientMachinesFooter
+          client={p.client}
+          machines={p.machines}
+          machineList={p.machineList}
+          rentedMachines={p.rentedMachines}
+          panelOpen={panelOpen}
+          panelHeightPx={panelHeightPx}
+        />
+      ) : (p.machines !== undefined || (p.rentedMachines?.length ?? 0) > 0) ? (
+        <MachinesFooterView
+          report={p.machines ?? null}
+          machineList={p.machineList}
+          rentedMachines={p.rentedMachines}
+          panelOpen={panelOpen}
+          panelHeightPx={panelHeightPx}
+        />
+      ) : null}
+    </div>
   );
 }
 

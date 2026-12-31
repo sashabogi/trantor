@@ -73,7 +73,7 @@ it("gives the player the film's own shape and drops a poster of another shape", 
   await loaded(1080, 1920);
   expect(video.style.getPropertyValue("--film-shape")).toBe("0.5625");
   expect(video.hasAttribute("poster")).toBe(false);
-  expect(video.getAttribute("src")).toBe("blob:film#t=0.1");
+  expect(video.getAttribute("src")).toBe("blob:film");
   vi.unstubAllGlobals();
 });
 const cover = (covered: boolean) => act(async () => { vi.spyOn(document, "visibilityState", "get").mockReturnValue(covered ? "hidden" : "visible"); document.dispatchEvent(new Event("visibilitychange")); });

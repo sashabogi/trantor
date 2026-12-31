@@ -57,6 +57,7 @@ function makeExec({ dirty = {}, statusFailures = [], tracked = {}, psLines = [],
       if (statusFailures.includes(cwd)) return { stdout: "", stderr: "not a git worktree", status: 1 };
       return { stdout: dirty[cwd] || "", status: 0 };
     }
+    if (file === "git" && args.includes("check-ignore")) return { status: 0, stdout: "" };
     if (file === "git" && a.includes("ls-files")) {
       const rel = args[args.indexOf("--") + 1] || "";
       return { stdout: tracked[rel] || "", status: 0 };
@@ -109,7 +110,7 @@ try {
 
   // ---- scanStaleWorktrees ----
   console.log("\nscanStaleWorktrees inventories idle worktrees without planning removals:");
-  const stale = scanStaleWorktrees({ fs: fixtureFs, exec, home: HOME, now: NOW, worktreesRoot: ROOT, entryBudget: 50_000 });
+  const stale = scanStaleWorktrees({ fs: fixtureFs, exec, home: HOME, referenceText: new Map([["proj", ""], ["trantor", ""], ["p12268", ""]]), now: NOW, worktreesRoot: ROOT, entryBudget: 50_000 });
   const inventory = stale.stale.map((p) => p.path);
   ok("seat inventory has no deletions", stale.plan.length === 0);
   ok("idle 8d clean dead worktree is reported", inventory.includes(idle), JSON.stringify(inventory));
@@ -127,7 +128,7 @@ try {
   ok("a freshly touched worktree is kept by the age rule", (keptReasons[stamped] || "").includes("touched within 7 days"), keptReasons[stamped]);
   ageTree(stamped, OLD7);
   const statePath = join(HOME, ".agent-bus", "crew-windows.txt");
-  const scan = (run = exec) => scanStaleWorktrees({ fs: fixtureFs, exec: run, home: HOME, now: NOW, worktreesRoot: ROOT, entryBudget: 50_000 });
+  const scan = (run = exec) => scanStaleWorktrees({ fs: fixtureFs, exec: run, home: HOME, referenceText: new Map([["proj", ""], ["trantor", ""], ["p12268", ""]]), now: NOW, worktreesRoot: ROOT, entryBudget: 50_000 });
   const stale2 = scan();
   ok("an old clean seat without a crew row or process is reported", stale2.stale.some(p => p.path === stamped));
   writeFileSync(statePath, "proj\therdr\tstamped\tp1\nother\therdr\tidle-clean\tp2\n");
@@ -155,7 +156,7 @@ try {
 
   // ---- scanNestedBuildOutput ----
   console.log("\nscanNestedBuildOutput finds DerivedData/xcresult/target inside scratch:");
-  const nested = scanNestedBuildOutput({ fs: fixtureFs, exec, home: HOME, now: NOW, worktreesRoot: ROOT, entryBudget: 50_000 });
+  const nested = scanNestedBuildOutput({ fs: fixtureFs, exec, home: HOME, referenceText: new Map([["proj", ""], ["trantor", ""], ["p12268", ""]]), now: NOW, worktreesRoot: ROOT, entryBudget: 50_000 });
   const nPlanned = nested.plan.map((p) => p.path);
   ok("nested DerivedData older than 3d is planned", nPlanned.includes(dd), JSON.stringify(nPlanned));
   ok("nested *.xcresult older than 3d is planned", nPlanned.includes(xcr));
@@ -166,7 +167,7 @@ try {
 
   // ---- buildDiskReport integrates both scans ----
   console.log("\nbuildDiskReport carries the new plan types and keeps:");
-  const report = buildDiskReport({ fs: fixtureFs, exec, home: HOME, now: NOW, worktreesRoot: ROOT, entryBudget: 50_000 });
+  const report = buildDiskReport({ fs: fixtureFs, exec, home: HOME, referenceText: new Map([["proj", ""], ["trantor", ""], ["p12268", ""]]), now: NOW, worktreesRoot: ROOT, entryBudget: 50_000 });
   ok("report inventories old seats without a whole-seat plan",
     report.seats.stale.some(p => p.path === idle) && !report.plan.some(p => p.type === "seat-worktree" || p.path === idle));
   ok("nested output is counted once", report.plan.filter(p => p.path && dd.startsWith(p.path)).length === 1);
@@ -191,7 +192,7 @@ try {
       { type: "seat-worktree", path: join(HOME, "outside", "escape"), bytes: 1 },
       { type: "build-output", path: dd, bytes: 4096 },
     ] },
-    { exec: cleanExec, home: HOME, now: NOW, worktreesRoot: ROOT,
+    { exec: cleanExec, home: HOME, referenceText: new Map([["proj", ""], ["trantor", ""], ["p12268", ""]]), now: NOW, worktreesRoot: ROOT,
       remove: (p) => { events.push(["rm", p]); removed.push(p); }, log: (l) => events.push(["log", l]) },
   );
   const logIdx = events.findIndex((e) => e[0] === "log" && e[1].includes(dd));
@@ -207,11 +208,12 @@ try {
   const dirtyExec = makeExec({ dirty: { [idle]: " M src/a.js" } }).exec;
   const results2 = await runClean(
     { plan: [{ type: "build-output", path: dd, project: "proj", seat: "idle-clean", bytes: 4096 }] },
-    { exec: dirtyExec, home: HOME, now: NOW, worktreesRoot: ROOT, remove: () => { throw new Error("must not be called"); }, log: () => {} },
+    { exec: dirtyExec, home: HOME, referenceText: new Map([["proj", ""], ["trantor", ""], ["p12268", ""]]), now: NOW, worktreesRoot: ROOT, remove: () => { throw new Error("must not be called"); }, log: () => {} },
   );
   ok("the re-check fails the item with the dirty reason", results2.length === 1 && !results2[0].ok && results2[0].error.includes("uncommitted changes"), JSON.stringify(results2));
 
   console.log("\nrunClean checks crew ownership again before each on-disk deletion:");
+  mkdirSync(join(idle, "target"), { recursive: true });
   const racePlan = [
     { type: "drill-output", path: join(idle, ".agent-bus-out") },
     { type: "build-dir", path: join(idle, "target") },
@@ -222,29 +224,29 @@ try {
   // with no process inside it — the last item is that output and may go.
   const cwdRemoved = [];
   const cwdRace = await runClean({ plan: racePlan }, {
-    exec: cleanExec, home: HOME, now: NOW, log: () => {}, cwds: () => [join(idle, "src")],
+    exec: cleanExec, home: HOME, referenceText: new Map([["proj", ""], ["trantor", ""], ["p12268", ""]]), now: NOW, log: () => {}, cwds: () => [join(idle, "src")],
     remove: (p) => cwdRemoved.push(p),
   });
   ok("a process that moved into the seat keeps its worktree and non-output items", cwdRace.length === 4
-    && cwdRace.slice(0, 3).every(r => !r.ok && r.error.includes("live process"))
+    && cwdRace.slice(0, 3).every(r => !r.ok && /live process/.test(r.error))
     && cwdRace[3].ok && cwdRemoved.includes(dd), JSON.stringify(cwdRace));
   writeFileSync(statePath, "");
   const processRemoved = [];
   const processRace = await runClean({ plan: racePlan }, {
-    exec: promoted, home: HOME, now: NOW, log: () => {},
+    exec: promoted, home: HOME, referenceText: new Map([["proj", ""], ["trantor", ""], ["p12268", ""]]), now: NOW, log: () => {},
     remove: (p) => processRemoved.push(p),
   });
   ok("a restarted runner keeps its worktree and non-output items", processRace.length === 4
-    && processRace.slice(0, 3).every(r => !r.ok && r.error.includes("live crew processes"))
+    && processRace.slice(0, 3).every(r => !r.ok && /live crew processes/.test(r.error))
     && processRace[3].ok && processRemoved.includes(dd), JSON.stringify(processRace));
 
   // ---- runDisk --dry-run never cleans ----
   console.log("\nrunDisk: --dry-run wins over --clean:");
   const noRemove = () => { throw new Error("dry-run must not remove"); };
-  const dry = await runDisk({ fs: fixtureFs, args: ["--clean", "--dry-run"], exec, home: HOME, now: NOW, worktreesRoot: ROOT, remove: noRemove, log: () => {} });
+  const dry = await runDisk({ fs: fixtureFs, args: ["--clean", "--dry-run"], exec, home: HOME, referenceText: new Map([["proj", ""], ["trantor", ""], ["p12268", ""]]), now: NOW, worktreesRoot: ROOT, remove: noRemove, log: () => {} });
   ok("dry run reports a plan", dry.report.plan.length > 0);
   ok("dry run cleans nothing", dry.results.length === 0 && dry.clean === false);
-  const wet = await runDisk({ fs: fixtureFs, args: ["--clean"], exec, home: HOME, now: NOW, worktreesRoot: ROOT, remove: noRemove, log: () => {} });
+  const wet = await runDisk({ fs: fixtureFs, args: ["--clean"], exec, home: HOME, referenceText: new Map([["proj", ""], ["trantor", ""], ["p12268", ""]]), now: NOW, worktreesRoot: ROOT, remove: noRemove, log: () => {} });
   ok("without --dry-run the clean runs (results recorded)", wet.clean === true && wet.results.length > 0);
 
   // ---- #12268: dead-seat output pruning, live protection, dry-run ----
@@ -258,7 +260,7 @@ try {
     mkdirSync(join(w, "src", "build"), { recursive: true });
     writeFileSync(join(w, "src", "build", "hand.js"), "source");
     writeFileSync(join(w, "src", "a.js"), "source");
-    for (const junk of ["node_modules/pkg", "target/debug", ".next/cache", ".agent-bus-out/run-derived/Build", "app/dist"]) {
+    for (const junk of ["node_modules/pkg", "target/debug", ".next/cache", ".agent-bus-out/run-derived/DerivedData", "app/dist"]) {
       mkdirSync(join(w, ...junk.split("/")), { recursive: true });
       writeFileSync(join(w, ...junk.split("/"), "blob.bin"), "j".repeat(1000));
     }
@@ -269,7 +271,7 @@ try {
   ageTree(oldDirtySeat, OLD7);
   writeFileSync(statePath, `${P}\therdr\trow-clean\tp1\n${P}\therdr\tdirty-dead\tp2\n${P}\therdr\told-dirty\tp3\n`);
   const fx = makeExec({ dirty: { [dirtySeat]: " M src/a.js", [oldDirtySeat]: " M src/a.js" }, cwdDirs: [join(liveSeat, "src")] });
-  const dep = { fs: fixtureFs, exec: fx.exec, cwds: () => [join(liveSeat, "src")], home: HOME, now: NOW, worktreesRoot: ROOT, entryBudget: 50_000, log: () => {} };
+  const dep = { fs: fixtureFs, exec: fx.exec, cwds: () => [join(liveSeat, "src")], home: HOME, referenceText: new Map([["proj", ""], ["trantor", ""], ["p12268", ""]]), now: NOW, worktreesRoot: ROOT, entryBudget: 50_000, log: () => {} };
   const rep1 = buildDiskReport(dep);
   const rowItems = rep1.plan.filter((p) => String(p.path).startsWith(rowSeat));
   ok("a dead seat WITH a crew row loses only its five output directories",
@@ -286,7 +288,9 @@ try {
   ok("a dirty dead seat keeps all output", dirtyTypes.length === 0, JSON.stringify(dirtyTypes));
   ok("src/build and flutter/**/build are never planned",
     !rep1.plan.some((p) => p.path.includes(join("src", "build")) || p.path.includes(join("flutter", "bin"))));
-  ok("a worktree with a process cwd inside is never planned", !rep1.plan.some((p) => String(p.path).startsWith(liveSeat)));
+  ok("a live seat releases only its idle unopened build output",
+    JSON.stringify(rep1.plan.filter(p => String(p.path).startsWith(liveSeat)).map(p => p.path))
+      === JSON.stringify([join(liveSeat, ".agent-bus-out", "run-derived", "DerivedData")]));
   const dryRun = await runDisk({ fs: fixtureFs, args: ["--daily", "--dry-run"], ...dep, remove: () => { throw new Error("dry-run must not remove"); } });
   const dryText = formatHuman(dryRun.report);
   ok("--dry-run removes nothing and prints each path it would remove",

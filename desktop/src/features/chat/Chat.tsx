@@ -1,3 +1,4 @@
+import { blankList } from "./blankChat";
 import { gaveUpText, retryText, type Retry } from "../../shared/retry";
 import { StartupTrust, useStartupTrust } from "../genesis/StartupTrust";
 import { useConversationTranscript } from "./conversationTranscript";
@@ -555,7 +556,9 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
   const watchRef = useRef<ChatWatchResult | null>(null);
   const [active, setActive] = useState<ChatWatchResult | null>(null);
   const binding = active?.binding;
-  const paneAgent = usePaneAgent(history ? null : surface, invokeFn);
+  // #19157: why the session behind the pane could not be reached. Chat keeps trying, and says so meanwhile.
+  const [unreached, setUnreached] = useState<{ project: string; pane: string | null; why: string } | null>(null);
+  const paneAgent = usePaneAgent(history ? null : surface === undefined && unreached?.project === project ? unreached.pane : surface, invokeFn);
   const target = history ? "history" : binding && binding.project === project && binding.seat === seat &&
     binding.pane === surface && active === watchRef.current ? `chat:${active.generation}` : null;
   const userTexts = chat.receiptTexts.length ? chat.receiptTexts
@@ -563,6 +566,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
   const sent = useMemo(() => sentMessages(chat.turns), [chat.turns]);
   const echoes = useLocalEchoes(project, history ? null : target, userTexts);
   const [error, setError] = useState<string | null>(null);
+  const unreachedWhy = useRef("");
   // Reading comfort (#5522): the size the last drag left the panel at (null = the designed
   // default), the transcript's S/M/L step, and the terminal tray's fold (#5523) — all persisted
   // per the prefs module's contract, loaded once here and saved at the moment they change.
@@ -740,6 +744,17 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
     if (v2) restoreScroll();
     else foot.current?.scrollIntoView({ behavior: "smooth" });
   }, [remember, restoreScroll, v2]);
+  // #19157: messages that are there and none in view. One line each time it begins.
+  const wasBlank = useRef(false);
+  useEffect(() => {
+    if (!v2 || !chatVisible) return;
+    const frame = requestAnimationFrame(() => {
+      const found = transcript.current && blankList(transcript.current, visible.turns.length);
+      if (found && !wasBlank.current) void invokeFn("app_log", { line: `chat blank ${project}: ${found} pinned=${readingTop.current === null}` }).catch(() => {});
+      wasBlank.current = !!found;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [v2, chatVisible, visible.turns, liveAsks, project, invokeFn]);
   // The decision cursor: updated synchronously where the state is updated asynchronously, so two
   // arrivals in one tick still see the cursor the first one left.
   const seenRef = useRef(0);
@@ -1009,17 +1024,26 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
         if (boundSession) seenRef.current = bindTranscript(boundSession).seen;
         watchRef.current = watch;
         setActive(watch);
+        setUnreached(null);
+        if (unreachedWhy.current) void invokeFn("app_log", { line: `chat reached ${project} again: session=${boundSession} generation=${watch.generation}` }).catch(() => {});
+        unreachedWhy.current = "";
         setStreamed(true);
         if (!history) seedStatus(watch);
         void sync();
         if (!history && !surface) retry = setTimeout(() => rebind(n => n + 1), 5_000);
-      } catch {
+      } catch (reason) {
         resolveGeneration(undefined);
         if (!alive) return;
         if (history) {
           watchRef.current = { current: 0, generation: 0, binding: null };
           void sync();
         } else {
+          const why = reason instanceof Error ? reason.message : String(reason);
+          setUnreached(known => known?.project === project && known.why === why && known.pane === surface ? known : { project, pane: surface ?? null, why });
+          // One line for each reason, not one every two seconds.
+          const trace = `chat unreached ${project}: seat=${seat} pane=${surface ?? "none"} reason=${why}`;
+          if (unreachedWhy.current !== trace) void invokeFn("app_log", { line: trace }).catch(() => {});
+          unreachedWhy.current = trace;
           retry = setTimeout(() => rebind(n => n + 1), 2_000);
         }
       }
@@ -1729,6 +1753,14 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
         </button>
       )}
       </div>
+
+      {/* Outside the scrolled part, so it is in sight wherever one reads, and above the message box, not over it (#19157).
+          A new try forgets the pane for a moment; the line stays meanwhile instead of blinking. */}
+      {!history && !target && surface !== null && !switching && unreached?.project === project && unreached.pane && (
+        <div role="status" data-testid="chat-unreached" className={`shrink-0 py-1.5 text-[length:calc(12px*var(--chat-scale,1))] leading-relaxed text-tr-muted ${v2 ? "px-4" : "px-3"}`}>
+          {visible.turns.length ? "New messages don't reach this chat right now." : "This chat can't reach its session right now."} It keeps trying.{paneAgent ? " The session goes on in Terminal." : ""}
+        </div>
+      )}
 
       {/* The terminal tray (#5523): the orchestrator's live pane folded under the transcript,
           watching only. Collapsed by default; opening it takes the transcript's space, not the

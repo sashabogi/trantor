@@ -26,6 +26,7 @@ export const ACCESS = Object.freeze([
   get("/live/settings", "read", "none", byRoute),
   post("/live/settings", "owner", "none"),
   get("/live", "read", "declared"),
+  get("/live/references", "read", "declared"),
   get("/live/all", "read", "none", byRoute),
   get("/live/finished", "read", "none", byRoute),
   post("/live/seen", "approver", "declared", { person: "mark a Live item seen" }),

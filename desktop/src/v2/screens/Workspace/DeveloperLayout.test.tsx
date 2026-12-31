@@ -173,6 +173,24 @@ describe("the Developer layout", () => {
     await switchSeats(center);
   });
 
+  it("keeps the terminal behind the orchestrator's Chat large enough to show a whole question (#19157)", async () => {
+    mem.set(MODE_KEY, "orchestrator");
+    await mount();
+    const seat = (name: string) => host.querySelector(`[aria-label="Seats"] [role="tab"][aria-label^="${name}"]`);
+    const behind = () => host.querySelector('[data-testid="terminal"][data-agent="orchestrator"]')?.parentElement;
+    expect(behind()?.classList.contains("invisible")).toBe(true);
+    expect(behind()?.className).toContain("min-w-[660px]");
+    expect(behind()?.className).toContain("min-h-[420px]");
+    // What is wider than the column is cut off there, and in front the terminal has the column's own size.
+    // Never overflow-hidden: that box can still be scrolled, and a jump to an earlier message pushed the chat out of place.
+    expect(behind()?.parentElement?.classList.contains("overflow-clip")).toBe(true);
+    expect(behind()?.parentElement?.classList.contains("overflow-hidden")).toBe(false);
+    await click(button("Terminal", host.querySelector('[role="group"][aria-label="Session view"], [aria-label="Session view"]') ?? host));
+    expect(behind()?.className).toBe("absolute inset-0 flex flex-col ");
+    await click(seat("codex-8"));
+    expect(host.querySelector('[data-testid="terminal"][data-agent="codex-8"]')?.parentElement?.className ?? "").not.toContain("min-w-");
+  });
+
   it("remembers independent preview and session widths across the first and last review", async () => {
     mem.set(MODE_KEY, "orchestrator");
     vi.stubGlobal("innerWidth", 1440);
@@ -609,6 +627,61 @@ describe("from the map (#19047)", () => {
     expect(question?.closest("[title]")?.getAttribute("title")).toBe(text);
     // The buttons wrap below it instead of taking its width.
     expect(question?.parentElement?.className).toContain("basis-full"); expect(host.querySelector("[data-map-question]")?.className).toContain("flex-wrap");
+  });
+  it("expands a long waiting question on press so it can be read to its end, and folds it back (#19103)", async () => {
+    const long = "On the project map: What does this site do, which pages does a passenger use to find the next ferry, where are the ticket prices shown, and how are service notices published?";
+    runSavedPrompt("trantor", { id: "map-question", name: "Question on the map", text: long });
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) { return this.hasAttribute("data-question") ? 96 : 0; });
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) { return this.hasAttribute("data-question") ? 36 : 0; });
+    try {
+      await mount();
+      const question = () => host.querySelector("[data-map-question] [data-question]");
+      expect(question()?.className).toContain("line-clamp-2");
+      // "block" beside the clamp wins in the built CSS, and the whole question stands there (#19157).
+      expect(question()?.classList.contains("block")).toBe(false);
+      expect(button("Show more", host.querySelector("[data-map-question]") ?? host)).not.toBeNull();
+      const bar = () => host.querySelector<HTMLElement>("[data-map-question]");
+      expect(bar()?.classList.contains("absolute")).toBe(false);
+      vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(88);
+      await click(question());
+      // Open it lies over the rows below and keeps its folded place, so the chat box doesn't move.
+      expect(bar()?.classList.contains("absolute")).toBe(true);
+      expect(bar()?.parentElement?.style.height).toBe("88px");
+      expect(question()?.className).not.toContain("line-clamp-2");
+      expect(question()?.closest("button")?.getAttribute("aria-expanded")).toBe("true");
+      const less = button("Show less", host.querySelector("[data-map-question]") ?? host);
+      expect(less).not.toBeNull();
+      await click(less);
+      expect(question()?.className).toContain("line-clamp-2");
+      expect(question()?.closest("button")?.getAttribute("aria-expanded")).toBe("false");
+      expect(bar()?.classList.contains("absolute")).toBe(false);
+      expect(bar()?.parentElement?.style.height).toBe("");
+    } finally { vi.restoreAllMocks(); }
+  });
+  it("with a file open in Orchestrator keeps the side session navigation compact and flex-sized so the chat box stays visible (#19103)", async () => {
+    mem.set(MODE_KEY, "orchestrator");
+    vi.stubGlobal("innerWidth", 1024);
+    vi.stubGlobal("innerHeight", 680);
+    setOpenIntent("trantor", { kind: "file", path: "README.md" });
+    const wake = { wakes: new Map(), start: vi.fn(), bringIn: vi.fn() };
+    await act(async () => {
+      root.render(<WorkspacePanesContext.Provider value={PANES}>
+        <WorkspaceScreen client={client()} project="trantor" onNavigate={() => undefined} orchestratorLive={false} wake={wake} />
+      </WorkspacePanesContext.Provider>);
+    });
+    const session = host.querySelector('[aria-label="Session column"]');
+    expect(session).not.toBeNull();
+    // Compact seat strip: no 88px full astronaut or Focus/Split/Grid row eating height above the composer.
+    expect(session?.querySelector('[data-variant="full"]')).toBeNull();
+    expect(session?.querySelector('[role="group"][aria-label="Layout"]')).toBeNull();
+    // SeatActivity takes remaining flex space rather than asking for height: 100% below the navigation chrome.
+    const activity = session?.querySelector('[data-testid="seat-agent"]');
+    expect(activity?.className).toContain("flex-1");
+    expect(activity?.className).not.toContain("h-full");
+    expect(session?.querySelector(".m-5")).toBeNull();
+    // Closing the file restores the full strip in the centre.
+    await click(host.querySelector('[data-region="center"] [aria-label="Close README.md"]'));
+    expect(host.querySelector('[data-region="center"] [data-variant="full"]')).not.toBeNull();
   });
 });
 

@@ -14,6 +14,10 @@ import { trustCreatedClaudeProject } from "../lib/claude-project-trust.mjs";
 import { resolveHub, setProjectHub, writeProjectId, isProjectId, devRootFor } from "../lib/project.mjs";
 import { agentShell, enrollGenesis, startOrchestrator, startRefusal } from "../lib/new-start.mjs";
 
+import { newProjectEnrollment, saveEnrollmentNote } from "../lib/new-enrollment.mjs";
+
+import { WORK_DEFAULT } from "../lib/work-runs.mjs";
+
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
 // The trantor conventions block — what every trantor-wired project's CLAUDE.md carries so the
@@ -23,7 +27,7 @@ const CONVENTIONS = [
   "",
   "## Trantor conventions",
   "",
-  "This project is wired into Trantor (the board, the bus, the crew):",
+  WORK_DEFAULT,
   "",
   "- **Board** — work lives on the board, not in anyone's head. `trantor catchup` answers",
   "  \"where are we?\"; the desktop app (`trantor app install`) shows the live board.",
@@ -205,13 +209,17 @@ try {
   }
 }
 
+const seatEnrollment = newProjectEnrollment(name);
+saveEnrollmentNote(dir, seatEnrollment);
+if (seatEnrollment?.note) console.error(seatEnrollment.note);
+
 const started = starting ? startOrchestrator({ name, dir, kickoffFile, permissions }) : null;
 
 // ── report ──────────────────────────────────────────────────────────────────────────────────────
 // dir is the created project directory <parent>/<name>; parent is the --dir (or default) root the
 // name was appended under — the two together state the parent contract explicitly.
 if (json) {
-  console.log(JSON.stringify({ name, parent: devRoot, dir, branch, hub, card, permissions, ...(started && { started: started.ok }) }));
+  console.log(JSON.stringify({ name, parent: devRoot, dir, branch, hub, card, permissions, seatEnrollment, ...(started && { started: started.ok }) }));
 } else {
   // #14563: the artboard's confirmation — states the choice and the way to change it.
   console.log(`✓ ${name} created · agents ${permissions === "bypass" ? "act without asking" : "ask before acting"} · change it with:`);

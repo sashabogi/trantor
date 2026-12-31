@@ -79,4 +79,8 @@ describe("allocateBottom", () => {
     expect(allocateBottom(1000, 10).height).toBe(120);
     expect(allocateBottom(300, 220).height).toBe(120);
   });
+
+  it("yields more height when Live stands above the bottom panel (#19103)", () => {
+    expect(allocateBottom(558, 220, MINIMA.live + 40)).toEqual({ height: 192, min: 120, max: 192 });
+  });
 });

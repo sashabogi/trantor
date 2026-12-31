@@ -12,6 +12,7 @@ export type GuardianState = { mode: "off" }
   | { mode: "dry-run" | "enforcing" | "stale"; leftovers: number; leftoverBytes: number; stopped24h: number; named?: string[] };
 export type CapacityMachine = {
   machine: string; cpuPct: number | null; memUsed: number | null; memTotal: number | null;
+  diskFree?: number | null; diskTotal?: number | null; memPressurePct?: number | null; state?: string;
   ts: number | null; stale: boolean; seatsOnline: number; guardian?: GuardianState | null;
 };
 export type SwitchCapacityReport = { ts: number; budgets: { providers: SwitchCapacityProvider[] }; machines?: CapacityMachine[] };

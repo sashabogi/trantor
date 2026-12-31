@@ -220,6 +220,15 @@ describe("how each machine is doing", () => {
   const beat = (over: Partial<CapacityMachine>): CapacityMachine => ({ machine: "studio-mac", cpuPct: 41, memUsed: 35 * GiB, memTotal: 63 * GiB, ts: Date.now() - 5000, stale: false, seatsOnline: 2, ...over });
   const answer = (...machines: CapacityMachine[]) => { capacity = async () => ({ ts: Date.now(), budgets: { providers: [] }, machines }); };
 
+  it.each([["free", true], ["busy", true], ["full", false], ["away", false]] as const)("beside %s, Ready shows: %s", async (state, ready) => {
+    rows = [machine];
+    answer(beat({ state }), beat({ machine: "my-laptop", state }));
+    await show();
+    for (const name of ["studio-mac", "my-laptop"]) {
+      expect(row(name)).toContain(state);
+      expect(row(name).includes("Ready")).toBe(ready);
+    }
+  });
   it("lists this Mac and an added one with state, load, memory and agents at work", async () => {
     rows = [machine];
     answer(beat({}), beat({ machine: "my-laptop", cpuPct: 120, seatsOnline: 1 }));

@@ -206,18 +206,24 @@ pub(crate) fn agent_sessions() -> Option<std::collections::HashMap<String, Strin
 }
 
 fn agent_list() -> Option<String> {
+    agent_list_checked().ok()
+}
+
+fn agent_list_checked() -> Result<String, String> {
     let req = serde_json::json!({
         "id": "trantor:agent.list",
         "method": "agent.list",
         "params": {},
     });
-    request_within(&req, Duration::from_millis(1500)).ok()
+    request_within(&req, Duration::from_millis(1500))
 }
 
 /// Live input requires a unique agent report in both directions. A resumed
 /// conversation still reported by two panes has no safe write target.
-pub(crate) fn chat_session(pane: &str) -> Option<(String, String, Option<PathBuf>)> {
-    unique_chat_session(&agent_list()?, pane)
+/// The error says whether herdr was late (`is_late`) or names no single session (#19157).
+pub(crate) fn chat_session(pane: &str) -> Result<(String, String, Option<PathBuf>), String> {
+    unique_chat_session(&agent_list_checked()?, pane)
+        .ok_or_else(|| format!("herdr names no single session for pane {pane}"))
 }
 
 fn unique_chat_session(raw: &str, pane: &str) -> Option<(String, String, Option<PathBuf>)> {

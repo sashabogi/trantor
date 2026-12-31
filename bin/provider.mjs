@@ -3,7 +3,7 @@
 // provider configured there (or declared here) becomes a seat with no code change (#6390).
 //   status [--json] · login <name> · verify <name> --key … (writes nothing) · add <name> [--key …]
 //   [--plan …] [--label …] [--base-url <url> [--models m1,m2]] · remove <name> [--credentials]
-import { AGY_INSTALL_URL, AGY_INSTALL_COMMAND } from "../lib/agy-cli.mjs";
+import { agyEnv, AGY_INSTALL_URL, AGY_INSTALL_COMMAND } from "../lib/agy-cli.mjs";
 import { isMain } from "../lib/is-main.mjs";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, chmodSync, appendFileSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -185,6 +185,9 @@ function addProvider(name, opts) {
   console.log(`${C.dim}For difficulty-aware routing across its catalog, score it once (weekly):${C.off} scrooge-capabilities`);
 }
 
+// A new agy sign-in must land where the seats read it, and a sign-out must clear that same place (#19122).
+const cliEnv = (provider) => provider.provider === "agy" ? agyEnv() : process.env;
+
 function removeProvider(name, opts = {}) {
   // Same guard as add (#5998): a flag-like name is a usage question, not a provider.
   if (!name || name.startsWith("--") || name === "help") {
@@ -194,6 +197,7 @@ function removeProvider(name, opts = {}) {
   const provider = PROVIDERS.find((candidate) => candidate.provider === name.toLowerCase());
   if (opts.credentials && provider?.logoutRun) {
     const logout = spawnSync(provider.logoutRun[0], provider.logoutRun.slice(1), {
+      env: cliEnv(provider),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"], timeout: 30000,
     });
@@ -261,7 +265,7 @@ function loginProvider(name) {
     return;
   }
   console.log(`${C.dim}running:${C.off} ${p.loginRun.join(" ")}  ${C.dim}(the CLI's own login — sign in there)${C.off}`);
-  const r = spawnSync(p.loginRun[0], p.loginRun.slice(1), { stdio: "inherit" });
+  const r = spawnSync(p.loginRun[0], p.loginRun.slice(1), { stdio: "inherit", env: cliEnv(p) });
   if (r.error || r.status !== 0) {
     console.error(r.error?.code === "ENOENT"
       ? `\n${p.loginRun[0]} is not installed — install it first, then re-run: trantor provider login ${p.provider}`
@@ -309,7 +313,7 @@ if (isMain(import.meta.url)) {
   else if (sub === "verify") await verifyCmd(pos[0], opts);
   else if (sub === "install") installProvider(pos[0]);
   else if (sub === "usage" && pos[0] === "agy") {
-    const usage = spawnSync("agy", ["usage"], { stdio: "inherit", timeout: 30000 });
+    const usage = spawnSync("agy", ["usage"], { stdio: "inherit", env: agyEnv(), timeout: 30000 });
     if (usage.error || usage.status !== 0) process.exitCode = 1;
   }
   else if (sub === "login") loginProvider(pos[0]);

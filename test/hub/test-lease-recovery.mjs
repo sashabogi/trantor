@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { drillEnv } from '../drill-env.mjs';
+import { ended, eventually } from '../lib/waits.mjs';
 import { leaseClient } from '../../lib/orchestration.mjs';
 import { createLeases, routeLease } from '../../hub/orchestrator-leases.mjs';
 
@@ -120,3 +128,91 @@ for (const recovery of ['released', 'expired']) {
     }
   });
 }
+
+// #19101: a busy machine lost the hub's answer, then met its own lease under a generation it never heard of.
+function losingAnswers() {
+  const f = fixture();
+  let losing = 0;
+  const events = [];
+  const ctx = { leases: f.leases, state: { projectMeta: { demo: { autonomy: 'ask' } }, tasks: [], peers: {} }, canon: name => name,
+    body: async req => req.input, json: (_, status, json) => ({ ok: status === 200, status, json }), appendEvent: type => events.push(type) };
+  const connect = instance => leaseClient({ project: 'demo', session: 'laptop:demo', machine: 'laptop' }, async (P, input) => {
+    const answer = await routeLease({ req: { method: 'POST', input }, res: null, q: {}, P, ctx,
+      auth: { trusted: true, pubkey: 'key', instancePubkey: instance, identity: { name: 'laptop:demo' } } });
+    if (!answer.ok || !losing) return answer;
+    losing--;
+    return { ok: false, status: 0, json: null };
+  });
+  return { ...f, client: connect('original'), connect, events, loseNext: () => { losing = 1; } };
+}
+
+test('a relay whose own new claim went unanswered has the lease back on its next beat', async () => {
+  const f = losingAnswers();
+  await f.client.beat();
+  f.advance(300_000);
+  f.loseNext();
+  await assert.rejects(f.client.beat());
+  assert.equal(f.row().generation, 2);
+  const lost = f.events.length;
+  assert.equal((await f.client.beat()).generation, 2);
+  assert.equal(f.client.decorate('/send', {}).orchestratorGeneration, 2);
+  assert.equal(f.events.length, lost, 'its own lease is no loss');
+});
+
+test('a write after a lost renewal answer gets the lease back at once', async () => {
+  const f = losingAnswers();
+  await f.client.beat();
+  f.loseNext();
+  await assert.rejects(f.client.beat());
+  await f.client.recover('/register');
+  assert.throws(() => f.client.decorate('/send', {}), /lease lost/);
+  await f.client.recover('/send');
+  assert.equal(f.client.decorate('/send', {}).orchestratorGeneration, 1);
+});
+
+test('a write never takes the lease from a live second copy of the session', async () => {
+  const f = losingAnswers();
+  await f.client.beat();
+  const twin = f.connect('twin');
+  await twin.beat();
+  for (let write = 0; write < 3; write++) {
+    await assert.rejects(f.client.beat());
+    await f.client.recover('/send');
+    assert.throws(() => f.client.decorate('/send', {}), /held by laptop:demo/);
+    assert.equal(f.row().instance, 'twin');
+    assert.equal((await twin.beat()).generation, 2);
+  }
+});
+
+test('whether the session gave the lease up is asked only when a write has lost it', async () => {
+  const f = losingAnswers();
+  let asked = 0;
+  const yields = () => { asked++; return true; };
+  await f.client.beat();
+  await f.client.recover('/send', yields);
+  await f.client.recover('/register', yields);
+  assert.equal(asked, 0);
+  f.loseNext();
+  await assert.rejects(f.client.beat());
+  await f.client.recover('/register', yields);
+  assert.equal(asked, 0);
+  await f.client.recover('/send', yields);
+  assert.equal(asked, 1);
+  assert.throws(() => f.client.decorate('/send', {}), /lease lost/, 'a session that gave it up does not ask');
+});
+
+test('a relay ends with its session, also when its beats come faster than their answers', async () => {
+  // Every answer takes several beats, so one request is always under way.
+  const hub = createServer((req, res) => { req.resume(); setTimeout(() => res.end('{}'), 100); });
+  await new Promise(resolve => hub.listen(0, '127.0.0.1', resolve));
+  const home = mkdtempSync(join(tmpdir(), 'relay-end-'));
+  const relay = spawn(process.execPath, [fileURLToPath(new URL('../../mcp.mjs', import.meta.url))], { cwd: home, stdio: ['pipe', 'ignore', 'pipe'],
+    env: { ...drillEnv(), HOME: home, AGENT_BUS_DIR: join(home, 'bus'), RELAY_URL: `http://127.0.0.1:${hub.address().port}`, RELAY_SESSION: 'box:demo', RELAY_PROJECT: 'demo', RELAY_HEARTBEAT_MS: '20' } });
+  let said = '';
+  relay.stderr.on('data', data => { said += data; });
+  try {
+    await eventually(() => said.includes('connected as box:demo'), 'the relay to connect');
+    relay.stdin.end();
+    assert.equal(await ended(relay), 0);
+  } finally { relay.kill('SIGKILL'); hub.closeAllConnections(); hub.close(); rmSync(home, { recursive: true, force: true }); }
+});

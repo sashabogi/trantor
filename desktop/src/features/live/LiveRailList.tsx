@@ -8,7 +8,7 @@ import { iconOf, LiveRailPreview } from './LiveRailPreview';
 import { foldProject, useFoldedProjects } from './preferences';
 import { age, endOf, MOST_FINISHED, nothingNew, type RailGroup } from './railGroups';
 
-export type LiveRailActions = { open: (item: RingItem) => void; project: (project: string) => void; seen: (items: RingItem[]) => Promise<void> };
+export type LiveRailActions = { open: (item: RingItem) => void; project: (project: string, all?: boolean) => void; seen: (items: RingItem[]) => Promise<void> };
 function stateOf(item: RingItem) {
   if (item.state !== 'running') return `${item.state === 'done' ? 'Finished' : 'Stopped'} · ${age(endOf(item))}`;
   if (quietText(item)) return quietText(item);
@@ -43,7 +43,7 @@ function Group({ group, base, busy, actions, mark }: GroupProps) {
       {finished.length > 0 && <button className="live-rail-mark" aria-label={`Mark all of ${project} as seen`} disabled={busy} onClick={() => void mark(finished)}>Mark all as seen</button>}</header>
     {open && <>
       <ul>{[...running, ...finished.slice(0, MOST_FINISHED)].map(item => <Row key={item.id} item={item} base={base} open={() => actions.open(item)} seen={() => void mark([item])} />)}</ul>
-      {more > 0 && <button className="live-rail-more" aria-label={`${more} more in ${project}`} onClick={toProject}>{more} more <Icon icon={ChevronRight} size={12} /></button>}
+      {more > 0 && <button className="live-rail-more" aria-label={`${more} more in ${project}`} onClick={() => actions.project(project, true)}>{more} more <Icon icon={ChevronRight} size={12} /></button>}
       <button className="live-rail-more" aria-label={`Seen before in ${project}`} onClick={toProject}>Seen before <Icon icon={ChevronRight} size={12} /></button>
     </>}
   </section>;

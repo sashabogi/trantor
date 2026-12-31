@@ -70,7 +70,8 @@ console.log("# classifyFailure — reasons and the matched evidence");
   ok(classifyFailure(1, "You've reached your usage limit. Your next reset is 15:00").matched.includes("limit"),
     "…and the matched evidence names the limit phrase");
   same(classifyFailure(1, "429 too many requests, retry after 30s").matched, "429",
-    "429 → exhausted (falls through backend-error by design)");
+    "a bare 429 names its status");
+  same(classifyFailure(1, "429 too many requests, retry after 30s").reason, "rate-limited", "a bare 429 is about the pace, not the plan (#19040)");
   same(classifyFailure(1, "quota exceeded for this billing period").reason, "exhausted", "explicit quota → exhausted");
   ok(classifyFailure(1, "insufficient documentation in the PR body").reason !== "exhausted", "bare 'insufficient' is no longer exhausted");
   ok(classifyFailure(1, "the balance of trade shifted").reason !== "exhausted", "bare 'balance' is no longer exhausted");

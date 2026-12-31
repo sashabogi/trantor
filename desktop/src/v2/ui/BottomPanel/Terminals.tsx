@@ -71,37 +71,39 @@ export function Terminals({ project, store }: { project: string; store?: ShellSt
 
   return (
     <div className="flex h-full min-h-0">
-      <div className="relative min-w-0 flex-1 bg-[var(--v2-panel)]">
-        <div ref={host} data-testid="terminal-host" onClick={focusActive}
-          onContextMenu={event => {
-            event.preventDefault();
-            const box = event.currentTarget.getBoundingClientRect();
-            setMenu({ x: event.clientX - box.left, y: event.clientY - box.top });
-          }}
-          className="absolute inset-0 px-2 py-1" />
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--v2-panel)]">
+        <div className="relative min-h-0 flex-1">
+          <div ref={host} data-testid="terminal-host" onClick={focusActive}
+            onContextMenu={event => {
+              event.preventDefault();
+              const box = event.currentTarget.getBoundingClientRect();
+              setMenu({ x: event.clientX - box.left, y: event.clientY - box.top });
+            }}
+            className="absolute inset-0 px-2 py-1" />
+          {menu && (
+            <div className="absolute h-0 w-0" style={{ left: menu.x, top: menu.y - 6 }}>
+              <Popover open onClose={closeMenu} label="Terminal actions">
+                {selectionEnabled && current?.session.selection() && <MenuItem onSelect={() => {
+                  addSelectionToChat(project, selectionContext(`Terminal ${current.name} · pane ${current.sub}`, current.session.selection()));
+                  closeMenu();
+                }}>Add to chat</MenuItem>}
+                <MenuItem onSelect={copy}>Copy</MenuItem>
+                <MenuItem onSelect={paste}>Paste</MenuItem>
+                <MenuItem onSelect={clear}>Clear</MenuItem>
+              </Popover>
+            </div>
+          )}
+          {current?.exited && (
+            <div role="status" className="absolute inset-x-0 bottom-0 flex items-center gap-3 border-t border-[var(--v2-edge)] bg-[var(--v2-panel-2)] px-3 py-1.5 text-v2-body text-[var(--v2-text-2)]">
+              <span>{current.exited.code === null ? "Process exited" : `Process exited with code ${current.exited.code}`}</span>
+              <Button variant="secondary" icon={<UIIcon icon={RotateCw} size={14} aria-hidden />} onClick={() => { wantFocus.current = true; shells.restart(current.sub); }}>Restart</Button>
+            </div>
+          )}
+          {!shells.shells.length && (
+            <Empty starting={shells.starting} error={shells.error} onNew={openNew} />
+          )}
+        </div>
         {current && !current.exited && <TerminalSelectionHint />}
-        {menu && (
-          <div className="absolute h-0 w-0" style={{ left: menu.x, top: menu.y - 6 }}>
-            <Popover open onClose={closeMenu} label="Terminal actions">
-              {selectionEnabled && current?.session.selection() && <MenuItem onSelect={() => {
-                addSelectionToChat(project, selectionContext(`Terminal ${current.name} · pane ${current.sub}`, current.session.selection()));
-                closeMenu();
-              }}>Add to chat</MenuItem>}
-              <MenuItem onSelect={copy}>Copy</MenuItem>
-              <MenuItem onSelect={paste}>Paste</MenuItem>
-              <MenuItem onSelect={clear}>Clear</MenuItem>
-            </Popover>
-          </div>
-        )}
-        {current?.exited && (
-          <div role="status" className="absolute inset-x-0 bottom-0 flex items-center gap-3 border-t border-[var(--v2-edge)] bg-[var(--v2-panel-2)] px-3 py-1.5 text-v2-body text-[var(--v2-text-2)]">
-            <span>{current.exited.code === null ? "Process exited" : `Process exited with code ${current.exited.code}`}</span>
-            <Button variant="secondary" icon={<UIIcon icon={RotateCw} size={14} aria-hidden />} onClick={() => { wantFocus.current = true; shells.restart(current.sub); }}>Restart</Button>
-          </div>
-        )}
-        {!shells.shells.length && (
-          <Empty starting={shells.starting} error={shells.error} onNew={openNew} />
-        )}
       </div>
       <aside aria-label="Terminals" className="flex w-[180px] shrink-0 flex-col border-l border-[var(--v2-edge)] bg-[var(--v2-panel)]">
         <div className="flex h-8 shrink-0 items-center justify-between border-b border-[var(--v2-edge)] pl-2.5 pr-1">

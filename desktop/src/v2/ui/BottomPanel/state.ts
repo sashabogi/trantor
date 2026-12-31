@@ -18,9 +18,9 @@ export function sendBottomPanel(action: BottomPanelAction) {
   window.dispatchEvent(new CustomEvent<BottomPanelAction>(BOTTOM_PANEL_EVENT, { detail: action }));
 }
 
-// #14618: the shared allocator bounds the editor|bottom divider, leaving the editor its 240px.
-export const maxHeight = (column: number): number => allocateBottom(column, MIN_HEIGHT).max;
-export const clampHeight = (height: number, column: number): number => allocateBottom(column, height).height;
+// #14618: the shared allocator bounds the editor|bottom divider, leaving the pane above its minimum.
+export const maxHeight = (column: number, minAbove = MINIMA.editor): number => allocateBottom(column, MIN_HEIGHT, minAbove).max;
+export const clampHeight = (height: number, column: number, minAbove = MINIMA.editor): number => allocateBottom(column, height, minAbove).height;
 
 function write(key: string, value: string) {
   try { localStorage.setItem(key, value); } catch { /* storage blocked: the choice lasts the session */ }

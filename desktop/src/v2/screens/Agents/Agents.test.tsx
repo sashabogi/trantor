@@ -3,11 +3,11 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { HubClient, type MachinesHealthReport, type Peer } from "../../../shared/api/client";
+import { HubClient, type MachineHealthRow, type MachinesHealthReport, type Peer } from "../../../shared/api/client";
 import { AutonomyLadder } from "./AutonomyLadder";
 import { isHostSession } from "../Workspace/seatModel";
 import { headerCounts, noticeSeat, presenceOf, rosterSort, toSeatViews, vendorOf, type SeatView } from "./model";
-import { machineRows } from "./Machines";
+import { machineRows, Machines } from "./Machines";
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -107,27 +107,46 @@ describe("autonomy ladder", () => {
   });
 });
 
-// #14823: Agents > Machines listed only remotehost while seats ran on the operator's Mac. The heartbeat
-// is opt-in per machine, so a list built from beats alone drops every machine that never opted in.
+// #19119: a machine is listed while it sends a heartbeat, with its free disk beside load and memory.
 describe("machine rows", () => {
+  const GiB = 2 ** 30;
   const view = (session: string, extra: Partial<Peer> = {}): SeatView =>
     ({ peer: peer(session, 5_000, extra), presence: "working", vendor: "claude", project: "trantor" });
-  const report: MachinesHealthReport = { machines: [{ machine: "remotehost", cpuPct: 8, memUsed: 30, memTotal: 60, ts: NOW }], staleAfterMs: 90_000 };
+  const beat = (machine: string, over: Partial<MachineHealthRow> = {}): MachineHealthRow =>
+    ({ machine, cpuPct: 8, memUsed: 30 * GiB, memTotal: 60 * GiB, diskFree: 500 * GiB, diskTotal: 1000 * GiB, ts: Date.now(), ...over });
+  const reportOf = (...machines: MachineHealthRow[]): MachinesHealthReport => ({ machines, staleAfterMs: 90_000 });
 
-  it("lists this machine and machines named by live seats beside the ones beating health", () => {
-    const rows = machineRows(report, [
+  it("puts live seats on the machines that send a heartbeat, this one included", () => {
+    const rows = machineRows(reportOf(beat("remotehost"), beat("MacBook-Example")), [
       view("kimi-9:trantor", { machine: "remotehost" }),
       view("MacBook-Example:trantor"),
-      view("glm-5:trantor", { machine: "office-pc" }),
+      { ...view("x:trantor", { machine: "remotehost" }), presence: "offline" },
     ], "MacBook-Example");
-    expect(rows.map(r => r.machine)).toEqual(["MacBook-Example", "office-pc", "remotehost"]);
-    expect(rows.find(r => r.machine === "remotehost")?.health).not.toBeNull();
-    expect(rows.find(r => r.machine === "MacBook-Example")?.health).toBeNull();
-    expect(rows.find(r => r.machine === "MacBook-Example")?.seats.map(v => v.peer.session)).toEqual(["MacBook-Example:trantor"]);
+    expect(rows.map(r => [r.machine, r.seats.map(v => v.peer.session)])).toEqual([
+      ["MacBook-Example", ["MacBook-Example:trantor"]], ["remotehost", ["kimi-9:trantor"]],
+    ]);
   });
 
-  it("keeps an offline seat off its machine and lists this machine even with no seats", () => {
-    const off: SeatView = { ...view("x:trantor", { machine: "office-pc" }), presence: "offline" };
-    expect(machineRows(null, [off], "laptop").map(r => r.machine)).toEqual(["laptop"]);
+  it("leaves out a machine without a heartbeat for a day, also when a seat names it", () => {
+    const rows = machineRows(reportOf(beat("gone", { ts: Date.now() - 25 * 3_600_000 })), [view("glm-5:trantor", { machine: "office-pc" })], "laptop");
+    expect(rows).toEqual([]);
+  });
+
+  it("shows free disk and one word per machine, and follows the next heartbeat", () => {
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const show = (...machines: MachineHealthRow[]) => act(() => root.render(<Machines report={reportOf(...machines)} views={[]} />));
+    const card = (name: string) => host.querySelector(`[data-machine="${name}"]`);
+    const disk = (name: string) => card(name)?.querySelector("[data-machine-disk]");
+    show(beat("roomy"), beat("tight", { diskFree: 120 * GiB }), beat("out", { diskFree: 43 * GiB }), beat("old-hub", { diskFree: undefined, diskTotal: undefined }), beat("quiet", { ts: Date.now() - 300_000 }));
+    expect(["roomy", "tight", "out", "old-hub"].map(name => disk(name)?.getAttribute("data-machine-disk"))).toEqual(["ok", "low", "full", "unknown"]);
+    expect(disk("out")?.textContent).toBe("Disk43 GB free, 4%");
+    expect(disk("tight")?.innerHTML).toContain("var(--v2-warn)");
+    expect(disk("out")?.innerHTML).toContain("var(--v2-bad)");
+    expect(["roomy", "out", "quiet"].map(name => card(name)?.querySelector("[data-machine-state]")?.textContent)).toEqual(["free", "full", "away"]);
+    show(beat("out", { diskFree: 300 * GiB }));
+    expect(disk("out")?.textContent).toBe("Disk300 GB free, 30%");
+    expect(card("out")?.querySelector("[data-machine-state]")?.textContent).toBe("free");
+    act(() => root.unmount());
   });
 });

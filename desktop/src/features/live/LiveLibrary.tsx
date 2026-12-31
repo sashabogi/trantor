@@ -3,7 +3,7 @@ import { Archive, Check, ChevronLeft, ChevronRight, Hand, ListFilter, Play, Sear
 import { Icon } from "../../v2/ui/Icon";
 import { Select } from "../../v2/ui/Select";
 import type { LiveApi } from "./api";
-import { appState, countOf, hears, inAppText, oneOf, versionsText, whenText, type LibraryFilter, type LibraryItem } from "./library";
+import { appState, countOf, groupLimit, groupOrder, hears, inAppText, NO_FILTER, oneOf, previewOf, versionsText, whenText, type LibraryFilter, type LibraryItem } from "./library";
 import { LiveRing } from "./LiveRing";
 import { iconOf } from "./LiveRailPreview";
 import { LiveThumb, NearView, useNear } from "./LiveThumb";
@@ -12,7 +12,7 @@ import { newestFirst } from "./railGroups";
 import { useSamples, type Library } from "./useLibrary";
 import "./library.css";
 
-const SIDE_FEW = 2, WIDE_FEW = 6, WAITING = 5;
+const WAITING = 5;
 const MARKS: [LiveMark | "", string][] = [["", "Any mark"], ["waits", "Waits for you"], ["approved", "Approved"], ["old", "Old"]];
 const APPS: [LibraryFilter["app"], string][] = [["", "In the app or not"], ["in", "In the app"], ["out", "Not in the app"]];
 type Shared = { api: LiveApi; project: string; items: LiveItem[]; wide: boolean; builds: boolean; choose: (id: string) => void };
@@ -23,30 +23,34 @@ export function MarkText({ mark }: { mark: LiveMark | null | undefined }) {
   return <span className="live-mark" data-mark={mark}><Icon icon={icon} size={14} />{text}</span>;
 }
 function Thumb({ item, api, project, items }: { item: LibraryItem } & Pick<Shared, "api" | "project" | "items">) {
-  const known = items.find(i => i.id === item.id), poster = item.poster ?? (known && item.current ? posterOf(known, item.current) : null);
-  return <LiveThumb api={api} project={project} id={item.id} entry={item.current} poster={poster} kind={item.kind} />;
+  const known = items.find(i => i.id === item.id), { entry, poster } = previewOf(item, known);
+  return <LiveThumb api={api} project={project} id={item.id} entry={entry} poster={poster} kind={item.kind} files={item.files} />;
 }
 function Row({ item, waits, group, ...shared }: { item: LibraryItem; waits?: boolean; group?: boolean } & Shared) {
-  const kind = group ? `${oneOf(item.group)}, ` : "";
+  const known = shared.items.find(i => i.id === item.id), { entry } = previewOf(item, known);
+  const kind = group ? `${oneOf(item.group)}, ` : "", files = versionsText(item, known);
   return <li><button className="live-row" onClick={() => shared.choose(item.id)}><Thumb item={item} {...shared} />
-    <span className="live-row-text"><strong>{item.title}</strong><small>{waits ? `${oneOf(item.group)}, ${versionsText(item)}` : `${kind}${versionsText(item)}, ${dayTime(item.updatedAt)}`}</small>
+    <span className="live-row-text"><strong>{item.title}</strong><small>{waits ? `${oneOf(item.group)}, ${files}` : `${kind}${files}, ${dayTime(item.updatedAt)}`}</small>
       {waits ? <small>{whenText(item.updatedAt)}</small> : shared.builds && item.inApp !== undefined && <small>{inAppText(item.inApp)}</small>}</span>
-    {waits ? <span className="live-look">{hears(item.current) ? "Listen" : "Look"}</span> : <MarkText mark={item.mark} />}</button></li>;
+    {waits ? <span className="live-look">{hears(entry) ? "Listen" : "Look"}</span> : <MarkText mark={item.mark} />}</button></li>;
 }
 function Card({ item, group, ...shared }: { item: LibraryItem; group?: boolean } & Shared) {
+  const known = shared.items.find(i => i.id === item.id);
   return <li><button className="live-tile" onClick={() => shared.choose(item.id)}><Thumb item={item} {...shared} />
-    <span className="live-tile-text"><strong>{item.title}</strong><small>{group && `${oneOf(item.group)}, `}{versionsText(item)}, {dayTime(item.updatedAt)}</small>
+    <span className="live-tile-text"><strong>{item.title}</strong><small>{group && `${oneOf(item.group)}, `}{versionsText(item, known)}, {dayTime(item.updatedAt)}</small>
       {shared.builds && item.inApp !== undefined && <small>{inAppText(item.inApp, true)}</small>}<MarkText mark={item.mark} /></span></button></li>;
 }
 /** Wide, a thing that waits says what changed and whether the app has it. */
 function Waiting({ item, ...shared }: { item: LibraryItem } & Shared) {
-  const film = item.current?.type === "film", known = shared.items.find(i => i.id === item.id);
+  const known = shared.items.find(i => i.id === item.id), { entry } = previewOf(item, known);
+  const film = entry?.type === "film";
   // A tall and a wide file share a version, and only one of them may carry the words.
-  const changed = item.current?.changed || known && currentVersion(known)?.changed;
+  const changed = entry?.changed || known && currentVersion(known)?.changed;
+  const detail = item.versions ? `, version ${item.versions}` : item.files ? `, ${versionsText(item, known)}` : "";
   return <li><button className="live-waiting" onClick={() => shared.choose(item.id)}><span className="live-waiting-picture"><Thumb item={item} {...shared} />{film && <span className="live-play-sign"><Icon icon={Play} size={16} fill="currentColor" /></span>}</span>
-    <span className="live-waiting-text"><strong>{item.title}</strong><small>{oneOf(item.group)}{!!item.versions && `, version ${item.versions}`}, {dayTime(item.updatedAt)}</small>
+    <span className="live-waiting-text"><strong>{item.title}</strong><small>{oneOf(item.group)}{detail}, {dayTime(item.updatedAt)}</small>
       {changed && <span>{changed}</span>}{shared.builds && item.inApp !== undefined && <span>{appState(item.inApp, item.versions)}</span>}
-      <span className="live-look" data-strong>{hears(item.current) ? "Listen" : "Look"}</span></span></button></li>;
+      <span className="live-look" data-strong>{hears(entry) ? "Listen" : "Look"}</span></span></button></li>;
 }
 function Now({ api, project, items, wide, choose }: Shared) {
   const { running } = newestFirst(items);
@@ -58,18 +62,24 @@ function Now({ api, project, items, wide, choose }: Shared) {
       {wide && steps && <span className="live-steps">{steps}</span>}<LiveRing items={[item]} size={40} pulseScope="library"><Icon icon={iconOf(item)} size={16} /></LiveRing></button></li>;
   })}</ul></section>;
 }
-function Group({ name, count, all, line, children }: { name: string; count: number; all?: () => void; line?: boolean; children: ReactNode }) {
-  return <section aria-label={name} className="live-group" data-line={line || undefined}><header><h3>{name} <span>{count}</span></h3>{all && <button className="live-all" aria-label={`All ${count} in ${name}`} onClick={all}>All <Icon icon={ChevronRight} size={14} /></button>}</header>{children}</section>;
+function Group({ name, count, more = 0, all, line, children }: { name: string; count: number; more?: number; all?: () => void; line?: boolean; children: ReactNode }) {
+  return <section aria-label={name} className="live-group" data-line={line || undefined}><header><h3>{name} <span>{count}</span></h3>{all && more > 0 && <button className="live-all" aria-label={`${more} more in ${name}`} onClick={all}>{more} more <Icon icon={ChevronRight} size={14} /></button>}</header>{children}</section>;
 }
 function Home({ library, ...shared }: { library: Library } & Shared) {
-  const few = shared.wide ? WIDE_FEW : SIDE_FEW, sample = useSamples(shared.api, shared.project, library, few);
-  const { groups, marks } = library.counts, waits = sample("waits").slice(0, WAITING);
-  // What runs is under Now already.
-  const drawn = groups.map(group => ({ group, things: sample(group.name).filter(i => i.state !== "running").slice(0, few) })).filter(g => g.things.length || library.more);
+  const { groups, marks } = library.counts;
+  const few = groupLimit(groups, shared.wide), sample = useSamples(shared.api, shared.project, library, few);
+  const waits = sample("waits").slice(0, WAITING);
+  // What runs is under Now already. Approved and waiting things come before newer unmarked ones.
+  const drawn = groups.map(group => {
+    const raw = sample(group.name), running = raw.filter(i => i.state === "running").length;
+    const rest = groupOrder(raw.filter(i => i.state !== "running")), things = rest.slice(0, few);
+    const total = Math.max(rest.length, group.count - running);
+    return { group, things, more: Math.max(0, total - things.length) };
+  }).filter(g => g.things.length || library.more);
   return <><Now {...shared} />
-    {marks.waits > 0 && <Group name="Waits for you" count={marks.waits} all={marks.waits > waits.length ? () => library.choose({ mark: "waits" }) : undefined}>
+    {marks.waits > 0 && <Group name="Waits for you" count={marks.waits} more={Math.max(0, marks.waits - waits.length)} all={() => library.choose({ mark: "waits" })}>
       <ul className={shared.wide ? "live-waits" : "live-rows"}>{waits.map(item => shared.wide ? <Waiting key={item.id} item={item} {...shared} /> : <Row key={item.id} item={item} waits {...shared} />)}</ul></Group>}
-    {drawn.map(({ group, things }, index) => <Group key={group.name} name={group.name} count={group.count} line={!index && marks.waits > 0} all={() => library.choose({ group: group.name })}><Things things={things} {...shared} /></Group>)}</>;
+    {drawn.map(({ group, things, more }, index) => <Group key={group.name} name={group.name} count={group.count} more={more} line={!index && marks.waits > 0} all={() => library.choose({ group: group.name })}><Things things={things} {...shared} /></Group>)}</>;
 }
 function Things({ things, group, ...shared }: { things: LibraryItem[]; group?: boolean } & Shared) {
   return <ul className={shared.wide ? "live-tiles" : "live-rows"}>{things.map(item => shared.wide ? <Card key={item.id} item={item} group={group} {...shared} /> : <Row key={item.id} item={item} group={group} {...shared} />)}</ul>;
@@ -83,8 +93,8 @@ function Further({ library }: { library: Library }) {
 }
 function Results({ library, ...shared }: { library: Library } & Shared) {
   const { filter, all: things, more, loaded, total } = library, q = filter.q.trim();
-  const name = filter.group || (filter.mark ? MARKS.find(m => m[0] === filter.mark)![1] : filter.app ? APPS.find(a => a[0] === filter.app)![1] : "Found");
-  if (!things.length && loaded && !more) return <div className="live-none" role="status"><p>{q ? `Nothing found for “${q}”. Try another word.` : "Nothing here with this filter. Try another one."}</p><button onClick={() => library.choose({ q: "", group: "", mark: "", app: "" })}>Show everything</button></div>;
+  const name = filter.group || (filter.mark ? MARKS.find(m => m[0] === filter.mark)![1] : filter.app ? APPS.find(a => a[0] === filter.app)![1] : q ? "Found" : "All");
+  if (!things.length && loaded && !more) return <div className="live-none" role="status"><p>{q ? `Nothing found for “${q}”. Try another word.` : "Nothing here with this filter. Try another one."}</p><button onClick={() => library.choose(NO_FILTER)}>Show everything</button></div>;
   return <section aria-label={name}><header className="live-results"><h3>{name} <span role="status">{loaded ? total : ""}</span></h3></header>
     <Things things={things} group={!filter.group} {...shared} />{more && <Further library={library} />}</section>;
 }
@@ -106,7 +116,7 @@ function Head({ library, project, wide, told }: { library: Library; project: str
   const { filter, all, more, total, home } = library, on = [filter.group, filter.mark, filter.app].filter(Boolean).length;
   const files = more ? 0 : all.reduce((sum, i) => sum + i.files, 0);
   if (wide) return <header className="live-library-head"><div><h2>Everything in {project}</h2>{home && !!total && <p>{countOf(total, "thing")}{files > 0 && `, made of ${countOf(files, "file")}`}</p>}</div><Find library={library} project={project} /><Filters library={library} told={told} /></header>;
-  return <header className="live-library-head">{!home && <button className="live-back" onClick={() => library.choose({ q: "", group: "", mark: "", app: "" })}><Icon icon={ChevronLeft} size={14} />Everything in {project}</button>}
+  return <header className="live-library-head">{!home && <button className="live-back" onClick={() => library.choose(NO_FILTER)}><Icon icon={ChevronLeft} size={14} />Everything in {project}</button>}
     <Find library={library} project={project} /><button aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}><Icon icon={ListFilter} size={14} />{on ? `Filter, ${on} on` : "Filter"}</button><div id={id} hidden={!open}>{open && <Filters library={library} told={told} />}</div></header>;
 }
 export function LiveLibrary({ library, notice, ...shared }: { library: Library; notice?: string } & Omit<Shared, "builds">) {

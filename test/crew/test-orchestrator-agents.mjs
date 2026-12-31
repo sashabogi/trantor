@@ -392,7 +392,8 @@ test("same pinned Codex identity acquires and renews the generic orchestrator le
   assert.equal(host.session, "test-host:demo");
 });
 
-for (const source of ["project", "env", "other"]) test(`actual relay MCP registration and write with ${source} orchestration setting`, async t => {
+// #19101, "lost answer": the hub grants the lease but its first answer never arrives; the next send still works.
+for (const source of ["project", "env", "other", "lost answer"]) test(`actual relay MCP registration and write with ${source} orchestration setting`, async t => {
   const ctx = fixture(t), requests = [];
   const hub = createServer((req, res) => {
     let input = "";
@@ -400,6 +401,7 @@ for (const source of ["project", "env", "other"]) test(`actual relay MCP registr
     req.on("end", () => {
       const body = input ? JSON.parse(input) : {};
       requests.push({ path: req.url, body });
+      if (source === "lost answer" && req.url === "/orchestrator/lease" && requests.filter(r => r.path === req.url).length === 1) return req.socket.destroy();
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify(req.url === "/orchestrator/lease"
         ? { session: "test-host:demo", machine: "test-host", generation: 7 }

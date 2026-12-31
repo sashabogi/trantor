@@ -17,13 +17,13 @@ function fixture(t) {
   fs.mkdirSync(root, { recursive: true });
   const now = Date.now();
   const entry = (name, days = 3) => {
-    const path = join(root, name);
-    fs.mkdirSync(path);
+    const path = join(root, name, "target");
+    fs.mkdirSync(path, { recursive: true });
     fs.writeFileSync(join(path, "output"), "test artifact");
     for (const p of [join(path, "output"), path]) fs.utimesSync(p, new Date(now - days * DAY), new Date(now - days * DAY));
     return path;
   };
-  const d = { home, fs: fixtureFs, now, scratchRoots: [root], cwds: () => [], exec: file => ({ status: file === "ps" ? 0 : 1, stdout: "" }), log: () => {} };
+  const d = { home, fs: fixtureFs, now, referenceText: new Map([["trantor", ""]]), scratchRoots: [root], cwds: () => [], exec: file => ({ status: file === "ps" ? 0 : 1, stdout: "" }), log: () => {} };
   return { home, root, entry, d };
 }
 
@@ -47,7 +47,7 @@ test("external scratch removes only old unused entries and prints each removal",
   const d = { ...w.d, cwds: () => [join(live, "home")], log: line => logs.push(line) };
   const report = scanExternalScratch(d);
   assert.deepEqual(report.plan.map(p => p.path), [old]);
-  assert.equal(report.kept.length, 3);
+  assert.deepEqual(new Set(report.kept.map(row => row.path)), new Set([live, fresh]));
   const results = await runClean(report, d);
   assert.equal(results[0].ok, true);
   assert.equal(fs.existsSync(old), false);

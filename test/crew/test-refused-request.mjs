@@ -45,8 +45,16 @@ test("numbers and codes in text the seat only read decide nothing", () => {
   assert.equal(reason("Error: 403 Forbidden\n" + "the build went on. ".repeat(120) + "\nSegmentation fault"), "crashed", "far above the end is history");
 });
 
-test("spoken as a status, 402 and 429 still mean the plan", () => {
-  for (const text of ["429 too many requests, retry after 30s", "HTTP 402", "error 429", "status code: 402"]) {
+test("a bare 429 is about the pace and never parks; with words about the plan it is a used-up plan", () => {
+  for (const text of ["429 too many requests, retry after 30s", "error 429", "exceeded retry limit, last status: 429 Too Many Requests", "You exceeded your rate limit"]) {
+    const { reason, scope, next } = classifyFailure(1, text);
+    assert.deepEqual({ reason, scope, next }, { reason: "rate-limited", scope: "account", next: "later" }, text);
+  }
+  for (const text of ["429 insufficient_quota", "HTTP 429: 5-hour limit reached", "Quota: api: 429: weekly limit", "error 429 usage_limit_reached"]) assert.equal(reason(text), "exhausted", text);
+});
+
+test("spoken as a status, 402 still means the plan", () => {
+  for (const text of ["HTTP 402", "status code: 402"]) {
     const { reason, scope, next } = classifyFailure(1, text);
     assert.deepEqual({ reason, scope, next }, { reason: "exhausted", scope: "account", next: "at-time" }, text);
   }

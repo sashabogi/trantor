@@ -23,13 +23,18 @@ test('another account on the same machine takes priority over machine and provid
   assert.match(d.command, /--to-seat kimi-2/);
 });
 test('same provider on machine with measured headroom beats another provider', () => {
-  const d = choose([quota('studio-mac', 'kimi', { remainingPct: 0, subject: 's-one' }), quota('linuxbox', 'kimi', { subject: 's-one' }), quota('studio-mac', 'zai')]);
+  const d = choose([quota('studio-mac', 'kimi', { remainingPct: 0, subject: 's-one' }), quota('linuxbox', 'kimi', { subject: 's-two' }), quota('studio-mac', 'zai')]);
   assert.equal(d.branch, 'machine');
   assert.equal(d.command, 'trantor swap kimi-1 kimi:kimi-k2 --keep-parked --machine linuxbox --difficulty medium');
 });
 test('mirrored allowance and the exhausted same-machine account are excluded', () => {
   assert.equal(choose([quota('studio-mac'), quota('linuxbox')]).branch, 'none');
   assert.equal(choose([quota('studio-mac', 'kimi', { subject: 's-one' })]).branch, 'none');
+});
+test('the same account on another machine is no way out, whatever its reading there says (#19040)', () => {
+  const rows = [quota('studio-mac', 'kimi', { remainingPct: 0, subject: 's-one' }), quota('linuxbox', 'kimi', { remainingPct: 75, subject: 's-one' })];
+  assert.equal(choose(rows).branch, 'none');
+  assert.equal(choose([...rows, quota('studio-mac', 'zai')]).branch, 'provider');
 });
 test('different verified accounts may have equal allowances; API credit is not CLI quota', () => {
   assert.equal(choose([quota('studio-mac', 'kimi', { subject: 's-one' }), quota('linuxbox', 'kimi', { subject: 's-two' })]).branch, 'machine');

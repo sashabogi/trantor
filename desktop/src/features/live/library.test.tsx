@@ -10,16 +10,18 @@ import { mergeFirst, parseLibrary } from "./library";
 import { LivePanel } from "./LivePanel";
 import { LiveThing } from "./LiveThing";
 import { PlayBar, usePlayer } from "./LivePlayer";
-import { dayTime, displayEntries, parseItems, versionsOf, type LiveItem, type LiveMark } from "./model";
+import { dayTime, displayEntries, parseItems, versionsOf, type LiveEntry, type LiveItem, type LiveMark } from "./model";
 import type { SideArea } from "./sideArea";
 
 const NOW = new Date(2026, 11, 30, 17, 5).getTime(), at = (h: number, m: number, back = 0) => new Date(2026, 11, 30 - back, h, m).getTime();
-type Wire = { id: string; group: string | null; mark: LiveMark | null; versions: number; updatedAt: number; state?: string; inApp?: { build: string; since: number; version: number } | null; title?: string; rev?: number; current?: string | null };
+type Wire = { id: string; group: string | null; mark: LiveMark | null; versions: number; parts?: number; partTypes?: LiveEntry["type"][]; updatedAt: number; state?: string; inApp?: { build: string; since: number; version: number } | null; title?: string; rev?: number; current?: string | null };
 let rows: Wire[], asked: string[], posts: string[], refuse: Set<string>, per: number, sent: string[], silent: Set<string>;
 let host: HTMLDivElement, root: Root, near: ((seen: { target: Element; isIntersecting: boolean }[]) => void)[], watched: Set<Element>;
 const entry = (row: Wire, n: number, format: string | null) => ({ id: `${row.id}-${n}${format ?? ""}`, type: "image", title: `File ${n}`, name: "a.png", mime: "image/png", size: 3, sha256: `${row.id}${n}`, at: n, madeAt: at(10, n), changed: format === "wide" ? "" : `Change ${n}`, format, role: "version", version: n });
+const part = (row: Wire, n: number, type: LiveEntry["type"] = "image") => ({ id: `${row.id}-part-${n}`, type, title: `Part ${n}`, name: type === "image" ? `part-${n}.png` : `part-${n}.glb`, mime: type === "image" ? "image/png" : "model/gltf-binary", size: 3, sha256: `${row.id}p${n}`, at: n, madeAt: at(10, n), changed: "", format: null, role: "part", version: null, poster: null });
 const versions = (row: Wire) => Array.from({ length: row.versions }, (_, i) => ({ version: i + 1, madeAt: at(10, i + 1), changed: `Change ${i + 1}`, entries: ["tall", "wide"].map(f => entry(row, i + 1, f)) }));
-const full = (row: Wire) => ({ id: row.id, project: "alpha", title: row.title ?? row.id, by: "claude-2:alpha", kind: "media", state: row.state ?? "done", rev: row.rev ?? 1, updatedAt: row.updatedAt, seen: true, mark: row.mark, markAt: at(16, 0), current: row.current ?? null, ...!silent.has(row.id) && { inApp: row.inApp ?? null }, versions: versions(row), parts: [], entries: versions(row).flatMap(v => v.entries) });
+const partsOf = (row: Wire) => Array.from({ length: row.parts ?? 0 }, (_, i) => part(row, i + 1, row.partTypes?.[i] ?? "image"));
+const full = (row: Wire) => ({ id: row.id, project: "alpha", title: row.title ?? row.id, by: "claude-2:alpha", kind: "media", state: row.state ?? "done", rev: row.rev ?? 1, updatedAt: row.updatedAt, seen: true, mark: row.mark, markAt: at(16, 0), current: row.current ?? null, ...!silent.has(row.id) && { inApp: row.inApp ?? null }, versions: versions(row), parts: partsOf(row), entries: [...versions(row).flatMap(v => v.entries), ...partsOf(row)] });
 /** The lists of the hub name each file once and leave versions and parts to the thing itself. */
 const slim = (row: Wire) => ({ ...full(row), versions: undefined, parts: undefined });
 const items = (): LiveItem[] => parseItems(JSON.parse(JSON.stringify(rows.map(slim))));
@@ -28,13 +30,18 @@ function library(url: URL) {
   const groups: Record<string, number> = {}, marks = { waits: 0, approved: 0, old: 0 };
   for (const r of found) { if (r.group) groups[r.group] = (groups[r.group] ?? 0) + 1; if (r.mark) marks[r.mark]++; }
   const chosen = found.filter(r => (!g("group") || r.group === g("group")) && (!g("mark") || r.mark === g("mark")) && (!g("app") || (g("app") === "in") === !!r.inApp)), page = Number(g("page")) || 1;
-  return { items: chosen.slice((page - 1) * per, page * per).map(r => ({ ...full(r), group: r.group, versions: r.versions, files: r.versions * 2, current: r.versions ? entry(r, r.versions, "wide") : null })), page, pages: Math.max(1, Math.ceil(chosen.length / per)), total: chosen.length, counts: { groups, marks } };
+  return { items: chosen.slice((page - 1) * per, page * per).map(r => ({ ...full(r), group: r.group, versions: r.versions, files: r.versions * 2 + (r.parts ?? 0), current: r.versions ? entry(r, r.versions, "wide") : null })), page, pages: Math.max(1, Math.ceil(chosen.length / per)), total: chosen.length, counts: { groups, marks } };
 }
 const api = createLiveApi("http://hub.test", async args => {
   const url = new URL(args.path, "http://hub.test");
   if (args.method === "POST") posts.push(`${url.pathname} ${args.body}`); else asked.push(args.path);
   if (refuse.has(url.pathname)) return { status: 503, body: "{}" };
   if (url.pathname === "/live/library") return { status: 200, body: JSON.stringify(library(url)) };
+  if (url.pathname === "/live/file") {
+    const row = rows.find(r => r.id === url.searchParams.get("item"));
+    const file = row && full(row).entries.find(e => e.id === url.searchParams.get("entry"));
+    return file ? { status: 200, body: JSON.stringify({ data: btoa("png"), offset: 0, size: 3, sha256: file.sha256 }) } : { status: 404, body: "" };
+  }
   const row = rows.find(r => r.id === (url.searchParams.get("id") ?? JSON.parse(args.body ?? "{}").id));
   if (url.pathname === "/live/item") return row ? { status: 200, body: JSON.stringify({ item: full(row) }) } : { status: 404, body: "" };
   if (url.pathname === "/live/mark" && row) { const change = JSON.parse(args.body!); if (change.mark) row.mark = change.mark; if ("current" in change) row.current = change.current; }
@@ -58,14 +65,15 @@ const press = async (name: string) => { await act(async () => button(name).click
 const alert = () => [...host.querySelectorAll('[role="alert"]')].map(n => n.textContent).join(" ");
 const texts = (query: string) => [...host.querySelectorAll(query)].map(n => n.textContent);
 
-it("starts with what waits, then a few of each group with its count, and asks the hub once", async () => {
+it("starts with what waits, then each group with its count, and asks the hub once", async () => {
   await show();
   expect(texts(".live-group h3")).toEqual(["Waits for you 1", "Films 4", "Pictures 1"]);
   expect(host.querySelector(".live-group .live-row-text")!.textContent).toBe("fireFilm, 3 versionsToday 3:30 PM");
-  expect(host.querySelectorAll('[aria-label="Films"] li')).toHaveLength(2);
+  expect(host.querySelectorAll('[aria-label="Films"] li')).toHaveLength(4);
+  expect(host.querySelector('[aria-label="Films"] .live-all')).toBeNull();
   expect(host.querySelector('[aria-label="Pictures"] li')!.textContent).toBe("ark1 version, yesterday 9:00 AMNot in the app yetOld");
   expect(asked).toEqual(["/live/library?project=alpha"]);
-  await press("All 4 in Films");
+  await press("Filter"); await press("Films 4");
   expect(asked[asked.length - 1]).toBe("/live/library?project=alpha&group=Films");
   expect(host.querySelectorAll('[aria-label="Films"] li')).toHaveLength(4);
 });
@@ -105,13 +113,13 @@ it("shows the newest file it is made from while there is no version yet", async 
 it("does not ask for page two because the list was still empty", async () => {
   per = 2; await show(); let answer = () => {}; const slow = new Promise<void>(done => { answer = done; }), wait = vi.spyOn(api, "library"), real = wait.getMockImplementation() ?? api.library;
   wait.mockImplementationOnce(async (...args) => { await slow; return real(...args); });
-  await press("All 4 in Films"); expect(host.querySelector(".live-further")).toBeNull();
+  await press("2 more in Films"); expect(host.querySelector(".live-further")).toBeNull();
   await act(async () => { answer(); await slow; }); expect(host.querySelector(".live-further")).not.toBeNull();
 });
 it("news that wait their turn do not bring back the filter from before", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
-    await show(); await draw(); await act(async () => button("All 4 in Films").click()); const before = asked.length;
+    await show(); await draw(); await press("Filter"); await act(async () => button("Films 4").click()); const before = asked.length;
     await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
     expect(asked.length).toBeGreaterThan(before); expect(new Set(asked.slice(before))).toEqual(new Set(["/live/library?project=alpha&group=Films"]));
     expect(host.querySelectorAll('[aria-label="Films"] li')).toHaveLength(4);
@@ -120,7 +128,7 @@ it("news that wait their turn do not bring back the filter from before", async (
 it("shows what runs under Now only", async () => {
   rows[1] = { ...rows[1], state: "running" }; await show();
   expect(texts('[aria-label="Now"] strong')).toEqual(["sea"]);
-  expect(texts('[aria-label="Films"] strong')).toEqual(["fire", "storm"]);
+  expect(texts('[aria-label="Films"] strong')).toEqual(["walk", "storm", "fire"]);
 });
 it("lets go of files nobody shows when a new one needs the room", async () => {
   vi.spyOn(URL, "createObjectURL").mockImplementation(() => "blob:x"); const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
@@ -136,9 +144,9 @@ it("says nothing about the app in a project that never named a build", async () 
   expect(host.textContent).not.toContain("the app");
 });
 it("says nothing about the app when the hub does not, and only a null means not in the app", async () => {
-  silent = new Set(["sea", "ark"]); await show(); await press("All 4 in Films");
+  silent = new Set(["sea", "ark"]); await show(); await press("Filter"); await press("Films 4");
   expect(texts('[aria-label="Films"] li').map(t => /Not in the app|In the app/.exec(t!)?.[0])).toEqual(["In the app", undefined, "Not in the app", "Not in the app"]);
-  await press("Filter, 1 on"); expect(host.querySelector('[aria-label="In the app"]')).not.toBeNull();
+  expect(host.querySelector('[aria-label="In the app"]')).not.toBeNull();
   await show({ selected: "ark" }); expect(texts(".live-about small")).not.toContain("In the app");
   await show({ selected: "storm" }); expect(texts(".live-about > div:not(.live-answer)")).toContain("In the appNot in the app yet.");
 });
@@ -148,7 +156,7 @@ it("has no choice by app with a hub that says nothing about it", async () => {
   expect(host.textContent).not.toMatch(/in the app/i);
 });
 it("loads further pages only when the end comes near, and keeps them when news come", async () => {
-  per = 2; await show(); await press("All 4 in Films");
+  per = 2; await show(); await press("2 more in Films");
   expect(host.querySelectorAll('[aria-label="Films"] li')).toHaveLength(2);
   expect(asked.filter(p => p.includes("page=2"))).toHaveLength(0);
   await act(async () => near[near.length - 1]([...watched].filter(n => n.className === "live-further").map(target => ({ target, isIntersecting: true }))));
@@ -275,4 +283,65 @@ it("reads versions of an older hub from its files, and never takes a preview pic
 it("writes times as 3:30 PM and takes no other answer for a library", () => {
   expect([at(15, 30), at(23, 58, 1), at(15, 30, 18)].map(t => dayTime(t, NOW).replace(/\s/g, " "))).toEqual(["today 3:30 PM", "yesterday 11:58 PM", "Dec 12, 3:30 PM"]);
   expect(parseLibrary({ items: [], ok: true })).toBeNull();
+});
+it("counts parts and shows the newest part picture, while an empty item still says No files yet", async () => {
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:part-thumb");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  rows = [
+    { id: "demerzel", title: "Demerzel in 3D, second try", group: "Models", mark: null, versions: 0, parts: 9, updatedAt: at(16, 0) },
+    { id: "empty", title: "Empty draft", group: "Other", mark: null, versions: 0, parts: 0, updatedAt: at(15, 0) },
+  ];
+  await show({ width: 320 });
+  expect(host.querySelector('[aria-label="Models"] li')!.textContent).toContain("9 pictures");
+  expect(host.querySelector('[aria-label="Models"] li')!.textContent).not.toContain("No files yet");
+  expect(host.querySelector('[aria-label="Other"] li')!.textContent).toContain("No files yet");
+  expect(host.querySelector('[aria-label="Other"] .live-all')).toBeNull();
+  await act(async () => {
+    for (const tell of near) tell([...watched].map(target => ({ target, isIntersecting: true })));
+    await new Promise(r => setTimeout(r, 30));
+  });
+  expect(host.querySelector('[aria-label="Models"] .live-still img')?.getAttribute("src")).toBe("blob:part-thumb");
+  expect(asked.some(p => p.includes("/live/file?") && p.includes("item=demerzel") && p.includes("entry=demerzel-part-9"))).toBe(true);
+  expect(host.querySelector('[aria-label="Other"] .live-still img')).toBeNull();
+  expect(asked.some(p => p.includes("item=empty") || p.includes("id=empty"))).toBe(false);
+});
+it("loads a parts-only item's newest picture via LiveThumb even before the live feed arrives", async () => {
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:part-fallback");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  rows = [{ id: "solo", title: "Solo parts", group: "Pictures", mark: null, versions: 0, parts: 9, updatedAt: at(16, 0) }];
+  area = { open: true, view: "live", placement: "side", width: 320, seen: [], dismissed: [] };
+  await act(async () => root.render(<LivePanel project="alpha" items={[]} api={api} area={area} change={patch => { area = { ...area, ...patch }; }} close={() => {}} actions={actions} />));
+  expect(host.querySelector('[aria-label="Pictures"] li')!.textContent).toContain("9 pictures");
+  await act(async () => {
+    for (const tell of near) tell([...watched].map(target => ({ target, isIntersecting: true })));
+    await new Promise(r => setTimeout(r, 30));
+  });
+  expect(host.querySelector('[aria-label="Pictures"] .live-still img')?.getAttribute("src")).toBe("blob:part-fallback");
+  expect(asked.some(p => p.includes("/live/file?") && p.includes("entry=solo-part-9"))).toBe(true);
+});
+it("shows more than two in a group with the oldest approved first and names how many more are hidden", async () => {
+  rows = [
+    ...Array.from({ length: 7 }, (_, i): Wire => ({ id: `screen-${8 - i}`, title: `Screen ${8 - i}`, group: "Screens", mark: null, versions: 1, updatedAt: at(17 - i, 0) })),
+    { id: "screen-1", title: "Screen 1", group: "Screens", mark: "approved", versions: 1, updatedAt: at(10, 0) },
+  ];
+  await show({ width: 320 });
+  const visible = texts('[aria-label="Screens"] strong');
+  expect(visible).toHaveLength(5);
+  expect(visible[0]).toBe("Screen 1");
+  expect(host.querySelector('[aria-label="Screens"] .live-all')!.textContent!.trim()).toBe("3 more");
+  expect(button("3 more in Screens")).toBeDefined();
+  await press("3 more in Screens");
+  expect(host.querySelectorAll('[aria-label="Screens"] li')).toHaveLength(8);
+});
+it("orders approved and waiting ahead of newer unmarked items, puts old last, and names mixed or single parts", async () => {
+  rows = [
+    { id: "archived", title: "Archived newest", group: "Screens", mark: "old", versions: 1, updatedAt: at(17, 0) },
+    { id: "plain-new", title: "Plain new", group: "Screens", mark: null, versions: 1, updatedAt: at(16, 0) },
+    { id: "waiting-old", title: "Waiting old", group: "Screens", mark: "waits", versions: 0, parts: 1, updatedAt: at(11, 0) },
+    { id: "chosen-oldest", title: "Chosen oldest", group: "Screens", mark: "approved", versions: 0, parts: 3, partTypes: ["image", "image", "model"], updatedAt: at(10, 0) },
+  ];
+  await show({ width: 320 });
+  expect(texts('[aria-label="Screens"] strong')).toEqual(["Chosen oldest", "Waiting old", "Plain new", "Archived newest"]);
+  expect(host.querySelectorAll('[aria-label="Screens"] li')[0]!.textContent).toContain("3 files");
+  expect(host.querySelectorAll('[aria-label="Screens"] li')[1]!.textContent).toContain("1 picture");
 });

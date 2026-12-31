@@ -159,7 +159,8 @@ test('access-table documentation has no inserted blank lines', () => {
   assert.equal(header.split('\n\n').length, 2);
 });
 
-test('production-sized refresh stays under 25ms', () => {
+// Counts records handed out and rights checks: wall time failed on a busy machine (#19109).
+test('production-sized refresh reads each list a fixed number of times', () => {
   const f = fixture(); f.state.tasks = [];
   for (let i = 0; i < 5000; i++) f.state.messages.push({ id: i, project: `project${i % 40}`, from: 'lead', to: 'owner',
     kind: i < 1000 ? 'ask' : 'status', text: `Question ${i}`, ts: i });
@@ -169,10 +170,26 @@ test('production-sized refresh stays under 25ms', () => {
   const mirrors = new Map(Array.from({ length: 40 }, (_, i) => [`project${i}`, { session: `chat${i}`, host: 'studio-mac', meta: { blocked: true },
     prompt: { id: `screen${i}`, title: 'Allow?', since: 1 }, turns: new Map() }]));
   f.ctx.listNeedsYouChat = () => chatNeedsYou(mirrors, f.state);
+  const reads = {}, sizes = {};
+  for (const name of ['messages', 'requests', 'tasks']) {
+    reads[name] = 0; sizes[name] = f.state[name].length;
+    f.state[name] = new Proxy(f.state[name], { get(target, key) {
+      if (/^\d+$/.test(String(key))) reads[name]++;
+      return target[key];
+    } });
+  }
+  let rights = 0;
+  const { canRead } = f.ctx;
+  f.ctx.canRead = (...args) => { rights++; return canRead(...args); };
   const runtime = createNeedsYouRuntime(f.ctx, f.timer);
   try {
     const start = performance.now(); runtime.refresh(); const elapsed = performance.now() - start;
     console.log(`refresh: ${elapsed.toFixed(2)} ms; 5000 messages, 1000 requests, 10000 cards, 300 identities (30 people), 40 chats`);
-    assert.ok(elapsed < 25, `${elapsed.toFixed(2)}ms exceeds 25ms`);
+    console.log(JSON.stringify({ reads, rights }));
+    for (const name of Object.keys(reads)) {
+      assert.ok(reads[name] >= sizes[name], `${name} were read`);
+      assert.ok(reads[name] <= 2 * sizes[name], `${reads[name]} reads of ${sizes[name]} ${name}: more than two passes`);
+    }
+    assert.ok(rights <= 30 * 40, `${rights} rights checks for 30 people and 40 projects`);
   } finally { runtime.close(); }
 });

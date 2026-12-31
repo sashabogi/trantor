@@ -1,6 +1,5 @@
-// #18948: trantor run results under ~/.agent-bus/runs — idle past 3 days go, the newest folder
-// per project stays, a folder without the .trantor-run.json marker stays, and removal re-checks
-// the plan. Temp home, injected cwds: nothing real is deleted.
+// #19118: whole run copies can contain unfetched results, so age and an ownership
+// marker are never deletion permission. Even a pre-upgrade plan must be refused.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -33,15 +32,15 @@ function fixture(t, { cwds = [] } = {}) {
   return { home, root, d, mk };
 }
 
-test("run results idle past 3 days go, except the newest per project", t => {
+test("old run copies stay alongside the newest per project", t => {
   const { d, mk } = fixture(t);
   const demoOld = mk("demo-a", { project: "demo", usedAt: NOW - 5 * DAY });
   const demoNewest = mk("demo-b", { project: "demo", usedAt: NOW - 4 * DAY });
   const otherOld = mk("demo2-a", { project: "demo2", usedAt: NOW - 10 * DAY });
   const otherOnly = mk("demo2-b", { project: "demo2", usedAt: NOW - 2 * DAY }); // young AND newest
   const scan = scanRunResults(d);
-  assert.deepEqual([...scan.plan.map(p => p.path)].sort(), [demoOld, otherOld].sort(), JSON.stringify(scan.plan.map(p => p.path)));
-  assert.equal(scan.plan.find(p => p.path === demoOld).owner, "demo");
+  assert.deepEqual(scan.plan, []);
+  for (const path of [demoOld, otherOld]) assert.ok(scan.kept.some(k => k.path === path && /person review/.test(k.reason)));
   assert.ok(scan.kept.some(k => k.path === demoNewest && /newest run results for demo/.test(k.reason)));
   assert.ok(scan.kept.some(k => k.path === otherOnly));
 });
@@ -53,40 +52,44 @@ test("a folder without the marker stays, and a process inside keeps the folder",
   const live = mk("live-run", { project: "demo", usedAt: NOW - 6 * DAY });
   mk("fresh", { project: "demo", usedAt: NOW - 1 * DAY }); // newest for demo: keeps that title from live
   const scan = scanRunResults({ ...d, cwds: () => [join(live, "tree")] });
-  assert.deepEqual(scan.plan.map(p => p.path), [older]);
+  assert.deepEqual(scan.plan, []);
+  assert.ok(scan.kept.some(k => k.path === older && /person review/.test(k.reason)));
   assert.ok(scan.kept.some(k => k.path === unmarked && /no \.trantor-run\.json marker/.test(k.reason)));
   assert.ok(scan.kept.some(k => k.path === live && /live process/.test(k.reason)));
   assert.ok(fs.existsSync(root));
 });
 
-test("removal re-checks retention: a marker refreshed between scan and clean keeps the folder", async t => {
+test("pre-upgrade plans cannot delete whole copies, even after a marker refresh", async t => {
   const { d, mk } = fixture(t);
   const victim = mk("demo-a", { project: "demo", usedAt: NOW - 5 * DAY });
   const newest = mk("demo-b", { project: "demo", usedAt: NOW - 4 * DAY });
   const scan = scanRunResults(d);
-  assert.deepEqual(scan.plan.map(p => p.path), [victim]);
+  assert.deepEqual(scan.plan, []);
+  const oldPlan = [{ type: "run-results", path: victim, owner: "demo" }];
   // A new run refreshed the marker: the same plan item must now refuse itself.
   writeFileSync(join(victim, ".trantor-run.json"), JSON.stringify({ trantorRun: 1, project: "demo", usedAt: NOW }));
-  const blocked = await runClean({ plan: scan.plan }, d);
+  const blocked = await runClean({ plan: oldPlan }, d);
   assert.equal(blocked.length, 1);
   assert.equal(blocked[0].ok, false);
   assert.match(blocked[0].error, /not disposable/);
   assert.ok(fs.existsSync(victim));
   // And with the folder gone from disk the item also refuses (no silent success).
   fs.rmSync(victim, { recursive: true, force: true });
-  const gone = await runClean({ plan: scan.plan }, d);
+  const gone = await runClean({ plan: oldPlan }, d);
   assert.equal(gone[0].ok, false);
   assert.ok(fs.existsSync(newest));
 });
 
-test("clean removes stale run results and keeps the newest per project", async t => {
+test("clean retains unfetched files in both old and newest run copies", async t => {
   const { d, mk } = fixture(t);
   const demoOld = mk("demo-a", { project: "demo", usedAt: NOW - 5 * DAY });
   const demoNewest = mk("demo-b", { project: "demo", usedAt: NOW - 4 * DAY });
+  writeFileSync(join(demoOld, "tree", "film.mp4"), "unfetched personal result");
   const scan = scanRunResults(d);
   const results = await runClean({ plan: scan.plan }, d);
-  assert.deepEqual(results.map(r => [r.ok, r.owner]), [[true, "demo"]]);
-  assert.ok(!fs.existsSync(demoOld) && fs.existsSync(demoNewest));
+  assert.deepEqual(results, []);
+  assert.ok(fs.existsSync(demoOld) && fs.existsSync(demoNewest));
+  assert.equal(fs.readFileSync(join(demoOld, "tree", "film.mp4"), "utf8"), "unfetched personal result");
 });
 
 test("RUN_RESULTS_IDLE_MAX is three days", t => {

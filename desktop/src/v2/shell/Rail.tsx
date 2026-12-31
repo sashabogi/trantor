@@ -185,7 +185,7 @@ export function Rail({ client, pinnedProject, onOpenWindow, screen, project, pro
       </div>
       <div data-fleet="top" className={`flex shrink-0 flex-col gap-1 ${expanded ? "" : "items-center"}`}>
         {FLEET_TOP.map(fleet)}
-        <LiveRailButton items={liveItems} base={client?.baseUrl} project={project} expanded={expanded} onProject={name => { revealLive(name); onNavigate("workspace", name); }} onOpen={item => { revealLive(item.project, item.id); onNavigate("workspace", item.project); }} />
+        <LiveRailButton items={liveItems} base={client?.baseUrl} project={project} expanded={expanded} onProject={(name, all) => { revealLive(name, undefined, all); onNavigate("workspace", name); }} onOpen={item => { revealLive(item.project, item.id); onNavigate("workspace", item.project); }} />
         {room && <RailButton label="The room" title="The room" expanded={expanded} onClick={openRoom}><GlassBall /></RailButton>}
       </div>
       {expanded ? (

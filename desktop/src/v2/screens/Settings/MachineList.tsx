@@ -5,6 +5,7 @@ import { reportLine, workingLine, type MachineState } from "../../../features/ma
 import type { Detail } from "../../../features/machines/useMachineDetails";
 import type { Flow } from "../../../features/machines/onboardingTypes";
 import type { MachineTask } from "../../../features/machines/taskStore";
+import { MachineStateWord } from "../../ui/MachineStateWord";
 import { MachineIcon, MachineMeters, StandingChip } from "./MachineBits";
 
 export const HERE_PAGE = "@here";
@@ -36,7 +37,7 @@ function Row({ row, signedIn, onOpen, onRetry }: { row: ListRow; signedIn: strin
   return <li data-machine={label} className="flex items-start gap-3 border-b border-[var(--v2-edge)] p-[14px] last:border-0">
     <MachineIcon here={here} os={show?.os} />
     <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-      <div className="flex flex-wrap items-center gap-2"><strong className="text-v2-base">{here ? HERE_NAME : state.name}</strong><StandingChip standing={now} /></div>
+      <div className="flex flex-wrap items-center gap-2"><strong className="text-v2-base">{here ? HERE_NAME : state.name}</strong><StandingChip standing={now} report={report} />{!silent && report?.ts && <MachineStateWord machine={report} />}</div>
       {summary && <div className="text-v2-body text-[var(--v2-text-2)]">{summary}</div>}
       {added && !detail?.error && !show && <div role="status" className="text-v2-body text-[var(--v2-muted)]">Checking this machine…</div>}
       {added && detail?.error && <div className="flex flex-wrap items-center gap-2 text-v2-body text-[var(--v2-bad)]">

@@ -57,7 +57,7 @@ ok("and it probes for --json-schema rather than assuming a version (§6)",
 ok("a cut state step takes no prose follow-up — TIME_BOX_PROMPT is not a TurnResult prompt",
   RUNNER.includes("if (cut && !quotaStall && !inFollowUp && !opts.state) {"));
 ok("an empty ERRF on a state step is not 'empty-output' — the answer went to the envelope",
-  RUNNER.includes("!lastErrText.trim() && !lastEnvelope.trim()"));
+  RUNNER.includes("!spoken.trim() && !lastEnvelope.trim()"));
 
 console.log("\n   the schema handed to --json-schema is generated, not hand-typed");
 const listEnum = TURN_RESULT_SCHEMA.properties.patch.items.properties.add.properties.list.enum;

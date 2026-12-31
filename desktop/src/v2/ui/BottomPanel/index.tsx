@@ -14,7 +14,7 @@ import { Tabs } from "../Tabs";
 type PanelTab = { id: BottomPanelTab; label: string; body: ReactNode };
 
 /** #14619: Agent is the selected seat's own session view, a different target from an operator shell. */
-export function BottomPanel({ project, terminal, agent, output, problems, onShowAgent }: { project: string; onShowAgent?: () => void; terminal?: ReactNode; agent?: ReactNode; output?: ReactNode; problems?: ReactNode }) {
+export function BottomPanel({ project, terminal, agent, output, problems, onShowAgent, minContentAbove }: { project: string; onShowAgent?: () => void; terminal?: ReactNode; agent?: ReactNode; output?: ReactNode; problems?: ReactNode; minContentAbove?: number }) {
   const pane = useActivePane();
   const mode = useShellMode();
   const state = useBottomPanelState(mode, project);
@@ -34,16 +34,23 @@ export function BottomPanel({ project, terminal, agent, output, problems, onShow
     if (selected) setVisited(tabs => tabs.has(selected.id) ? tabs : new Set([...tabs, selected.id]));
   }, [selected?.id]);
   const [columnHeight, setColumnHeight] = useState(() => window.innerHeight);
+  const [tabsHeight, setTabsHeight] = useState(0);
   useLayoutEffect(() => {
     const column = panel.current?.parentElement;
-    const measure = () => setColumnHeight(column?.getBoundingClientRect().height || window.innerHeight);
+    const tabsBar = column?.querySelector<HTMLElement>("[data-center-tabs]") ?? null;
+    const measure = () => {
+      setColumnHeight(column?.getBoundingClientRect().height || window.innerHeight);
+      setTabsHeight(tabsBar?.getBoundingClientRect().height || 0);
+    };
     measure();
     const observer = column && "ResizeObserver" in window ? new ResizeObserver(measure) : null;
     if (column) observer?.observe(column);
+    if (tabsBar) observer?.observe(tabsBar);
     window.addEventListener("resize", measure);
     return () => { observer?.disconnect(); window.removeEventListener("resize", measure); };
-  }, [state.open, state.maximised, tabs.length]);
-  const height = clampHeight(state.height, columnHeight);
+  }, [state.open, state.maximised, tabs.length, minContentAbove]);
+  const reserve = minContentAbove === undefined ? undefined : minContentAbove + Math.max(40, Math.ceil(tabsHeight));
+  const height = clampHeight(state.height, columnHeight, reserve);
 
   useEffect(() => {
     if (!tabs.length) return;
@@ -78,7 +85,7 @@ export function BottomPanel({ project, terminal, agent, output, problems, onShow
       style={state.maximised ? undefined : { height }}>
       {!state.maximised && <Splitter orientation="rows" edge="top" label="Resize bottom panel"
         title="Drag to resize, double-click to reset, or use the up and down arrow keys"
-        value={height} min={MIN_HEIGHT} max={maxHeight(columnHeight)}
+        value={height} min={MIN_HEIGHT} max={maxHeight(columnHeight, reserve)}
         onChange={state.setHeight} onCommit={state.commitHeight} onReset={state.resetHeight} />}
       <section {...pane} aria-label="Bottom panel" className={state.maximised
         ? "absolute inset-0 z-40 flex min-h-0 flex-col overflow-hidden rounded-lg border border-[var(--v2-edge)] bg-[var(--v2-panel)]"

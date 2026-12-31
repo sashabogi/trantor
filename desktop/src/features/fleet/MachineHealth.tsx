@@ -3,13 +3,13 @@ import { machineLoad } from "./machineLoad";
 // Monitoring doctrine — STATE, not events: the hub keeps the latest beat per machine, and the
 // greyed "stale" mark IS the honest "unreachable" signal (no alerts). No reporting machine, no
 // segment. Memory renders as GB = GiB-rounded used/total, like every system monitor.
-import { useMachineHealthReading } from "./machineHealthStore";
+import { useMachineHealthValue } from "./machineHealthStore";
 import { HubClient, type MachineHealthRow, type MachinesHealthReport } from "../../shared/api/client";
 
 const GiB = 2 ** 30;
 const gb = (bytes: number) => Math.round(bytes / GiB);
 
-export function machineStale(m: MachineHealthRow, staleAfterMs: number | undefined, now = Date.now()): boolean {
+export function machineStale(m: Pick<MachineHealthRow, "ts">, staleAfterMs: number | undefined, now = Date.now()): boolean {
   return now - m.ts > (staleAfterMs || 90_000);
 }
 
@@ -44,5 +44,5 @@ export function MachineHealthRows({ report }: { report: MachinesHealthReport | n
 /** All screens share the latest beat and the refresh interval chosen in Machines Settings.
  * Failed reads retain the report; polling ticks still age it into the stale state. */
 export function useMachinesHealth(client: HubClient): MachinesHealthReport | null {
-  return useMachineHealthReading(client).value;
+  return useMachineHealthValue(client);
 }

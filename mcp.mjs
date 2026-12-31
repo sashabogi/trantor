@@ -34,6 +34,7 @@ import { registerHistoryTool } from "./lib/history/tool.mjs";
 
 import { dep } from "./lib/dep.mjs";
 import { createSender, unsavedNote } from "./lib/send-once.mjs";
+import { wakeSizeNotice } from './bin/crew-payload.mjs';
 
 const { McpServer } = await dep("@modelcontextprotocol/sdk/server/mcp.js");
 const { StdioServerTransport } = await dep("@modelcontextprotocol/sdk/server/stdio.js");
@@ -131,7 +132,11 @@ try {
   process.stderr.write(`[trantor-mcp] cannot record session instance: ${error.message}\n`);
 }
 let leadership;
-const fenced = (path, body) => leadership ? leadership.decorate(path, body) : body;
+async function fenced(path, body) {
+  if (!leadership) return body;
+  await leadership.recover(path, processYieldsLease);
+  return leadership.decorate(path, body);
+}
 async function api(method, path, payload, { timeoutMs } = {}) {
   // PROJECT explicitly, never the client's cwd fallback: this server's project is fixed at boot,
   // and letting the hub be re-derived per call is how a session ends up writing to two hubs.
@@ -139,7 +144,7 @@ async function api(method, path, payload, { timeoutMs } = {}) {
   // so a timed-out write comes back committed, rejected, or ambiguous in those words.
   const r = method.toUpperCase() === "GET"
     ? await signedGet(path, { session: SESSION, instance: INSTANCE_ID, project: PROJECT, timeoutMs })
-    : await signedPost(path, { ...fenced(path, payload), _op: randomUUID() }, { session: SESSION, instance: INSTANCE_ID, project: PROJECT, timeoutMs });
+    : await signedPost(path, { ...await fenced(path, payload), _op: randomUUID() }, { session: SESSION, instance: INSTANCE_ID, project: PROJECT, timeoutMs });
   if (!r.ok) {
     // A timeout is not an outage: `hub 0 on /tasks` once read as a DEAD HUB while the hub was 200 OK
     // and merely slow, and a reader who cannot tell them apart retries past a real outage. #7893:
@@ -459,7 +464,7 @@ server.tool("relay_project_brief", "Set a one-paragraph project brief shown on t
 // #14678: cards/drafts go to the hub planner (POST /advise); the old {task, packages} shape keeps the
 // legacy advisor and rides along to the hub as drafts, so both answers arrive in one call.
 const dispatcherCards = z.array(z.record(z.string(), z.any()));
-const hubPost = (path, body) => signedPost(path, fenced(path, body), { session: SESSION, instance: INSTANCE_ID, project: PROJECT, timeoutMs: 10000 });
+const hubPost = async (path, body) => signedPost(path, await fenced(path, body), { session: SESSION, instance: INSTANCE_ID, project: PROJECT, timeoutMs: 10000 });
 const hubGet = (path) => signedGet(path, { session: SESSION, instance: INSTANCE_ID, project: PROJECT, timeoutMs: 5000 });
 server.tool("relay_advise", "Ask how to execute work before spending tokens. With cards (card numbers) it fetches each card's current WorkCard from the hub and returns the hub planner's decision, the same one `trantor advise --json` gives; with the old task+packages shape it returns the legacy recommendation plus the hub's draft decision. Present the summary to the user before starting.",
   { task: z.string().optional(),
@@ -523,7 +528,7 @@ server.tool("relay_scrooge", "Delegate a small, self-contained piece of grunt wo
     return { content: [{ type: "text", text: `${r.stdout.trim()}\n\n[receipt] ${receipt.trim()}` }] };
   });
 
-server.tool("relay_live", "Before long renders, training, 3D work, media series or web pages, start a Live item and add results as they arrive. Never for text or code. Say it once. Actions: start, step, progress, log, add media, note, cost, done, stop, show, mark, build or move-file. Uses this session's newest running item unless id is given. Requests stop after 5 seconds, a piece of a file after 30; failures never block your work. start requires a nonblank value or title as the item title; value takes precedence; start takes group. add accepts a local file or base64 data with a name; title labels the added file; --version-of joins an entry's version, --made pins when it was made, --changed says what differs, --format tall|wide pairs two files of one version, --part marks a shot or key picture. mark waits|old needs the item id; approving is a person's alone. build takes the build name and has item ids. move-file takes the entry id and to the receiving item id.", liveArguments,
+server.tool("relay_live", "Before long renders, training, 3D work, media series or web pages, start a Live item and add results as they arrive. Never for text or code. Say it once. Actions: start, step, progress, log, add media, note, cost, done, stop, show, mark, build or move-file. Uses this session's newest running item unless id is given. Requests stop after 5 seconds, a piece of a file after 30; failures never block your work. start requires a nonblank value or title as the item title; value takes precedence; start takes group. add accepts a local file or base64 data with a name; title labels the added file; --version-of joins an entry's version, --made pins when it was made, --changed says what differs, --format tall|wide pairs two files of one version, --part marks a shot or key picture; keep films light (under 20 MB) with -movflags +faststart so people on a phone can play them at once. mark waits|old needs the item id; approving is a person's alone. build takes the build name and has item ids. move-file takes the entry id and to the receiving item id.", liveArguments,
   async args => {
     try { return { content: [{ type: "text", text: JSON.stringify(await liveClient.run(args)) }] }; }
     catch (error) { return { content: [{ type: "text", text: `Live: ${error.message.replace(/[\r\n]+/g, ' ')}` }], isError: true }; }
@@ -849,8 +854,9 @@ server.registerTool("relay_send", {
       : Number(re) > 0 && to !== "all"
         ? hasContractText(text) ? " (contract reply — will wake the seat)" : " (reply — wakes the seat)"
         : "";
-    return { content: [{ type: "text", text: `sent #${id} to ${to}${delivery}${unsavedNote(sent)}` }],
-      structuredContent: { id, to, delivery } };
+    const longMessageNote = wakeSizeNotice(text);
+    return { content: [{ type: "text", text: `sent #${id} to ${to}${delivery}${unsavedNote(sent)}${longMessageNote}` }],
+      structuredContent: { id, to, delivery: delivery + longMessageNote } };
   });
 
 // A ticket's creator can be a recording device, including on cards without Capture metadata.
@@ -1076,10 +1082,13 @@ if (!isHomeDirSession) {
   // (and every agent after laptop sleep) fall off the board while their process is alive. This is
   // the universal counterpart to the Claude-only PostToolUse hook, running in the relay every
   // agent loads. NO status on the POST (lastSeen refreshes, status preserved); .unref() keeps exit clean.
-  setInterval(() => {
+  const heartbeat = setInterval(() => {
     if (processYieldsLease()) { leadership?.release().catch(() => {}); return; }
     api("POST", "/register", { session: SESSION, project: PROJECT, hookVersion: MCP_VERSION, ...KIND }).catch(() => {});
-  }, HEARTBEAT_MS).unref?.();
+  }, HEARTBEAT_MS);
+  heartbeat.unref();
+  // unref() alone is not enough: on a slow machine the next beat is due before the last one is answered, and the relay outlives its session.
+  process.stdin.once("end", () => clearInterval(heartbeat));
 } else {
   process.stderr.write(`[trantor-mcp] ${nonProjectReason} — not auto-registering on the bus (set RELAY_SESSION or RELAY_PROJECT to opt in)\n`);
 }

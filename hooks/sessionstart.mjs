@@ -32,8 +32,7 @@ import { reportHerdrSessionResume } from "../lib/herdr-integration.mjs";
 import { orchestratorResumeArgv } from "../bin/crew/open.mjs";
 
 import { buildDoctrineShortForm } from "../lib/build-rules.mjs";
-import { formatCapacityInventory, formatCapacityUnavailable } from "../lib/capacity-inventory.mjs";
-import { localMachineIds } from "../lib/kimi-auth.mjs";
+import { workRunsText, workRunsShort } from "../lib/work-runs.mjs";
 import { standingRulesBlock, wantsStandingRules, writeCounter } from "../lib/standing-rules.mjs";
 
 function nowSec() { try { return Number(execSync("date +%s", { encoding: "utf8" }).trim()) || 0; } catch { return 0; } }
@@ -275,27 +274,17 @@ try {
   // live crew rather than `trantor up`-ing over it. Detection sync + fail-silent, cleanup detached; the lib import is optional.
   let res = null;
   if (!isPrintSeat) try { res = await import("./lib/resources.mjs"); } catch {}
-  let capacityLines = [];
+  let capacityLines = [], workCapacity = null, workOptions = {};
   if (isOrchSession) {
     try {
-      if (!hubAnswered) {
-        capacityLines = formatCapacityUnavailable("hub unreachable");
-      } else {
-        const [capRes, v1Res] = await Promise.all([
-          signedGet(`${url}/capacity?project=${encodeURIComponent(project)}`, { timeoutMs: 2500, session }),
-          signedGet(`${url}/capacity?version=1&project=${encodeURIComponent(project)}`, { timeoutMs: 1200, session }),
-        ]);
-        if (!capRes.ok || !capRes.json) {
-          capacityLines = formatCapacityUnavailable(capRes.reason || (capRes.status ? `HTTP ${capRes.status}` : "hub unreachable"));
-        } else {
-          const v1 = v1Res.ok && v1Res.json?.schemaVersion === 1 ? v1Res.json : null;
-          const localNames = localMachineIds({ config: readBusConfig(), env: process.env, busDir: busDirFor() });
-          capacityLines = formatCapacityInventory(capRes.json, { v1, localNames });
-        }
-      }
-    } catch {
-      capacityLines = formatCapacityUnavailable("hub unreadable");
-    }
+      const { workCapacity: readWorkCapacity } = await import('./lib/work-capacity.mjs');
+      const facts = await readWorkCapacity(project, { live: hubAnswered });
+      workCapacity = facts.capacity;
+      workOptions = facts.options;
+    } catch {}
+    let enrollmentNote = '';
+    try { enrollmentNote = JSON.parse(readFileSync(join(projectDir, '.trantor', 'seat-enrollment.json'), 'utf8')).note || ''; } catch {}
+    additionalContext = workRunsText(workCapacity, workOptions) + (enrollmentNote ? sanitize(enrollmentNote) + '\n' : '') + additionalContext;
   }
   if (res || capacityLines.length > 0) {
     try {
@@ -414,12 +403,12 @@ try {
   try {
     if (project && (process.env.TRANTOR_ORCH || "") === project) {
       additionalContext += `<trantor-orchestrator-role project="${sanitize(project)}">\n` +
-        `Goal: what the operator asked for, running and proven on the real product. For a crew build use the trantor:crew skill. Write code yourself only for a small seam that needs this session's full context, and say so: that context has to last the whole project.\n` +
+        `Goal: what the operator asked for, running and proven on the real product. For a crew build use the trantor:crew skill.\n` +
         `</trantor-orchestrator-role>\n`;
       if (wantsBuildDoctrine(readBusConfig())) additionalContext += buildDoctrineShortForm();
       // #14678: the shared dispatch brief, open regressions first; Codex gets the same text via connect.
       const { sessionBrief } = await import("../lib/dispatcher/preflight.mjs");
-      additionalContext += `<trantor-dispatch-brief project="${sanitize(project)}">\n${sanitize(sessionBrief({ busDir: busDirFor(), rules: !wantsStandingRules(project) }))}\n</trantor-dispatch-brief>\n`;
+      additionalContext += `<trantor-dispatch-brief project="${sanitize(project)}">\n${sanitize(sessionBrief({ busDir: busDirFor(), rules: !wantsStandingRules(project), placement: false }))}\n</trantor-dispatch-brief>\n`;
       process.stderr.write(`[trantor] injected orchestrator-role doctrine for ${project}\n`);
     }
   } catch {}
@@ -514,7 +503,7 @@ try {
   // thread, so the map `trantor open` resumes and the app's chat reads moves with it. The pane
   // also records itself on every fresh start — that keeps the map honest even if a future
   // claude forks the session id on resume.
-  const orchMetadata = { agent: "claude" };
+  const orchMetadata = { agent: "claude", source };
   if (stdinObj.transcript_path) orchMetadata.transcriptPath = String(stdinObj.transcript_path);
   if (claimed && orchOrigin && stdinObj.session_id) writeOrchSession(project, String(stdinObj.session_id), "sessionstart-claim", orchMetadata);
   if (isOrchPane && !isCompact && !isPrintRun && stdinObj.session_id) writeOrchSession(project, String(stdinObj.session_id), "orch-pane-start", orchMetadata);
@@ -559,7 +548,7 @@ try {
   // #15450: the standing rules ride LAST, after any handoff, so they are the freshest thing in the
   // context on every start, compaction included; the prompt counter restarts from here.
   if (wantsStandingRules(project)) {
-    additionalContext += standingRulesBlock(project);
+    additionalContext += standingRulesBlock(project, isOrchSession ? workRunsShort(workCapacity, workOptions) : "");
     if (stdinObj.session_id) try { writeCounter(busDirFor(), String(stdinObj.session_id), 0); } catch {}
   }
   process.stderr.write(`[trantor] start context ${additionalContext.length} chars (source ${source || "unknown"}; handoff ${handoffChars.raw}→${handoffChars.injected})\n`);

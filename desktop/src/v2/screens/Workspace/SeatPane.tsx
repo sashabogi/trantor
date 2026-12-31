@@ -63,13 +63,16 @@ function LivePane({ project, seat, interactive, session, client, messageRef, dra
           <span className="min-w-0 flex-1 truncate text-v2-body font-semibold">{seat.label}</span>
           <Seg label="Session view" options={FACES} value={face} onChange={session?.onFace ?? setRunnerFace} />
         </header>
-        {/* Keep the terminal measurable behind Chat so the first PTY frame uses the session width. */}
-        <div className={messageOnly ? "hidden" : "relative flex min-h-0 min-w-0 flex-1 flex-col"}>
+        {/* Keep the terminal measurable behind Chat so the first PTY frame uses the session width.
+            Behind the orchestrator's Chat it is never smaller than about 80 by 20: in a smaller pane Claude Code can leave out some
+            of a question's options, and Chat sends no answer to a question it can't read whole (#19157).
+            Clip, not hidden: a hidden box can still be scrolled, and a jump to an earlier message moved the chat out of place. */}
+        <div className={messageOnly ? "hidden" : "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-clip"}>
           <div inert={!chatVisible || messageOnly} className={chatVisible ? "flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--v2-panel)]" : "hidden"}>
             {runner && client ? <RunnerChat client={client} project={project} seat={seat} revision={revision}
               visible={chatVisible && !messageOnly && !parked} /> : session?.chat}
           </div>
-          <div inert={chatVisible || messageOnly} className={`absolute inset-0 flex flex-col ${chatVisible ? "invisible" : ""}`}>{terminal}</div>
+          <div inert={chatVisible || messageOnly} className={`absolute inset-0 flex flex-col ${chatVisible ? `invisible ${session ? "min-h-[420px] min-w-[660px]" : ""}` : ""}`}>{terminal}</div>
         </div>
         {runner && client && <SeatMessage client={client} project={project} seat={seat} messageRef={messageRef} draft={draft} parked={parked}
           onSent={() => setRevision(n => n + 1)} />}

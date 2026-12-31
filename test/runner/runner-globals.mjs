@@ -28,8 +28,9 @@ import { applySeatCommitAuthor } from "../../lib/seat-worktree.mjs";
 import { shadowEnv, withSecretExports } from "../../lib/secrets.mjs";
 import { costLine } from "../../lib/state/cost.mjs";
 import { describeTurn, parseEnvelope } from "../../lib/state/driver.mjs";
-import { cardRefs, parseTurnTokens, reasonWithBalances } from "../../lib/turn-policy.mjs";
+import { cardRefs, leftBehind, parseTurnTokens, reasonWithBalances } from "../../lib/turn-policy.mjs";
 import * as usage from "../../lib/turn-usage.mjs";
+import { startSeatOutputRound } from "../../lib/seat-output-cleanup.mjs";
 import { writeTurnState } from "../../lib/turnstate.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url)).replace(/\/$/, "");
@@ -760,7 +761,7 @@ export function runnerGlobals(
     redactKeys,
     reviveCommand,
     parseTurnTokens,
-    cardRefs,
+    cardRefs, leftBehind,
     withEnvFiles,
     projectCommitAuthor,
     applySeatCommitAuthor,
@@ -776,6 +777,7 @@ export function runnerGlobals(
       kill: process.kill.bind(process),
     },
     homedir: () => work,
+    startSeatOutputRound: options => startSeatOutputRound({ ...options, home: work }),
     hostId: () => "Workstation-A",
     gitOut: () => "unchanged-head",
     api: async () => { throw new Error("stubbed api"); },

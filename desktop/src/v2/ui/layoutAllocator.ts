@@ -3,7 +3,7 @@
 export type Sizes = { left: number; chat: number; bottom: number };
 
 export const DEFAULT_SIZES = { left: 240, chat: 340, bottom: 220 } satisfies Sizes;
-export const MINIMA = { left: 180, center: 360, chat: 320, bottom: 120, editor: 240 };
+export const MINIMA = { left: 180, center: 360, chat: 320, bottom: 120, editor: 240, live: 320 };
 export const RAIL = { left: 40, chat: 44 };
 /** The workspace's 6px padding on both sides plus the two 6px gaps between its three panes. */
 export const CHROME = 24;
@@ -44,8 +44,8 @@ export function allocateColumns(container: number, left: ColumnRequest, chat: Co
 }
 
 export type BottomAllocation = { height: number; min: number; max: number };
-/** The bottom panel's height in an editor-plus-bottom column this tall: at least 120, leaving the editor 240. */
-export function allocateBottom(column: number, desired: number): BottomAllocation {
-  const max = Math.max(MINIMA.bottom, column - MINIMA.editor - GUTTER);
+/** The bottom panel's height in a centre-plus-bottom column this tall: at least 120, leaving `minAbove` above it. */
+export function allocateBottom(column: number, desired: number, minAbove = MINIMA.editor): BottomAllocation {
+  const max = Math.max(MINIMA.bottom, column - minAbove - GUTTER);
   return { height: clamp(desired, MINIMA.bottom, max), min: MINIMA.bottom, max };
 }

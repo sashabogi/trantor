@@ -73,7 +73,7 @@ it('shows four finished things of a project and opens its Live for the others', 
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 5)); });
   expect(document.activeElement?.className).toBe('live-rail-open');
   await act(async () => button('12 more in alpha').click());
-  expect(project).toHaveBeenCalledWith('alpha'); expect(open).not.toHaveBeenCalled(); expect(list()).toBeNull();
+  expect(project).toHaveBeenCalledWith('alpha', true); expect(open).not.toHaveBeenCalled(); expect(list()).toBeNull();
 });
 const header = (project: string) => list().querySelector<HTMLButtonElement>(`section[aria-label="${project}"] h3 button`)!;
 const shown = (project: string) => [...header(project).querySelectorAll('.live-rail-name, .live-rail-number')].map(n => n.textContent).join(' ');
@@ -118,7 +118,7 @@ it('keeps a project where all was seen for a day, folded and last, with a way to
   expect(header('alpha').getAttribute('aria-expanded')).toBe('false');
   await act(async () => header('alpha').click());
   await act(async () => button('Seen before in alpha').click());
-  expect(project).toHaveBeenCalledWith('alpha');
+  expect(project).toHaveBeenCalledWith('alpha', undefined);
 });
 it('the eye stays while the only thing was seen today, and opens the list', async () => {
   hub(undefined, [item('film', 'alpha', { seen: true })]);

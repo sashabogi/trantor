@@ -35,16 +35,16 @@ function fixture(t) {
     for (const p of [path, join(path, "product")]) fs.utimesSync(p, stamp, stamp);
     return path;
   }
-  const d = { home, now, exec, log: line => logs.push(line), cwds: () => [], tempRoot: home,
+  const d = { home, referenceText: new Map([["demo", ""], ["trantor", ""]]), now, exec, log: line => logs.push(line), cwds: () => [], tempRoot: home,
     fs: { ...fs, statfsSync: () => ({ bsize: 1024 ** 3, blocks: 300, bavail: activity.free }) } };
   return { d, home, bus, builds, config, calls, logs, folder, activity, simulator };
 }
 
-test("dry-run names owners before cleaning excess builds and stale cargo only", async t => {
+test("dry-run names owners, cleans recognized builds and retains unowned caches", async t => {
   const { d, builds, home, logs, folder } = fixture(t);
-  const old = folder(join(builds, "old"));
-  const fresh = folder(join(builds, "new"), 0);
-  const recent = folder(join(builds, "recent"), 1);
+  const old = folder(join(builds, "target"));
+  const fresh = folder(join(builds, ".next"), 0);
+  const recent = folder(join(builds, "dist"), 1);
   const target = folder(join(home, ".cache", "trantor-example-target"));
   const other = folder(join(home, ".cache", "example-target"));
   const busy = folder(join(home, ".cache", "trantor-recent-target"), 1);
@@ -61,14 +61,14 @@ test("dry-run names owners before cleaning excess builds and stale cargo only", 
 
 test("rechecks retention, running tools, nested git and ownership before removing", async t => {
   const { d, home, folder, activity, builds, config } = fixture(t);
-  const old = folder(join(builds, "old"));
-  const newer = folder(join(builds, "new"), 1);
-  folder(join(builds, "recent"), 2);
+  const old = folder(join(builds, "target"));
+  const newer = folder(join(builds, ".next"), 1);
+  folder(join(builds, "dist"), 2);
   const plan = buildDiskReport(d);
   fs.rmSync(newer, { recursive: true });
   assert.equal((await runClean(plan, d))[0].ok, false);
   folder(newer, 1);
-  activity.commands = "cargo";
+  activity.commands = `123 cargo --target-dir ${old}`;
   assert.equal(buildDiskReport(d).plan.length, 0);
   assert.equal((await runClean(plan, d))[0].ok, false);
   activity.commands = "";
@@ -82,7 +82,7 @@ test("rechecks retention, running tools, nested git and ownership before removin
   assert.ok(fs.existsSync(old));
 });
 
-test("registered clean scratch worktrees require a finished session, including on apply", async t => {
+test("registered whole scratch checkouts stay even after their session finishes", async t => {
   const { d, home, activity, folder, calls } = fixture(t);
   const checkout = join(home, "development", "trantor");
   fs.mkdirSync(join(checkout, ".git"), { recursive: true });
@@ -91,15 +91,18 @@ test("registered clean scratch worktrees require a finished session, including o
   const other = folder(join(root, "session-id", "unrelated"));
   activity.trees = [checkout, target, other].map(p => "worktree " + p + "\0branch refs/heads/test/a\0\0").join("");
   const report = buildDiskReport(d);
-  assert.deepEqual(report.plan.map(p => p.path), [target]);
+  assert.deepEqual(report.plan, []);
+  assert.ok(report.kept.some(row => row.path === target && /person review/.test(row.reason)));
+  const stale = { plan: [{ type: "scratch-worktree", path: target, checkout, owner: "trantor" }] };
   activity.commands = "101 claude --resume session-id";
-  assert.equal((await runClean(report, d))[0].ok, false);
+  assert.equal((await runClean(stale, d))[0].ok, false);
   activity.commands = "";
   activity.dirty = target;
   assert.equal(buildDiskReport(d).plan.length, 0);
   activity.dirty = "";
-  assert.equal((await runClean(report, d))[0].ok, true);
-  assert.ok(calls.some(args => args.join(" ") === "git -C " + checkout + " worktree remove " + target));
+  assert.equal((await runClean(stale, d))[0].ok, false);
+  assert.ok(!calls.some(args => args.includes("remove")));
+  assert.ok(fs.existsSync(target));
   assert.ok(fs.existsSync(other));
 });
 
@@ -109,9 +112,11 @@ test("pressure preserves clean worktrees, turn cleanup stays local and respects 
   assert.equal(buildDiskReport(d).plan.length, 0);
   activity.free = 99;
   assert.equal(buildDiskReport(d).plan.length, 0);
-  const expired = folder(join(worktree, ".agent-bus-out", "FocusedDerivedData"));
+  const expired = folder(join(worktree, ".agent-bus-out", "focused", "DerivedData"));
   const recent = folder(join(worktree, "target"), 1);
-  const scoped = { ...d, seat: "worker", project: "demo", worktree };
+  // Active seats retain recent outputs; a finished/dead seat can release them immediately.
+  const live = { ...d, cwds: () => [worktree] };
+  const scoped = { ...live, seat: "worker", project: "demo", worktree };
   activity.dirty = worktree;
   assert.deepEqual(await trimSeatOutputs(scoped), []);
   activity.dirty = "";
@@ -137,8 +142,8 @@ test("pressure prioritizes eligible outputs and rejects stale or disguised whole
   const { d, bus, folder, activity, calls } = fixture(t);
   const root = join(bus, "worktrees", "demo");
   const seat = folder(join(root, "target"), 30);
-  const build = folder(join(seat, "build"), 30);
-  const cargo = folder(join(d.home, ".cache", "trantor-older-target"), 30);
+  const build = folder(join(seat, "target"), 30);
+  const cargo = folder(join(bus, "cache", "trantor", "cargo-target"), 30);
   fs.writeFileSync(join(cargo, "larger"), "more bytes");
   const stamp = new Date(d.now - 30 * DAY);
   for (const path of [join(cargo, "larger"), cargo, seat]) fs.utimesSync(path, stamp, stamp);

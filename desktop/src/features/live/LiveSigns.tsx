@@ -8,10 +8,10 @@ import { parseSigns, type LiveWireEvent, type LiveSigns } from "./model";
 import { useDocumentVisible } from "./sight";
 export type { LiveSigns } from "./model";
 export const LIVE_REVEAL = "trantor:live-reveal";
-export function revealLive(project: string, selected?: string) {
+export function revealLive(project: string, selected?: string, all = false) {
   writeSideArea(project, { open: true, view: "live", selected });
-  pressLive(project);
-  window.dispatchEvent(new CustomEvent(LIVE_REVEAL, { detail: project }));
+  pressLive(project, all);
+  window.dispatchEvent(new CustomEvent(LIVE_REVEAL, { detail: { project, all } }));
 }
 export function useLiveSigns(client?: HubClient) {
   const [known, setKnown] = useState<{ base: string; rows: LiveSigns }>({ base: "", rows: {} });

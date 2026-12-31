@@ -1,6 +1,6 @@
 /* eslint-disable anti-slop/no-runtime-typeof -- This decoder validates untrusted JSON at the signed hub boundary. */
 import type { JsonValue } from "../../shared/api/client";
-import { dayTime, markOf, numberOf, parseEntry, parseInApp, record, textOf, type InApp, type LiveEntry, type LiveItem, type LiveMark } from "./model";
+import { dayTime, displayEntries, markOf, numberOf, parseEntry, parseInApp, posterOf, record, textOf, type InApp, type LiveEntry, type LiveItem, type LiveMark } from "./model";
 
 /** One thing in the library: what it is now, without its history. */
 export type LibraryItem = {
@@ -11,8 +11,8 @@ export type LibraryItem = {
 };
 export type LibraryCounts = { groups: { name: string; count: number }[]; marks: Record<LiveMark, number> };
 export type LibraryPage = { items: LibraryItem[]; page: number; pages: number; total: number; counts: LibraryCounts };
-export type LibraryFilter = { q: string; group: string; mark: LiveMark | ""; app: "" | "in" | "out" };
-export const NO_FILTER: LibraryFilter = { q: "", group: "", mark: "", app: "" };
+export type LibraryFilter = { q: string; group: string; mark: LiveMark | ""; app: "" | "in" | "out"; all?: boolean };
+export const NO_FILTER: LibraryFilter = { q: "", group: "", mark: "", app: "", all: false };
 const OTHER = "Other";
 
 const ORDER = ["Films", "Pictures", "Voices", "Sounds", "Music", "Characters", "Models", "Screens", "Pages"];
@@ -35,7 +35,7 @@ export function parseLibrary(value: JsonValue): LibraryPage | null {
     counts: { groups: groups.sort(byGroup), marks: { waits: numberOf(marks.waits), approved: numberOf(marks.approved), old: numberOf(marks.old) } } };
 }
 
-export const filtered = (f: LibraryFilter) => !!(f.group || f.mark || f.app || f.q.trim());
+export const filtered = (f: LibraryFilter) => !!(f.group || f.mark || f.app || f.q.trim() || f.all);
 /** Page one again, before what was loaded below it. A thing that changed is on page one now. */
 export function mergeFirst<T extends { id: string }>(first: T[], held: T[]) {
   const fresh = new Set(first.map(i => i.id));
@@ -45,7 +45,37 @@ export function mergeFirst<T extends { id: string }>(first: T[], held: T[]) {
 const SINGLE = new Map([["Films", "Film"], ["Pictures", "Picture"], ["Voices", "Voice"], ["Sounds", "Sound"], ["Characters", "Character"], ["Models", "Model"], ["Screens", "Screen"], ["Pages", "Page"], [OTHER, "Job"]]);
 export const oneOf = (group: string) => SINGLE.get(group) ?? group;
 export const countOf = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
-export const versionsText = (item: Pick<LibraryItem, "versions">) => item.versions ? countOf(item.versions, "version") : "No files yet";
+const PART_WORD = { image: "picture", film: "film", sound: "sound", model: "model" } as const satisfies Record<LiveEntry["type"], string>;
+const GROUP_WORD = new Map([["Pictures", "picture"], ["Films", "film"], ["Sounds", "sound"], ["Voices", "sound"], ["Models", "model"]]);
+export function versionsText(item: Pick<LibraryItem, "versions" | "files" | "group" | "current">, known?: LiveItem) {
+  if (item.versions) return countOf(item.versions, "version");
+  const parts = known ? displayEntries(known) : [], count = parts.length || item.files;
+  if (!count) return "No files yet";
+  const types = new Set(parts.map(e => e.type));
+  const one = types.size === 1 ? PART_WORD[parts[0].type] : types.size > 1 ? "file" : item.current ? PART_WORD[item.current.type] : GROUP_WORD.get(item.group) ?? "file";
+  return countOf(count, one);
+}
+/** The entry and poster standing for a library item: its current version, else its newest part. */
+export function previewOf(item: Pick<LibraryItem, "current" | "poster">, known?: LiveItem) {
+  const shown = known ? displayEntries(known) : [];
+  const entry = item.current ?? shown.slice(-1)[0] ?? null;
+  const poster = item.poster
+    ?? (known && entry ? posterOf(known, entry) ?? null : null)
+    ?? (!item.current && entry && entry.type !== "image" && entry.type !== "film" && entry.type !== "sound"
+      ? [...shown].reverse().find(e => e.type === "image") ?? null
+      : null);
+  return { entry, poster };
+}
+const MARK_RANK = { approved: 0, waits: 1, old: 3 } as const satisfies Record<LiveMark, number>;
+const markRank = (mark: LiveMark | null) => mark ? MARK_RANK[mark] : 2;
+/** Approved and waiting things come before newer unmarked ones; old ones come last. */
+export function groupOrder<T extends Pick<LibraryItem, "mark" | "updatedAt">>(items: T[]): T[] {
+  return [...items].sort((a, b) => markRank(a.mark) - markRank(b.mark) || b.updatedAt - a.updatedAt);
+}
+const SIDE_ROOM = 5, SIDE_TIGHT = 3, WIDE_FEW = 6;
+/** More than two per group; when only one or two groups are large, side panels show five. */
+export const groupLimit = (groups: { count: number }[], wide: boolean) =>
+  wide ? WIDE_FEW : groups.filter(g => g.count > SIDE_TIGHT).length <= 2 ? SIDE_ROOM : SIDE_TIGHT;
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 export const whenText = (at: number) => capital(dayTime(at));
 export const inAppText = (inApp: InApp | null, short = false) => inApp ? `${short ? "In" : "In the app"} since build ${inApp.build}` : short ? "Not in the app" : "Not in the app yet";

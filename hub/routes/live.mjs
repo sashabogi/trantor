@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { isOrchestrator } from '../project-lead.mjs';
 import { personKey } from '../needs-you.mjs';
-const paths = new Set(['/live', '/live/all', '/live/item', '/live/file', '/live/remove', '/live/settings', '/live/seen', '/live/finished', '/live/mark', '/live/build', '/live/move-file', '/live/library']);
+const paths = new Set(['/live', '/live/all', '/live/references', '/live/item', '/live/file', '/live/remove', '/live/settings', '/live/seen', '/live/finished', '/live/mark', '/live/build', '/live/move-file', '/live/library']);
 const input = z.object({}).passthrough();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const reader = (ctx, auth) => auth?.identity?.kind === 'human' ? personKey(ctx.state, auth.identity) : '';
@@ -16,6 +16,7 @@ function read(P, q, auth, ctx) {
   const project = ctx.canon(q.project || '');
   if (!project || !ctx.canRead(auth, project)) fail(403, 'This project is not available.');
   if (P === '/live') return { items: live.list(project, person), serverTime: Date.now() };
+  if (P === '/live/references') return { complete: true, items: live.list(project, person).map(row => live.view(live.item(project, row.id), true, person)) };
   if (P === '/live/library') return live.library(project, q);
   const row = live.item(project, q.id || q.item);
   if (P === '/live/item') return { item: live.view(row, true, person) };

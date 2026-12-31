@@ -3,8 +3,7 @@
 // omits the feature, refuses an unmapped path without an owner rationale, asks for a replan when the
 // registry changed, and renders open regressions before capacity in the one brief every surface shares.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { parseRegistry, registryHash } from "../../lib/canary/registry.mjs";
 import { preflight, sessionBrief, wireFeatures } from "../../lib/dispatcher/preflight.mjs";
@@ -55,7 +54,10 @@ const [stale] = wireFeatures({ cards: [card(6, [["file", "bin/capacity.mjs"]], {
 ok(!stale.ok && stale.problems.some((p) => /replan and reverify/.test(p)), "a card planned against an older registry asks for a replan");
 
 // ---- the brief: open regressions first, then capacity, then per-card wiring ----
-const bus = mkdtempSync(join(tmpdir(), "trantor-wiring-"));
+const scratch = new URL("../../.agent-bus-out/", import.meta.url);
+mkdirSync(scratch, { recursive: true });
+const bus = mkdtempSync(join(scratch.pathname, "trantor-wiring-"));
+process.on("exit", () => rmSync(bus, { recursive: true, force: true }));
 mkdirSync(join(bus, "canary"), { recursive: true });
 const NOW = 1_800_000_000_000;
 writeFileSync(join(bus, "canary", "episodes.json"), JSON.stringify({
@@ -75,7 +77,7 @@ ok(brief.startsWith("REGRESSION Seat wake") && brief.includes("trantor dispatch 
 
 writeFileSync(join(bus, "canary", "last-run.json"), JSON.stringify({ ts: NOW - 40 * 3600e3, results: [] }));
 writeFileSync(join(bus, "canary", "episodes.json"), "{}");
-ok(/^INCIDENT feature canary last ran/.test(sessionBrief({ busDir: bus, now: NOW })), "a daily canary older than 36h is an incident at the top of the brief");
+ok(!/INCIDENT feature canary/.test(sessionBrief({ busDir: bus, now: NOW })), "canary scheduling noise stays out of the session brief");
 
 const down = await preflight({ get: async () => ({ ok: false, status: 0, reason: "ECONNREFUSED" }), busDir: bus, project: "p", cards: [], rows, now: () => NOW });
 ok(down.capacity.localOnly && down.capacity.dispatchToken === null && down.capacity.envelope.snapshotId === "s-1" && down.capacity.sourceAgeMs === 0,

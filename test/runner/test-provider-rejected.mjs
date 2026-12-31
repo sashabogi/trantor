@@ -47,8 +47,8 @@ console.log("\n## every other 401 shape keeps its old reading");
   const fivehundred = "unexpected status 500 Internal Server Error, url: https://chatgpt.com/backend-api/codex/responses";
   ok("a 5xx from the chatgpt backend stays backend-error", classifyFailure(1, fivehundred).reason === "backend-error",
     classifyFailure(1, fivehundred).reason);
-  ok("a 429 stays exhausted even on the chatgpt backend",
-    classifyFailure(1, "429 too many requests, url: https://chatgpt.com/backend-api/codex/responses").reason === "exhausted");
+  ok("a 429 stays about the pace even on the chatgpt backend",
+    classifyFailure(1, "429 too many requests, url: https://chatgpt.com/backend-api/codex/responses").reason === "rate-limited");
   ok("providerRejected() is null for a 401 that names no chatgpt endpoint",
     providerRejected(apiKey) === null && providerRejected("error: 401 unauthorized") === null);
   ok("providerRejected() is null for a 5xx on the same endpoint", providerRejected(fivehundred) === null);

@@ -33,6 +33,7 @@ function fixture(t) {
   mkdirSync(join(worktree, "target"));
   mkdirSync(join(worktree, ".agent-bus-out", "notes"));
   mkdirSync(join(worktree, ".agent-bus-out", "notes", "test-target"));
+  writeFileSync(join(worktree, ".agent-bus-out", "notes", "test-target", "proof.txt"), "keep this result");
   writeFileSync(join(worktree, ".agent-bus-out", "notes", "report"), "keep");
   mkdirSync(join(home, "shared"));
   symlinkSync(join(home, "shared"), join(worktree, "node_modules"));
@@ -43,7 +44,7 @@ function fixture(t) {
     cards: ["testing", "blocked", "doing"].map((status, id) => ({ id: id + 1, status, assignee: "worker:demo" })),
     park: args => parkSeatWork({ ...args, home, run }),
     stopContainers: async () => calls.push(["containers"]),
-    clean: args => trimSeatOutputs({ ...args, home, cwds: () => [], log: () => {},
+    clean: args => trimSeatOutputs({ ...args, home, referenceText: new Map([[project, ""]]), cwds: () => [], log: () => {},
       exec: (file, argv) => file === "git" ? run(file, argv, { encoding: "utf8" }) : { status: 0, stdout: "" } }),
     post: async (path, payload) => { calls.push([path, payload]); return { ok: true }; },
   };
@@ -63,7 +64,7 @@ test("retirement preserves the index, tracked edits and new files on a park bran
   assert.ok(!existsSync(join(worktree, "target")) && !existsSync(join(worktree, ".agent-bus-out", "DerivedData")));
   assert.ok(existsSync(join(worktree, "node_modules")));
   assert.ok(existsSync(join(worktree, ".agent-bus-out", "notes", "report")));
-  assert.ok(!existsSync(join(worktree, ".agent-bus-out", "notes", "test-target")));
+  assert.ok(existsSync(join(worktree, ".agent-bus-out", "notes", "test-target")), "personal results keep their build-named container");
   const notes = calls.filter(([path]) => path === "/task/update");
   assert.equal(notes.length, 3);
   assert.ok(notes.every(([, payload]) => !payload.status && payload.note.includes("resume with trantor up worker") && payload.note.includes(branch)));

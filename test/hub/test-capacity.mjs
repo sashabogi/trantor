@@ -76,6 +76,13 @@ try {
     "the extended fields (cores, pressure, swap, disk) survive the mirror");
   ok(remotehost?.heartbeat === true && remotehost?.stale === false && (remotehost?.ageMs ?? -1) >= 0, "a fresh beat is not stale and carries its age");
 
+  // #19119: the desktop's machine screens read this route, which used to drop the disk.
+  const health = await request(base, reader, "/machines/health", undefined, "GET");
+  const seen = (health.body.machines || []).find((m) => m.machine === "remotehost");
+  ok(seen?.diskFree === 120 * GiB && seen?.diskTotal === 480 * GiB && seen?.memPressurePct === 19 && seen?.stale === false,
+    "GET /machines/health carries the disk and the memory pressure of the beat");
+  ok(seen && !("guardian" in seen), "GET /machines/health leaves the guardian's names out");
+
   // Core-field parity: what the owner 400s, the mirror refuses too.
   ok((await request(base, seatA, "/machines/health", { ...beat, cpuPct: "lots" })).status === 400, "the owner still 400s a bad beat");
   capacity = await request(base, reader, "/capacity", undefined, "GET");

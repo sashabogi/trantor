@@ -24,6 +24,20 @@ import { OmniboxSettings } from "./OmniboxSettings";
 import { VoiceTrialSetting } from "../../../features/voice-room/VoiceTrialSetting";
 import { WhatsNewButton } from "../../shell/WhatsNew";
 import { setLearningRail, useLearningRail } from "../../shell/learningPreference";
+import { setMachinesPlacement, useMachinesPlacement, type MachinesPlacement } from "../../shell/machinesPlacement";
+
+function MachinesPlacementRow() {
+  const placement = useMachinesPlacement();
+  const [failed, setFailed] = useState(false);
+  return <Row title="Machines" body={<>Choose where live machine load and rented machines stay in view.{failed && <span role="alert"> Could not save preference. Try again.</span>}</>}>
+    <Seg<MachinesPlacement> label="Machines" value={placement}
+      onChange={next => setFailed(!setMachinesPlacement(next))}
+      options={[
+        { value: "workspace", label: "In the workspace" },
+        { value: "bar", label: "In the bar at the bottom" },
+      ]} />
+  </Row>;
+}
 
 function LearningRailRow() {
   const visible = useLearningRail();
@@ -173,6 +187,7 @@ const GENERAL_WORDS = {
   terminal: "terminal select text with a plain drag mouse Option selection",
   context: "add to chat selection file terminal diff screenshot numbered pins",
   learning: "learning lessons browser rail show hide",
+  machines: "machines in the workspace in the bar at the bottom minimize load memory rented",
   crew: CREW_SETTINGS_WORDS,
   layout: LAYOUT_SETTINGS_WORDS,
   omnibox: "omnibox new tab search sources open tabs project files URLs agents",
@@ -192,6 +207,7 @@ export function GeneralPage({ query = "" }: { query?: string }) {
       {keep.has("terminal") && <TerminalSelectionRow />}
       {keep.has("context") && <ChatContextRows />}
       {keep.has("learning") && <LearningRailRow />}
+      {keep.has("machines") && <MachinesPlacementRow />}
       {keep.has("crew") && <CrewSettings />}
       {keep.has("layout") && <WorkspaceLayoutSettings />}
       {keep.has("appearance") && <AppearanceRows />}

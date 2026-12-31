@@ -1,4 +1,6 @@
+import { MachineDisk } from "../../ui/MachineDisk";
 import { MachineLoad } from "../../ui/MachineLoad";
+import { MachineStateWord } from "../../ui/MachineStateWord";
 import { MachineName } from "../../../features/machines/MachineName";
 import { Icon as UIIcon } from "../../ui/Icon";
 // The Dashboard's smaller panels: stat tiles, Your move, Collisions, Machines (#13986).
@@ -120,8 +122,7 @@ function Bar({ label, pct, text }: { label: string; pct: number; text: string })
   );
 }
 
-/** #14516 follow-up: the same rows Agents > Machines lists (machineRows, #14823): health beats, machines
- *  live seats run on, and this machine. Reading only the health report dropped the operator's Mac. */
+/** The same rows Agents > Machines lists (machineRows). */
 export function Machines({ report, peers }: { report: MachinesHealthReport | null; peers: Peer[] }) {
   const own = useOwnMachineId();
   const rows = useMemo(() => machineRows(report, toSeatViews(peers, new Set()), own), [report, peers, own]);
@@ -130,17 +131,20 @@ export function Machines({ report, peers }: { report: MachinesHealthReport | nul
       <h2 className="m-0 flex items-center gap-1.5 text-v2-base font-semibold"><UIIcon icon={Server} size={14} aria-hidden />Machines</h2>
       {rows.length === 0 && <p className="m-0 text-v2-body text-[var(--v2-muted)]">No machine is reporting to this hub.</p>}
       {rows.map(({ machine, health: m, seats }) => {
-        const stale = m ? machineStale(m, report?.staleAfterMs) : false;
+        const stale = machineStale(m, report?.staleAfterMs);
         const seatsLine = `${seats.length} ${seats.length === 1 ? "seat" : "seats"}`;
         return (
           <div key={machine} data-machine={machine} className="flex flex-col gap-2 rounded-xl border border-[var(--v2-edge)] bg-[var(--v2-panel)] p-3" style={{ opacity: stale ? 0.55 : 1 }}>
             <div className="flex min-w-0 flex-col gap-1 text-v2-base font-medium">
-              <span className="truncate" title={machine}><MachineName label={machine} /></span><span className="text-v2-small font-normal text-[var(--v2-muted)]">{!m ? seatsLine : stale ? "stale" : machineHealthLine(m)}</span>
+              <span className="flex items-center gap-2">
+                <span className="min-w-0 flex-1 truncate" title={machine}><MachineName label={machine} /></span>
+                <MachineStateWord machine={m} staleAfterMs={report?.staleAfterMs} />
+              </span>
+              <span className="text-v2-small font-normal text-[var(--v2-muted)]">{machineHealthLine(m)} · {seatsLine}</span>
             </div>
-            {m ? <>
-              <MachineLoad pct={m.cpuPct} />
-              <Bar label="Memory" pct={m.memTotal ? (m.memUsed / m.memTotal) * 100 : 0} text={m.memTotal ? `${Math.round((m.memUsed / m.memTotal) * 100)}%` : "unknown"} />
-            </> : <p className="m-0 text-v2-small text-[var(--v2-muted)]">No health heartbeat from this machine.</p>}
+            <MachineLoad pct={m.cpuPct} />
+            <Bar label="Memory" pct={m.memTotal ? (m.memUsed / m.memTotal) * 100 : 0} text={m.memTotal ? `${Math.round((m.memUsed / m.memTotal) * 100)}%` : "unknown"} />
+            <MachineDisk machine={m} />
           </div>
         );
       })}

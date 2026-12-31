@@ -561,6 +561,11 @@ export type MachineHealthRow = {
   cpuPct: number;   // 1-min loadavg / cores, as a percent — CAN exceed 100 when overloaded
   memUsed: number;
   memTotal: number;
+  // #19119: absent from a hub older than this app, null when the machine did not measure it.
+  diskFree?: number | null;
+  diskTotal?: number | null;
+  memPressurePct?: number | null;   // share of memory that cannot be given out; Macs do not measure it
+  state?: string;                   // the hub's own word for the machine (#19113), once it sends one
   ts: number;
 };
 export type MachinesHealthReport = { machines: MachineHealthRow[]; staleAfterMs: number };

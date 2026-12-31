@@ -163,3 +163,69 @@ test('Brief hint comes only from the last answer of this hub', async () => {
   assert.equal(lastLiveStatus(other), undefined);
   rememberLiveStatus(hub, { enabled: true }); assert.match(liveBrief(lastLiveStatus(hub)), /Live:/);
 });
+
+const mp4Stub = size => {
+  const buf = Buffer.alloc(size);
+  buf.writeUInt32BE(16, 0); buf.write('ftypisom', 4, 'latin1');
+  return buf;
+};
+test('Adding a film over 20 MB still adds it and returns one plain hint for phone playback', async () => {
+  const heavy = mp4Stub(21 * 1024 * 1024), light = mp4Stub(20 * 1024 * 1024);
+  const bigModel = Buffer.alloc(21 * 1024 * 1024);
+  bigModel.write('glTF', 0, 'latin1'); bigModel.writeUInt32LE(2, 4); bigModel.writeUInt32LE(bigModel.length, 8);
+  let pieces = 0;
+  const request = async (method, path, body) => {
+    if (path === '/live/settings') return { enabled: true };
+    pieces++;
+    const end = body.offset + Buffer.from(body.data, 'base64').length;
+    const type = body.name.endsWith('.glb') ? 'model' : 'film';
+    return { offset: end, complete: end === body.size, entry: { id: 'e1', type } };
+  };
+  const client = createLiveClient({ request, project: 'alpha', session: 'maker' });
+  const big = await client.run({ action: 'add', id: 'own', name: 'take 1.mp4', data: heavy.toString('base64') });
+  assert.equal(big.complete, true);
+  assert.ok(pieces > 1, 'uploaded all pieces');
+  assert.match(big.hint ?? '', /21 MB/);
+  assert.match(big.hint, /phone/i);
+  assert.match(big.hint, /ffmpeg\b.*-movflags \+faststart/);
+  const small = await client.run({ action: 'add', id: 'own', name: 'ok.mp4', data: light.toString('base64') });
+  assert.equal(small.hint, undefined);
+  const model = await client.run({ action: 'add', id: 'own', name: 'mesh.glb', data: bigModel.toString('base64') });
+  assert.equal(model.hint, undefined);
+  // CLI prints the hint directly for plain `trantor live add`, and keeps valid JSON for `--json`.
+  const lines = [], jsonLines = [];
+  const dir = mkdtempSync(join(root, '.agent-bus-out/live-hint-'));
+  try {
+    const file = join(dir, 'render.mp4'); writeFileSync(file, heavy);
+    assert.equal(await runLive(['add', file, '--id', 'own'], { client, output: s => lines.push(s) }), 0);
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /21 MB/); assert.match(lines[0], /phone/i); assert.match(lines[0], /-movflags \+faststart/);
+    assert.equal(await runLive(['add', file, '--id', 'own', '--json'], { client, output: s => jsonLines.push(s) }), 0);
+    assert.match(JSON.parse(jsonLines[0]).hint, /-movflags \+faststart/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('relay_live MCP add returns the heavy-film hint while still adding the file', { timeout: 30000 }, async () => {
+  mkdirSync(join(root, '.agent-bus-out'), { recursive: true });
+  const dir = mkdtempSync(join(root, '.agent-bus-out/live-mcp-hint-'));
+  let hub, mcp;
+  try {
+    hub = await startTestHub({ dir, env: { RELAY_STORE: 'json', RELAY_AUTH: 'enforce', RELAY_ENROLL: 'tofu' } });
+    const env = drillEnv({ HOME: dir, AGENT_BUS_DIR: join(dir, '.agent-bus'), RELAY_URL: hub.base,
+      RELAY_PROJECT: 'alpha', RELAY_SESSION: 'maker:alpha', RELAY_AGENT: 'maker', CLAUDE_PROJECT_DIR: dir,
+      RELAY_HEARTBEAT_MS: '600000', TRANTOR_NO_UPDATE_CHECK: '1' });
+    mcp = new Client({ name: 'live-hint-test', version: '1' });
+    await mcp.connect(new StdioClientTransport({ command: process.execPath, args: [join(root, 'mcp.mjs')], cwd: dir, env, stderr: 'pipe' }));
+    const started = await mcp.callTool({ name: 'relay_live', arguments: { action: 'start', value: 'Big film', kind: 'media' } });
+    const id = JSON.parse(started.content[0].text).item.id;
+    const film = join(dir, 'heavy.mp4'); writeFileSync(film, mp4Stub(21 * 1024 * 1024));
+    const added = await mcp.callTool({ name: 'relay_live', arguments: { action: 'add', value: film, id } });
+    assert.equal(added.isError, undefined, JSON.stringify(added));
+    const payload = JSON.parse(added.content[0].text);
+    assert.equal(payload.complete, true);
+    assert.equal(payload.entry.type, 'film');
+    assert.match(payload.hint, /21 MB/);
+    assert.match(payload.hint, /phone/i);
+    assert.match(payload.hint, /ffmpeg\b.*-movflags \+faststart/);
+  } finally { await mcp?.close(); await hub?.stop(); rmSync(dir, { recursive: true, force: true }); }
+});

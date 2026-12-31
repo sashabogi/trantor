@@ -79,6 +79,7 @@ async function drill(t, { devices = [], enrollMachine = true } = {}) {
     exec: (file, args) => {
       calls.push([file, ...args]);
       if (file === "xcrun") return { status: 0, stdout: JSON.stringify({ devices: { ios: devices.map(udid => ({ udid, name: `c44-duo${udid.slice(-2)}`, state: "Shutdown", isAvailable: true })) } }) };
+      if (file === "lsof") return { status: 1, stdout: "", stderr: "" };
       if (file === "ps") return { status: 0, stdout: "" };
       return { status: 1, stdout: "", stderr: "not here" };
     },

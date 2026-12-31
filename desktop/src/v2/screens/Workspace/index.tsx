@@ -45,6 +45,7 @@ import { useContainerWidth, useWorkspaceColumns } from "./layoutState";
 import { usePanelSlot } from "../../shell/panelSlots";
 import { layoutOf, useShellMode } from "../../shell/shellMode";
 import { BottomPanel } from "../../ui/BottomPanel";
+import { MINIMA } from "../../ui/layoutAllocator";
 import { Output } from "../../ui/BottomPanel/Output";
 import { Problems } from "../../ui/BottomPanel/Problems";
 import { Terminals } from "../../ui/BottomPanel/Terminals";
@@ -562,16 +563,17 @@ function WorkspaceBody(s: WorkspaceModel) {
 function SessionNavigation(s: WorkspaceModel) {
   const { data, dev, previews, project, seats, selected, focusSeat, layout, pickLayout, crew, mayDo, needs,
     orchestratorLive, wake, onNavigate, tab, selectView, diff, message } = s;
+  const compact = dev || !s.sessionCenter || s.browserFull;
   return (
     <>
       <MapQuestionBar project={project} live={orchestratorLive !== false} visible={!s.docsShown} onNavigate={onNavigate} />
-      <SeatStrip compact={dev} previews={previews} project={project} seats={seats} selectedKey={selected?.key} onSelect={focusSeat} layout={layout} onLayout={pickLayout}
+      <SeatStrip compact={compact} previews={previews} project={project} seats={seats} selectedKey={selected?.key} onSelect={focusSeat} layout={layout} onLayout={pickLayout}
         onBrowser={s.toggleBrowser} browserOpen={s.browserShown}
         liveButton={s.live.supported ? <button className="live-button" aria-label={ringItems(s.live.items).length ? `Live: ${liveLabel(ringItems(s.live.items))}` : "Live"} aria-pressed={s.liveShown} onClick={() => { if (s.liveShown) s.live.close(); else s.live.open(); }}><LiveRing items={s.live.items} size={22} pulseScope={`chat:${project}`} /> Live</button> : undefined} crew={crew} cards={data.cards} mayDo={mayDo} needs={needs} proposals={data.proposals} pendingAsks={data.pendingAsks} seenAt={s.seenAt} />
       {data.error && data.seats !== null && <div role="alert" className="m-5 text-v2-base text-[var(--v2-muted)]">Can't reach the hub. {data.error}</div>}
       {orchestratorLive === false && wake && (
-        <div className="m-5 flex items-center gap-2">
-          <StartOrchestrator project={project} wake={wake} onNavigate={onNavigate} />
+        <div className={compact ? "mx-3 my-2 flex shrink-0 items-center gap-2" : "m-5 flex shrink-0 items-center gap-2"}>
+          <StartOrchestrator project={project} wake={wake} onNavigate={onNavigate} compact={compact} />
           {!s.orchestrator && <OfflineSessions key={project} project={project} />}
         </div>
       )}
@@ -714,7 +716,7 @@ function ProjectWorkspace(props: ScreenProps) {
   const workspaceWidth = useContainerWidth(workspaceRef);
   const sessionVisible = !liveWide && (browserFull || (s.sessionCenter ? !s.browserFull && !s.changesShown : chatCol.shown && !browserFull));
   const livePanel = (
-    <LivePanel key={project} project={project} api={s.live.api} items={s.live.items} area={s.live.area} close={s.live.close}
+    <LivePanel key={project} project={project} api={s.live.api} items={s.live.items} area={s.live.area} allPress={s.live.allPress} close={s.live.close}
       change={patch => { if (patch.view === "browser") s.preview.setOpen(true); s.live.change(patch); }}
       browser={<BrowserTab sidePreview client={client} project={project} previews={s.preview.running} dock={s.preview} sharedPlacement onMaximize={wide => s.live.change({ placement: wide ? "wide" : "side" })} />}
       actions={{ send: async text => {
@@ -744,7 +746,7 @@ function ProjectWorkspace(props: ScreenProps) {
         onOpenRemoteFile={openRemoteFile}
         onOpenFile={openFile} onOpenChange={openChange} onOpenCommit={openCommit} onShownScope={setShownScope}
         selectedPath={openedPath} onOpenConflict={openConflict} onNavigate={onNavigate}
-        view={scmView} onView={setScmView} explorerKey={explorerKey} reviewReader={client} landClient={client} aiClient={client} />}
+        view={scmView} onView={setScmView} explorerKey={explorerKey} reviewReader={client} landClient={client} aiClient={client} client={client} />}
       {browserFull && <aside aria-label="Browser chat" data-browser-chat className="flex min-h-0 min-w-0 shrink-0 flex-col overflow-hidden rounded-lg bg-[var(--v2-panel)]" style={{ width: "clamp(300px, 28%, 420px)" }}>
         <SessionNavigation {...s} />
         <div data-slot="seat" className="flex min-h-0 min-w-0 flex-1 flex-col"><WorkspaceBody {...s} /></div>
@@ -754,6 +756,7 @@ function ProjectWorkspace(props: ScreenProps) {
         {/* #14080: keyed by project so one project never shows another project's shell; shells outlive the panel. */}
         {dev && !browserFull && <BottomPanel project={project} terminal={<Terminals key={project} project={project} />}
           onShowAgent={s.showSession}
+          minContentAbove={s.liveCenter && !liveWide ? MINIMA.live : undefined}
           output={<Output />} problems={<Problems project={project} seat={scope} onOpen={(path, line, column) => bench.openFile(path, scope, line, column)} />} />}
       </div>
       {!browserFull && !liveWide && <WorkspaceRight {...s} />}

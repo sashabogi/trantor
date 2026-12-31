@@ -246,6 +246,7 @@ test("SessionStart: orchestrator gets capacity inventory (fresh project + stale 
         });
       }
       const fixture = mkFixtureCapacity(nowMs);
+      fixture.machines = fixture.machines.map(m => ({ ...m, ts: nowMs, platform: "linux", cpuPct: 20, memPressurePct: 40, memUsed: 40, memTotal: 100, diskFree: 40, diskTotal: 100 }));
       fixture.machines[0].machine = "workstation-a";
       fixture.budgets.snapshots[2].machine = "workstation-a";
       fixture.budgets.providers = fixture.budgets.providers.map(p => (p.machine === "Workstation-A" ? { ...p, machine: "workstation-a" } : p));
@@ -280,50 +281,43 @@ test("SessionStart: orchestrator gets capacity inventory (fresh project + stale 
 
   const freshOrch = await runHook({ TRANTOR_ORCH: proj });
   assert.equal(freshOrch.status, 0, freshOrch.stderr);
-  const resBlock = (freshOrch.ctx.match(/<trantor-resources>\n([\s\S]*?)\n<\/trantor-resources>/) || [])[1] || "";
-  assert.ok(resBlock, `expected <trantor-resources> for fresh orchestrator, got: ${freshOrch.ctx}`);
-  assert.match(resBlock, new RegExp(`No live crew for "${proj}"`));
-  assert.match(resBlock, /Capacity \(hub\):/);
-  assert.match(resBlock, /remotehost \(4\/6 free\):.*codex \(5h 15% used, 7d 20% used\).*kimi \(75% left\).*glm \(88% left\).*`trantor up --machine remotehost codex`/);
-  assert.match(resBlock, /workstation-a \(this machine, 1\/2 free\): claude \(5h 90% used, low\) — `trantor up claude`/);
-  assert.equal(resBlock.includes("full-box"), false);
-  const capLines = resBlock.slice(resBlock.indexOf("Capacity (hub):")).split("\n");
-  assert.ok(capLines.length <= MAX_INVENTORY_LINES, `inventory exceeded ${MAX_INVENTORY_LINES} lines: ${capLines.length}`);
+  assert.ok(freshOrch.ctx.startsWith("<trantor-where-work-runs>\nCoding goes"));
+  const placement = freshOrch.ctx.split("</trantor-where-work-runs>")[0];
+  assert.match(placement, /remotehost \(Linux, 16 cores\): agents, tests, builds, browsers/);
+  assert.match(placement, /trantor run --machine remotehost/);
+  assert.match(placement, /Plans: codex \(5h 5% used\); glm \(88% left\); kimi \(75% left\); claude/);
+  assert.ok(placement.length < 900);
 
   writeFileSync(join(busDir, "crew-windows.txt"), `${proj}\twin\tcodex\tdead-win\n`);
   const staleOrch = await runHook({ TRANTOR_ORCH: proj });
   assert.equal(staleOrch.status, 0, staleOrch.stderr);
   const staleBlock = (staleOrch.ctx.match(/<trantor-resources>\n([\s\S]*?)\n<\/trantor-resources>/) || [])[1] || "";
   assert.match(staleBlock, /stale tracking row\(s\) exist from a prior session/);
-  assert.match(staleBlock, /trantor up --machine remotehost codex/);
+  assert.match(staleOrch.ctx, /trantor run --machine remotehost/);
 
   const seatPrint = await runHook({ CLAUDE_CODE_ENTRYPOINT: "sdk-cli", RELAY_AGENT: "codex" });
   assert.equal(seatPrint.status, 0);
-  assert.equal(seatPrint.ctx.includes("Capacity (hub):"), false);
+  assert.equal(seatPrint.ctx.includes("<trantor-where-work-runs>"), false);
 
   const seatWithLeakedBadge = await runHook({ TRANTOR_ORCH: proj, RELAY_AGENT: "codex" });
   assert.equal(seatWithLeakedBadge.status, 0);
-  assert.equal(seatWithLeakedBadge.ctx.includes("Capacity (hub):"), false);
+  assert.equal(seatWithLeakedBadge.ctx.includes("<trantor-where-work-runs>"), false);
 
   const nonOrch = await runHook({});
   assert.equal(nonOrch.status, 0);
-  assert.equal(nonOrch.ctx.includes("Capacity (hub):"), false);
+  assert.equal(nonOrch.ctx.includes("<trantor-where-work-runs>"), false);
 
   rmSync(join(busDir, "crew-windows.txt"), { force: true });
   const downOrch = await runHook({ TRANTOR_ORCH: proj, RELAY_URL: "http://127.0.0.1:1" });
   assert.equal(downOrch.status, 0, downOrch.stderr);
-  const downBlock = (downOrch.ctx.match(/<trantor-resources>\n([\s\S]*?)\n<\/trantor-resources>/) || [])[1] || "";
-  const downCapLines = downBlock.split("\n").filter(l => l.startsWith("Capacity:"));
-  assert.equal(downCapLines.length, 1, `expected 1 fail-open line, got: ${downBlock}`);
-  assert.match(downCapLines[0], /hub unreachable/);
+  assert.match(downOrch.ctx, /This machine: (free|busy|full)/);
+  assert.match(downOrch.ctx, /trantor capacity/);
 
   mode = "error";
   const errOrch = await runHook({ TRANTOR_ORCH: proj });
   assert.equal(errOrch.status, 0, errOrch.stderr);
-  const errBlock = (errOrch.ctx.match(/<trantor-resources>\n([\s\S]*?)\n<\/trantor-resources>/) || [])[1] || "";
-  const errCapLines = errBlock.split("\n").filter(l => l.startsWith("Capacity:"));
-  assert.equal(errCapLines.length, 1, `expected 1 fail-open line on HTTP 500, got: ${errBlock}`);
-  assert.match(errCapLines[0], /HTTP 500/);
+  assert.match(errOrch.ctx, /This machine: (free|busy|full)/);
+  assert.match(errOrch.ctx, /trantor capacity/);
 });
 
 test("real hub GET /capacity preserves per-machine quota states across snapshots for SessionStart", async (t) => {
@@ -334,7 +328,7 @@ test("real hub GET /capacity preserves per-machine quota states across snapshots
   const post = (path, body) => fetch(`${hub.base}${path}`, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
   });
-  await post("/machines/health", { machine: "remotehost", cpuPct: 12, memUsed: 4e9, memTotal: 16e9, cores: 8 });
+  await post("/machines/health", { machine: "remotehost", platform: "linux", cpuPct: 12, memUsed: 4e9, memTotal: 16e9, cores: 8, memPressurePct: 25, diskFree: 50e9, diskTotal: 100e9 });
   await post("/balances", {
     machine: "remotehost", ts: now - 10_000, by: "remotehost:p",
     balances: [
@@ -369,7 +363,9 @@ test("real hub GET /capacity preserves per-machine quota states across snapshots
   });
   assert.equal(res.status, 0, res.stderr);
   const ctx = JSON.parse(res.stdout || "{}")?.hookSpecificOutput?.additionalContext || "";
-  assert.match(ctx, /remotehost \(0 seats online\): codex \(5h 12% used\), kimi \(80% left\) — `trantor up --machine remotehost codex`/);
+  assert.match(ctx, /remotehost \(Linux, 8 cores\): agents, tests, builds, browsers/);
+  assert.match(ctx, /Start: trantor up --machine remotehost codex \(5h 12% used\)\.\n/);
+  assert.match(ctx, /Plans: codex \(5h 12% used\); kimi \(80% left\)\./);
 });
 
 test("trantor up: out-of-quota and signed-out providers point to the usable machine + command, and fail open when hub is down", async (t) => {

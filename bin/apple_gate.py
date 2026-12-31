@@ -1,4 +1,5 @@
 """One machine-wide slot for a Trantor Xcode or simulator run."""
+from contextlib import contextmanager
 import fcntl
 import json
 import os
@@ -72,7 +73,57 @@ def guarded(tool, args):
     return tool == "xcodebuild"
 
 
-def record_created(udid, name):
+@contextmanager
+def registry_guard(bus):
+    lock = bus / "simulators.write-lock"
+    deadline = time.monotonic() + 2.5
+    token = f"{os.getpid()}-{time.time_ns()}"
+    while True:
+        try:
+            lock.mkdir()
+            (lock / "owner.json").write_text(json.dumps({"pid": os.getpid(), "at": int(time.time() * 1000), "token": token}))
+            break
+        except FileExistsError:
+            try:
+                try:
+                    owner = json.loads((lock / "owner.json").read_text())
+                except (OSError, ValueError):
+                    owner = {}
+                dead = False
+                if isinstance(owner.get("pid"), int) and owner["pid"] > 0:
+                    try:
+                        os.kill(owner["pid"], 0)
+                    except ProcessLookupError:
+                        dead = True
+                    except PermissionError:
+                        pass
+                age = time.time() - (owner.get("at", 0) / 1000 or lock.stat().st_mtime)
+                if dead or age > 30:
+                    stale = lock.with_name(lock.name + "." + token + ".stale")
+                    lock.rename(stale)
+                    import shutil
+                    shutil.rmtree(stale)
+                    continue
+            except OSError:
+                pass
+            if time.monotonic() >= deadline:
+                raise TimeoutError("simulator registry is busy")
+            time.sleep(0.02)
+    try:
+        def still_owner():
+            if json.loads((lock / "owner.json").read_text()).get("token") != token:
+                raise OSError("simulator registry lease expired")
+        yield still_owner
+    finally:
+        try:
+            if json.loads((lock / "owner.json").read_text()).get("token") == token:
+                (lock / "owner.json").unlink()
+                lock.rmdir()
+        except (OSError, ValueError):
+            pass
+
+
+def record_created(udid, name, device_type="", runtime=""):
     # #18948: who made a simulator. The disk janitor deletes only recorded agent-made devices
     # whose card is done or whose seat is gone; unregistered devices are reported, never deleted.
     home = os.environ.get("HOME")
@@ -82,20 +133,31 @@ def record_created(udid, name):
     try:
         bus.mkdir(mode=0o700, exist_ok=True)
         registry, lock = bus / "simulators.json", bus / "simulators.lock"
-        with open(lock, "a", encoding="utf-8") as held:
+        with registry_guard(bus) as still_owner, open(lock, "a", encoding="utf-8") as held:
             fcntl.flock(held, fcntl.LOCK_EX)
             try:
                 data = json.loads(registry.read_text())
             except (OSError, ValueError):
                 data = {}
             row = data.get(udid) if isinstance(data.get(udid), dict) else {}
+            project = os.environ.get("RELAY_PROJECT") or row.get("project") or ""
+            seat = (os.environ.get("RELAY_SESSION") or os.environ.get("TRANTOR_AGENT_IDENTITY") or row.get("seat") or "").split(":")[0]
+            raw_card = os.environ.get("TRANTOR_CARD") or os.environ.get("RELAY_CARD") or row.get("card")
+            card = int(raw_card) if str(raw_card).isdigit() else None
+            claims = [claim for claim in row.get("claims", []) if (claim.get("project"), claim.get("seat"), claim.get("card")) != (project, seat, card)]
+            claims.append({"project": project, "seat": seat, "card": card, "usedAt": int(time.time() * 1000)})
             data[udid] = {
                 **row,
                 "udid": udid,
+                "deviceType": device_type or row.get("deviceType", ""),
+                "runtime": runtime or row.get("runtime", ""),
+                "claims": claims,
+                "releasedAt": None,
+                "cardDone": False,
                 "name": name or row.get("name") or "",
-                "project": os.environ.get("RELAY_PROJECT") or row.get("project") or "",
-                "seat": os.environ.get("RELAY_SESSION") or os.environ.get("TRANTOR_AGENT_IDENTITY") or row.get("seat") or "",
-                "card": os.environ.get("TRANTOR_CARD") or os.environ.get("RELAY_CARD") or row.get("card"),
+                "project": project,
+                "seat": seat,
+                "card": card,
                 "createdAt": row.get("createdAt") or int(time.time() * 1000),
                 "createdByAgent": True,
                 "usedByAgent": True,
@@ -104,9 +166,16 @@ def record_created(udid, name):
             tmp = registry.with_name(registry.name + ".gate-tmp")
             tmp.write_text(json.dumps(data, indent=2) + "\n")
             os.chmod(tmp, 0o600)
+            still_owner()
             os.replace(tmp, registry)
-    except OSError:
-        pass
+    except OSError as error:
+        try:
+            pending = bus / "simulators.pending"
+            pending.mkdir(exist_ok=True)
+            (pending / f"{udid}.json").write_text(json.dumps({"pid": os.getpid(), "at": int(time.time() * 1000)}))
+        except OSError:
+            pass
+        print(f"Warning: simulator ownership pending: {error}; device retained for review", file=sys.stderr)
 
 
 # simctl create [options] <name> <device type> [<runtime>]: the name is the first bare
@@ -126,7 +195,33 @@ def create_name(args):
     return ""
 
 
+def create_spec(args):
+    name = create_name(args)
+    if not name:
+        return ("", "", "")
+    index = args.index(name)
+    values = args[index:index + 3]
+    return tuple((values + ["", "", ""])[:3])
+
+
+def shared_device(device_type, runtime):
+    project = os.environ.get("RELAY_PROJECT")
+    if not project or not device_type or not runtime:
+        return None
+    try:
+        data = json.loads((Path(os.environ["HOME"]) / ".agent-bus" / "simulators.json").read_text())
+        devices = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "--json"], text=True, timeout=5))
+        available = {d["udid"] for rows in devices.get("devices", {}).values() for d in rows if d.get("isAvailable", True)}
+        return next((row for row in data.values() if row.get("createdByAgent") is True and row.get("project") == project
+                     and row.get("deviceType") == device_type and row.get("runtime") == runtime and row.get("udid") in available), None)
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        return None
+
+
 def main(tool, args):
+    command = [tool, *args]
+    if tool == "xcrun" and args[:1] == ["simctl"]:
+        tool, args = "simctl", args[1:]
     path = os.environ.get("PATH", "").split(os.pathsep)
     os.environ["PATH"] = os.pathsep.join(p for p in path if Path(p).resolve() != SHIMS)
     if tool == "simctl" and args[:1] == ["create"]:
@@ -139,11 +234,17 @@ def main(tool, args):
         # Pipe stdout only: the UDID lands in result.stdout while stderr (progress,
         # errors) streams to the caller as it happens — capture_output hid everything
         # until the create finished.
-        result = subprocess.run([tool, *args], text=True, stdout=subprocess.PIPE)
+        name, device_type, runtime = create_spec(args)
+        shared = shared_device(device_type, runtime)
+        if shared:
+            record_created(shared["udid"], shared.get("name", name), device_type, runtime)
+            print(shared["udid"])
+            return 0
+        result = subprocess.run(command, text=True, stdout=subprocess.PIPE)
         sys.stdout.write(result.stdout)
         if result.returncode == 0:
             token = result.stdout.strip().split()[-1] if result.stdout.strip() else ""
-            record_created(token, create_name(args))
+            record_created(token, name, device_type, runtime)
         return result.returncode
     if guarded(tool, args):
         parent = os.environ.pop("TRANTOR_APPLE_PARENT", "")
@@ -154,7 +255,15 @@ def main(tool, args):
         else:
             lock = hold()
             os.set_inheritable(lock.fileno(), True)
-    os.execvp(tool, [tool, *args])
+    if tool == "simctl" and args[:1] == ["boot"] and len(args) == 2:
+        try:
+            data = json.loads((Path(os.environ["HOME"]) / ".agent-bus" / "simulators.json").read_text())
+            row = data.get(args[1], {})
+            if row.get("createdByAgent") is True and row.get("project") == os.environ.get("RELAY_PROJECT"):
+                record_created(args[1], row.get("name", ""), row.get("deviceType", ""), row.get("runtime", ""))
+        except (OSError, ValueError, KeyError):
+            pass
+    os.execvp(command[0], command)
 
 
 if __name__ == "__main__":

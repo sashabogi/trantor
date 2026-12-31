@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { agy, agyTurn } from '../../lib/seat-drivers/agy.mjs';
+import { processedInput, usageTotal } from '../../lib/seat-drivers/records.mjs';
+import { burnVerdict } from '../../lib/burn-guard.mjs';
 import { agyProbe, selectGeminiDriver } from '../../lib/agy-cli.mjs';
 import { discover } from '../../lib/discovery/agy.mjs';
+import { runInContext } from 'node:vm';
+import { createRunnerContext, evalRunTurn, RUN_TURN_SOURCE } from './runner-globals.mjs';
 
 // Counts and event shape transcribed from Google's headless documentation; text is synthetic.
 const events = [
@@ -13,13 +17,78 @@ const events = [
 ];
 const output = events.map(e => JSON.stringify(e)).join('\n');
 
-test('documented stream yields conversation, selected model and per-step usage without counting caches twice', () => {
+test('documented stream yields conversation, selected model and per-step usage with input separate from cache read', () => {
   assert.equal(agy.sessionId({ output }), 'fixture-conversation');
   assert.equal(agy.model({ output }), 'fixture-model');
-  assert.deepEqual(agy.usage({ output }), { input: 2305, output: 589, cacheRead: 8113, cacheWrite: 0 });
+  const u = agy.usage({ output });
+  assert.deepEqual(u, { input: 10418, output: 589, cacheRead: 8113, cacheWrite: 0 });
+  assert.equal(processedInput(u), 18531);
+  assert.equal(usageTotal(u), 19120);
   assert.deepEqual(agy.resumeArgs('fixture-conversation'), ['--conversation', 'fixture-conversation']);
   assert.deepEqual(agy.resumeArgs(''), []);
   assert.equal(agyTurn(output).error, null);
+});
+test('agy 1.6.6 input without cache (cache_read_tokens > input_tokens) is valid; negative numbers and text stay refused', () => {
+  const step = { event: 'step_update', step_update: { step_index: 5, state: 'DONE', step_type: 'agent_response',
+    text_delta: 'Verified.', usage: { input_tokens: 1842, output_tokens: 416, thinking_tokens: 295, cache_read_tokens: 48210, total_tokens: 50468 } } };
+  const result = { event: 'result', result: { conversation_id: 'agy-166-conv', status: 'SUCCESS', response: 'Verified.', num_turns: 1,
+    usage: { input_tokens: 1842, output_tokens: 416, thinking_tokens: 295, cache_read_tokens: 48210, total_tokens: 50468 } } };
+  const want = { input: 1842, output: 416, cacheRead: 48210, cacheWrite: 0 };
+  const fromStep = agy.usage({ output: [events[0], step, result].map(e => JSON.stringify(e)).join('\n') });
+  assert.deepEqual(fromStep, want);
+  assert.equal(processedInput(fromStep), 1842 + 48210);
+  assert.equal(usageTotal(fromStep), 1842 + 416 + 48210);
+  assert.deepEqual(agy.usage({ output: JSON.stringify(result) }), want);
+  const zeroFresh = { event: 'step_update', step_update: { step_index: 6, state: 'DONE', usage: { input_tokens: 0, output_tokens: 12, cache_read_tokens: 48210 } } };
+  assert.deepEqual(agy.usage({ output: JSON.stringify(zeroFresh) }), { input: 0, output: 12, cacheRead: 48210, cacheWrite: 0 });
+  const noCacheKey = { event: 'step_update', step_update: { step_index: 7, state: 'DONE', usage: { input_tokens: 116, output_tokens: 7 } } };
+  assert.deepEqual(agy.usage({ output: JSON.stringify(noCacheKey) }), { input: 116, output: 7, cacheRead: 0, cacheWrite: 0 });
+  const badUsages = [
+    { input_tokens: -1, output_tokens: 10, cache_read_tokens: 0 },
+    { input_tokens: 10, output_tokens: -1, cache_read_tokens: 0 },
+    { input_tokens: 10, output_tokens: 10, cache_read_tokens: -5 },
+    { input_tokens: '1842', output_tokens: 416, cache_read_tokens: 48210 },
+    { input_tokens: 1842, output_tokens: '416', cache_read_tokens: 48210 },
+    { input_tokens: 1842, output_tokens: 416, cache_read_tokens: '48210' },
+    { input_tokens: 1.5, output_tokens: 10, cache_read_tokens: 0 },
+    { input_tokens: 10, output_tokens: 10, cache_read_tokens: null },
+  ];
+  for (const bad of badUsages) {
+    const line = JSON.stringify({ event: 'step_update', step_update: { step_index: 8, state: 'DONE', usage: bad } });
+    assert.equal(agy.usage({ output: line }), null, JSON.stringify(bad));
+    assert.equal(agy.usage({ output: JSON.stringify(step) + '\n' + line }), null, `poisoned: ${JSON.stringify(bad)}`);
+  }
+});
+test('runner records agy 1.6.6 usage on the ledger row and counts it against the card token budget', async t => {
+  const scratch = join(root, '.agent-bus-out');
+  mkdirSync(scratch, { recursive: true });
+  const work = mkdtempSync(join(scratch, 'agy-budget-'));
+  const bus = join(work, '.agent-bus'), bin = join(work, 'bin');
+  mkdirSync(bus);
+  mkdirSync(bin);
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const stream = [
+    { event: 'init', conversation_id: 'agy-166-conv', init: { model: 'gemini-4-neon-high' } },
+    { event: 'step_update', step_update: { step_index: 5, state: 'DONE', step_type: 'agent_response',
+      text_delta: 'Verified.', usage: { input_tokens: 1842, output_tokens: 416, thinking_tokens: 295, cache_read_tokens: 48210, total_tokens: 50468 } } },
+    { event: 'result', result: { conversation_id: 'agy-166-conv', status: 'SUCCESS', response: 'Verified.', num_turns: 1,
+      usage: { input_tokens: 1842, output_tokens: 416, thinking_tokens: 295, cache_read_tokens: 48210, total_tokens: 50468 } } },
+  ].map(e => JSON.stringify(e)).join('\n');
+  writeFileSync(join(bin, 'agy'), `#!/bin/sh\ncat <<'EOF'\n${stream}\nEOF\n`, { mode: 0o755 });
+  const rows = [];
+  const context = createRunnerContext(
+    { work, bus, bin, proj: 'agy-budget', agent: 'gemini', persona: 'gemini', driver: 'agy', maxMs: 5000 },
+    { sessionCard: 19209, telemetry: row => rows.push(row) },
+  );
+  evalRunTurn(context, `const cli = AGY_SEAT_COMMANDS;\n${RUN_TURN_SOURCE}`);
+  await runInContext('runTurn("count agy usage", true)', context);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0].usage, { input: 1842, output: 416, cacheRead: 48210, cacheWrite: 0 });
+  assert.equal(rows[0].tokens, 50468);
+  assert.equal(context.cardTokens, 50468);
+  const burn = burnVerdict({ card: 19209, tokens: context.cardTokens, commits: context.cardCommits, ceiling: 50000, stopped: false });
+  assert.ok(burn, 'card token budget must trip once agy tokens cross the ceiling');
+  assert.match(burn.text, /50468 ≥ 50000/);
 });
 test('resumed result cumulative counters do not bill earlier turns again', () => {
   const resumed = [...events.slice(0, 3), { ...events[3], result: { ...events[3].result, usage: { input_tokens: 999999, output_tokens: 999999 } } }];
@@ -96,7 +165,7 @@ test('roster, provider, driver and resume use the same agy subscription', () => 
   assert.equal(agentForProvider('agy'), 'gemini');
   assert.equal(providerForSpec('gemini'), 'agy');
   assert.match(AGY_SEAT_COMMANDS.firstById, /--conversation \{SID\}/);
-  assert.match(AGY_SEAT_COMMANDS.first, /^agy .*--output-format stream-json/);
+  assert.match(AGY_SEAT_COMMANDS.first, /; agy .*--output-format stream-json/);
   assert.equal(readProviderIdentity({ provider: 'agy', home: '/nonexistent', env: {} }).subject, null);
 });
 test('installer is Google-owned, bounded and failure is propagated', () => {

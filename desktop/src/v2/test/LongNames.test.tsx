@@ -149,8 +149,14 @@ describe("long-name overflow fixtures", () => {
         waiting={Array.from({ length: LONG.counts.waiting }, () => ({ label: LONG.seat, project: LONG.project }))} />
     </>);
     expect(expectEllipsis(LONG.machine).className).toContain("flex-1");
-    const warning = `${LONG.machine} 140%`;
-    expect(expectEllipsis(warning).className).toContain("max-w-[180px]");
+    const barTitle = `${LONG.machine}, very busy, load 140 percent, memory 50 percent`;
+    expect(expectEllipsis(barTitle).className).toContain("max-w-[140px]");
+    const barSign = host.querySelector<HTMLElement>("[data-bar-machine]");
+    expect(barSign?.getAttribute("title")).toBe(barTitle);
+    expect(barSign?.getAttribute("aria-label")).toBe(barTitle);
+    const metric = barSign?.querySelector<HTMLElement>("[data-bar-machine-metric]");
+    expect(metric?.textContent).toBe("140%");
+    expect(metric?.className).toContain("shrink-0");
     const waiting = host.querySelector<HTMLElement>("[data-bar-waiting]");
     expect(waiting?.querySelector("[data-count]")?.textContent).toBe(String(LONG.counts.waiting));
     expect(waiting?.className).toContain("gap-[6px]");

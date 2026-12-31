@@ -116,7 +116,7 @@ test("a real runner line carries the main checkout, matched inside the scan's ho
 test("use counts the newest of the record, simctl lastBootedAt and the device folder", t => {
   const registry = { [AGENT_UDID]: { udid: AGENT_UDID, name: "c44-duo", project: "demo", seat: "codex-live", card: 18900, createdByAgent: true, usedByAgent: true, createdAt: idle(20), lastUsedAt: idle(5), cardDone: true } };
   // simctl lastBootedAt is newer than the record.
-  const booted = fixture(t, { devices: { [AGENT_UDID]: { name: "c44-duo", lastBootedAt: new Date(idle(1)).toISOString() } }, registry });
+  const booted = fixture(t, { devices: { [AGENT_UDID]: { name: "c44-duo", lastBootedAt: new Date(idle(0.5)).toISOString() } }, registry });
   assert.equal(scanSimulators(booted.d).plan.length, 0);
   // The data folder was touched after the record (xcodebuild ran without a gate boot).
   const touched = fixture(t, { devices: { [AGENT_UDID]: { name: "c44-duo" } }, registry });
@@ -134,7 +134,7 @@ test("no use readable anywhere keeps the device", t => {
 });
 
 test("fresh use keeps the device; a booted device is never planned", t => {
-  const registry = { [AGENT_UDID]: { udid: AGENT_UDID, name: "c44-duo", project: "demo", seat: "codex-live", card: 18900, createdByAgent: true, usedByAgent: true, createdAt: idle(20), lastUsedAt: idle(2), cardDone: true } };
+  const registry = { [AGENT_UDID]: { udid: AGENT_UDID, name: "c44-duo", project: "demo", seat: "codex-live", card: 18900, createdByAgent: true, usedByAgent: true, createdAt: idle(20), lastUsedAt: idle(0.5), cardDone: true } };
   const fresh = fixture(t, { devices: { [AGENT_UDID]: { name: "c44-duo" } }, registry });
   assert.equal(scanSimulators(fresh.d).plan.length, 0);
   const bootedRegistry = { ...registry, [AGENT_UDID]: { ...registry[AGENT_UDID], lastUsedAt: idle(30) } };

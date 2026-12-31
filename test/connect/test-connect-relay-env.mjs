@@ -253,6 +253,26 @@ process.exit(result.status ?? 1);
   rmSync(t.work, { recursive: true, force: true });
 }
 
+// 12. #19110: agy creates a 0-byte ~/.gemini/config/mcp_config.json on a fresh machine; empty or
+// whitespace-only JSON configs must count as {} and be wired, while corrupt JSON stays skipped.
+for (const [label, body] of [["0-byte", ""], ["whitespace-only", "  \n\t \n"]]) {
+  const t = setup(["agy"], {}, { ".gemini/config/mcp_config.json": body });
+  const r = t.run();
+  const env = relayEnvOf(t.home, ".gemini/config/mcp_config.json");
+  ok(`agy wires a ${label} mcp_config.json instead of skipping it`,
+    r.status === 0 && /agy\s+wired\b/.test(r.stdout) && env?.RELAY_AGENT === "gemini" && env?.RELAY_URL === PIN,
+    JSON.stringify({ stdout: r.stdout, env }));
+  rmSync(t.work, { recursive: true, force: true });
+}
+{
+  const t = setup(["agy"], {}, { ".gemini/config/mcp_config.json": "{not json" });
+  const r = t.run();
+  ok("a genuinely corrupt mcp_config.json is still skipped untouched",
+    r.status === 0 && /agy\s+unparseable, skipped/.test(r.stdout) && readFileSync(join(t.home, ".gemini/config/mcp_config.json"), "utf8") === "{not json",
+    r.stdout);
+  rmSync(t.work, { recursive: true, force: true });
+}
+
 function relayCommand(home, rel, key = "mcpServers") {
   try { return JSON.parse(readFileSync(join(home, rel), "utf8"))?.[key]?.relay?.args?.[0] || ""; } catch { return ""; }
 }

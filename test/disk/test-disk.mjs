@@ -58,28 +58,28 @@ try {
   // #11486 scratch: the contract's three shapes — an OLD entry, a FRESH one, and an OLD
   // one in a LIVE seat (only the first is ever removed). The live seat's entry is
   // deliberately backdated: liveness, not age, is what must protect it.
-  mkdirSync(join(dead, ".agent-bus-out", "old-entry", "deep"), { recursive: true });
-  writeFileSync(join(dead, ".agent-bus-out", "old-entry", "deep", "gate.json"), "g".repeat(512));
+  mkdirSync(join(dead, ".agent-bus-out", "target", "deep"), { recursive: true });
+  writeFileSync(join(dead, ".agent-bus-out", "target", "deep", "gate.json"), "g".repeat(512));
   mkdirSync(join(dead, ".agent-bus-out", "fresh-entry"), { recursive: true });
   writeFileSync(join(dead, ".agent-bus-out", "fresh-entry", "now.txt"), "n");
   mkdirSync(join(dead, ".scratch"), { recursive: true });
-  writeFileSync(join(dead, ".scratch", "old-note.txt"), "o".repeat(256));
-  writeFileSync(join(dead, ".scratch", "recent.txt"), "r");
-  mkdirSync(join(live, ".agent-bus-out", "old-but-live"), { recursive: true });
-  writeFileSync(join(live, ".agent-bus-out", "old-but-live", "evidence.txt"), "l");
-  mkdirSync(join(stampLive, ".agent-bus-out", "old-but-fresh-stamp"), { recursive: true });
-  writeFileSync(join(stampLive, ".agent-bus-out", "old-but-fresh-stamp", "midturn.bin"), "m");
-  mkdirSync(join(stamped, ".agent-bus-out", "stale-stamp-scratch"), { recursive: true });
-  writeFileSync(join(stamped, ".agent-bus-out", "stale-stamp-scratch", "junk.bin"), "s".repeat(128));
+  writeFileSync(join(dead, ".scratch", "old-artifact.o"), "o".repeat(256));
+  writeFileSync(join(dead, ".scratch", "recent.o"), "r");
+  mkdirSync(join(live, ".agent-bus-out", "target"), { recursive: true });
+  writeFileSync(join(live, ".agent-bus-out", "target", "evidence.txt"), "l");
+  mkdirSync(join(stampLive, ".agent-bus-out", "target"), { recursive: true });
+  writeFileSync(join(stampLive, ".agent-bus-out", "target", "midturn.bin"), "m");
+  mkdirSync(join(stamped, ".agent-bus-out", "target"), { recursive: true });
+  writeFileSync(join(stamped, ".agent-bus-out", "target", "junk.bin"), "s".repeat(128));
   // backdate everything deletable EXCEPT the live seat's fresh .next
   for (const p of [join(dead, ".next"), join(dead, "target"), join(tracked, ".next"),
-    join(stamped, ".next"), join(stampLive, ".next"), join(dead, ".agent-bus-out", "old-entry"),
-    join(dead, ".scratch", "old-note.txt"), join(live, ".agent-bus-out", "old-but-live"),
-    join(stamped, ".agent-bus-out", "stale-stamp-scratch"),
-    join(stampLive, ".agent-bus-out", "old-but-fresh-stamp")]) ageTree(await import("node:fs"), p, OLD);
+    join(stamped, ".next"), join(stampLive, ".next"), join(dead, ".agent-bus-out", "target"),
+    join(dead, ".scratch", "old-artifact.o"), join(live, ".agent-bus-out", "target"),
+    join(stamped, ".agent-bus-out", "target"),
+    join(stampLive, ".agent-bus-out", "target")]) ageTree(await import("node:fs"), p, OLD);
   // "fresh" means NOW on the FIXED clock: real creation time drifts stale against it
   for (const p of [join(dead, ".agent-bus-out", "fresh-entry"), join(dead, ".agent-bus-out", "fresh-entry", "now.txt"),
-    join(dead, ".scratch", "recent.txt"), join(live, ".next")]) ageTree(await import("node:fs"), p, NOW);
+    join(dead, ".scratch", "recent.o"), join(live, ".next")]) ageTree(await import("node:fs"), p, NOW);
   mkdirSync(join(HOME, ".agent-bus"), { recursive: true });
   writeFileSync(join(HOME, ".agent-bus", "crew-windows.txt"), "proj\therdr\tstamp-live-seat\tp1\n");
   // A stamp is not crew liveness, even when it is fresh.
@@ -131,7 +131,7 @@ try {
   const removed = [];
   const remove = (p, opts) => { removed.push(p); rmSync(p, opts); };
   // cwds injected: no test reads the machine's process cwds (the runner's TMPDIR itself lives under .agent-bus-out)
-  const d = { exec, remove, home: HOME, now: NOW, cwds: () => ["/"],
+  const d = { exec, remove, home: HOME, referenceText: new Map([["proj", ""], ["trantor", ""]]), now: NOW, cwds: () => ["/"],
     fs: { ...fs, statfsSync: () => ({ bsize: 1024 ** 3, blocks: 500, bavail: 42 }) } };
 
   // ---- report mode: the plan is built, nothing is deleted ----
@@ -159,22 +159,22 @@ try {
     planPaths.includes(join(stamped, ".next")), JSON.stringify(planPaths));
   ok("git-tracked target is never planned", !planPaths.some((p) => p === join(tracked, "target")));
   ok("unowned sessions stay", !planSessions.length, JSON.stringify(planSessions));
-  ok("a mixed drill directory keeps fresh entries", scratchPaths.includes(join(dead, ".agent-bus-out", "old-entry")));
-  ok("the dead seat's OLD scratch FILE is planned", scratchPaths.includes(join(dead, ".scratch", "old-note.txt")), JSON.stringify(scratchPaths));
-  ok("the recent scratch file is never planned", !scratchPaths.includes(join(dead, ".scratch", "recent.txt")));
+  ok("a mixed drill directory keeps fresh entries", scratchPaths.includes(join(dead, ".agent-bus-out", "target")));
+  ok("the dead seat's OLD scratch FILE is planned", scratchPaths.includes(join(dead, ".scratch", "old-artifact.o")), JSON.stringify(scratchPaths));
+  ok("the recent scratch file is never planned", !scratchPaths.includes(join(dead, ".scratch", "recent.o")));
   ok("the LIVE seat's old scratch entry is never planned — liveness outranks age",
     !scratchPaths.some((p) => p.startsWith(live)), JSON.stringify(scratchPaths));
   ok("the .scratch dir itself is never planned, only entries inside", !scratchPaths.includes(join(dead, ".scratch")));
   ok("session inside a live seat worktree is KEPT with a reason", report.kept.some((k) => k.path === live && /ses_livewt/.test(k.reason)));
   ok("live seat .next listed as KEPT", report.kept.some((k) => k.path === join(live, ".next")));
   ok("#12268: a crew state row alone no longer protects a seat's build or drill output",
-    report.plan.some((p) => p.path === join(stampLive, ".next")) && report.plan.some((p) => p.path === join(stampLive, ".agent-bus-out")),
+    report.plan.some((p) => p.path === join(stampLive, ".next")) && report.plan.some((p) => p.path === join(stampLive, ".agent-bus-out", "target")),
     JSON.stringify(report.plan.filter((p) => String(p.path || "").startsWith(stampLive))));
   ok("live seat's old scratch is KEPT (ps liveness)",
-    report.kept.some((k) => k.path === join(live, ".agent-bus-out", "old-but-live") && /live crew processes/.test(k.reason)));
+    report.kept.some((k) => k.path === join(live, ".agent-bus-out", "target") && /live crew processes/.test(k.reason)));
   ok("tracked target listed as KEPT", report.kept.some((k) => k.path === join(tracked, "target") && /git-tracked/.test(k.reason)));
   ok("fresh scratch listed as KEPT with its age reason",
-    report.kept.some((k) => k.path === join(dead, ".scratch", "recent.txt") && /touched within/.test(k.reason)));
+    report.kept.some((k) => k.path === join(dead, ".scratch", "recent.o") && /recently used/.test(k.reason)));
   ok("unavailable simulators counted from simctl output", report.simulators.unavailable === 2 && report.simulators.available);
   ok("unowned simulators stay", !report.plan.some(p => p.type === "simulators"));
   ok("HF model sizes resolve snapshot symlinks to the blobs, deduped",
@@ -193,8 +193,8 @@ try {
   const human = formatHuman(report);
   ok("drill: free space, category sizes and the exact deletion list print", human.includes("free of") && human.includes("safe tier would delete") && human.includes("dead-seat"));
   ok("drill: scratch DELETE lines carry their bytes",
-    human.includes(`DELETE 512 B ${join(dead, ".agent-bus-out", "old-entry")}`)
-    && human.includes(`DELETE 256 B ${join(dead, ".scratch", "old-note.txt")}`),
+    human.includes(`DELETE 512 B ${join(dead, ".agent-bus-out", "target")}`)
+    && human.includes(`DELETE 256 B ${join(dead, ".scratch", "old-artifact.o")}`),
     human.split("\n").filter((l) => l.includes("DELETE")).join(" | "));
   ok("drill: KEPT lines carry their reasons", /KEPT: .*live crew processes/.test(human) && /KEPT: .*git-tracked/.test(human));
   ok("drill: KEPT lines name the path, same as DELETE", human.includes(`KEPT: live-seat:proj has live crew processes  ${join(live, ".next")}`));
@@ -210,11 +210,11 @@ try {
     && !existsSync(join(tracked, ".next"))
     && existsSync(join(live, ".next")) && existsSync(join(tracked, "target")));
   ok("clean removed only the OLD scratch entries",
-    existsSync(join(dead, ".agent-bus-out", "fresh-entry")) && !existsSync(join(dead, ".agent-bus-out", "old-entry")) && !existsSync(join(dead, ".scratch", "old-note.txt"))
-    && !existsSync(join(stamped, ".agent-bus-out"))
-    && existsSync(join(dead, ".scratch", "recent.txt"))
-    && existsSync(join(live, ".agent-bus-out", "old-but-live"))
-    && !existsSync(join(stampLive, ".agent-bus-out")) && !existsSync(join(stampLive, ".next")));
+    existsSync(join(dead, ".agent-bus-out", "fresh-entry")) && !existsSync(join(dead, ".agent-bus-out", "target")) && !existsSync(join(dead, ".scratch", "old-artifact.o"))
+    && !existsSync(join(stamped, ".agent-bus-out", "target"))
+    && existsSync(join(dead, ".scratch", "recent.o"))
+    && existsSync(join(live, ".agent-bus-out", "target"))
+    && !existsSync(join(stampLive, ".agent-bus-out", "target")) && !existsSync(join(stampLive, ".next")));
   ok("every removal path was asserted under the temp HOME", removed.length === before + 9 && removed.every((p) => p.startsWith(HOME)));
   ok("never bulk delete simulators", !calls.some((c) => c.join(" ") === "xcrun simctl delete unavailable"));
   ok("unowned session stays", !calls.some((c) => c.join(" ") === "opencode session delete ses_old"));

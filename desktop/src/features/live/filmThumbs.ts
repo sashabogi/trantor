@@ -43,7 +43,7 @@ let last: Promise<unknown> = Promise.resolve();
 /** Films are large, so they load one after the other, and only while somebody still wants them. */
 export function filmUrl(api: LiveApi, project: string, item: string, entry: LiveEntry, wanted: () => boolean) {
   const files = new LiveFiles(api.file, undefined, whenInSight);
-  const url = last.then(() => wanted() ? files.get(project, item, entry) : '');
+  const url = last.then(() => wanted() ? files.getPlayable(project, item, entry, { stopAtPlayable: true }) : '');
   last = url.catch(() => {});
   return { url, dispose: () => files.dispose() };
 }

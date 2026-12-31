@@ -238,3 +238,37 @@ it("comes before an open review too, and before the Developer layout's centre", 
   await show(); await settle(); expect(host.querySelector("[data-workspace]")?.getAttribute("data-layout")).toBe("developer");
   await rail(); expect(host.querySelectorAll('section[aria-label="Live"]')).toHaveLength(1);
 });
+it("opens the project's whole finished list from the eye's more button, not the grouped overview (#19103)", async () => {
+  library = true;
+  rows = Array.from({ length: 30 }, (_, i) => ({ ...make(`poster-${i + 1}`), kind: "media" as const, state: "done" as const, endedAt: Date.now() - i * 60_000 }));
+  await show(); await settle();
+  await act(async () => revealLive("alpha", undefined, true)); await settle();
+  expect(live().querySelectorAll(".live-library-body li")).toHaveLength(30);
+  expect(live().querySelector(".live-all")).toBeNull();
+  await say("Everything in alpha"); await settle();
+  expect(live().querySelectorAll(".live-library-body li")).toHaveLength(5);
+  expect(live().querySelector(".live-all")?.textContent?.trim()).toBe("25 more");
+  await act(async () => revealLive("alpha", undefined, true)); await settle();
+  expect(live().querySelectorAll(".live-library-body li")).toHaveLength(30);
+});
+it.each(["developer", "mixed"] as const)("in %s layout at 1024 x 680 gives Live at least 320px above the bottom panel (#19103)", async mode => {
+  rows = [films()];
+  localStorage.setItem(MODE_KEY, mode);
+  localStorage.setItem("trantor.v2.bottomPanel.open", "true");
+  // SAFETY: BottomPanel reads only height from getBoundingClientRect in this layout check.
+  const box = (height: number, width: number) => ({ height, width } as DOMRect);
+  const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (this.getAttribute("data-region") === "center") return box(558, 372);
+    if (this.hasAttribute("data-center-tabs")) return box(36, 372);
+    return box(0, 0);
+  });
+  try {
+    await show(); await settle();
+    const bottomHeight = () => Number(host.querySelector('[aria-label="Resize bottom panel"]')?.getAttribute("aria-valuenow"));
+    expect(bottomHeight()).toBe(220);
+    await rail("storm");
+    expect(558 - 6 - bottomHeight() - 36).toBeGreaterThanOrEqual(320);
+    await click("Close Live"); await settle();
+    expect(bottomHeight()).toBe(220);
+  } finally { rect.mockRestore(); }
+});

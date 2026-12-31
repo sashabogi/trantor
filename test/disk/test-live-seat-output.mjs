@@ -43,12 +43,12 @@ function fixture(t, { lsof } = {}) {
     plainOld: mk(old, ".agent-bus-out", "notes"),
   };
   made.d = {
-    fs, home, now: NOW, worktreesRoot: null,
+    fs, home, referenceText: new Map([["demo", ""]]), now: NOW, worktreesRoot: null,
     remove: (p, o) => fs.rmSync(p, o),
     exec: (file, args) => {
       if (file === "ps") return { status: 0, stdout: "" };
       if (file === "git") return { status: 0, stdout: "" };
-      // xcodebuild holds FILES open, not just a cwd: lsof +D is the check.
+      // The snapshot includes open files, not just process working directories.
       if (file === "lsof") return lsof ? lsof(args.at(-1)) : { status: 1, stdout: "" };
       return { status: 1, stdout: "" };
     },
@@ -81,7 +81,7 @@ test("a live seat surrenders only idle .agent-bus-out build output", t => {
 
 test("an open file keeps the output, both in scan and at removal time", async t => {
   const made = fixture(t);
-  const openWatched = (path) => String(path).startsWith(made.watchedDerived) ? { status: 0, stdout: "4242\n" } : { status: 1, stdout: "" };
+  const openWatched = () => ({ status: 0, stdout: `p4242\nn${made.watchedDerived}/blob.bin\n` });
   const d = { ...made.d, exec: (file, args) => file === "lsof" ? openWatched(args.at(-1)) : made.d.exec(file, args), cwds: () => [join(made.wt, "src")] };
   const scan = scanNestedBuildOutput(d);
   assert.ok(!scan.plan.some(p => p.path === made.watchedDerived));
@@ -101,7 +101,7 @@ test("unreadable lsof keeps a live seat's output — scan and removal refuse to 
   const d = { ...made.d, cwds: () => [join(made.wt, "src")] };
   const scan = scanNestedBuildOutput(d);
   assert.equal(scan.plan.length, 0, "nothing in a live seat is planned on a blind lsof");
-  assert.ok(scan.kept.some(k => /lsof/.test(k.reason)), JSON.stringify(scan.kept));
+  assert.ok(scan.kept.some(k => /cannot read open files/.test(k.reason)), JSON.stringify(scan.kept));
   const victim = { type: "build-output", path: made.idleDerived, worktree: made.wt, project: "demo", seat: "live-seat", bytes: 64 };
   const results = await runClean({ plan: [victim] }, d);
   assert.equal(results[0].ok, false);

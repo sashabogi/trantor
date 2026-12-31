@@ -16,6 +16,7 @@ import { Section } from "../../ui/Section";
 import { MachineAbout, MachineRowLine } from "./MachineAbout";
 import { MachineAccounts } from "./MachineAccounts";
 import { MachineAddProjects } from "./MachineAddProjects";
+import { MachineStateWord } from "../../ui/MachineStateWord";
 import { StandingChip } from "./MachineBits";
 import { MachineLogin } from "./MachineLogin";
 import { MachineProjects } from "./MachineProjects";
@@ -71,7 +72,7 @@ export function MachineDetail({ machine, detail, report, task, flow, busy, setti
     <Button variant="danger" disabledReason={busy ? "Wait for the current task" : null} disabledReasonPlacement="tooltip" onClick={onRemove}>Remove</Button>
   </MachineRowLine>;
   return <div data-machine-page={machine.label} className="flex flex-col gap-4">
-    <MachinePageHead title={name} sub={show ? machineFacts(show) : ""} chip={<StandingChip standing={now} />} onBack={onBack} onRename={() => setRenaming(true)} />
+    <MachinePageHead title={name} sub={show ? machineFacts(show) : ""} chip={<><StandingChip standing={now} report={report} />{report?.ts && now !== "silent" && <MachineStateWord machine={report} />}</>} onBack={onBack} onRename={() => setRenaming(true)} />
     {!show && !detail?.error && <p role="status" className="m-0 text-v2-body text-[var(--v2-muted)]">Checking this machine…</p>}
     {detail?.error && <ErrorState title="Couldn't check this machine" detail={detail.error} onRetry={onCheck} />}
     {show && !show.answering && !gitMissing && <div className="rounded-xl border border-[var(--v2-edge)] bg-[var(--v2-panel)] px-[14px] py-3">

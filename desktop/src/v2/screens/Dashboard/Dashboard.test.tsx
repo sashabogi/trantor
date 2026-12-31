@@ -83,18 +83,22 @@ describe("Dashboard", () => {
     expect(host.querySelector('ol[aria-label="Priority order"]')?.textContent).not.toContain("Set deadline");
   });
 
-  // #14516 follow-up: the right-hand panel listed only remotehost (the one health beat) while Agents > Machines
-  // also listed this Mac, where a live seat runs. Both read machineRows now.
+  // The right-hand panel and Agents > Machines both read machineRows.
   it("lists the same machines Agents > Machines does, this Mac included", async () => {
     // SAFETY: BODIES above seeds "/peers" with a { peers } body.
     const peers = BODIES.get("/peers") as { peers: object[] };
     BODIES.set("/peers", { peers: [...peers.peers,
       { session: "MacBook-Example:trantor", project: "trantor", status: "working", lastSeen: now, online: true, model: "claude-opus-5-5" }] });
-    try { await mount(); } finally { BODIES.set("/peers", peers); }
+    const health = BODIES.get("/machines/health");
+    BODIES.set("/machines/health", { staleAfterMs: 90_000, machines: [
+      { machine: "MacBook-Example", cpuPct: 8, memUsed: 35, memTotal: 63, diskFree: 4 * 2 ** 30, diskTotal: 100 * 2 ** 30, ts: now },
+      { machine: "remotehost", cpuPct: 8, memUsed: 35, memTotal: 63, ts: now }] });
+    try { await mount(); } finally { BODIES.set("/peers", peers); BODIES.set("/machines/health", health); }
     const panel = host.querySelector('[aria-label="Machines and system"]');
     const names = [...(panel?.querySelectorAll("[data-machine]") ?? [])].map(e => e.getAttribute("data-machine"));
     expect(names).toEqual(["MacBook-Example", "remotehost"]);
     expect(panel?.querySelector('[data-machine="MacBook-Example"]')?.textContent).toContain("1 seat");
+    expect(panel?.querySelector('[data-machine="MacBook-Example"] [data-machine-disk="full"]')?.textContent).toContain("4.0 GB free, 4%");
     expect(panel?.querySelector('[data-machine="remotehost"]')?.textContent).toContain("Load");
   });
 

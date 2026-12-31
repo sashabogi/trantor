@@ -16,7 +16,7 @@ function fixture(t) {
 }
 
 const options = {
-  candidates: () => [], host: "studio-mac", hub: "https://hub.invalid/", config: { machineLabel: "studio" },
+  refresh: async () => {}, candidates: () => [], host: "studio-mac", hub: "https://hub.invalid/", config: { machineLabel: "studio" },
   os: { cpus: () => [1, 2], loadavg: () => [1], totalmem: () => 1024, freemem: () => 256 },
 };
 
@@ -205,3 +205,25 @@ for (const name of ["studio-mac:demo", "human", "operator"]) {
     assert.equal(readFileSync(join(bus, "machine-heartbeat.ok"), "utf8"), "demo");
   });
 }
+
+test('heartbeat refresh signs capacity reads, saves facts and refreshes only every three minutes', async t => {
+  const { refreshWorkCapacity } = await import('../../lib/machine-heartbeat.mjs');
+  const { readWorkCapacity } = await import('../../lib/work-capacity-cache.mjs');
+  const { bus } = fixture(t);
+  const identity = generate(), now = Date.now();
+  let requests = 0;
+  const args = { project: 'demo', hub: 'https://hub.invalid/', bus, identity, now,
+    request: async (url, init) => {
+      requests++;
+      assert.equal(url.pathname + url.search, '/capacity?project=demo');
+      assert.equal(verifyRequest({ ...init, path: url.pathname + url.search }).pubkey, identity.pubkey);
+      return Response.json({ machines: [{ machine: 'box', ts: now }], budgets: { providers: [{ provider: 'codex', remainingPct: 80 }] } });
+    } };
+  await refreshWorkCapacity(args);
+  assert.equal(readWorkCapacity(bus, 'demo', args.hub).capacity.budgets.providers[0].remainingPct, 80);
+  await refreshWorkCapacity({ ...args, now: now + 120000 });
+  assert.equal(requests, 1);
+  await refreshWorkCapacity({ ...args, now: now + 180000 });
+  assert.equal(requests, 2);
+  assert.equal(readWorkCapacity(bus, 'demo', 'https://different.invalid'), null);
+});

@@ -103,7 +103,9 @@ assert seen["stdout"] == subprocess.PIPE, "only stdout is piped, so the UDID is 
 registry = json.loads((Path(sys.argv[1]) / ".agent-bus" / "simulators.json").read_text())
 row = registry[NEW_UDID]
 assert row["name"] == "my-device", row
-assert row["seat"] == "worker:demo", row
+assert row["seat"] == "worker", row
+assert row["claims"][0]["seat"] == "worker", row
+assert row["claims"][0]["project"] == "gate-demo", row
 assert row["createdByAgent"] is True, row
 assert row["project"] == "gate-demo", row
 `;

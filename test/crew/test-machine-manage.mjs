@@ -204,16 +204,22 @@ test("bytes stays null when the size cannot be measured", async t => {
   assert.deepEqual(rows, [{ project: "alpha", bytes: null, copy: "ok" }]);
 });
 
-test("machine projects answers for 100 projects within seconds", async t => {
+// Wall time failed on a busy machine (#19109). What keeps 100 projects quick is few probes, several at once.
+test("machine projects sizes 100 projects with two probes each, eight at a time", async t => {
   const names = Array.from({ length: 100 }, (_, n) => `bulk-${String(n).padStart(3, "0")}`);
   const w = await sizedWorld(t, names);
-  const started = Date.now();
-  const rows = await localProjectRows({ env: w.env, config: w.config });
-  const elapsed = Date.now() - started;
+  let probes = 0, running = 0, most = 0;
+  const git = async args => {
+    probes++;
+    most = Math.max(most, ++running);
+    try { return await runCommand("git", args, { env: w.env, timeout: 30_000 }); }
+    finally { running--; }
+  };
+  const rows = await localProjectRows({ env: w.env, config: w.config, git });
   assert.equal(rows.length, 100);
   assert(rows.every(row => row.copy === "ok"), "every bulk project sized");
-  assert(elapsed < 5000, `sizing 100 projects took ${elapsed}ms`);
-  console.log(`100 projects sized in ${elapsed}ms`);
+  assert.equal(probes, 200, "two git probes per project");
+  assert.equal(most, 8, "eight probes at a time");
 });
 
 test("machine projects --for reads there from the machine's own list, one call", async t => {
