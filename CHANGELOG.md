@@ -10,9 +10,9 @@ The desktop app shows its own section in "What's new" after an update, and every
 - A chat stays with its session. If Trantor can't reach it for a moment, the chat says so, keeps trying and catches up by itself.
 - Live shows a picture for everything that has one, and says how many more things a group holds. What you've approved comes first.
 - A big film says that it's loading and how far it is, instead of looking broken.
-- This needs CLI 0.18.303.
+- This needs CLI 0.18.304.
 
-## CLI 0.18.303 (2026-12-31)
+## CLI 0.18.304 (2026-12-31)
 
 - The disk cleaner never deletes films, pictures of yours, sounds, 3D files or documents. Before its first run it tells each project what it would remove and waits a day. After a task it clears only what can be built again.
 - An agent that hears "too many requests" waits a few minutes and goes on by itself, as long as its plan has room.
