@@ -84,7 +84,8 @@ test('Mac available space includes purgeable; fallback and snapshot listing neve
   const { availableDisk, snapshotCount, diskPressure, outputIdle } = await import('../../lib/disk-space.mjs');
   const io = { statfsSync: () => ({ bavail: 4, blocks: 100, bsize: 1 }) };
   const calls = [];
-  const run = (file, args) => { calls.push([file, args]); return file === 'osascript' ? '24' : 'com.apple.TimeMachine.one\ncom.apple.TimeMachine.two\n'; };
+  // The system's own helper by its full path: a program of the same name earlier in PATH is never started.
+  const run = (file, args) => { calls.push([file, args]); return file === '/usr/bin/osascript' ? '24' : 'com.apple.TimeMachine.one\ncom.apple.TimeMachine.two\n'; };
   assert.deepEqual(availableDisk('/Users/test', { io, platform: 'darwin', run }), { free: 24, total: 100, physicalFree: 4, purgeable: 20 });
   assert.equal(availableDisk('/Users/test', { io, platform: 'darwin', run: () => { throw Error('timeout'); } }).free, 4);
   assert.equal(snapshotCount({ platform: 'darwin', run }), 2);
