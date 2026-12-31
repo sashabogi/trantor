@@ -390,6 +390,19 @@ describe("a big project, and a map that is there before its run is through", () 
     await act(async () => { const select = host.querySelector("select"); if (select) { select.value = "kimi"; select.dispatchEvent(new Event("change", { bubbles: true })); } });
     expect(host.textContent).toContain("An agent describes the 123 most used of 3,149 files.");
   });
+  const EMPTIED = { files: 3149, tokens: 398_535, with: null, plan: null, possible: ["claude" as const, "codex" as const, "kimi" as const], low: (["claude", "kimi"] as const).map(plan => ({ plan, left: 3, at: null })) };
+  const choose = (plan: string) => act(async () => { const select = host.querySelector("select"); if (select) { select.value = plan; select.dispatchEvent(new Event("change", { bubbles: true })); } });
+  it("speaks of no signed-out plan while none is chosen", async () => {
+    await show(fake(async () => ({ ...NONE, saved: "claude", estimate: { ...EMPTIED, available: ["claude", "kimi"] } })));
+    expect(host.querySelector("select")?.value).toBe(""); expect(host.textContent).not.toContain("isn't signed in on this Mac");
+    await choose("codex"); expect(host.textContent).toContain("Codex isn't signed in on this Mac.");
+  });
+  it.each([{ codex: 79, claude: 200 }, undefined])("says no plan's number of described files while none is chosen (%o)", async describesByPlan => {
+    await show(fake(async () => ({ ...NONE, saved: "claude", estimate: { ...EMPTIED, describes: 79, describesByPlan, available: ["claude", "codex", "kimi"] } })));
+    expect(host.querySelector("select")?.value).toBe(""); expect(host.textContent).not.toContain("79");
+    expect(host.textContent).toContain("An agent describes the most used of 3,149 files. The others are shown with their name.");
+    await choose("codex"); expect(host.textContent).toContain("the 79 most used of 3,149 files");
+  });
   it.each([undefined, null, 3149])("says all files are read when all are described (%s)", async describes => {
     await show(fake(async () => big(describes)));
     expect(host.textContent).toContain("an agent reads 3,149 files once."); expect(host.textContent).not.toContain("most used");

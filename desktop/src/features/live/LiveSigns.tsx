@@ -1,5 +1,5 @@
 import { watchProjectSign } from "./projectSign";
-import { writeSideArea } from "./sideArea";
+import { pressLive, writeSideArea } from "./sideArea";
 import { useLivePreferences } from "./preferences";
 import { useEffect, useMemo, useState } from "react";
 import type { HubClient } from "../../shared/api/client";
@@ -10,6 +10,7 @@ export type { LiveSigns } from "./model";
 export const LIVE_REVEAL = "trantor:live-reveal";
 export function revealLive(project: string, selected?: string) {
   writeSideArea(project, { open: true, view: "live", selected });
+  pressLive(project);
   window.dispatchEvent(new CustomEvent(LIVE_REVEAL, { detail: project }));
 }
 export function useLiveSigns(client?: HubClient) {

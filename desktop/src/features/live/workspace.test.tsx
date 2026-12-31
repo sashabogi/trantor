@@ -1,5 +1,5 @@
 import { fitLiveWidth } from "./useLiveWidth";
-import { useLiveSigns } from "./LiveSigns";
+import { revealLive, useLiveSigns } from "./LiveSigns";
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -12,6 +12,8 @@ import { DEFAULT_PANES, WorkspacePanesContext } from "../../v2/screens/Workspace
 import { EMPTY_BROWSER_STATE } from "../../v2/screens/Workspace/browserModel";
 import { setOpenIntent } from "../../v2/shell/openIntent";
 import { resetOpenTabs } from "../../v2/screens/Code/useTabs";
+import { sessionFaceKey } from "../../v2/screens/Workspace/chatColumnState";
+import { MODE_KEY } from "../../v2/shell/shellMode";
 import { LiveChatSign } from "./LiveChatSign";
 import { readSideArea } from "./sideArea";
 import type { LiveItem } from "./model";
@@ -188,4 +190,51 @@ it("a page stays in its place while another window covers Trantor", async () => 
   const region = live().querySelector('[data-testid="browser-region"]'); expect(region).not.toBeNull(); browser.length = 0;
   await cover(true); await cover(false); expect(live().querySelector('[data-testid="browser-region"]')).toBe(region);
   expect(browser.filter(cmd => cmd !== "browser_state" && cmd !== "browser_set_rect")).toEqual([]);
+});
+const openFile = async () => { await act(async () => setOpenIntent("alpha", { kind: "file", path: "README.md" })); await settle(); };
+const documents = () => host.querySelector<HTMLElement>('[data-slot="documents"]')!;
+const tabs = () => [...host.querySelectorAll<HTMLElement>('[data-center-tabs] [role="tab"]')];
+/** Live is there once, and the document waits behind it with its tab in reach. */
+const inFront = () => {
+  expect(host.querySelectorAll('section[aria-label="Live"]')).toHaveLength(1);
+  expect(documents().inert).toBe(true); expect(documents().textContent).toContain("Open document fixture");
+  expect(tabs().some(tab => tab.textContent?.includes("README.md"))).toBe(true);
+};
+const rail = async (id?: string) => { await act(async () => revealLive("alpha", id)); await settle(); };
+it.each([
+  ["the eye in the rail", () => rail()], ["a thing in its list", () => rail("storm")],
+  ["the eye beside the Terminal", () => rail()],
+  ["the button over the chat", () => click("Live")], ["the card in the chat", () => act(async () => card()!.click())],
+])("comes before an open document at a press on %s, and gives it back", async (way, press) => {
+  const terminal = way === "the eye beside the Terminal";
+  if (terminal) localStorage.setItem(sessionFaceKey("alpha"), "terminal");
+  rows = [{ ...films(), seen: way !== "the card in the chat" }]; await show(); await settle(); await openFile();
+  expect(live()).toBeNull(); expect(documents().inert).toBe(false); expect(host.querySelector<HTMLElement>("[data-v2-chat]")!.parentElement!.inert).toBe(terminal);
+  await press(); await settle(); inFront();
+  if (way === "a thing in its list") expect(live().textContent).toContain("Clay storm");
+  await act(async () => tabs().find(tab => tab.textContent?.includes("README.md"))!.click()); await settle();
+  expect(live()).toBeNull(); expect(documents().inert).toBe(false);
+  await rail(); inFront(); await click("Close Live"); expect(live()).toBeNull(); expect(documents().inert).toBe(false);
+});
+it("comes before an open document from the Board, where no Workspace is there to hear the press", async () => {
+  rows = [films()]; await show(); await settle(); await openFile();
+  await act(async () => root.render(<p>Board</p>)); await rail("storm"); await show(); await settle(); inFront();
+  // The press counts once: later the document is in front again.
+  await act(async () => root.render(<p>Board</p>)); await show(); await settle(); expect(live()).toBeNull(); expect(documents().inert).toBe(false);
+});
+it("comes before an open document with the browser open or put aside, which doesn't come back over it", async () => {
+  rows = [films()]; await show(); await settle(); await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "l", metaKey: true })); }); await settle();
+  const mode = () => host.querySelector("[data-workspace]")?.getAttribute("data-browser-mode");
+  expect(mode()).toBe("side"); await openFile(); expect(mode()).toBe("closed");
+  await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "l", metaKey: true })); }); await settle(); expect(mode()).toBe("side");
+  await rail(); inFront(); expect(mode()).toBe("closed");
+  await click("Close README.md"); await settle(); expect(live()).not.toBeNull(); expect(mode()).toBe("closed");
+});
+it("comes before an open review too, and before the Developer layout's centre", async () => {
+  rows = [films()]; await show(); await settle();
+  await act(async () => setOpenIntent("alpha", { kind: "change", path: "README.md" })); await settle(); expect(live()).toBeNull();
+  await rail(); expect(live()).not.toBeNull(); await click("Close Live");
+  await act(async () => root.unmount()); resetOpenTabs(); root = createRoot(host); localStorage.setItem(MODE_KEY, "developer");
+  await show(); await settle(); expect(host.querySelector("[data-workspace]")?.getAttribute("data-layout")).toBe("developer");
+  await rail(); expect(host.querySelectorAll('section[aria-label="Live"]')).toHaveLength(1);
 });

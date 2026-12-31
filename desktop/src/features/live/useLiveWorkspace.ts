@@ -7,7 +7,7 @@ import type { HubClient } from "../../shared/api/client";
 import { createLiveApi, type LiveApi } from "./api";
 import { textOf, type LiveWireEvent, type LiveItem } from "./model";
 export type { SideArea } from "./sideArea";
-import { readSideArea as read, writeSideArea, watchSideArea, type SideArea } from "./sideArea";
+import { readSideArea as read, takeLivePress, writeSideArea, watchSideArea, type SideArea } from "./sideArea";
 export function useLiveWorkspace(client: HubClient, project: string, blocked: boolean, supplied?: LiveApi) {
   const api = useMemo(() => supplied ?? createLiveApi(client.baseUrl), [client.baseUrl, supplied]);
   const prefs = useLivePreferences(client, api);
@@ -21,17 +21,25 @@ export function useLiveWorkspace(client: HubClient, project: string, blocked: bo
     const area = writeSideArea(project, patch);
     setHeld({ project, area });
   }, [project]);
+  // Pressed for, Live comes before an open document; opened by itself it never does. `count` tells one press from the next.
+  const [press, setPress] = useState<{ project: string; front: boolean; count: number }>({ project, front: false, count: 0 });
+  const toFront = useCallback(() => setPress(held => ({ project, front: true, count: held.count + 1 })), [project]);
+  const toBack = useCallback(() => setPress(held => held.front ? { ...held, front: false } : held), []);
   const dismiss = useCallback((id: string) => change({ dismissed: [...read(project).dismissed.filter(i => i !== id), id].slice(-500) }), [change, project]);
-  useEffect(() => watchSideArea(project, area => setHeld({ project, area })), [project]);
+  useEffect(() => watchSideArea(project, area => {
+    setHeld({ project, area });
+    if (!area.open || area.view !== "live") toBack();
+  }), [project, toBack]);
   useEffect(() => watchLiveSeen(value => {
     if (value.base !== client.baseUrl || value.project !== project) return;
     setData(data => ({ ...data, items: data.items.map(item => item.id === value.id && (value.rev === undefined || value.rev === item.rev) ? { ...item, seen: true } : item) }));
   }), [client.baseUrl, project]);
   useEffect(() => {
-    const reveal = (event: Event) => { if (event instanceof CustomEvent && event.detail === project) change({ open: true, view: "live" }); };
+    const reveal = (event: Event) => { if (event instanceof CustomEvent && event.detail === project) { takeLivePress(project); change({ open: true, view: "live" }); toFront(); } };
+    if (takeLivePress(project)) toFront();
     window.addEventListener("trantor:live-reveal", reveal);
     return () => window.removeEventListener("trantor:live-reveal", reveal);
-  }, [project, change]);
+  }, [project, change, toFront]);
   useEffect(() => {
     let alive = true, generation = 0;
     const entered = Date.now();
@@ -63,5 +71,5 @@ export function useLiveWorkspace(client: HubClient, project: string, blocked: bo
     });
     return () => { alive = false; off(); };
   }, [api, client, project, change, visible, prefs.loaded, prefs.supported]);
-  return { api, area, change, dismiss, visible, items: data.project === project ? data.items : [], supported: prefs.supported && data.project === project && data.supported, error: data.project === project ? data.error : "", open: (selected?: string) => change({ open: true, view: "live", selected }), close: () => change({ open: false }) };
+  return { api, area, change, dismiss, visible, items: data.project === project ? data.items : [], supported: prefs.supported && data.project === project && data.supported, error: data.project === project ? data.error : "", front: press.front && press.project === project, presses: press.count, toBack, open: (selected?: string) => { change({ open: true, view: "live", selected }); toFront(); }, close: () => change({ open: false }) };
 }

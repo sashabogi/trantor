@@ -27,7 +27,7 @@ import { currentGraphBack } from "../../shell/graphBack";
 import type { GraphOrigin } from "../../../features/code/graph/graphOrigin";
 import { useActivePane } from "../../ui/useActivePane";
 // One host per seat survives layout changes and document switches within a project.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePreviewDock } from "./usePreviewDock";
 import { useLocalServers, usePreviewDiscovery } from "./usePreviewDiscovery";
 import type { ScreenProps } from "../../routes";
@@ -223,6 +223,7 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
   const foldedDrawer = useRef<string | null>(null);
   const revealCenter = useLatest((view: "document" | "review") => {
     setFront(view);
+    live.toBack();
     if (s.browserPresentation.state !== "closed") suspendedBrowser.current = project;
     setPeek(false);
     if (!dev) pickTab("terminal");
@@ -395,8 +396,21 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
     return watchWorkspaceSeat(project, applySeatIntent);
   }, [project, seats, s.data.seats, applySeatIntent]);
   // #14505: maximized, the browser is the Workspace: the side columns and the seat strip fold away.
-  const reviewShown = !!s.reviewTarget && (front === "review" || (front === "document" && !hasDocs));
-  const docsShown = hasDocs && !reviewShown && (front !== "overview" || (dev && !mixed));
+  const reviewFront = !!s.reviewTarget && (front === "review" || (front === "document" && !hasDocs));
+  const docsFront = hasDocs && !reviewFront && (front !== "overview" || (dev && !mixed));
+  // Live has its own column beside the session. Where the centre is taken it stands in the centre, once somebody presses for it.
+  const centerTaken = docsFront || reviewFront || dev || mixed;
+  const live = useLiveWorkspace(client, project, centerTaken);
+  const liveShown = live.supported && live.area.open && live.area.view === "live" && (!centerTaken || live.front);
+  const liveCenter = liveShown && centerTaken;
+  const reviewShown = reviewFront && !liveCenter, docsShown = docsFront && !liveCenter;
+  // Nothing may lie over what was pressed for, and a browser put aside for the document stays aside.
+  const uncoverLive = useLatest(() => {
+    suspendedBrowser.current = null;
+    if (filesCol.frame.placement === "drawer") filesCol.show(false);
+    if (chatCol.frame.placement === "drawer") chatCol.show(false);
+  });
+  useEffect(() => { if (live.presses) uncoverLive(); }, [live.presses, uncoverLive]);
   const active = reviewShown ? s.reviewTarget : docsShown ? bench.docs.active : null;
   const openedPath = active?.scope === leftScope ? active.path ?? null : null;
   const browserFull = s.browserPresentation.state === "wide";
@@ -437,11 +451,11 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
     document.addEventListener("keydown", key);
     return () => { document.removeEventListener("keydown", key); off.then(stop => stop()).catch(() => {}); };
   }, [openBrowser, project]);
-  const changesShown = !mixed && !docsShown && !reviewShown && !browserFull && (dev || (layout === "focus" && tab === "changes"));
+  const changesShown = !mixed && !liveCenter && !docsShown && !reviewShown && !browserFull && (dev || (layout === "focus" && tab === "changes"));
   const diff = useSeatDiff(project, s.reviewSeat, !mixed && !reviewShown);
   const askSeats = useMemo(() => seatInfos.filter(s => s.presence !== "offline").map(s => ({ seat: s.seat })), [seatInfos]);
 
-  return { ...s, diff, filesCol, chatCol, sessionCenter, changesShown, setFront, revealCenter, showSession, preview, peek, setPeek, selectView, focusSeat, focusOrchestratorChat, scmView, setScmView, pickBranch,
+  return { ...s, live, liveShown, liveCenter, diff, filesCol, chatCol, sessionCenter, changesShown, setFront, revealCenter, showSession, preview, peek, setPeek, selectView, focusSeat, focusOrchestratorChat, scmView, setScmView, pickBranch,
     explorerKey, scope, seatInfos, directAgents, pickScope, bench, showSearch, setShownScope, openedPath,
     openFile, openChange, openChangeAt, openConflict, openCommit, openCommitAt, openRemoteFile, browserFull, browserShown, browserFocus, closeBrowser, toggleBrowser, docsShown, reviewShown, askSeats };
 }
@@ -456,8 +470,6 @@ function useWorkspaceEvents(s: ReturnType<typeof useWorkspaceDocuments>) {
 function useWorkspaceModel(props: ScreenProps) {
   const s = useWorkspaceDocuments(useWorkspaceSeats(props));
   useWorkspaceEvents(s);
-  const live = useLiveWorkspace(s.client, s.project, s.docsShown || s.reviewShown || s.dev || s.mixed);
-  const liveShown = live.supported && live.area.open && live.area.view === "live" && !s.docsShown && !s.reviewShown && !s.dev && !s.mixed;
 
   const { project, messageRef, focusOrchestratorChat, seats, setSelKey, data, selected } = s;
   const message = () => {
@@ -522,7 +534,7 @@ function useWorkspaceModel(props: ScreenProps) {
 
   const messageDraft = seatDraft && selected?.agent === seatDraft.seat ? seatDraft : undefined;
   const selectedHolds = selected ? data.holds.filter(h => h.session === selected.session) : [];
-  return { ...s, live, liveShown, setReviewDraft, reviewDraft, designDraft, designCardCreated, designResult, addToChat, messageSeat, reviewMessage, message, needs, messageDraft, selectedHolds };
+  return { ...s, setReviewDraft, reviewDraft, designDraft, designCardCreated, designResult, addToChat, messageSeat, reviewMessage, message, needs, messageDraft, selectedHolds };
 }
 
 type WorkspaceModel = ReturnType<typeof useWorkspaceModel>;
@@ -599,7 +611,7 @@ function LiveBrowser(s: WorkspaceModel) {
     focusAddress={s.browserFocus} onDesignMode={() => s.setBrowserMax(true)} onDesignDraft={s.designDraft} onCardCreated={s.designCardCreated} onSites={() => { openSettingsAt("sites"); s.onNavigate("settings"); }} dock={s.preview} owner={s.seats.find(seat => seat.agent === (s.preview.active?.seat ?? CHECKOUT_SEAT))} maximized={s.browserFull} onMaximize={s.setBrowserMax} onClose={s.closeBrowser} /></>;
 }
 
-function WorkspaceCenter(s: WorkspaceModel) {
+function WorkspaceCenter(s: WorkspaceModel & { livePanel: ReactNode }) {
   const [omnibox, setOmnibox] = useState(false);
   useEffect(() => setOmnibox(false), [s.project]);
   const pane = useActivePane(s.sessionCenter && !s.tiles && s.selected?.presence === "working");
@@ -613,7 +625,7 @@ function WorkspaceCenter(s: WorkspaceModel) {
         <BrowserButton open={s.browserShown} onClick={s.toggleBrowser} />
       </div>}
       {!browserFull && <CenterTabs bench={bench} docsShown={docsShown} onDocument={onDocument} onSearch={() => setOmnibox(true)}
-        onReview={mixed ? () => s.setFront("overview") : undefined}
+        onReview={mixed ? () => { s.live.toBack(); s.setFront("overview"); } : undefined}
         reviewShown={reviewShown} reviews={reviewTarget && <ReviewTabs tabs={reviews.tabs} activeId={reviewShown ? reviews.activeId : null}
           onActivate={id => { reviews.activate(id); s.revealCenter("review"); }} onPin={reviews.pin} onClose={reviews.close}
           onCloseOthers={reviews.closeOthers} onCloseAll={reviews.closeAll} />} />}
@@ -632,7 +644,8 @@ function WorkspaceCenter(s: WorkspaceModel) {
         onOpenFile={(path, scope) => { reviews.pinActive(); bench.openFile(path, scope); }}
         onOpenCommit={(sha, scope, path) => s.openCommitAt(scope, sha, path)} />}
       {browserFull && <LiveBrowser {...s} />}
-      {!browserFull && mixed && !docsShown && !reviewShown && <div data-slot="review" className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {s.livePanel}
+      {!browserFull && mixed && !docsShown && !reviewShown && !s.liveCenter && <div data-slot="review" className="flex min-h-0 min-w-0 flex-1 flex-col">
         {selected ? <MixedCenter {...s} selected={selected} /> : data.seats === null ? <div className="m-5 text-v2-base text-[var(--v2-muted)]">Reading seats</div> : <EmptyCrew />}
       </div>}
       {s.sessionCenter && !s.browserFull && !s.changesShown && (
@@ -700,6 +713,15 @@ function ProjectWorkspace(props: ScreenProps) {
   const liveWide = s.liveShown && s.live.area.placement === "wide";
   const workspaceWidth = useContainerWidth(workspaceRef);
   const sessionVisible = !liveWide && (browserFull || (s.sessionCenter ? !s.browserFull && !s.changesShown : chatCol.shown && !browserFull));
+  const livePanel = (
+    <LivePanel key={project} project={project} api={s.live.api} items={s.live.items} area={s.live.area} close={s.live.close}
+      change={patch => { if (patch.view === "browser") s.preview.setOpen(true); s.live.change(patch); }}
+      browser={<BrowserTab sidePreview client={client} project={project} previews={s.preview.running} dock={s.preview} sharedPlacement onMaximize={wide => s.live.change({ placement: wide ? "wide" : "side" })} />}
+      actions={{ send: async text => {
+        flushSync(() => { s.live.change({ placement: "side" }); s.focusOrchestratorChat(); });
+        await sendLiveMessage(project, text);
+      }, draft: async (item, entry) => { const draft = await liveDraft(s.live.api, item, entry); s.live.change({ placement: "side" }); s.setReviewDraft(draft); s.focusOrchestratorChat(); } }} />
+  );
   const orchestratorShown = s.tiles ? s.tiles.some(seat => seat.isOrchestrator) : selected?.isOrchestrator;
   return (
     // #14250: the area under the project header is a chrome ground; every pane is its own panel with a 6px gap.
@@ -728,24 +750,18 @@ function ProjectWorkspace(props: ScreenProps) {
         <div data-slot="seat" className="flex min-h-0 min-w-0 flex-1 flex-col"><WorkspaceBody {...s} /></div>
       </aside>}
       <div data-region="center" style={liveWide ? { display: "none" } : undefined} inert={liveWide || undefined} className="flex min-h-0 min-w-0 flex-1 flex-col gap-[6px]">
-        <WorkspaceCenter {...s} />
+        <WorkspaceCenter {...s} livePanel={s.liveCenter && !liveWide && livePanel} />
         {/* #14080: keyed by project so one project never shows another project's shell; shells outlive the panel. */}
         {dev && !browserFull && <BottomPanel project={project} terminal={<Terminals key={project} project={project} />}
           onShowAgent={s.showSession}
           output={<Output />} problems={<Problems project={project} seat={scope} onOpen={(path, line, column) => bench.openFile(path, scope, line, column)} />} />}
       </div>
       {!browserFull && !liveWide && <WorkspaceRight {...s} />}
-      {s.liveShown && <div className={liveWide ? "flex min-h-0 min-w-0 flex-1" : "live-side"} style={liveWide ? undefined : { width: fitLiveWidth(s.live.area.width, workspaceWidth, filesCol.frame) }}>
+      {s.liveShown && (liveWide || !s.liveCenter) && <div className={liveWide ? "flex min-h-0 min-w-0 flex-1" : "live-side"} style={liveWide ? undefined : { width: fitLiveWidth(s.live.area.width, workspaceWidth, filesCol.frame) }}>
         {!liveWide && <div className="live-resize" role="separator" aria-label="Live width" aria-orientation="vertical" tabIndex={0}
           onKeyDown={e => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") s.live.change({ width: Math.max(320, Math.min(1200, s.live.area.width + (e.key === "ArrowLeft" ? 20 : -20))) }); }}
           onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) s.live.change({ width: Math.max(320, Math.min(1200, (workspaceRef.current?.getBoundingClientRect().right || window.innerWidth) - e.clientX)) }); }} onPointerUp={e => e.currentTarget.releasePointerCapture(e.pointerId)} />}
-        <LivePanel key={project} project={project} api={s.live.api} items={s.live.items} area={s.live.area} close={s.live.close}
-          change={patch => { if (patch.view === "browser") s.preview.setOpen(true); s.live.change(patch); }}
-          browser={<BrowserTab sidePreview client={client} project={project} previews={s.preview.running} dock={s.preview} sharedPlacement onMaximize={wide => s.live.change({ placement: wide ? "wide" : "side" })} />}
-          actions={{ send: async text => {
-            flushSync(() => { s.live.change({ placement: "side" }); s.focusOrchestratorChat(); });
-            await sendLiveMessage(project, text);
-          }, draft: async (item, entry) => { const draft = await liveDraft(s.live.api, item, entry); s.live.change({ placement: "side" }); s.setReviewDraft(draft); s.focusOrchestratorChat(); } }} />
+        {livePanel}
       </div>}
     </div>
     </SeatPaneHosts>

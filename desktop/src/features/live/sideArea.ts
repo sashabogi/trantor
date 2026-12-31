@@ -18,6 +18,10 @@ export function writeSideArea(project: string, patch: Partial<SideArea>) {
   window.dispatchEvent(new CustomEvent(SIDE_AREA_EVENT, { detail: { project, area } }));
   return area;
 }
+/** Somebody pressed for Live. It waits here while the Workspace isn't there yet, as when the press comes from the Board. */
+const presses = new Set<string>();
+export const pressLive = (project: string) => { presses.add(project); };
+export const takeLivePress = (project: string) => presses.delete(project);
 export function watchSideArea(project: string, receive: (area: SideArea) => void) {
   const listener = (event: Event) => {
     // SAFETY: this event is written only by writeSideArea within this window.
