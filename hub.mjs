@@ -49,6 +49,7 @@ import { routeDispatcher } from "./hub/routes/dispatcher.mjs";
 import { dispatcherUnavailable, routeDispatcherOperations } from "./hub/routes/dispatcher-operations.mjs";
 import { routePeople } from "./hub/people.mjs";
 import { routeIntake } from "./hub/routes/intake.mjs";
+import { routeRentals } from "./hub/routes/rentals.mjs";
 import { routeCapacity } from "./hub/routes/capacity.mjs";   // #14653: registered ahead of sessionChat so the /machines/health mirror runs first
 import { createNotifier } from "./hub/notifier.mjs";
 import { createHubDiagnostics } from "./lib/hub-diagnostics.mjs";
@@ -238,7 +239,7 @@ context.live = createLive({ state: store.state, dir: join(DATA_DIR, 'live'), mar
 setInterval(measuredJob(diagnostics, "liveSweep", () => {
   try { context.live.sweep(); } catch (error) { console.error(`[trantor] Live upkeep: ${error.message}`); }
 }), 60_000).unref();
-const routes = [routeProjectMap, routeLive, needsYou.route, phonePreview.route, routeLease, routeLiveActivities, routeNotifications, routeGitPolicy, routeSeatChecks, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeUnmerged, routeDevices, routeAdmin, routePeople, routeIntake, routeTryAnswer, routeRequests, routeProposals, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
+const routes = [routeProjectMap, routeLive, routeRentals, needsYou.route, phonePreview.route, routeLease, routeLiveActivities, routeNotifications, routeGitPolicy, routeSeatChecks, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeUnmerged, routeDevices, routeAdmin, routePeople, routeIntake, routeTryAnswer, routeRequests, routeProposals, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
 
 const publicAuth = createAuthRuntime({
   state: store.state, markDirty: store.markDirty, AUTH_MODE: "enforce", SUPERSEDE_GRACE_MS,

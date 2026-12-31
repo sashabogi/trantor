@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { HubClient } from "../../../shared/api/client";
 import { DashboardScreen } from "./index";
+import type { Machine } from "../../../features/machines/api";
+import { refreshMachineNames } from "../../../features/machines/MachineName";
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -36,6 +38,7 @@ const client = new HubClient("http://hub.test", async ({ method, path, body }) =
   return { status: 200, body: JSON.stringify(method === "POST" ? { ok: true } : hit?.[1] ?? {}) };
 });
 
+let machineList: Machine[] = [];
 let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
@@ -47,6 +50,7 @@ beforeEach(() => {
   });
   mockIPC(command => {
     if (command === "identity_name") return "owner";
+    if (command === "machine_cli") return JSON.stringify({ ok: true, machines: machineList, local: "MacBook-Example" });
     if (command === "machine_id") return "MacBook-Example";
     if (command === "known_projects") return ["attic", "example-project-c", "example-project-e", "trantor"];
     if (command === "local_sessions") return [];
@@ -81,6 +85,15 @@ describe("Dashboard", () => {
     }
     expect(host.querySelector('[aria-label="Set deadline for trantor"]')).not.toBeNull();
     expect(host.querySelector('ol[aria-label="Priority order"]')?.textContent).not.toContain("Set deadline");
+  });
+
+  it("shows a computer with two accounts as one, joined by the address in the machine list (#19270)", async () => {
+    const health = BODIES.get("/machines/health");
+    BODIES.set("/machines/health", { staleAfterMs: 90_000, machines: ["remotehost", "second-account", "spare"].map(name => ({ machine: name, cpuPct: 8, memUsed: 35, memTotal: 63, ts: now })) });
+    machineList = [{ label: "remotehost", name: "Remote host", ssh: "admin@10.20.30.40" }, { label: "second-account", name: "Second account", ssh: "agents@10.20.30.40" }];
+    try { await mount(); await act(async () => { await refreshMachineNames(); }); } finally { BODIES.set("/machines/health", health); machineList = []; }
+    const names = [...host.querySelectorAll('[aria-label="Machines and system"] [data-machine]')].map(e => e.getAttribute("data-machine"));
+    expect(names).toEqual(["remotehost", "spare"]);
   });
 
   // The right-hand panel and Agents > Machines both read machineRows.

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { HubClient, type BalancesReport, type MachinesHealthReport, type Peer } from "../../shared/api/client";
 import { BRAND_PATHS, BRAND_SVGS } from "../../features/fleet/brands";
+import { SAMPLE_RENTED_MACHINE } from "../../features/fleet/machinesViewModel";
 import type { RankedSeat } from "../../shared/attention";
 import type { Machine } from "../../features/machines/api";
 import { BottomBar, MACHINE_LOAD_WARN_PCT, MACHINE_MEM_WARN_PCT, machineWarning, PlansBar } from "./BottomBar";
@@ -693,6 +694,7 @@ describe("long machine and rented project names in bottom bar (#19203)", () => {
       ],
     };
     const rented = {
+      ...SAMPLE_RENTED_MACHINE,
       id: "rented-long-1",
       type: "L40S",
       project: longProject,

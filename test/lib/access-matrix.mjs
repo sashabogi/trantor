@@ -16,7 +16,7 @@ const GET = ["/live/settings", "/live", "/live/all", "/live/finished", "/live/re
   "/phone/history", "/phone/preview/snapshot", "/phone/preview/targets", "/policy", "/poll", "/project-map", "/projects", "/projects/:project/checks",
   "/projects/:project/git-policy", "/proposals", "/recent", "/requests", "/review", "/session/attachment", "/session/chat",
   "/session/prompt", "/session/prompts", "/session/prompts/status", "/stream", "/tasks", "/telemetry/attempts", "/telemetry/turns",
-  "/verify-gates", "/worktree-status"];
+  "/verify-gates", "/worktree-status", "/rentals", "/rentals/providers"];
 const PUT = ["/projects/:project/checks", "/projects/:project/git-policy"];
 const POST = ["/live/settings", "/live/item", "/live/file", "/live/remove", "/live/seen", "/live/mark", "/live/build", "/live/move-file", "/enroll", "/invite", "/advise", "/balances", "/capture/approve", "/capture/ask", "/capture/reply", "/claim",
   "/contracts/transfer", "/crew/command", "/crew/roster", "/delivered", "/device/live-activity/register",
@@ -36,7 +36,7 @@ const POST = ["/live/settings", "/live/item", "/live/file", "/live/remove", "/li
   "/requests/redirect", "/review/decision", "/review/snapshot", "/send", "/session/answer", "/session/chat", "/session/control",
   "/session/prompt", "/session/prompt/ack", "/session/prompt/cancel", "/session/prompt/claim", "/status", "/subagent-recost",
   "/sweep", "/task", "/task/checklist-toggle", "/task/try-answer", "/task/update", "/telemetry/turns", "/todos", "/unmerged", "/unregister",
-  "/usage/claude", "/verify-gate", "/worktree-status"];
+  "/usage/claude", "/verify-gate", "/worktree-status", "/rentals/start", "/rentals/sign", "/rentals/end", "/rentals/stop", "/rentals/checked", "/rentals/limit", "/rentals/providers"];
 export const ROUTES = [["GET", GET], ["PUT", PUT], ["POST", POST]].flatMap(([method, paths]) => paths.map(path => ({ method, path })));
 
 const PROJECTS = ["home", "linked", "open", "foreign"];

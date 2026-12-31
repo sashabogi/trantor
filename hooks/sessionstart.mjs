@@ -32,6 +32,7 @@ import { reportHerdrSessionResume } from "../lib/herdr-integration.mjs";
 import { orchestratorResumeArgv } from "../bin/crew/open.mjs";
 
 import { buildDoctrineShortForm } from "../lib/build-rules.mjs";
+import { limitText, rentLine } from "../lib/rent/providers.mjs";
 import { workRunsText, workRunsShort } from "../lib/work-runs.mjs";
 import { standingRulesBlock, wantsStandingRules, writeCounter } from "../lib/standing-rules.mjs";
 
@@ -62,6 +63,14 @@ function readStdin() {
 // Hub reads/writes through the shared client (TDD §8), ALL signed: signedPost closes the self-asserted
 // `from` hole, signedGet survives RELAY_AUTH=enforce. A down hub resolves to {} and the session lives on (fail-open, §9 #10).
 async function jget(u, session) { const r = await signedGet(u, { timeoutMs: 2500, session }); return r.ok ? (r.json || {}) : {}; }
+// #19232: an orchestrator knows without asking where a graphics card can be rented and whether the money is there.
+async function rentFacts(url, project, session, hubAnswered) {
+  if (!hubAnswered) return "";
+  const [services, mine] = await Promise.all([`${url}/rentals/providers`, `${url}/rentals?project=${encodeURIComponent(project)}`]
+    .map(address => signedGet(address, { timeoutMs: 1000, session })));
+  const line = rentLine(services.ok ? services.json?.providers ?? [] : []);
+  return line ? sanitize(`Can rent a graphics card: ${line}. ${limitText(project, mine.json?.limit)} Prices and state: trantor rent providers.`) + "\n" : "";
+}
 async function jpost(u, b, session) { return (await signedPost(u, b, { session, timeoutMs: 2500 })).ok; }
 
 // Strip control chars from untrusted injected text so the hook's JSON stdout (which
@@ -284,7 +293,9 @@ try {
     } catch {}
     let enrollmentNote = '';
     try { enrollmentNote = JSON.parse(readFileSync(join(projectDir, '.trantor', 'seat-enrollment.json'), 'utf8')).note || ''; } catch {}
-    additionalContext = workRunsText(workCapacity, workOptions) + (enrollmentNote ? sanitize(enrollmentNote) + '\n' : '') + additionalContext;
+    let rentText = '';
+    try { rentText = await rentFacts(url, project, session, hubAnswered); } catch {}
+    additionalContext = workRunsText(workCapacity, workOptions) + rentText + (enrollmentNote ? sanitize(enrollmentNote) + '\n' : '') + additionalContext;
   }
   if (res || capacityLines.length > 0) {
     try {

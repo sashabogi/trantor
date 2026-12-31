@@ -127,6 +127,16 @@ describe("machine rows", () => {
     ]);
   });
 
+  it("lists a computer with two accounts once, with the seats of both (#19270)", () => {
+    const seats = [view("kimi-9:trantor", { machine: "linuxbox" }), view("glm-5:trantor", { machine: "linuxbox-agents" }), view("codex-8:trantor", { machine: "build-worker" })];
+    const report = reportOf(beat("linuxbox", { ts: Date.now() - 20_000, cpuPct: 5 }), beat("linuxbox-agents", { cpuPct: 60 }), beat("build-srv"), beat("build-worker"));
+    const rows = machineRows(report, seats, "laptop", [
+      { label: "build-srv", name: "Build server", ssh: "admin@10.20.30.40" }, { label: "build-worker", name: "Build worker", ssh: "agents@10.20.30.40" }]);
+    expect(rows.map(r => [r.machine, r.health.cpuPct, r.seats.map(v => v.peer.session)])).toEqual([
+      ["build-srv", 8, ["codex-8:trantor"]], ["linuxbox", 60, ["kimi-9:trantor", "glm-5:trantor"]],
+    ]);
+  });
+
   it("leaves out a machine without a heartbeat for a day, also when a seat names it", () => {
     const rows = machineRows(reportOf(beat("gone", { ts: Date.now() - 25 * 3_600_000 })), [view("glm-5:trantor", { machine: "office-pc" })], "laptop");
     expect(rows).toEqual([]);

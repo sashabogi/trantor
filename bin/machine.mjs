@@ -68,7 +68,8 @@ try {
   }
   else if (action === "heartbeat") {
     if (args[0] === "run" && args[1]) {
-      runHeartbeat(args[1]);
+      const { keeperHere } = await import("../lib/rent/here.mjs");
+      runHeartbeat(args[1], { keeper: keeperHere(args[1]) });
       result = { project: args[1] };
     } else {
       const project = value("--project");

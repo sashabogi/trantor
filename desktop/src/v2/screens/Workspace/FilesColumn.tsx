@@ -8,7 +8,11 @@ import { Files } from "lucide-react";
 import type { HubClient, MachinesHealthReport } from "../../../shared/api/client";
 import type { Machine } from "../../../features/machines/api";
 import { useMachinesHealth } from "../../../features/fleet/MachineHealth";
+import { useMachineList } from "../../../features/machines/MachineName";
+import { useRentedMachines, type Place } from "../../../features/fleet/rentedMachines";
 import { buildComputerEntries, type RentedMachine } from "../../../features/fleet/machinesViewModel";
+import { askForPlaces } from "../../ui/RentPlacesLine";
+import { openSettingsAt } from "../../shell/settingsIntent";
 import type { SeatInfo } from "../Code/model";
 import { useScopeGit } from "../Code/useScopeGit";
 import type { Navigate } from "../../routes";
@@ -91,7 +95,9 @@ function usePanelHeight(ref: RefObject<HTMLDivElement | null>): number {
   return height;
 }
 
-function MachinesFooterView({ report, machineList, rentedMachines, panelOpen, panelHeightPx }: {
+function MachinesFooterView({ report, machineList, rentedMachines, places, onOpenPlaces, panelOpen, panelHeightPx }: {
+  places?: readonly Place[] | null;
+  onOpenPlaces?: () => void;
   report: MachinesHealthReport | null;
   machineList?: readonly Machine[];
   rentedMachines?: readonly RentedMachine[];
@@ -109,6 +115,8 @@ function MachinesFooterView({ report, machineList, rentedMachines, panelOpen, pa
       report={report}
       machineList={machineList}
       rented={rented}
+      places={places}
+      onOpenPlaces={onOpenPlaces}
       panelHeightPx={panelHeightPx}
       onMinimize={() => { setMachinesPlacement("bar"); }}
       onOpenDetails={machine => requestMachinesPopover(machine)}
@@ -116,8 +124,9 @@ function MachinesFooterView({ report, machineList, rentedMachines, panelOpen, pa
   );
 }
 
-function ClientMachinesFooter({ client, machines, machineList, rentedMachines, panelOpen, panelHeightPx }: {
+function ClientMachinesFooter({ onOpenPlaces, client, machines, machineList, rentedMachines, panelOpen, panelHeightPx }: {
   client: HubClient;
+  onOpenPlaces?: () => void;
   machines?: MachinesHealthReport | null;
   machineList?: readonly Machine[];
   rentedMachines?: readonly RentedMachine[];
@@ -125,11 +134,15 @@ function ClientMachinesFooter({ client, machines, machineList, rentedMachines, p
   panelHeightPx: number;
 }) {
   const live = useMachinesHealth(client);
+  const saved = useMachineList();
+  const { shown, places } = useRentedMachines(client);
   return (
     <MachinesFooterView
       report={machines !== undefined ? machines : live}
-      machineList={machineList}
-      rentedMachines={rentedMachines}
+      machineList={machineList ?? saved}
+      rentedMachines={rentedMachines ?? shown}
+      places={places}
+      onOpenPlaces={onOpenPlaces}
       panelOpen={panelOpen}
       panelHeightPx={panelHeightPx}
     />
@@ -156,6 +169,7 @@ function ScmColumn(p: FilesColumnProps) {
       {p.client ? (
         <ClientMachinesFooter
           client={p.client}
+          onOpenPlaces={p.onNavigate && (() => { askForPlaces(); openSettingsAt("machines"); p.onNavigate?.("settings"); })}
           machines={p.machines}
           machineList={p.machineList}
           rentedMachines={p.rentedMachines}

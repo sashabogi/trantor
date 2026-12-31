@@ -154,6 +154,16 @@ export const ACCESS = Object.freeze([
   get("/machines/health", "read", "declared", shared),
   post("/machines/health", "write", "declared"),
   get("/capacity", "read", "declared", byRoute),
+  // rented machines
+  get("/rentals", "read", "declared", byRoute), // without a project: every one the caller may read
+  get("/rentals/providers", "read", "none", shared), // balances, like /balances: the same for every project
+  post("/rentals/providers", "write", "none", shared),
+  post("/rentals/start", "write", "declared"),
+  post("/rentals/sign", "write", "declared"),
+  post("/rentals/end", "write", "declared"),
+  post("/rentals/stop", "write", "declared"), // a wish: the computer with the key ends the machine
+  post("/rentals/checked", "write", "declared"), // the route asks for a person: they looked at the service, and it was off
+  post("/rentals/limit", "write", "declared"), // the route asks for an owner, or the orchestrator with the operator's yes in the note
   get("/balances", "read", "none", shared),
   post("/balances", "write", "none", { ...shared, ...stored }),
   post("/usage/claude", "write", "none", shared),

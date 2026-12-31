@@ -9,7 +9,8 @@ export function refreshMachineNames() {
     .finally(() => { pending = null; });
   return pending;
 }
-export function useMachineNames() {
+/** The saved machine list, one copy for every screen. */
+export function useMachineList(): Machine[] {
   const [machines, setMachines] = useState(saved);
   useEffect(() => {
     const update = () => setMachines(saved);
@@ -18,6 +19,10 @@ export function useMachineNames() {
     void refreshMachineNames().catch(() => {});
     return () => { listeners.delete(update); };
   }, []);
+  return machines;
+}
+export function useMachineNames() {
+  const machines = useMachineList();
   return (label: string) => machines.find(row => row.label === label)?.name ?? label;
 }
 export function MachineName({ label }: { label: string }) {

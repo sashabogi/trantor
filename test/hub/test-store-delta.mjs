@@ -246,6 +246,18 @@ console.log("balancesByMachine: the meta kv row round-trips per-machine snapshot
   ok(loaded.balancesByMachine?.["laptop"]?.profile?.kimi?.tier === "capped-sub", "loadSnapshot rehydrates balancesByMachine from meta");
 }
 
+console.log("rentProviders: what is left at a rental service survives a restart on Postgres, also a number entered by hand (#19232)");
+{
+  const rentProviders = { colab: { accounts: [{ name: "", amount: 80 }], at: 9, by: "pat@studio", byHand: true } };
+  const { log, pool } = mockPool();
+  await new PgStore({ pool }).saveDelta("local", baseState(), baseState({ rentProviders }), { src: "test-hub" });
+  const meta = log.find(l => l.sql.includes("INSERT INTO kv") && l.vals[1] === "meta");
+  const kv = [{ key: "meta", value: JSON.parse(meta?.vals[2] || "{}") }];
+  const client = { query: async sql => ({ rows: /FROM kv/.test(String(sql)) ? kv : [], rowCount: 0 }), release: () => {}, on: () => client, once: () => client };
+  const loaded = await new PgStore({ pool: { query: client.query, connect: async () => client } }).loadSnapshot("local");
+  ok(loaded.rentProviders?.colab?.accounts[0].amount === 80 && loaded.rentProviders.colab.byHand === true, "the balance entered by hand is written and read back");
+}
+
 console.log("task extra fields: pack + unpack (the cost-metadata fidelity fix)");
 {
   const { PgStore: PS } = await import("../../lib/store-pg.mjs");

@@ -5,6 +5,7 @@
 import type { Card, HubEvent, IntakeResult, IntakeTicket } from "./cardTypes";
 export type { CaptureOrigin, Card, HubEvent, IntakeResult, IntakeTicket } from "./cardTypes";
 import { createNeedsYouApi } from "./needsYou";
+import { createRentalsApi } from "./rentals";
 import type { SwitchCapacityReport } from "./capacity";
 import { describeTransportFailure } from "./transport-errors";
 import { publishTrantorCliCompatibility } from "./trantorCliCompatibility";
@@ -183,6 +184,7 @@ export type CaptureMode = "ask" | "auto" | "roster";
 
 export class HubClient {
   readonly needsYou = createNeedsYouApi(this.request.bind(this));
+  readonly rentals = createRentalsApi(this.request.bind(this));
   private taskSnapshots = new Map<string, { rev?: string; tasks: Card[] }>();
   private taskReads = new Map<string, Promise<Card[]>>();
   constructor(readonly baseUrl: string, private readonly transport: HubRequest = args => invoke("hub_request", args)) {}

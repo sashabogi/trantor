@@ -53,6 +53,12 @@ try {
     const context = parse(runHook(source, { TRANTOR_ORCH: proj })).additionalContext || "";
     ok(`${source} lists stale testing cards for the orchestrator`, context.includes(label));
   }
+  ok("no line about renting while no balance is known", !parse(runHook("startup", { TRANTOR_ORCH: proj })).additionalContext.includes("Can rent"));
+  await fetch(`${hub.base}/rentals/providers`, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ provider: "runpod", accounts: [{ name: "", amount: 48.2 }], prices: [{ gpu: "RTX 5090", hour: 1.39 }] }) });
+  ok("an orchestrator hears where it can rent and what it may spend (#19232)", parse(runHook("startup", { TRANTOR_ORCH: proj })).additionalContext
+    .includes(`Can rent a graphics card: RunPod $48. ${proj} has no daily limit yet`));
+  ok("others don't", !parse(runHook("startup")).additionalContext.includes("Can rent"));
   ok("ordinary resumes omit the orchestrator list", !parse(runHook("resume")).additionalContext.includes(label));
 
   for (const entrypoint of ["sdk-cli", "sdk-python"]) {

@@ -1,10 +1,11 @@
 import { MachineDisk } from "../../ui/MachineDisk";
 import { MachineLoad } from "../../ui/MachineLoad";
 import { MachineStateWord } from "../../ui/MachineStateWord";
-import { MachineName } from "../../../features/machines/MachineName";
+import { MachineName, useMachineList } from "../../../features/machines/MachineName";
+import type { Machine } from "../../../features/machines/api";
 // Machines (load, memory and free disk from the health heartbeat, seat avatars) and Elsewhere (#13992).
 import { machineHealthLine, machineStale } from "../../../features/fleet/MachineHealth";
-import { machinesOfToday } from "../../../features/fleet/machineCondition";
+import { buildComputerEntries } from "../../../features/fleet/machinesViewModel";
 import type { MachineHealthRow, MachinesHealthReport } from "../../../shared/api/client";
 import { ago } from "../../../shared/presence";
 import { Avatar, seatLabel } from "../../index";
@@ -38,20 +39,20 @@ function machineOf(v: SeatView, own: string | undefined): string {
 
 export type MachineRow = { machine: string; health: MachineHealthRow; seats: SeatView[] };
 
-/** #19119: the machines that sent a heartbeat within the last day, each with the live seats on it.
+/** #19119: the computers that sent a heartbeat within the last day, each once, with the live seats on all its accounts.
  * Every machine sends one by default, so a machine without any is gone or has it switched off. */
-export function machineRows(report: MachinesHealthReport | null, views: SeatView[], own: string | undefined): MachineRow[] {
-  const rows = new Map<string, MachineRow>(
-    machinesOfToday(report).map(m => [m.machine.toLowerCase(), { machine: m.machine, health: m, seats: [] }]));
+export function machineRows(report: MachinesHealthReport | null, views: SeatView[], own: string | undefined, machineList: readonly Machine[] = []): MachineRow[] {
+  const computers = buildComputerEntries(report, machineList).map<{ aliases: string[]; row: MachineRow }>(({ id, row, aliases }) => ({ aliases, row: { machine: id, health: row, seats: [] } }));
+  const rows = new Map(computers.flatMap(({ aliases, row }) => aliases.map(alias => [alias.toLowerCase(), row] as const)));
   for (const v of views) {
     if (v.presence !== "offline") rows.get(machineOf(v, own).toLowerCase())?.seats.push(v);
   }
-  return [...rows.values()].sort((a, b) => a.machine.localeCompare(b.machine));
+  return computers.map(({ row }) => row).sort((a, b) => a.machine.localeCompare(b.machine));
 }
 
 export function Machines({ report, views }: { report: MachinesHealthReport | null; views: SeatView[] }) {
   const own = useOwnMachineId();
-  const rows = machineRows(report, views, own);
+  const rows = machineRows(report, views, own, useMachineList());
   if (!rows.length) return <p className="m-0 text-v2-body text-[var(--v2-muted)]">No machine is reporting health yet.</p>;
   return (
     <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-2.5">

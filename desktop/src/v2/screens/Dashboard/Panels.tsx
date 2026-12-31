@@ -1,7 +1,7 @@
 import { MachineDisk } from "../../ui/MachineDisk";
 import { MachineLoad } from "../../ui/MachineLoad";
 import { MachineStateWord } from "../../ui/MachineStateWord";
-import { MachineName } from "../../../features/machines/MachineName";
+import { MachineName, useMachineList } from "../../../features/machines/MachineName";
 import { Icon as UIIcon } from "../../ui/Icon";
 // The Dashboard's smaller panels: stat tiles, Your move, Collisions, Machines (#13986).
 import { Flame, Server, Wallet } from "lucide-react";
@@ -125,7 +125,8 @@ function Bar({ label, pct, text }: { label: string; pct: number; text: string })
 /** The same rows Agents > Machines lists (machineRows). */
 export function Machines({ report, peers }: { report: MachinesHealthReport | null; peers: Peer[] }) {
   const own = useOwnMachineId();
-  const rows = useMemo(() => machineRows(report, toSeatViews(peers, new Set()), own), [report, peers, own]);
+  const machineList = useMachineList();
+  const rows = useMemo(() => machineRows(report, toSeatViews(peers, new Set()), own, machineList), [report, peers, own, machineList]);
   return (
     <aside aria-label="Machines and system" className="flex w-[240px] shrink-0 flex-col gap-3 overflow-y-auto border-l border-[var(--v2-edge)] bg-[var(--v2-chrome)] p-3">
       <h2 className="m-0 flex items-center gap-1.5 text-v2-base font-semibold"><UIIcon icon={Server} size={14} aria-hidden />Machines</h2>

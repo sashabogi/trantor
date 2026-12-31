@@ -1,6 +1,7 @@
 // Settings, Machines (#18436): the list of computers, and a page for each one.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Plus } from "lucide-react";
+import type { HubClient } from "../../../shared/api/client";
 import { machineApi, type Machine } from "../../../features/machines/api";
 import { refreshMachineNames } from "../../../features/machines/MachineName";
 import { machineStates } from "../../../features/machines/machineState";
@@ -23,12 +24,14 @@ import { HERE_PAGE, MachineList } from "./MachineList";
 import { MachineRemove } from "./MachineRemove";
 import { NewAgentMachine } from "./NewAgentMachine";
 import { LocalMachineSettings, MACHINE_WORDS } from "./OperatorSettings";
+import { RentPlaces } from "./RentPlaces";
+import { RentedMachines } from "./RentedMachines";
 import { rowMatches } from "./sections";
 
 export type { MachinesClient };
-type Props = { client: MachinesClient; query?: string; project: string; projects: string[]; tasks?: MachineTasks; onboarding?: OnboardingStore; onNotReady?: (count: number) => void };
+type Props = { client: MachinesClient; hub?: HubClient; query?: string; project: string; projects: string[]; tasks?: MachineTasks; onboarding?: OnboardingStore; onNotReady?: (count: number) => void };
 
-export function MachinesPage({ client, query = "", project, projects, tasks = machineTasks, onboarding = onboardingStore, onNotReady }: Props) {
+export function MachinesPage({ client, hub, query = "", project, projects, tasks = machineTasks, onboarding = onboardingStore, onNotReady }: Props) {
   const [machines, setMachines] = useState<Machine[]>([]);
   const [local, setLocal] = useState("");
   const [adding, setAdding] = useState(false);
@@ -112,12 +115,14 @@ export function MachinesPage({ client, query = "", project, projects, tasks = ma
       {error && !removing && <ErrorState title="Machines could not be updated" detail={error} onRetry={() => void reload()} />}
       {reportError && <p role="status" className="m-0 text-v2-body text-[var(--v2-warn)]">Can't read how the machines are doing: {reportError}</p>}
       {!loading && !error && !added.length && !unlisted.length && <p className="m-0 text-v2-body text-[var(--v2-muted)]">No other machines added yet.</p>}
-      {!loading && <MachineList signedIn={signedIn} onOpen={openPage} onRetry={label => void refresh(label)}
+      {!loading && <MachineList machines={machines} signedIn={signedIn} onOpen={openPage} onRetry={label => void refresh(label)}
         rows={states.map(state => ({ state, detail: details[state.label], busy: settingUp(state.label), task: running.find(task => task.label === state.label) }))} />}
       {unlisted.map(flow => <div key={flow.device} className="flex flex-col gap-1 rounded-xl border border-[var(--v2-edge)] bg-[var(--v2-panel)] p-[14px]">
         <div className="flex items-center gap-2"><strong className="text-v2-base">{flow.name}</strong><StandingChip standing="busy" /></div>
         <MachineProgress flow={flow} store={onboarding} onOpen={() => addMachine(flow.device)} />
       </div>)}
+      {hub && <RentedMachines client={hub} />}
+      {hub && <RentPlaces client={hub} />}
       {!loading && <NewAgentMachine query={query} machines={machines} local={local} project={project} projects={projects} />}
       {localSearch && <LocalMachineSettings query={query} />}
     </>}

@@ -33,6 +33,10 @@ The left rail opens screens that span every project:
 - [All projects](screens/projects.md): every project the hub knows.
 - [Settings](screens/settings.md): including autonomy and source control.
 
+## Rented machines
+
+- [Rent a graphics card for one job](rented-machines.md): the daily money limit, `trantor rent`, and what must never go there.
+
 ## Workflows
 
 - [Start a project](workflows.md#start-a-project)

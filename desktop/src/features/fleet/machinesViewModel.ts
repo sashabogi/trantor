@@ -1,5 +1,6 @@
 // Shared model for live machines in the workspace left panel and bottom bar (#19203).
 import type { MachineHealthRow, MachinesHealthReport } from "../../shared/api/client";
+import type { MoneyUnit } from "../../shared/api/rentals";
 import type { Machine } from "../machines/api";
 import { machineStale } from "./MachineHealth";
 import { MACHINE_MEM_WARN_PCT, machineDisk, machineState, machinesOfToday, STATE_COLOR, type DiskReading, type MachineState } from "./machineCondition";
@@ -9,21 +10,59 @@ export type RentedMachine = {
   id: string;
   type: string;
   project: string;
+  /** #19232: spent, today, limit and price are dollars, or credits of a service that has no fixed price in dollars. */
+  unit: "dollars" | "credits";
+  bySession: boolean;
+  ownStop: boolean;
   minutes: number;
   spentUsd: number;
   todayUsd: number;
   limitUsd: number;
+  /** #19230: what the details say. */
+  card: number;
+  title: string;
+  by: string;
+  provider: string;
+  priceHour: number;
+  latestEnd: number;
+  /** Where the service has its page. */
+  site: string;
+  /** Whole minutes since the computer that rented it last spoke, or null while it does. */
+  silentMin: number | null;
+  /** Whole minutes since somebody asked to switch it off. */
+  stopAskedMin: number | null;
+  /** Null while it runs. `checked`: a person looked and said that it is off, though nobody saw it go. */
+  end: { at: number; confirmed: boolean; why: string; checked: { by: string; at: number } | null;
+    /** Who took that back last: they saw it still running. */ back: { by: string; at: number } | null } | null;
 };
 
-/** Fixture matching the upcoming #19194 rented-machine contract, for tests and previews. */
+/** Nobody saw it go and nobody has looked, so it may still cost money. It is shown until one of both happens. */
+export const mayStillCost = (rented: RentedMachine): boolean => !!rented.end && !rented.end.confirmed && !rented.end.checked;
+/** The hub ended it for the money, not because its job was done. */
+export const endedByMoney = (rented: RentedMachine): boolean => !!rented.end?.confirmed && /money limit|costs more an hour/.test(rented.end.why);
+
+/** Fixture for tests and previews. */
 export const SAMPLE_RENTED_MACHINE: RentedMachine = {
   id: "rented-l40s-1",
   type: "L40S",
   project: "asher",
+  unit: "dollars",
+  bySession: false,
+  ownStop: true,
   minutes: 12,
   spentUsd: 0.22,
   todayUsd: 0.22,
   limitUsd: 5,
+  card: 7,
+  title: "Hair for the figure",
+  by: "claude-1:asher",
+  provider: "RunPod",
+  priceHour: 1.1,
+  latestEnd: 1_800_000_000_000,
+  site: "runpod.io",
+  silentMin: null,
+  stopAskedMin: null,
+  end: null,
 };
 
 export type MachineReasonTone = "warn" | "bad" | "muted";
@@ -76,14 +115,9 @@ function findMachineMeta(label: string, machineList: readonly Machine[]): Machin
   return machineList.find(m => m.label.toLowerCase() === lower || m.name.toLowerCase() === lower);
 }
 
-/** Merge multiple accounts on the same physical computer (e.g. linuxbox and linuxbox-agents) into one entry. */
-export function deduplicateMachineRows(
-  rows: readonly MachineHealthRow[],
-  machineList: readonly Machine[] = [],
-  staleAfterMs?: number,
-  now = Date.now(),
-): { primaryName: string; aliases: string[]; row: MachineHealthRow }[] {
-  const allLabels = new Set(rows.map(r => r.machine.toLowerCase()));
+/** Accounts on the same computer (e.g. linuxbox and linuxbox-agents) in one group each. The one place that decides it (#19270). */
+export function joinAccounts<T>(items: readonly T[], labelOf: (item: T) => string, machineList: readonly Machine[] = []): T[][] {
+  const allLabels = new Set(items.map(item => labelOf(item).toLowerCase()));
   for (const m of machineList) allLabels.add(m.label.toLowerCase());
 
   const keyFor = (label: string): string => {
@@ -96,66 +130,102 @@ export function deduplicateMachineRows(
     return `label:${label.toLowerCase()}`;
   };
 
-  const groups = new Map<string, MachineHealthRow[]>();
-  for (const row of rows) {
-    const key = keyFor(row.machine);
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const key = keyFor(labelOf(item));
     const list = groups.get(key);
-    if (list) list.push(row);
-    else groups.set(key, [row]);
+    if (list) list.push(item);
+    else groups.set(key, [item]);
   }
+  return [...groups.values()];
+}
 
-  return [...groups.values()].map(group => {
-    const sortedForPick = [...group].sort((a, b) => {
-      const aStale = machineStale(a, staleAfterMs, now) ? 1 : 0;
-      const bStale = machineStale(b, staleAfterMs, now) ? 1 : 0;
-      if (aStale !== bStale) return aStale - bStale;
-      return b.ts - a.ts;
-    });
-    const best = sortedForPick[0];
-    const withDisk = best.diskFree != null && best.diskTotal ? best : sortedForPick.find(r => r.diskFree != null && r.diskTotal);
-    const merged: MachineHealthRow = withDisk && withDisk !== best
-      ? { ...best, diskFree: withDisk.diskFree, diskTotal: withDisk.diskTotal }
-      : best;
+/** The account the computer goes by: not the agents' own one, else the shortest name. */
+export function mainAccount<T>(group: readonly T[], labelOf: (item: T) => string): T {
+  return [...group].sort((a, b) => {
+    const aAgents = stripAgentsSuffix(labelOf(a)) ? 1 : 0;
+    const bAgents = stripAgentsSuffix(labelOf(b)) ? 1 : 0;
+    if (aAgents !== bAgents) return aAgents - bAgents;
+    return labelOf(a).length - labelOf(b).length;
+  })[0];
+}
 
-    const primaryRow = [...group].sort((a, b) => {
-      const aAgents = stripAgentsSuffix(a.machine) ? 1 : 0;
-      const bAgents = stripAgentsSuffix(b.machine) ? 1 : 0;
-      if (aAgents !== bAgents) return aAgents - bAgents;
-      return a.machine.length - b.machine.length;
-    })[0];
+/** What the computer said last, over whichever account; the disk from another one if the last didn't measure it. */
+export function latestReading<T extends { ts: number | null; diskFree?: number | null; diskTotal?: number | null }>(
+  rows: readonly T[],
+  staleAfterMs?: number,
+  now = Date.now(),
+): T {
+  const sorted = [...rows].sort((a, b) => {
+    const aStale = machineStale({ ts: a.ts ?? 0 }, staleAfterMs, now) ? 1 : 0;
+    const bStale = machineStale({ ts: b.ts ?? 0 }, staleAfterMs, now) ? 1 : 0;
+    if (aStale !== bStale) return aStale - bStale;
+    return (b.ts ?? 0) - (a.ts ?? 0);
+  });
+  const best = sorted[0];
+  const withDisk = best.diskFree != null && best.diskTotal ? best : sorted.find(r => r.diskFree != null && r.diskTotal);
+  return withDisk && withDisk !== best ? { ...best, diskFree: withDisk.diskFree, diskTotal: withDisk.diskTotal } : best;
+}
+
+/** Merge multiple accounts on the same physical computer (e.g. linuxbox and linuxbox-agents) into one entry. */
+export function deduplicateMachineRows(
+  rows: readonly MachineHealthRow[],
+  machineList: readonly Machine[] = [],
+  staleAfterMs?: number,
+  now = Date.now(),
+): { primaryName: string; aliases: string[]; row: MachineHealthRow }[] {
+  return joinAccounts(rows, row => row.machine, machineList).map(group => {
+    const primaryRow = mainAccount(group, row => row.machine);
     const meta = findMachineMeta(primaryRow.machine, machineList);
-    const primaryName = meta?.name?.trim() || primaryRow.machine;
     return {
-      primaryName,
+      primaryName: meta?.name?.trim() || primaryRow.machine,
       aliases: group.map(r => r.machine),
-      row: { ...merged, machine: primaryRow.machine },
+      row: { ...latestReading(group, staleAfterMs, now), machine: primaryRow.machine },
     };
   });
 }
 
-function formatUsd(value: number): string {
+export function formatUsd(value: number): string {
   return `$${Math.max(0, value).toFixed(2)}`;
 }
 
-function formatLimitUsd(value: number): string {
+/** Whole dollars where a line is short, but the cents where they decide. */
+export function formatShortUsd(value: number): string {
+  return value < 10 ? formatUsd(value) : `$${Math.floor(value)}`;
+}
+
+export function formatLimitUsd(value: number): string {
   const safe = Math.max(0, value);
   return Number.isInteger(safe) ? `$${safe}` : `$${safe.toFixed(2)}`;
 }
 
+export function formatAmount(value: number, unit: MoneyUnit): string {
+  if (unit === "dollars") return formatUsd(value);
+  const safe = Math.max(0, value), number = safe.toLocaleString("en-US", { maximumFractionDigits: safe < 100 ? 1 : 0 });
+  return `${number} ${unit === "credits" ? "credits" : "compute units"}`;
+}
+
 export function rentedDisplay(rented: RentedMachine) {
-  const minutes = Math.max(0, Math.round(rented.minutes));
-  const spent = formatUsd(rented.spentUsd);
-  const today = formatUsd(rented.todayUsd);
-  const limit = formatLimitUsd(rented.limitUsd);
+  const minutes = Math.max(0, Math.floor(rented.minutes));
+  const spent = formatAmount(rented.spentUsd, rented.unit);
+  const today = formatAmount(rented.todayUsd, rented.unit);
+  const limit = rented.unit === "dollars" ? formatLimitUsd(rented.limitUsd) : formatAmount(rented.limitUsd, rented.unit);
+  // One word for the unit is enough, and the line has to fit beside its bar in the narrow panel.
+  const ofLimit = (value: number) => `Today ${rented.unit === "dollars" ? formatUsd(value) : formatAmount(value, rented.unit).split(" ")[0]} of ${limit}`;
   const fillPct = rented.limitUsd > 0 ? Math.min(100, Math.max(0, (rented.todayUsd / rented.limitUsd) * 100)) : 0;
+  const unsure = mayStillCost(rented), off = !!rented.end && !unsure;
+  const minutesText = unsure ? "May still cost" : off ? (endedByMoney(rented) ? "Off, money limit" : "Off") : `${minutes} min`;
+  const spentText = unsure ? spent : off ? `cost ${spent}` : `${spent} so far`;
   return {
     title: `Rented ${rented.type}`,
-    minutesText: `${minutes} min`,
-    spentText: `${spent} so far`,
+    minutesText, spentText,
+    color: unsure ? "var(--v2-warn)" : off ? "var(--v2-muted)" : "var(--v2-project-hue-8)",
     spentShort: spent,
-    todayText: `Today ${today} of ${limit}`,
+    todayText: ofLimit(rented.todayUsd),
+    /** Room for the longest text of the day, in digits, so nothing beside it moves while it grows. */
+    todayRoom: `${Math.max(ofLimit(rented.limitUsd).length - 3, 0)}ch`,
     fillPct,
-    ariaLabel: `Rented ${rented.type}, ${rented.project}, ${minutes} minutes, ${spent} so far, today ${today} of ${limit}`,
+    ariaLabel: `Rented ${rented.type}, ${rented.project}, ${rented.end ? minutesText : `${minutes} minutes`}, ${spentText}, today ${today} of ${limit}`,
   };
 }
 

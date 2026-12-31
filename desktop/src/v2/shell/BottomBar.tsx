@@ -26,6 +26,7 @@ import {
   type ComputerEntry,
   type RentedMachine,
 } from "../../features/fleet/machinesViewModel";
+import { useRentedMachines } from "../../features/fleet/rentedMachines";
 import { machineApi, type Machine } from "../../features/machines/api";
 import { Button } from "../ui/Button";
 import { useOwnMachineId } from "../ui/useMachineId";
@@ -160,6 +161,9 @@ export type PlansBarProps = {
   /** #19203: true when the workspace left panel is already displaying the Machines block. */
   machinesInPanel?: boolean;
   rentedMachines?: readonly RentedMachine[];
+  justEnded?: readonly RentedMachine[];
+  onStopRented?: (rented: RentedMachine) => Promise<void>;
+  onCheckedRented?: (rented: RentedMachine, off: boolean) => Promise<void>;
   onShowInWorkspace?: () => void;
   /** Optional override for narrow-window sign shrinking (otherwise measured from the footer width). */
   narrowBar?: boolean;
@@ -258,6 +262,9 @@ export function PlansBar({
   onOpenInbox,
   machinesInPanel = false,
   rentedMachines = [],
+  justEnded,
+  onStopRented,
+  onCheckedRented,
   onShowInWorkspace,
   narrowBar,
 }: PlansBarProps) {
@@ -544,6 +551,10 @@ export function PlansBar({
           loadWarnPct={MACHINE_LOAD_WARN_PCT}
           memWarnPct={MACHINE_MEM_WARN_PCT}
           rentedMachines={rentedMachines}
+          justEnded={justEnded}
+          onStopRented={onStopRented}
+          onCheckedRented={onCheckedRented}
+          key={rentedMachines.some(rented => rented.id === expandedMachine) ? expandedMachine : "machines"}
           initialExpanded={expandedMachine}
           onShowInWorkspace={onShowInWorkspace}
           onClose={() => { setOpen(""); setExpandedMachine(undefined); }}
@@ -678,7 +689,11 @@ export function PlansBar({
                     aria-expanded={open === "machines"}
                     aria-label={d.ariaLabel}
                     title={d.ariaLabel}
-                    onClick={() => toggle("machines")}
+                    onClick={() => {
+                      if (open === "machines" && expandedMachine === rented.id) { toggle("machines"); return; }
+                      setExpandedMachine(rented.id);
+                      setOpen("machines");
+                    }}
                     className={dotOnly
                       ? "inline-flex shrink-0 items-center rounded-sm border-0 bg-transparent px-1 py-[2px] font-inherit text-inherit hover:bg-[var(--v2-row-hover)]"
                       : "inline-flex shrink-0 items-center gap-1.5 rounded-sm border px-1.5 py-[1px] font-inherit text-inherit hover:bg-[var(--v2-row-hover)]"}
@@ -687,7 +702,7 @@ export function PlansBar({
                       borderColor: "color-mix(in srgb, var(--v2-project-hue-8) 42%, var(--v2-edge))",
                     }}
                   >
-                    <span aria-hidden className="h-[6px] w-[6px] shrink-0 rounded-full" style={{ background: "var(--v2-project-hue-8)" }} />
+                    <span aria-hidden className="h-[6px] w-[6px] shrink-0 rounded-full" style={{ background: d.color }} />
                     {dotOnly ? (
                       <span className="sr-only">{d.title}</span>
                     ) : (
@@ -700,8 +715,8 @@ export function PlansBar({
                         >
                           {rented.project}
                         </span>
-                        <span className="shrink-0 tabular-nums text-[var(--v2-text-2)]">{d.minutesText}</span>
-                        <span className="shrink-0 tabular-nums font-medium text-[var(--v2-text)]">{d.spentShort}</span>
+                        <span className="min-w-[6ch] shrink-0 text-right tabular-nums" style={{ color: rented.end ? d.color : "var(--v2-text-2)" }}>{d.minutesText}</span>
+                        <span className="min-w-[5ch] shrink-0 text-right tabular-nums font-medium text-[var(--v2-text)]">{d.spentShort}</span>
                       </>
                     )}
                   </button>
@@ -821,6 +836,7 @@ export function BottomBar({
 }) {
   const { report, failure, refreshError, spinning, refetch } = useBalances(client);
   const machines = useMachinesHealth(client);
+  const rented = useRentedMachines(client);
   const placement = useMachinesPlacement();
   const machinesInPanel = useWorkspaceMachinesVisible();
   const ownMachine = useOwnMachineId();
@@ -867,6 +883,10 @@ export function BottomBar({
       onFocusSeat={onFocusSeat}
       onOpenInbox={onOpenInbox}
       machinesInPanel={machinesInPanel}
+      rentedMachines={rented.shown}
+      justEnded={rented.justEnded}
+      onStopRented={rented.stop}
+      onCheckedRented={rented.checked}
       onShowInWorkspace={placement === "bar" ? () => { setMachinesPlacement("workspace"); } : undefined}
     />
   );

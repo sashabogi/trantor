@@ -101,6 +101,11 @@ Test suites, builds and headless browsers that don't need this machine go throug
 `trantor run [--get <path>] -- <command>`: your present files, uncommitted ones included, run on the default
 machine, or here with the reason, and `--get` brings results such as a report or a screenshot back.
 
+A job that needs a fast graphics card can run on a rented one: `trantor rent run --project <p> --card <n> --gpu "RTX 5090"
+--max 30m [--send <path>] [--get <path>] -- <command>`. It needs money at the service (`trantor rent providers` shows
+balance and prices of all) and the project's daily limit (`trantor rent list` shows it). Never
+send a real person's face or other private data there.
+
 **The seat that wrote the code never closes its own card to done.** `testing` is the seat's
 last move; `done` is yours, after you ran the card's drill on the built artifact (the installed app, the
 live hub, the real CLI) from the seat's commit and wrote the result on the card. The hub refuses a drill-less done, your

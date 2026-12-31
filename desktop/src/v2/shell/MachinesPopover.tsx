@@ -9,8 +9,9 @@ import type { MachinesHealthReport, Peer } from "../../shared/api/client";
 import type { Machine } from "../../features/machines/api";
 import { machineStale } from "../../features/fleet/MachineHealth";
 import { machineState, machinesOfToday, STATE_COLOR } from "../../features/fleet/machineCondition";
-import { deduplicateMachineRows, rentedDisplay, type RentedMachine } from "../../features/fleet/machinesViewModel";
+import { deduplicateMachineRows, mayStillCost, type RentedMachine } from "../../features/fleet/machinesViewModel";
 import { Button } from "../ui/Button";
+import { RentedEnd, RentedMachineItem } from "../ui/RentedMachineItem";
 
 export type LoadSample = { ts: number; pct: number };
 
@@ -38,6 +39,9 @@ export function MachinesPopover({
   loadWarnPct,
   memWarnPct,
   rentedMachines = [],
+  justEnded = [],
+  onStopRented,
+  onCheckedRented,
   initialExpanded,
   onShowInWorkspace,
   onClose,
@@ -49,6 +53,10 @@ export function MachinesPopover({
   loadWarnPct: number;
   memWarnPct: number;
   rentedMachines?: readonly RentedMachine[];
+  /** #19230: machines somebody asked to switch off, for a few minutes after they ended. */
+  justEnded?: readonly RentedMachine[];
+  onStopRented?: (rented: RentedMachine) => Promise<void>;
+  onCheckedRented?: (rented: RentedMachine, off: boolean) => Promise<void>;
   initialExpanded?: string;
   onShowInWorkspace?: () => void;
   onClose: () => void;
@@ -126,43 +134,19 @@ export function MachinesPopover({
             Close
           </button>
         </div>
-        {!deduped.length && !rentedMachines.length && (
+        {!deduped.length && !rentedMachines.length && !justEnded.length && (
           <div className="px-3 py-3 text-v2-body text-[var(--v2-muted)]">
             Machine telemetry unavailable
           </div>
         )}
         <div className="max-h-[60vh] overflow-y-auto pb-1.5">
-          {rentedMachines.map(rented => {
-            const d = rentedDisplay(rented);
-            return (
-              <div
-                key={rented.id}
-                data-popover-rented={rented.id}
-                className="mx-3 my-1.5 flex flex-col gap-1 rounded-md border px-2.5 py-2"
-                style={{
-                  background: "color-mix(in srgb, var(--v2-project-hue-8) 10%, var(--v2-panel-2))",
-                  borderColor: "color-mix(in srgb, var(--v2-project-hue-8) 38%, var(--v2-edge))",
-                }}
-              >
-                <div className="flex items-center gap-1.5">
-                  <span aria-hidden className="h-[6px] w-[6px] shrink-0 rounded-full" style={{ background: "var(--v2-project-hue-8)" }} />
-                  <span className="min-w-0 flex-1 truncate text-v2-body font-semibold text-[var(--v2-text)]">{d.title}</span>
-                  <span className="text-v2-small text-[var(--v2-muted)]">{rented.project}</span>
-                </div>
-                <div className="flex justify-between text-v2-small tabular-nums">
-                  <span className="text-[var(--v2-muted)]">{d.minutesText}</span>
-                  <span className="font-medium text-[var(--v2-text)]">{d.spentText}</span>
-                </div>
-                <div className="flex items-center gap-2 text-v2-micro text-[var(--v2-muted)]">
-                  <span className="shrink-0 tabular-nums">{d.todayText}</span>
-                  <span aria-hidden className="block h-[3px] min-w-4 flex-1 overflow-hidden rounded-full bg-[var(--v2-track)]">
-                    <span className="block h-full rounded-full" style={{ width: `${d.fillPct}%`, background: "var(--v2-project-hue-8)" }} />
-                  </span>
-                </div>
-              </div>
-            );
-          })}
-          {deduped.map(({ row: m, aliases }) => {
+          {rentedMachines.map(rented => (
+            <div key={rented.id} className="mx-3 my-1.5">
+              <RentedMachineItem rented={rented} peers={peers} startOpen={rented.id === initialExpanded || mayStillCost(rented)} onStop={onStopRented} onChecked={onCheckedRented} />
+            </div>
+          ))}
+          {justEnded.map(rented => <RentedEnd key={rented.id} rented={rented} onChecked={onCheckedRented} />)}
+          {deduped.map(({ primaryName, row: m, aliases }) => {
             const stale = machineStale(m, report?.staleAfterMs, now);
             const cpuKnown = Number.isFinite(m.cpuPct) && m.cpuPct >= 0;
             const memKnown = Number.isFinite(m.memUsed) && Number.isFinite(m.memTotal) && m.memTotal > 0 && m.memUsed >= 0;
@@ -188,7 +172,7 @@ export function MachinesPopover({
                 >
                   <Icon icon={open ? ChevronDown : ChevronRight} size={14} className="text-[var(--v2-muted)]" />
                   <span aria-hidden className="h-[7px] w-[7px] shrink-0 rounded-full" style={{ background: dotColor }} />
-                  <span title={m.machine} className="min-w-0 flex-1 truncate">{m.machine}</span>
+                  <span title={m.machine} className="min-w-0 flex-1 truncate">{primaryName}</span>
                   <span className="v2-mono shrink-0 text-v2-small font-medium" style={{ color: valColor }}>
                     {stale ? "" : `${loadText} load · ${memShort}`}
                   </span>

@@ -267,6 +267,44 @@ describe("how each machine is doing", () => {
     expect(row("studio-mac")).toContain("No report for 3 h. These are the last known numbers.");
     expect(row("studio-mac")).toContain("35 of 63 GB");
   });
+  describe("a computer with two accounts (#19270)", () => {
+    const two: Machine[] = [{ label: "linuxbox", name: "Linux box", ssh: "admin@10.20.30.40" }, { label: "linuxbox-agents", name: "Agents there", ssh: "agents@10.20.30.40" }];
+    const inside = (label: string) => page().querySelector(`[data-machine="linuxbox"] [data-account="${label}"]`)?.textContent ?? "";
+    beforeEach(() => {
+      rows = [...two, machine];
+      shows = answers({ linuxbox: ready({ label: "linuxbox", os: "Linux", projects: [{ project: "shop", present: true }] }), "linuxbox-agents": studio({ label: "linuxbox-agents", os: "Linux" }) });
+      answer(beat({ machine: "linuxbox", cpuPct: 5, ts: Date.now() - 40_000, seatsOnline: 1 }), beat({ machine: "linuxbox-agents", cpuPct: 60, seatsOnline: 3 }), beat({}));
+    });
+    it("is one row with one reading, and its accounts inside", async () => {
+      await show();
+      expect([...page().querySelectorAll("[data-machine]")].map(e => e.getAttribute("data-machine"))).toEqual(["my-laptop", "linuxbox", "studio-mac"]);
+      const computer = page().querySelector('[data-machine="linuxbox"]');
+      expect(computer?.querySelectorAll("[data-account]")).toHaveLength(2);
+      expect(computer?.querySelectorAll("[data-machine-state]")).toHaveLength(1);
+      expect([...computer?.querySelectorAll('[role="meter"]') ?? []].map(e => e.getAttribute("aria-valuetext"))).toEqual(["60%"]);
+      expect(inside("linuxbox")).toContain("Ready"); expect(inside("linuxbox")).toContain("1 agent working");
+      expect(inside("linuxbox-agents")).toContain("Not ready yet");
+      // A computer with one account looks as before.
+      expect(page().querySelector('[data-machine="studio-mac"] [data-account]')).toBeNull();
+    });
+    it("opens each account's own page, tests and removes that account, and comes back to its button", async () => {
+      await show(); await click("Open Linux box");
+      expect(page().querySelector("[data-machine-page]")?.getAttribute("data-machine-page")).toBe("linuxbox");
+      await click("Run the test"); expect(streams[0].args).toContain("linuxbox");
+      await click("Machines"); expect(document.activeElement?.getAttribute("data-open")).toBe("linuxbox");
+      await click("Finish setup Agents there");
+      expect(page().querySelector("[data-machine-page]")?.getAttribute("data-machine-page")).toBe("linuxbox-agents");
+      await click("Remove"); await click("Remove machine");
+      expect(calls).toContainEqual(["machine", "remove", "linuxbox-agents", "--json"]);
+      expect(calls).not.toContainEqual(["machine", "remove", "linuxbox", "--json"]);
+    });
+    it("joins an account that has never reported", async () => {
+      answer(beat({ machine: "linuxbox-agents" }), beat({}));
+      await show();
+      expect(page().querySelectorAll("[data-machine]")).toHaveLength(3);
+      expect(inside("linuxbox")).toContain("1 project");
+    });
+  });
   it("keeps the machines and one line when the hub can't be read", async () => {
     rows = [machine]; capacity = async () => { throw new Error("hub down"); };
     await show();

@@ -82,6 +82,7 @@ const WRITERS = {
   duty: "trantor duty up [--hub <url>] [--agent claude] [--model M] [--window] | down | status",
   state: "trantor state <show|validate|reset|gc> [args] [--project P] [--json] [--force] [--apply] [--older 14d]",
   helper: "trantor helper run [--project P] [--label L] [--cwd DIR] -- <command…> | list | stop <pane>",
+  rent: "trantor rent run [--provider runpod|vast] [--private|--any-host] --project <p> --card <n> --gpu \"RTX 5090\" --max 55m [--send <path>]... [--get <path>]... [--image <name>] [--disk <GB>] -- <command> | list [--project <p>] | stop <id>|--all [--project <p>] | limit <project> [<dollars a day>] [--hour <dollars>] [--credits <a day>] [--note <the operator's yes>] | providers [<name>] [--json] | balance higgsfield|colab <amount> | open --provider higgsfield --project <p> --card <n> --gpu L40S --max 30m | close <id> [--project <p>]",
   run: "trantor run [--machine <id>|here] [--get <path>]... [--timeout 30m] [--env NAME]... [--json] -- <command> [args]",
   "term-run": "trantor term-run [--timeout N] -- <command…>",
   seats: "trantor seats [status|add|remove|adopt|up|login] [--agent=NAME] [--yes] [--dry-run] [--force] [--now]",
@@ -296,6 +297,7 @@ switch (cmd) {
   case "helper": run("bin/helper.mjs"); break;
   // In this process, so a signal for the command reaches the code that ends the job.
   case "run": await (await import(join(ROOT, "bin/run.mjs"))).main(args); break;
+  case "rent": await (await import(join(ROOT, "bin/rent.mjs"))).main(args); break;
   case "term-run": run("bin/term-run.mjs"); break;
   case "seats": case "seat": run("bin/seats.mjs"); break;
   case "seat-why": case "why": run("bin/seat-why.mjs"); break;
@@ -433,6 +435,7 @@ switch (cmd) {
   trantor secrets     provider keys in the OS keychain: list · set <NAME> (stdin) · remove <NAME> · migrate [--dry-run]
   trantor keys        identity keys in the OS keychain: status · migrate [--dry-run] · prune [--apply] [--idle-days N]
   trantor models      browse live models behind each seat + the router's pick per difficulty
+  trantor rent        a rented graphics card by the minute, within the project's daily money limit: rent run | list | stop | limit | providers
   trantor run         a heavy job on the default machine, or here with the reason: run [--get <path>] -- <command> (test suites, builds, headless browsers)
   trantor helper      run a visible helper pane | list --project <name> | stop <pane>
   trantor up …        spawn a crew here:   trantor up codex kimi deepseek:deepseek glm:zai-coding-plan (--machine M --job NAME: one seat there, a canned first turn)

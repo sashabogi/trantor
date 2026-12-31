@@ -28,7 +28,7 @@ function ageMask(report: MachinesHealthReport | null, now: number): string {
 function createStore(client: HubClient) {
   let reading: Reading = { value: null, loaded: false, loading: true, error: "" };
   let lastMask = "";
-  const listeners = new Set<() => void>();
+  const listeners = new Set<() => void>(), ticks = new Set<() => void>();
   let timer: ReturnType<typeof setInterval> | undefined;
   let unsubscribeRefresh: (() => void) | undefined;
   let pending: Promise<void> | null = null;
@@ -66,10 +66,12 @@ function createStore(client: HubClient) {
         lastMask = mask;
         publish({ ...reading, value: { ...reading.value } });
       }
+      ticks.forEach(fn => fn());
       void reload();
     }, machineHealthRefreshMs());
   };
   return {
+    ticks,
     getSnapshot: () => reading,
     getValue: () => reading.value,
     reload,
@@ -91,6 +93,12 @@ function storeFor(client: HubClient) {
   let found = stores.get(client.baseUrl);
   if (!found) { found = createStore(client); stores.set(client.baseUrl, found); }
   return found;
+}
+/** Calls `fn` at every beat of this hub's machine readings and keeps them beating, so nobody needs a second timer (#19230). */
+export function onMachineHealthTick(client: HubClient, fn: () => void): () => void {
+  const store = storeFor(client), stop = store.subscribe(() => {});
+  store.ticks.add(fn);
+  return () => { store.ticks.delete(fn); stop(); };
 }
 export function useMachineHealthReading(client: HubClient) {
   const store = useMemo(() => storeFor(client), [client.baseUrl]);
