@@ -4,6 +4,19 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.184 (2026-12-30)
+
+- The list behind the eye folds per project, and it stays folded after a restart. What you've already opened stays within reach under "Seen before".
+- Live comes into view when you press it, also with a file open.
+- A new terminal starts with an empty prompt. Before, a few stray characters could stand there.
+- Graph: a question that waits can be read in a narrow chat. When every plan is nearly empty, the page says how much is left and when there's more.
+- This needs CLI 0.18.302.
+
+## CLI 0.18.302 (2026-12-30)
+
+- `trantor map` counts the same files from the start, and says how much a nearly empty plan has left.
+- The check for private names says so when it ran without your own list.
+
 ## CLI 0.18.301 (2026-12-30)
 
 - If you use Gemini through Antigravity, checking its plan no longer leaves helper programs running. Before, they piled up by the hundred and could fill your Mac's memory. The ones already there go away when you restart the Mac.
