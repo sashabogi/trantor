@@ -4,6 +4,19 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.186 (2026-12-31)
+
+- Settings, Machines now shows where you can rent a graphics card, what's left in each account and what the cheapest card costs. It's there even when nothing is rented.
+- A rented machine stands first among your machines, with its time and cost. You can switch it off right there, and set how much a project may spend a day.
+- A computer with two accounts is one row everywhere, with both accounts inside it.
+- This needs CLI 0.18.305.
+
+## CLI 0.18.305 (2026-12-31)
+
+- `trantor rent` rents a graphics card at RunPod or Vast.ai for one job, brings the results back and switches the machine off. Nothing is rented until you set a daily limit for the project, and a start is refused if the limit or the balance isn't enough. The guide has a page on it: Rent a graphics card for one job.
+- `trantor rent providers` lists the services with their balances.
+- This version also needs the hub to be updated.
+
 ## Trantor 2.1.185 (2026-12-31)
 
 - Your machines are always in view: under the file list in the workspace, each with its load and memory. The button at the top right makes them small and puts them into the bar at the bottom. Settings, General has the same choice.
