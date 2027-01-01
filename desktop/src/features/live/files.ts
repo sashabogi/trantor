@@ -190,6 +190,8 @@ export class LiveFiles {
       if (stopAtPlayable) holder.stop?.();
       return Promise.resolve(holder.earlyUrl);
     }
+    // The waiters carry the failure to this caller; this chain must not surface it again as unhandled.
+    full.catch(() => {});
     return new Promise<string>((resolve, reject) => {
       holder.playableWaiters.push({
         resolve: url => { if (stopAtPlayable && !holder.url) holder.stop?.(); resolve(url); },
@@ -262,7 +264,10 @@ export class LiveFiles {
       if (stallTimer === null) armStall();
       let piece;
       try {
-        piece = await Promise.race([this.read(project, item, entry.id, offset, length), abortPromise]);
+        const reading = this.read(project, item, entry.id, offset, length);
+        // A lost race (the abort settled first) must not surface this rejection later.
+        reading.catch(() => {});
+        piece = await Promise.race([reading, abortPromise]);
       } catch (cause) {
         inFlight--;
         if (inFlight <= 0) clearStall();

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { isOrchestrator } from '../project-lead.mjs';
 import { personKey } from '../needs-you.mjs';
-const paths = new Set(['/live', '/live/all', '/live/done', '/live/tidy', '/live/tidy/undo', '/live/references', '/live/item', '/live/file', '/live/remove', '/live/settings', '/live/seen', '/live/finished', '/live/mark', '/live/put-away', '/live/bring-back', '/live/answered', '/live/chat-sent', '/live/build', '/live/move-file', '/live/library']);
+const paths = new Set(['/live', '/live/all', '/live/done', '/live/tidy', '/live/tidy/undo', '/live/references', '/live/item', '/live/file', '/live/remove', '/live/settings', '/live/seen', '/live/finished', '/live/mark', '/live/put-away', '/live/bring-back', '/live/answered', '/live/answer', '/live/chat-sent', '/live/build', '/live/move-file', '/live/library']);
 const input = z.object({}).passthrough();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const reader = (ctx, auth) => auth?.identity?.kind === 'human' ? personKey(ctx.state, auth.identity) : '';
@@ -95,6 +95,14 @@ function write(P, b, project, auth, ctx) {
       fail(403, 'Only a person or the project orchestrator may record an answer from the chat.');
     }
     return live.answered(project, b, actor);
+  }
+  if (P === '/live/answer') {
+    const row = b.id || b.item ? live.lookup(project, b.id || b.item) : null;
+    if (!row) fail(404, 'This Live item is no longer here.');
+    // Composing an answer is a person's alone, like approving.
+    const human = auth?.identity?.kind === 'human' && !auth.warning;
+    if (ctx.AUTH_MODE !== 'off' && !human) fail(403, 'Only a person may answer a Live item.');
+    return live.answer(project, b, { name: auth?.identity?.name || b.by || '' });
   }
   if (P === '/live/chat-sent') {
     const human = auth?.identity?.kind === 'human' && !auth.warning;

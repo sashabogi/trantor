@@ -34,7 +34,9 @@ it('asks in place first, with the focus on "Keep going", and sends only after th
 it('a double click sends nothing, whichever button is under its second click', async () => {
   await press('Stop it'); await press('Yes, stop it', 2);
   expect(send).not.toHaveBeenCalled();
-  await press('Keep going', 2); await press('Say what to change', 2);
+  // #19542 drawing A: the free "Say what to change" draft button is replaced by the composed
+  // answer, so the second click of a double click lands on the dialog's own button.
+  await press('Keep going', 2); await press('Yes, stop it', 2);
   expect(draft).not.toHaveBeenCalled();
   expect(button('Yes, stop it')).toBeDefined();
 });

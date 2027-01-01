@@ -44,6 +44,7 @@ export const ACCESS = Object.freeze([
   post("/live/put-away", "read", "declared"), // person or orchestrator; agents only their own unasked items
   post("/live/bring-back", "read", "declared"), // person, orchestrator, or the agent that put it away
   post("/live/answered", "read", "declared"), // person or project orchestrator records an answer from the chat
+  post("/live/answer", "read", "declared", { person: "answer a Live item" }), // a person's key stores the composed answer on the item
   post("/live/chat-sent", "read", "declared", person), // person notifies the hub at the moment they send a typed chat line
   post("/live/build", "write", "declared"),
   post("/live/move-file", "write", "declared"), // the route asks the maker/orchestrator/owner for both items

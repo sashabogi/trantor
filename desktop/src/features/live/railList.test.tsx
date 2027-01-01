@@ -178,9 +178,10 @@ it('an answer about a result marks it seen, also when the look itself was not ke
   await act(async () => root.render(<LivePanel items={[done]} api={api} area={{ ...readSideArea('alpha'), open: true }} change={() => {}} close={() => {}} actions={{ send, draft }} />));
   refuse = false;
   await act(async () => button('Looks good').click());
+  // #19542 drawing A: the separate "Say what to change" draft is replaced by the one composed
+  // answer, so this one approval answer carries the seen marking (retried after the hub's 503).
   expect(send).toHaveBeenCalledWith('Looks good: done'); expect(seen).toHaveBeenCalledTimes(1);
-  await act(async () => button('Say what to change').click());
-  expect(draft).toHaveBeenCalled(); expect(seen).toHaveBeenCalledTimes(2);
+  expect(draft).not.toHaveBeenCalled();
 });
 it('the overview has what is being made on top and the newest result first', async () => {
   const api = createLiveApi('http://hub.test', async () => ({ status: 200, body: '{}' }));

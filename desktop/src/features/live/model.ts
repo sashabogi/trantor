@@ -10,6 +10,12 @@ export type LiveMark = "waits" | "approved" | "old";
 export type PutAwayReason = "approved" | "chat" | "put_away" | "newer_round" | "card_done";
 export type LivePutAway = { by: string; at: number; reason: PutAwayReason; detail: string };
 export type LiveChatAnswer = { text: string; at: number; by: string };
+/** #19542: a note's place is a share of the picture (0 to 1); an arrow's end too; a film's note also names the moment. */
+export type LiveAnswerNote = { entry: string; picture: number; words: string; x: number; y: number; toX?: number; toY?: number; t?: number };
+/** The person's composed answer, kept on the item and read back in /live/item after a reload. */
+export type StoredLiveAnswer = { text: string; choice: { picture: number; pick: "this" | "not" } | null; all: "all_good" | "none" | null; ask: string | null; notes: LiveAnswerNote[]; by: string; at: number };
+/** An open question with named choices, put to a person, on the card this item names. */
+export type LiveAsk = { id: number; to: string; text: string; choices: string[] };
 /** The newest build that has this thing, and the version in it. */
 export type InApp = { build: string; since: number; version: number };
 export type LiveItem = {
@@ -23,6 +29,7 @@ export type LiveItem = {
   quietSince?: number | null;
   versions?: LiveVersion[]; parts?: LiveEntry[]; group?: string; mark?: LiveMark | null; markAt?: number; current?: string | null; inApp?: InApp | null;
   putAway?: LivePutAway | null; chatAnswer?: LiveChatAnswer | null; waitReason?: string; newSinceApproval?: number; newSincePutAway?: number;
+  answer?: StoredLiveAnswer | null; ask?: LiveAsk | null;
 };
 export const record = (v: JsonValue): JsonRecord => v !== null && typeof v === "object" && !Array.isArray(v) ? v : {};
 const str = (v: JsonValue | undefined) => typeof v === "string" ? v : "";
@@ -64,6 +71,32 @@ export function parseChatAnswer(value: JsonValue | undefined): LiveChatAnswer | 
   if (!str(v.text)) return null;
   return { text: str(v.text), at: num(v.at), by: str(v.by) };
 }
+function parseAnswer(value: JsonValue | undefined): StoredLiveAnswer | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  const v = record(value);
+  if (!str(v.text)) return null;
+  const choiceRow = record(v.choice ?? null);
+  const notes = Array.isArray(v.notes) ? v.notes.flatMap(note => {
+    const n = record(note);
+    // SAFETY: isFinite narrows the untyped JSON shares before num() clamps them into the note.
+    if (!str(n.entry) || !str(n.words) || !Number.isFinite(n.x as number) || !Number.isFinite(n.y as number)) return [];
+    const parsed: LiveAnswerNote = { entry: str(n.entry), picture: num(n.picture), words: str(n.words), x: num(n.x), y: num(n.y) };
+    if (typeof n.toX === "number") parsed.toX = num(n.toX);
+    if (typeof n.toY === "number") parsed.toY = num(n.toY);
+    if (typeof n.t === "number") parsed.t = num(n.t);
+    return [parsed];
+  }) : [];
+  return { text: str(v.text), choice: num(choiceRow.picture) > 0 && (choiceRow.pick === "this" || choiceRow.pick === "not") ? { picture: num(choiceRow.picture), pick: choiceRow.pick } : null,
+    all: v.all === "all_good" || v.all === "none" ? v.all : null, ask: str(v.ask) || null, notes, by: str(v.by), at: num(v.at) };
+}
+function parseAsk(value: JsonValue | undefined): LiveAsk | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  const v = record(value);
+  if (typeof v.id !== "number" || !Array.isArray(v.choices)) return null;
+  return { id: num(v.id), to: str(v.to), text: str(v.text), choices: v.choices.filter((c): c is string => typeof c === "string").slice(0, 4) };
+}
 /** Null only when the hub says null: not in the app. An answer without the field says nothing about the app. */
 export function parseInApp(value: JsonValue | undefined): InApp | null | undefined {
   if (value === null) return null;
@@ -84,9 +117,9 @@ function fromNumbers(v: JsonRecord) {
   return { versions: [...versions.values()].sort((a, b) => a.version - b.version), parts };
 }
 /** Undefined when the hub has no library, so an older hub's items keep their form. */
-function libraryFields(v: JsonRecord): Pick<LiveItem, "versions" | "parts" | "group" | "mark" | "markAt" | "current" | "inApp" | "putAway" | "chatAnswer" | "waitReason" | "newSinceApproval" | "newSincePutAway"> {
+function libraryFields(v: JsonRecord): Pick<LiveItem, "versions" | "parts" | "group" | "mark" | "markAt" | "current" | "inApp" | "putAway" | "chatAnswer" | "answer" | "ask" | "waitReason" | "newSinceApproval" | "newSincePutAway"> {
   if (v.mark === undefined && !Array.isArray(v.versions)) return {};
-  const known: Pick<LiveItem, "group" | "mark" | "markAt" | "current" | "inApp" | "putAway" | "chatAnswer" | "waitReason" | "newSinceApproval" | "newSincePutAway"> = {
+  const known: Pick<LiveItem, "group" | "mark" | "markAt" | "current" | "inApp" | "putAway" | "chatAnswer" | "answer" | "ask" | "waitReason" | "newSinceApproval" | "newSincePutAway"> = {
     mark: markOf(v.mark), markAt: num(v.markAt), current: str(v.current) || null, inApp: parseInApp(v.inApp),
   };
   if (str(v.group)) known.group = str(v.group);
@@ -94,6 +127,10 @@ function libraryFields(v: JsonRecord): Pick<LiveItem, "versions" | "parts" | "gr
   if (putAway !== undefined) known.putAway = putAway;
   const chatAnswer = parseChatAnswer(v.chatAnswer);
   if (chatAnswer !== undefined) known.chatAnswer = chatAnswer;
+  const answer = parseAnswer(v.answer);
+  if (answer !== undefined) known.answer = answer;
+  const ask = parseAsk(v.ask);
+  if (ask !== undefined) known.ask = ask;
   if (v.waitReason !== undefined) known.waitReason = str(v.waitReason);
   if (typeof v.newSinceApproval === "number") known.newSinceApproval = num(v.newSinceApproval);
   if (typeof v.newSincePutAway === "number") known.newSincePutAway = num(v.newSincePutAway);

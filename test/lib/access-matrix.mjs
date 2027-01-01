@@ -18,7 +18,7 @@ const GET = ["/project-logo", "/live/settings", "/live", "/live/all", "/live/don
   "/session/prompt", "/session/prompts", "/session/prompts/status", "/stream", "/tasks", "/telemetry/attempts", "/telemetry/turns",
   "/verify-gates", "/worktree-status", "/rentals", "/rentals/providers"];
 const PUT = ["/projects/:project/checks", "/projects/:project/git-policy"];
-const POST = ["/live/chat-sent", "/project-logo", "/live/settings", "/live/item", "/live/file", "/live/remove", "/live/seen", "/live/mark", "/live/put-away", "/live/bring-back", "/live/answered", "/live/tidy", "/live/tidy/undo", "/live/build", "/live/move-file", "/enroll", "/invite", "/advise", "/balances", "/capture/approve", "/capture/ask", "/capture/reply", "/claim",
+const POST = ["/live/chat-sent", "/project-logo", "/live/settings", "/live/item", "/live/file", "/live/remove", "/live/seen", "/live/mark", "/live/put-away", "/live/bring-back", "/live/answered", "/live/answer", "/live/tidy", "/live/tidy/undo", "/live/build", "/live/move-file", "/enroll", "/invite", "/advise", "/balances", "/capture/approve", "/capture/ask", "/capture/reply", "/claim",
   "/contracts/transfer", "/crew/command", "/crew/roster", "/delivered", "/device/live-activity/register",
   "/device/live-activity/unregister", "/device/register", "/device/unregister", "/dispatch", "/dispatch/a1/acceptance",
   "/dispatch/a1/events", "/dispatch/a1/heartbeat", "/dispatch/a1/stop", "/dispatch/a1/top-ups/t1/decision", "/dispatch/a1/verify",

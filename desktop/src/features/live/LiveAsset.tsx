@@ -190,7 +190,12 @@ function LiveFilm({ url, poster, controls, loading, percent, index, loaded, play
       }}
       onLoadedMetadata={event => {
         const node = event.currentTarget;
-        if (node.videoWidth && node.videoHeight) setFilm(node.videoWidth / node.videoHeight);
+        if (node.videoWidth && node.videoHeight) {
+          setFilm(node.videoWidth / node.videoHeight);
+          // SAFETY: the loaded film plays inside the detail notes box, an HTMLElement container.
+          const hostBox = (node.closest(".live-notes-box") ?? node.closest(".live-stage")) as HTMLElement | null;
+          hostBox?.style.setProperty("--live-ar", `${node.videoWidth} / ${node.videoHeight}`);
+        }
         const pending = resumeRef.current;
         if (pending) {
           resumeRef.current = null;
@@ -266,5 +271,11 @@ export function LiveAsset({ item, entry, controls = true }: { item: LiveItem; en
   if (usdz || asset.error) return <div className="live-fallback"><LivePicture item={item} entry={entry} /><p>{usdz ? "This model is available as a picture here." : "This file could not open. Here is its picture."}</p></div>;
   if (!asset.url) return <LivePicture item={item} entry={entry} />;
   if (entry.type === "model" && asset.blob) return <Suspense fallback={<LivePicture item={item} entry={entry} />}><ModelView blob={asset.blob} title={entry.title} fallback={<LivePicture item={item} entry={entry} />} /></Suspense>;
-  return <img src={asset.url} alt={entry.title} />;
+  return <img src={asset.url} alt={entry.title} onLoad={event => {
+    const img = event.currentTarget;
+    if (!img.naturalWidth || !img.naturalHeight) return;
+    // SAFETY: the picture renders inside the detail stage or notes box, both HTMLElement containers.
+    const hostBox = (img.closest(".live-notes-box") ?? img.closest(".live-stage")) as HTMLElement | null;
+    hostBox?.style.setProperty("--live-ar", `${img.naturalWidth} / ${img.naturalHeight}`);
+  }} />;
 }

@@ -417,7 +417,8 @@ it("brings one back to the same list, filter and scroll after leaving a thing", 
   const body = () => host.querySelector(".live-library-body")!;
   await act(async () => { body().scrollTop = 50; body().dispatchEvent(new Event("scroll", { bubbles: true })); });
   await show({ selected: "t10" });
-  expect(host.querySelector("h2")!.textContent).toBe("Thing 10");
+  // #19542 drawing A: the title stands in the one meta line under the headline, no title h2 anymore.
+  expect(host.querySelector(".live-ask-meta")!.textContent).toContain("Thing 10");
   await show();
   expect(texts(".live-results h3")).toEqual(["Films 20"]);
   expect(texts('[aria-label="Films"] strong')[0]).toBe("Thing 19");

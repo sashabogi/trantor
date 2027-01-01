@@ -11,6 +11,17 @@ const identifier = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/).refine(
 const kinds = ['model', 'job', 'media', 'page'];
 const types = ['image', 'model', 'film', 'sound'];
 export const PUT_AWAY_REASONS = Object.freeze(['approved', 'chat', 'put_away', 'newer_round', 'card_done']);
+// #19542 — a person's composed answer on the item: the choice, the words and the notes with their
+// places as shares of the picture. Kept on the row so any device reads it after a reload.
+const noteInput = z.object({ entry: identifier, picture: z.number().int().positive(), words: text(500),
+  x: z.number().min(0).max(1), y: z.number().min(0).max(1),
+  toX: z.number().min(0).max(1).optional(), toY: z.number().min(0).max(1).optional(),
+  t: z.number().min(0).max(1).optional() });
+export const liveAnswerInput = z.object({ text: text(4000).refine(v => v.trim().length > 0),
+  choice: z.object({ picture: z.number().int().positive(), pick: z.enum(['this', 'not']) }).nullable().optional(),
+  all: z.enum(['all_good', 'none']).nullable().optional(),
+  ask: text(200).nullable().optional(),
+  notes: z.array(noteInput).max(50).default([]) });
 const page = text(2000).refine(value => {
   try { const u = new URL(value); return ['http:', 'https:'].includes(u.protocol) && ['localhost', '[::1]', '127.0.0.1'].includes(u.hostname) && !u.username && !u.password; }
   catch { return false; }
@@ -115,7 +126,7 @@ export const LIBRARY_PAGE = 100;
 export function downgradeLiveState(state) {
   const stripEntry = entry => { const { role, madeAt, changed, format, versionKey, _afterApproval, _afterPutAway, ...rest } = entry; return rest; };
   state.liveItems = (state.liveItems || []).map(row => {
-    const { group, mark, markAt, markBy, waitReason, askedAt, broughtBackAt, putAway, chatAnswer, card, replaces, replacedBy, current, ...rest } = row;
+    const { group, mark, markAt, markBy, waitReason, askedAt, broughtBackAt, putAway, chatAnswer, card, replaces, replacedBy, current, answer, ...rest } = row;
     return { ...rest, entries: (row.entries || []).map(stripEntry) };
   });
   delete state.liveBuilds;
@@ -580,6 +591,18 @@ function bringBack(core, project, input) {
   return { item: core.view(row) };
 }
 
+function answer(core, project, input, actor = {}) {
+  const { find, now, changed } = core;
+  parse(identifier, project);
+  const row = find(project, input.id || input.item || '');
+  if (!row) fail(404, 'This Live item is no longer here.');
+  const fields = parse(liveAnswerInput, input.answer ?? input);
+  row.answer = { ...fields, text: fields.text.trim(), by: actor.name || '', at: now() };
+  changed(row);
+  if (row.replaces) reconcileReplacement(core, row, actor.name || 'hub');
+  return { item: core.view(row) };
+}
+
 function answered(core, project, input, actor = {}) {
   const { find, now, changed, settings } = core;
   parse(identifier, project);
@@ -839,7 +862,7 @@ function tidyUndo(core, canRead, input = {}, actor = {}) {
   return { ok: true, batchId, count: restored.length, items: restored };
 }
 
-const operations = { changed, remove, forget, sweep, item, update, usage, uploadInput, matchPiece, reserve, finish, upload, read, mark, putAway, bringBack, answered, settleFromChat, onCardDone, reconcileReplacement, build, moveFile, setSettings };
+const operations = { changed, remove, forget, sweep, item, update, usage, uploadInput, matchPiece, reserve, finish, upload, read, mark, putAway, bringBack, answer, answered, settleFromChat, onCardDone, reconcileReplacement, build, moveFile, setSettings };
 
 export function createLive({ state, dir, markDirty, stored, emit = () => {}, now = Date.now, limits = LIVE_LIMITS }) {
   state.liveItems ||= []; state.liveUploads ||= []; state.liveReaders ||= {};
@@ -859,6 +882,15 @@ export function createLive({ state, dir, markDirty, stored, emit = () => {}, now
   const partial = row => join(folder(row), `.upload-${hash(row.upload)}`);
   const disk = (row, sha) => join(folder(row), sha);
   const find = (project, id) => state.liveItems.find(row => row.project === project && row.id === id);
+  // #19542: an open question with named choices, put to a person, on the card this item names.
+  const askOf = row => {
+    const card = (state.tasks || []).find(task => itemMatchesCard(row, task));
+    if (!card) return null;
+    const request = (state.requests || []).find(r => r.type === 'question' && r.state === 'open' && r.project === row.project &&
+      r.card === card.id && Array.isArray(r.options) && r.options.length >= 2 && r.options.length <= 4);
+    if (!request) return null;
+    return { id: request.ref, to: request.asker || '', text: String(request.input?.text || '').slice(0, 300), choices: request.options.slice(0, 4) };
+  };
   const view = (row, log = true, person = '', detail = true) => {
     const { _key, _seen, ...item } = row;
     const info = versionInfo(row);
@@ -875,6 +907,8 @@ export function createLive({ state, dir, markDirty, stored, emit = () => {}, now
       newSincePutAway: countNewSincePutAway(row, posters),
       putAway: row.putAway ? structuredClone(row.putAway) : null,
       chatAnswer: row.chatAnswer ? structuredClone(row.chatAnswer) : null,
+      answer: row.answer ? structuredClone(row.answer) : null,
+      ask: askOf(row),
       card: row.card ?? null, replaces: row.replaces ?? null, replacedBy: row.replacedBy ?? null,
       current: row.current ?? null, inApp: inApp(row), seen: countsAsSeen(core, row, person), quietSince: quietSince(row, now()) };
     // The lists carry each entry once; versions and parts answer only on the item itself.
@@ -884,7 +918,7 @@ export function createLive({ state, dir, markDirty, stored, emit = () => {}, now
   };
   const core = { told: new WeakMap(), seenRequests: new Set(), state, dir, markDirty, stored, emit, now, settings, limits, folder, partial, disk, find, view, inApp };
   for (const [name, operation] of Object.entries(operations)) core[name] = (...args) => operation(core, ...args);
-  const { remove, forget, sweep, item, update, upload, read, mark, putAway, bringBack, answered, settleFromChat, onCardDone, build, moveFile, setSettings } = core;
+  const { remove, forget, sweep, item, update, upload, read, mark, putAway, bringBack, answer, answered, settleFromChat, onCardDone, build, moveFile, setSettings } = core;
   const queues = new Map();
   function serial(project, fn) {
     const result = (queues.get(project) || Promise.resolve()).then(async () => {
@@ -893,7 +927,7 @@ export function createLive({ state, dir, markDirty, stored, emit = () => {}, now
     const settled = result.catch(() => {}).finally(() => { if (queues.get(project) === settled) queues.delete(project); });
     queues.set(project, settled); return result;
   }
-  return { setSettings, item, update, upload, read, remove, forget, sweep, serial, view, settings, lookup: find, mark, putAway, bringBack, answered, settleFromChat, onCardDone, build, moveFile, inApp, library: (project, query) => library(core, project, query),
+  return { setSettings, item, update, upload, read, remove, forget, sweep, serial, view, settings, lookup: find, mark, putAway, bringBack, answer, answered, settleFromChat, onCardDone, build, moveFile, inApp, library: (project, query) => library(core, project, query),
     done: (canRead, person, query) => done(core, canRead, person, query),
     tidyPreview: canRead => tidyPreview(core, canRead),
     tidyApply: (canRead, input, actor) => tidyApply(core, canRead, input, actor),

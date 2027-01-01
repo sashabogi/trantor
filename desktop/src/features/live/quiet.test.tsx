@@ -29,13 +29,15 @@ it('says since when, names the day once it is another one, and an older hub with
   expect(quietText(item('film'), NOW)).toBe('');
   expect(quiet('film', { state: 'done' }).quietSince).toBeNull();
 });
+// #19542 drawing A: one headline and one meta line replace the old state line; the quiet time
+// and the step now stand in the meta line under the headline.
 it('the open item shows the time instead of its step, and news brings the step back', async () => {
   await panel([quiet()]);
-  const step = () => plain(host.querySelector('.live-step')?.textContent);
-  expect(step()).toBe('No news since 2:00 PM');
-  expect(host.querySelector('.live-step svg')?.classList.contains('lucide-clock')).toBe(true);
+  const step = () => plain(host.querySelector('.live-ask-meta')?.textContent);
+  expect(step()).toContain('No news since 2:00 PM');
   await panel([item('film', { rev: 2 })]);
-  expect(step()).toContain('RenderingStep 3 of 5');
+  expect(step()).toContain('Rendering');
+  expect(step()).toContain('Step 3 of 5');
 });
 it('the ring stands still for a quiet item and turns again beside an active one, also from five on', async () => {
   const light = async (items: LiveItem[]) => { await act(async () => root.render(<LiveRing items={items} />)); return host.querySelectorAll('.live-ring-light').length; };

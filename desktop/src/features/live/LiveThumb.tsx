@@ -50,13 +50,13 @@ const iconFor = (entry: LiveEntry | null | undefined, kind?: string) => entry?.t
 const sourceOf = (entry?: LiveEntry | null, poster?: LiveEntry | null) =>
   entry?.type === "image" ? entry : poster ?? (entry?.type === "film" && entry.size <= PREVIEW_FILM ? entry : null);
 
-type Props = { api: LiveApi; project: string; id: string; entry?: LiveEntry | null; poster?: LiveEntry | null; kind?: string; files?: number };
+type Props = { api: LiveApi; project: string; id: string; entry?: LiveEntry | null; poster?: LiveEntry | null; kind?: string; files?: number; eager?: boolean };
 /** A small still that loads when it comes into view and is let go when it leaves. A film without a still yet goes with the window too. The name stands beside it, so it is silent for a screen reader. */
-export function LiveThumb({ api, project, id, entry, poster, kind, files = 0 }: Props) {
+export function LiveThumb({ api, project, id, entry, poster, kind, files = 0, eager }: Props) {
   const { node, near: close } = useNear<HTMLSpanElement>(), visible = useDocumentVisible();
   const source = sourceOf(entry, poster), fallback = !source && !entry && files > 0;
   const key = source ? `library/${project}/${id}/${source.sha256}` : fallback ? `library/${project}/${id}/files/${files}` : "";
-  const near = close && (visible || source?.type !== "film" || !!thumbOf(key));
+  const near = (eager || close) && (visible || source?.type !== "film" || !!thumbOf(key));
   const [held, setHeld] = useState({ key: "", url: "", film: false, sound: false });
   const free = useRef(() => {});
   useEffect(() => {
@@ -99,8 +99,10 @@ export function LiveThumb({ api, project, id, entry, poster, kind, files = 0 }: 
     if (still) { keepThumb(key, still); setHeld({ key, url: still, film: false, sound: false }); free.current(); }
   };
   const url = near && held.key === key ? held.url : "", sound = near && held.key === key && held.sound;
+  // A picture has nothing to say until its pixels arrive, so the frame stays empty; other kinds keep their mark.
+  const holdIcon = !url && entry?.type !== "image" && !sound;
   return <span ref={node} className="live-still" aria-hidden="true">
-    {!url ? entry?.type === "sound" || sound ? <SoundBars /> : <Icon icon={iconFor(entry, kind)} size={20} />
+    {holdIcon ? entry?.type === "sound" || sound ? <SoundBars /> : <Icon icon={iconFor(entry, kind)} size={20} />
       : held.film ? <video src={`${url}#t=0.1`} muted playsInline preload="auto" onSeeked={e => shrink(e.currentTarget)} /> : <img src={url} alt="" decoding="async" />}
   </span>;
 }

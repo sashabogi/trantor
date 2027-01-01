@@ -126,7 +126,8 @@ it('a selected item from the rail opens its detail among older results and only 
   const { transport, api } = oldHub();
   await act(async () => root.render(<LivePanel items={[item('old', { state: 'done' }), item('chosen', { state: 'done' })]} api={api}
     area={{ ...readSideArea('alpha'), open: true, selected: 'chosen' }} change={() => {}} close={() => {}} actions={{ send: async () => {}, draft: async () => {} }} />));
-  expect(host.querySelector('.live-heading h2')?.textContent).toBe('chosen');
+  // #19542 drawing A: one headline — the question — and one meta line with the name; the title h2 is gone.
+  expect(host.querySelector('.live-ask-meta')?.textContent).toContain('chosen');
   expect(transport).toHaveBeenCalledTimes(1);
   expect(transport.mock.calls[0]).toEqual([expect.objectContaining({ body: JSON.stringify({ project: 'alpha', id: 'chosen', rev: 1 }) })]);
 });

@@ -1,6 +1,6 @@
 import type { JsonValue } from "../../shared/api/client";
 import { invoke } from "@tauri-apps/api/core";
-import { parseItems, record, parsePiece, numberOf, textOf, type LiveMark, type PutAwayReason } from "./model";
+import { parseItems, record, parsePiece, numberOf, textOf, type LiveMark, type PutAwayReason, type StoredLiveAnswer } from "./model";
 import { parseLibrary, parseTidyPreview, type LibraryFilter, type LibraryPage, type TidyPreview } from "./library";
 import { publishLiveSeen } from './seen';
 export type LiveTransport = (args: { base: string; method: string; path: string; body: string | null }) => Promise<{ status: number; body: string }>;
@@ -107,6 +107,21 @@ export function createLiveApi(base: string, transport: LiveTransport = args => i
       const payload = requestId ? { project, text, requestId } : { project, text };
       const result = await transport({ base, method: "POST", path: "/live/chat-sent", body: JSON.stringify(payload) });
       return result.status >= 200 && result.status < 300;
+    },
+    /** #19542: stores the composed answer on the item. Null on an older hub without the route: the message alone went out. */
+    async answer(project: string, id: string, answer: StoredLiveAnswer) {
+      const result = await transport({ base, method: "POST", path: "/live/answer", body: JSON.stringify({ project, id, answer }) });
+      if (result.status === 404) return null;
+      if (result.status === 403) throw new Error("Only a person with access to this project can answer this.");
+      if (result.status >= 400) throw new Error("The hub did not keep the answer.");
+      return parseItems([record(JSON.parse(result.body)).item ?? null])[0] ?? null;
+    },
+    /** Answers the open ask on the item's card with the same text, so the question settles for everyone. */
+    async answerAsk(project: string, to: string, re: number, text: string) {
+      const from = await invoke<string>("identity_name", { base });
+      const result = await transport({ base, method: "POST", path: "/send", body: JSON.stringify({ from, to, re, text, project }) });
+      if (result.status >= 400) throw new Error("The ask could not be answered.");
+      return true;
     },
     async file(project: string, item: string, entry: string, offset: number, length: number): Promise<FilePiece> {
       return parsePiece(await request(`/live/file?${new URLSearchParams({ project, item, entry, offset: String(offset), length: String(length) })}`));
