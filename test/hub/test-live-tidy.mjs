@@ -543,9 +543,9 @@ test('library counts and default active shelf exclude putAway items across pagin
 
   const page1 = f.live.library('alpha');
   assert.equal(page1.counts.marks.waits, 9, 'waits count excludes the 2 waiting items on Done');
-  assert.equal(page1.counts.groups.Pictures, 69, 'Pictures count excludes the 2 on Done');
+  assert.equal(page1.counts.groups.App, 109, 'App count excludes the 2 on Done; Pictures and Screens answer as App since #19385');
   assert.equal(page1.counts.groups.Films, 6);
-  assert.equal(page1.counts.groups.Screens, 40);
+  assert.equal(page1.counts.groups.Screens, undefined, 'Screens merged into App since #19385, counted there');
   assert.equal(page1.counts.putAway, 2);
   assert.equal(page1.total, 121, 'total excludes putAway items');
   assert.equal(page1.pages, 2);

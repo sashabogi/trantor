@@ -12,6 +12,7 @@ import {
   type RentedMachine,
 } from "../../../features/fleet/machinesViewModel";
 import type { Place } from "../../../features/fleet/rentedMachines";
+import { DISK_COLOR } from "../../../features/fleet/machineCondition";
 import { RentPlacesLine } from "../../ui/RentPlacesLine";
 import { Icon } from "../../ui/Icon";
 import { IconButton } from "../../ui/IconButton";
@@ -162,7 +163,7 @@ export function WorkspaceMachinesBlock({
                     label="Disk"
                     fill={Math.round(computer.disk.usedPct)}
                     text={`${Math.round(computer.disk.usedPct)}%`}
-                    color={computer.disk.level === "full" ? "var(--v2-bad)" : "var(--v2-warn)"}
+                    color={DISK_COLOR[computer.disk.level]}
                   />
                 )}
               </>

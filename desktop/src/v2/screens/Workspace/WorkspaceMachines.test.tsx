@@ -100,7 +100,7 @@ describe("Workspace Machines block and bar signs (#19203)", () => {
       <WorkspaceMachinesBlock
         report={report}
         rented={[SAMPLE_RENTED_MACHINE]}
-        panelHeightPx={960}
+        panelHeightPx={1120}
         onMinimize={noop}
         onOpenDetails={noop}
         now={now}
@@ -126,13 +126,14 @@ describe("Workspace Machines block and bar signs (#19203)", () => {
 
     // Exact VoiceOver label and reason rules.
     const mac = host.querySelector('[data-workspace-machine="MacBook-Pro"]');
-    expect(mac?.getAttribute("aria-label")).toBe("Mac, very busy, load 180 percent, memory 80 percent");
+    expect(mac?.getAttribute("aria-label")).toBe("Mac, very busy, load 180 percent, memory 80 percent, disk 48 percent free");
     expect(mac?.querySelector("[data-machine-reason]")?.textContent).toBe("very busy");
-    expect(mac?.querySelector('[data-machine-meter="disk"]')).toBeNull();
+    // #19370: every machine that reports disk shows the row, also when there is enough left.
+    expect(mac?.querySelector('[data-machine-meter="disk"]')).not.toBeNull();
 
     const linux = host.querySelector('[data-workspace-machine="linuxbox"]');
     expect(linux?.querySelector("[data-machine-reason]")).toBeNull();
-    expect(linux?.querySelector('[data-machine-meter="disk"]')).toBeNull();
+    expect(linux?.querySelector('[data-machine-meter="disk"]')).not.toBeNull();
 
     const mini = host.querySelector('[data-workspace-machine="mini"]');
     expect(mini?.querySelector("[data-machine-reason]")?.textContent).toBe("memory short");
@@ -486,7 +487,7 @@ describe("Workspace Machines block and bar signs (#19203)", () => {
 
     const mini1100 = host.querySelector('[data-bar-machine="mini"]');
     expect(mini1100?.getAttribute("data-bar-machine-dot")).toBe("true");
-    expect(mini1100?.getAttribute("title")).toBe("mini, memory short, load 13 percent, memory 90 percent");
+    expect(mini1100?.getAttribute("title")).toBe("mini, memory short, load 13 percent, memory 90 percent, disk 48 percent free");
     expect(mini1100?.querySelector("[data-bar-machine-metric]")).toBeNull();
 
     // Growing back to 1700 px restores wide mode with the two short lines on quiet and attention signs.

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createLiveApi } from "./api";
 import { LiveFiles } from "./files";
-import { mergeFirst, parseLibrary } from "./library";
+import { mergeFirst, canonicalGroup, parseLibrary } from "./library";
 import { LivePanel } from "./LivePanel";
 import { LiveThing } from "./LiveThing";
 import { PlayBar, usePlayer } from "./LivePlayer";
@@ -27,10 +27,12 @@ const slim = (row: Wire) => ({ ...full(row), versions: undefined, parts: undefin
 const items = (): LiveItem[] => parseItems(JSON.parse(JSON.stringify(rows.map(slim))));
 function library(url: URL) {
   const g = (k: string) => url.searchParams.get(k) ?? "", found = rows.filter(r => (r.title ?? r.id).includes(g("q")));
+  const groupOf = (r: Wire) => canonicalGroup(r.group ?? "");
   const groups: Record<string, number> = {}, marks = { waits: 0, approved: 0, old: 0 };
-  for (const r of found) { if (r.group) groups[r.group] = (groups[r.group] ?? 0) + 1; if (r.mark) marks[r.mark]++; }
-  const chosen = found.filter(r => (!g("group") || r.group === g("group")) && (!g("mark") || r.mark === g("mark")) && (!g("app") || (g("app") === "in") === !!r.inApp)), page = Number(g("page")) || 1;
-  return { items: chosen.slice((page - 1) * per, page * per).map(r => ({ ...full(r), group: r.group, versions: r.versions, files: r.versions * 2 + (r.parts ?? 0), current: r.versions ? entry(r, r.versions, "wide") : null })), page, pages: Math.max(1, Math.ceil(chosen.length / per)), total: chosen.length, counts: { groups, marks } };
+  for (const r of found) { const name = groupOf(r); if (name) groups[name] = (groups[name] ?? 0) + 1; if (r.mark) marks[r.mark]++; }
+  const chosen = found.filter(r => (!g("group") || groupOf(r) === g("group")) && (!g("mark") || r.mark === g("mark")) && (!g("app") || (g("app") === "in") === !!r.inApp))
+    .sort((a, b) => b.updatedAt - a.updatedAt), page = Number(g("page")) || 1;
+  return { items: chosen.slice((page - 1) * per, page * per).map(r => ({ ...full(r), group: groupOf(r), versions: r.versions, files: r.versions * 2 + (r.parts ?? 0), current: r.versions ? entry(r, r.versions, "wide") : null })), page, pages: Math.max(1, Math.ceil(chosen.length / per)), total: chosen.length, counts: { groups, marks, putAway: 0 } };
 }
 const api = createLiveApi("http://hub.test", async args => {
   const url = new URL(args.path, "http://hub.test");
@@ -52,7 +54,11 @@ beforeEach(() => {
   near = []; watched = new Set();
   vi.stubGlobal("IntersectionObserver", class { constructor(tell: typeof near[0]) { near.push(tell); } observe(node: Element) { watched.add(node); } unobserve(node: Element) { watched.delete(node); } disconnect() {} });
   asked = []; posts = []; sent = []; refuse = new Set(); silent = new Set(); per = 100;
-  rows = [{ id: "fire", group: "Films", mark: "waits", versions: 3, updatedAt: at(15, 30), inApp: { build: "13", since: at(14, 0), version: 2 } }, ...["sea", "storm", "walk"].map((id, i): Wire => ({ id, group: "Films", mark: "approved", versions: 1, updatedAt: at(14, i) })), { id: "ark", group: "Pictures", mark: "old", versions: 1, updatedAt: at(9, 0, 1) }];
+  rows = [{ id: "fire", group: "Films", mark: "waits", versions: 3, updatedAt: at(15, 30), inApp: { build: "13", since: at(14, 0), version: 2 } },
+    { id: "sea", group: "Films", mark: null, versions: 1, updatedAt: at(14, 2) },
+    { id: "storm", group: "Films", mark: null, versions: 1, updatedAt: at(14, 1) },
+    { id: "walk", group: "Films", mark: null, versions: 1, updatedAt: at(14, 0) },
+    { id: "ark", group: "Pictures", mark: "old", versions: 1, updatedAt: at(9, 0, 3) }];
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -64,24 +70,30 @@ const button = (name: string) => [...host.querySelectorAll("button")].find(b => 
 const press = async (name: string) => { await act(async () => button(name).click()); await draw(); };
 const alert = () => [...host.querySelectorAll('[role="alert"]')].map(n => n.textContent).join(" ");
 const texts = (query: string) => [...host.querySelectorAll(query)].map(n => n.textContent);
+const libAsked = () => asked.filter(p => p.startsWith("/live/library"));
 
-it("starts with what waits, then each group with its count, and asks the hub once", async () => {
+it("starts with what waits, then one list of everything else by its last change", async () => {
   await show();
-  expect(texts(".live-group h3")).toEqual(["Waits for you 1", "Films 4", "Pictures 1"]);
+  expect(texts(".live-group h3")).toEqual(["Waits for you 1", "Now 3", "Earlier 1"]);
   expect(host.querySelector(".live-group .live-row-text")!.textContent).toBe("fireFilm, 3 versionsToday 3:30 PM");
-  expect(host.querySelectorAll('[aria-label="Films"] li')).toHaveLength(4);
-  expect(host.querySelector('[aria-label="Films"] .live-all')).toBeNull();
-  expect(host.querySelector('[aria-label="Pictures"] li')!.textContent).toBe("ark1 version, yesterday 9:00 AMNot in the app yetOld");
-  expect(asked).toEqual(["/live/library?project=alpha"]);
-  await press("Filter"); await press("Films 4");
-  expect(asked[asked.length - 1]).toBe("/live/library?project=alpha&group=Films");
-  expect(host.querySelectorAll('[aria-label="Films"] li')).toHaveLength(4);
+  expect(texts('[aria-label="Now"] strong')).toEqual(["sea", "storm", "walk"]);
+  expect(host.querySelector('[aria-label="Now"] li')!.querySelector("small")!.textContent).toBe("Film, New picture, today 2:02 PM");
+  expect(host.querySelector('[aria-label="Now"] .live-all')).toBeNull();
+  expect(texts('[aria-label="Earlier"] h3')).toEqual(["Earlier 1"]);
+  await press("Open Earlier");
+  expect(texts('[aria-label="Earlier"] strong')).toEqual(["ark"]);
+  expect(libAsked()).toEqual(["/live/library?project=alpha"]);
+  await press("Filter");
+  expect(texts(".live-filters button")).toEqual(["All 5", "App 1", "Films 4"]);
+  await press("App 1");
+  expect(libAsked()[libAsked().length - 1]).toBe("/live/library?project=alpha&group=App");
+  expect(host.querySelectorAll('[aria-label="App"] li')).toHaveLength(1);
 });
 it("asks the hub for what the app has, so the count is right before every page is here", async () => {
   per = 2; await show(); await press("Filter");
   const select = host.querySelector<HTMLSelectElement>('select[aria-label="In the app"]')!;
   await act(async () => { select.value = "out"; select.dispatchEvent(new Event("change", { bubbles: true })); });
-  expect(asked[asked.length - 1]).toBe("/live/library?project=alpha&app=out");
+  expect(libAsked()[libAsked().length - 1]).toBe("/live/library?project=alpha&app=out");
   expect(texts(".live-results h3")).toEqual(["Not in the app 4"]); expect(host.querySelectorAll(".live-rows li")).toHaveLength(2);
 });
 it("reads versions and parts of a list from the numbers on its files", () => {
@@ -91,18 +103,19 @@ it("reads versions and parts of a list from the numbers on its files", () => {
   expect(row.parts!.map(e => e.id)).toEqual(["key"]); expect(row.inApp).toBeNull();
   expect(displayEntries(row).map(e => e.id)).toEqual(["one", "tall", "wide"]);
 });
-it("asks once for a group that page one does not hold, and again when its count changes", async () => {
-  rows = [...Array.from({ length: 3 }, (_, i): Wire => ({ id: `new${i}`, group: "Films", mark: null, versions: 1, updatedAt: at(16, i) })), { ...rows[0], id: "ark", group: "Pictures" }, { ...rows[0], id: "boat", group: "Pictures" }];
-  per = 3; await show(); await draw(); await draw();
+it("asks once for what waits when page one does not hold it, and again when its count changes", async () => {
+  rows = Array.from({ length: 6 }, (_, i): Wire => ({ id: `w${i + 1}`, group: "Films", mark: "waits", versions: 1, updatedAt: at(15, i + 1) }));
+  per = 4; await show(); await draw(); await draw();
   const waits = () => asked.filter(p => p.endsWith("&mark=waits"));
-  expect(texts('[aria-label="Waits for you"] strong')).toEqual(["ark", "boat"]); expect(waits()).toHaveLength(1);
-  expect(asked.filter(p => p.endsWith("&group=Pictures"))).toHaveLength(1);
-  // Page one has nothing from a build, and still the row says what the app has.
-  expect(texts('[aria-label="Pictures"] li')[0]).toContain("In the app since build 13");
+  expect(texts('[aria-label="Waits for you"] strong')).toEqual(["w6", "w5", "w4", "w3"]);
+  expect(waits()).toHaveLength(1);
+  expect(host.querySelector('[aria-label="Waits for you"] .live-all')!.textContent!.trim()).toBe("2 more");
   // Approved on the phone, while page one stays as it is.
-  rows[3].mark = "approved"; vi.mocked(Date.now).mockReturnValue(NOW + 5_000); await draw();
+  rows[0].mark = "approved"; vi.mocked(Date.now).mockReturnValue(NOW + 5_000); await draw();
   await act(async () => { await new Promise(r => setTimeout(r, 30)); });
-  expect(waits()).toHaveLength(2); expect(texts('[aria-label="Waits for you"] strong')).toEqual(["boat"]);
+  expect(waits()).toHaveLength(2);
+  expect(host.querySelector('[aria-label="Waits for you"] .live-all')!.textContent!.trim()).toBe("1 more");
+  expect(texts('[aria-label="Waits for you"] strong')).toEqual(["w6", "w5", "w4", "w3"]);
 });
 it("shows the newest file it is made from while there is no version yet", async () => {
   const part = { ...entry(rows[0], 1, null), id: "key", title: "Key picture", role: "part", version: null }, item = parseItems([{ ...full({ ...rows[0], versions: 0, state: "running" }), entries: [part], parts: [part] }])[0];
@@ -110,25 +123,50 @@ it("shows the newest file it is made from while there is no version yet", async 
   expect(host.querySelector(".live-stage")!.textContent).not.toContain("Waiting for the first picture"); expect(button("Open Key picture large")).toBeDefined();
   expect(host.querySelector(".live-versions")).toBeNull();
 });
-it("does not ask for page two because the list was still empty", async () => {
-  per = 2; await show(); let answer = () => {}; const slow = new Promise<void>(done => { answer = done; }), wait = vi.spyOn(api, "library"), real = wait.getMockImplementation() ?? api.library;
-  wait.mockImplementationOnce(async (...args) => { await slow; return real(...args); });
-  await press("2 more in Films"); expect(host.querySelector(".live-further")).toBeNull();
-  await act(async () => { answer(); await slow; }); expect(host.querySelector(".live-further")).not.toBeNull();
+it("does not ask for page two before the end of the list is near, and keeps the extra pages when news come", async () => {
+  rows = Array.from({ length: 4 }, (_, i): Wire => ({ id: `t${i}`, group: "Films", mark: null, versions: 1, updatedAt: at(16, i) }));
+  per = 2; await show();
+  expect(host.querySelectorAll('[aria-label="Now"] li')).toHaveLength(2);
+  expect(host.querySelector(".live-further")).not.toBeNull();
+  expect(asked.filter(p => p.includes("page=2"))).toHaveLength(0);
+  await act(async () => near[near.length - 1]([...watched].filter(n => n.className === "live-further").map(target => ({ target, isIntersecting: true }))));
+  expect(asked.filter(p => p.includes("page=2"))).toHaveLength(1);
+  expect(host.querySelectorAll('[aria-label="Now"] li')).toHaveLength(4);
+  expect(mergeFirst([{ id: "b" }, { id: "a" }], [{ id: "a" }, { id: "c" }]).map(i => i.id)).toEqual(["b", "a", "c"]);
+});
+it("shows the first twelve of the one list, then Show more opens the rest", async () => {
+  rows = Array.from({ length: 14 }, (_, i): Wire => ({ id: `t${i}`, title: `Thing ${i}`, group: "Films", mark: null, versions: 1, updatedAt: at(16, 0) - i * 60_000 }));
+  await show();
+  expect(texts('[aria-label="Now"] h3')).toEqual(["Now 14"]);
+  expect(texts('[aria-label="Now"] strong')).toHaveLength(12);
+  expect(texts('[aria-label="Now"] strong')[0]).toBe("Thing 0");
+  await press("Show more");
+  expect(texts('[aria-label="Now"] strong')).toHaveLength(14);
+  expect(texts('[aria-label="Now"] strong')).toEqual(Array.from({ length: 14 }, (_, i) => `Thing ${i}`));
+  expect(button("Show more")).toBeUndefined();
 });
 it("news that wait their turn do not bring back the filter from before", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
-    await show(); await draw(); await press("Filter"); await act(async () => button("Films 4").click()); const before = asked.length;
+    await show(); await draw(); await press("Filter"); await act(async () => button("Films 4").click());
     await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
-    expect(asked.length).toBeGreaterThan(before); expect(new Set(asked.slice(before))).toEqual(new Set(["/live/library?project=alpha&group=Films"]));
+    const reads = libAsked().filter(p => !p.endsWith("&mark=waits"));
+    expect(reads).toContain("/live/library?project=alpha&group=Films");
+    expect(reads.every(p => p === "/live/library?project=alpha" || p.includes("group=Films"))).toBe(true);
     expect(host.querySelectorAll('[aria-label="Films"] li')).toHaveLength(4);
   } finally { vi.useRealTimers(); }
 });
-it("shows what runs under Now only", async () => {
-  rows[1] = { ...rows[1], state: "running" }; await show();
-  expect(texts('[aria-label="Now"] strong')).toEqual(["sea"]);
-  expect(texts('[aria-label="Films"] strong')).toEqual(["walk", "storm", "fire"]);
+it("keeps running things in the one list, ordered by their last change like everything else", async () => {
+  rows = [
+    { id: "fire", group: "Films", mark: "waits", versions: 3, updatedAt: at(15, 30) },
+    { id: "sea", group: "Films", mark: null, versions: 1, state: "running", updatedAt: at(14, 2) },
+    { id: "storm", group: "Films", mark: null, versions: 1, updatedAt: at(14, 1) },
+    { id: "walk", group: "Films", mark: null, versions: 1, updatedAt: at(14, 0) },
+    { id: "render", group: "Models", mark: null, versions: 0, parts: 1, state: "running", updatedAt: at(10, 0) },
+  ];
+  await show();
+  expect(texts('[aria-label="Now"] strong')).toEqual(["sea", "storm", "walk", "render"]);
+  expect(texts('[aria-label="Now"] h3')).toEqual(["Now 4"]);
 });
 it("lets go of files nobody shows when a new one needs the room", async () => {
   vi.spyOn(URL, "createObjectURL").mockImplementation(() => "blob:x"); const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
@@ -154,15 +192,6 @@ it("has no choice by app with a hub that says nothing about it", async () => {
   silent = new Set(rows.map(r => r.id)); await show(); await press("Filter");
   expect(host.querySelector('[aria-label="Mark"]')).not.toBeNull(); expect(host.querySelector('[aria-label="In the app"]')).toBeNull();
   expect(host.textContent).not.toMatch(/in the app/i);
-});
-it("loads further pages only when the end comes near, and keeps them when news come", async () => {
-  per = 2; await show(); await press("2 more in Films");
-  expect(host.querySelectorAll('[aria-label="Films"] li')).toHaveLength(2);
-  expect(asked.filter(p => p.includes("page=2"))).toHaveLength(0);
-  await act(async () => near[near.length - 1]([...watched].filter(n => n.className === "live-further").map(target => ({ target, isIntersecting: true }))));
-  expect(asked.filter(p => p.includes("page=2"))).toHaveLength(1);
-  expect(host.querySelectorAll('[aria-label="Films"] li')).toHaveLength(4);
-  expect(mergeFirst([{ id: "b" }, { id: "a" }], [{ id: "a" }, { id: "c" }]).map(i => i.id)).toEqual(["b", "a", "c"]);
 });
 it("a search without a result, an empty library and a lost hub each say what to do", async () => {
   await show();
@@ -292,17 +321,17 @@ it("counts parts and shows the newest part picture, while an empty item still sa
     { id: "empty", title: "Empty draft", group: "Other", mark: null, versions: 0, parts: 0, updatedAt: at(15, 0) },
   ];
   await show({ width: 320 });
-  expect(host.querySelector('[aria-label="Models"] li')!.textContent).toContain("9 pictures");
-  expect(host.querySelector('[aria-label="Models"] li')!.textContent).not.toContain("No files yet");
-  expect(host.querySelector('[aria-label="Other"] li')!.textContent).toContain("No files yet");
-  expect(host.querySelector('[aria-label="Other"] .live-all')).toBeNull();
+  const row = (name: string) => [...host.querySelectorAll('[aria-label="Now"] li')].find(li => li.textContent!.includes(name))!;
+  expect(row("Demerzel").textContent!).toContain("Model, New picture, today 4:00 PM");
+  expect(row("Demerzel").textContent!).not.toContain("No files yet");
+  expect(row("Empty draft").textContent!).toContain("No files yet");
   await act(async () => {
     for (const tell of near) tell([...watched].map(target => ({ target, isIntersecting: true })));
     await new Promise(r => setTimeout(r, 30));
   });
-  expect(host.querySelector('[aria-label="Models"] .live-still img')?.getAttribute("src")).toBe("blob:part-thumb");
+  expect(row("Demerzel").querySelector(".live-still img")?.getAttribute("src")).toBe("blob:part-thumb");
   expect(asked.some(p => p.includes("/live/file?") && p.includes("item=demerzel") && p.includes("entry=demerzel-part-9"))).toBe(true);
-  expect(host.querySelector('[aria-label="Other"] .live-still img')).toBeNull();
+  expect(row("Empty draft").querySelector(".live-still img")).toBeNull();
   expect(asked.some(p => p.includes("item=empty") || p.includes("id=empty"))).toBe(false);
 });
 it("loads a parts-only item's newest picture via LiveThumb even before the live feed arrives", async () => {
@@ -311,37 +340,100 @@ it("loads a parts-only item's newest picture via LiveThumb even before the live 
   rows = [{ id: "solo", title: "Solo parts", group: "Pictures", mark: null, versions: 0, parts: 9, updatedAt: at(16, 0) }];
   area = { open: true, view: "live", placement: "side", width: 320, seen: [], dismissed: [] };
   await act(async () => root.render(<LivePanel project="alpha" items={[]} api={api} area={area} change={patch => { area = { ...area, ...patch }; }} close={() => {}} actions={actions} />));
-  expect(host.querySelector('[aria-label="Pictures"] li')!.textContent).toContain("9 pictures");
+  expect(texts(".live-rows li")).toHaveLength(1);
+  expect(host.querySelector(".live-rows li")!.textContent).toContain("9 pictures");
   await act(async () => {
     for (const tell of near) tell([...watched].map(target => ({ target, isIntersecting: true })));
     await new Promise(r => setTimeout(r, 30));
   });
-  expect(host.querySelector('[aria-label="Pictures"] .live-still img')?.getAttribute("src")).toBe("blob:part-fallback");
+  expect(host.querySelector(".live-rows .live-still img")?.getAttribute("src")).toBe("blob:part-fallback");
   expect(asked.some(p => p.includes("/live/file?") && p.includes("entry=solo-part-9"))).toBe(true);
 });
-it("shows more than two in a group with the oldest approved first and names how many more are hidden", async () => {
+it("folds what is decided into Done and what went quiet out of the one list, newest first when opened", async () => {
   rows = [
-    ...Array.from({ length: 7 }, (_, i): Wire => ({ id: `screen-${8 - i}`, title: `Screen ${8 - i}`, group: "Screens", mark: null, versions: 1, updatedAt: at(17 - i, 0) })),
-    { id: "screen-1", title: "Screen 1", group: "Screens", mark: "approved", versions: 1, updatedAt: at(10, 0) },
-  ];
-  await show({ width: 320 });
-  const visible = texts('[aria-label="Screens"] strong');
-  expect(visible).toHaveLength(5);
-  expect(visible[0]).toBe("Screen 1");
-  expect(host.querySelector('[aria-label="Screens"] .live-all')!.textContent!.trim()).toBe("3 more");
-  expect(button("3 more in Screens")).toBeDefined();
-  await press("3 more in Screens");
-  expect(host.querySelectorAll('[aria-label="Screens"] li')).toHaveLength(8);
-});
-it("orders approved and waiting ahead of newer unmarked items, puts old last, and names mixed or single parts", async () => {
-  rows = [
-    { id: "archived", title: "Archived newest", group: "Screens", mark: "old", versions: 1, updatedAt: at(17, 0) },
+    { id: "archived", title: "Archived newest", group: "Screens", mark: null, versions: 1, updatedAt: at(17, 0, 3) },
     { id: "plain-new", title: "Plain new", group: "Screens", mark: null, versions: 1, updatedAt: at(16, 0) },
+    { id: "chosen-new", title: "Chosen new", group: "Screens", mark: "approved", versions: 1, updatedAt: at(15, 0) },
+    { id: "chosen-old", title: "Chosen old", group: "Screens", mark: "approved", versions: 1, updatedAt: at(10, 0) },
     { id: "waiting-old", title: "Waiting old", group: "Screens", mark: "waits", versions: 0, parts: 1, updatedAt: at(11, 0) },
-    { id: "chosen-oldest", title: "Chosen oldest", group: "Screens", mark: "approved", versions: 0, parts: 3, partTypes: ["image", "image", "model"], updatedAt: at(10, 0) },
   ];
   await show({ width: 320 });
-  expect(texts('[aria-label="Screens"] strong')).toEqual(["Chosen oldest", "Waiting old", "Plain new", "Archived newest"]);
-  expect(host.querySelectorAll('[aria-label="Screens"] li')[0]!.textContent).toContain("3 files");
-  expect(host.querySelectorAll('[aria-label="Screens"] li')[1]!.textContent).toContain("1 picture");
+  expect(texts('[aria-label="Waits for you"] strong')).toEqual(["Waiting old"]);
+  expect(texts('[aria-label="Now"] strong')).toEqual(["Plain new"]);
+  expect(texts('[aria-label="Earlier"] h3')).toEqual(["Earlier 1"]);
+  await press("Open Earlier");
+  expect(texts('[aria-label="Earlier"] strong')).toEqual(["Archived newest"]);
+  // Nothing decided stands in the main list; approved things are counted in Done.
+  expect(host.querySelector('[aria-label="Approved"]')).toBeNull();
+  const doneLine = [...host.querySelectorAll("button")].find(b => b.textContent?.includes("Done, "))!;
+  expect(doneLine.textContent).toContain("Done, 2");
+  await act(async () => doneLine.click());
+  expect(host.querySelector(".live-shelf")).not.toBeNull();
+  expect(texts('[aria-label="You said yes"] strong')).toEqual(["Chosen new", "Chosen old"]);
+  expect(host.querySelector('[aria-label="You said yes"] li')!.textContent).toContain("You said yes, today 4:00 PM");
+});
+it("moves an old thing to the top of the one list when a new picture lands in it", async () => {
+  rows = [
+    { id: "face", title: "Face rounds", group: "Trantor app", mark: null, versions: 1, updatedAt: at(9, 0, 5) },
+    { id: "film", title: "Opening film", group: "Films", mark: null, versions: 1, updatedAt: at(15, 0) },
+    { id: "page", title: "Landing page", group: "Pages", mark: null, versions: 1, updatedAt: at(14, 0) },
+  ];
+  await show();
+  expect(texts('[aria-label="Now"] strong')).toEqual(["Opening film", "Landing page"]);
+  expect(texts('[aria-label="Earlier"] h3')).toEqual(["Earlier 1"]);
+  // The agent adds a new picture: the thing jumps to the top of the one list.
+  rows[0] = { ...rows[0], versions: 2, updatedAt: at(16, 0) };
+  vi.mocked(Date.now).mockReturnValue(NOW + 5_000);
+  await draw();
+  await act(async () => { await new Promise(r => setTimeout(r, 30)); });
+  expect(texts('[aria-label="Now"] strong')).toEqual(["Face rounds", "Opening film", "Landing page"]);
+  expect(host.querySelector('[aria-label="Earlier"]')).toBeNull();
+  expect(texts('[aria-label="Now"] li')[0]).toContain("App, New picture, today 4:00 PM");
+});
+it("merges the near-equal app picture names into one App group", async () => {
+  const names = ["Pictures", "App pictures", "Screens", "Trantor screens", "Trantor app", "iPhone UI"];
+  rows = [
+    ...names.map((name, i): Wire => ({ id: `g${i}`, title: `Thing ${i}`, group: name, mark: null, versions: 1, updatedAt: at(15, i) })),
+    { id: "g6", title: "A film", group: "Films", mark: null, versions: 1, updatedAt: at(15, 6) },
+  ];
+  await show(); await press("Filter");
+  expect(texts(".live-filters button")).toEqual(["All 7", "App 6", "Films 1"]);
+  await press("App 6");
+  expect(libAsked()[libAsked().length - 1]).toBe("/live/library?project=alpha&group=App");
+  expect(texts(".live-results h3")).toEqual(["App 6"]);
+  expect(host.querySelectorAll('[aria-label="App"] li')).toHaveLength(6);
+});
+it("draws the same one list in the wide panel, with what came last in each row", async () => {
+  await show({ placement: "wide" });
+  expect(texts(".live-group h3")).toEqual(["Waits for you 1", "Now 3", "Earlier 1"]);
+  const tiles = texts(".live-tiles strong");
+  expect(tiles).toEqual(["sea", "storm", "walk"]);
+  expect(host.querySelector(".live-tiles li")!.textContent).toContain("Film, New picture, today 2:02 PM");
+});
+it("brings one back to the same list, filter and scroll after leaving a thing", async () => {
+  rows = Array.from({ length: 20 }, (_, i): Wire => ({ id: `t${i}`, title: `Thing ${i}`, group: "Films", mark: null, versions: 1, updatedAt: at(16, i) }));
+  await show(); await press("Filter"); await press("Films 20");
+  expect(texts(".live-results h3")).toEqual(["Films 20"]);
+  const body = () => host.querySelector(".live-library-body")!;
+  await act(async () => { body().scrollTop = 50; body().dispatchEvent(new Event("scroll", { bubbles: true })); });
+  await show({ selected: "t10" });
+  expect(host.querySelector("h2")!.textContent).toBe("Thing 10");
+  await show();
+  expect(texts(".live-results h3")).toEqual(["Films 20"]);
+  expect(texts('[aria-label="Films"] strong')[0]).toBe("Thing 19");
+  expect(body().scrollTop).toBe(50);
+});
+it("counts 1 of N from the newest entry when a thing opens large", async () => {
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:large");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  rows = [{ id: "solo", title: "Solo parts", group: "Pictures", mark: null, versions: 0, parts: 9, updatedAt: at(16, 0) }];
+  await show({ selected: "solo" });
+  await act(async () => {
+    for (const tell of near) tell([...watched].map(target => ({ target, isIntersecting: true })));
+    await new Promise(r => setTimeout(r, 30));
+  });
+  expect(button("Open Part 9 large")).toBeDefined();
+  await press("Open Part 9 large");
+  const dialog = document.querySelector('[role="dialog"]')!;
+  expect(dialog.querySelector('[role="status"]')!.textContent).toContain("Part 9, 1 of 9");
 });

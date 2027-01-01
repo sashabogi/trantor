@@ -23,15 +23,16 @@ export type LibraryFilter = { q: string; group: string; mark: LiveMark | ""; app
 export const NO_FILTER: LibraryFilter = { q: "", group: "", mark: "", app: "", all: false };
 const OTHER = "Other";
 
-const ORDER = ["Films", "Pictures", "Voices", "Sounds", "Music", "Characters", "Models", "Screens", "Pages"];
-const place = (name: string) => name === OTHER ? ORDER.length + 1 : ORDER.includes(name) ? ORDER.indexOf(name) : ORDER.length;
-const byGroup = (a: { name: string }, b: { name: string }) => place(a.name) - place(b.name) || a.name.localeCompare(b.name);
+// #19385 — agents invent near-equal names for the app's pictures (Trantor screens, iPhone UI...);
+// the library speaks of them all as "App". Films, Music, 3D, Pages and the rest keep their name.
+const APP_NAMES = new Set(["app", "apps", "picture", "pictures", "app picture", "app pictures", "screen", "screens", "trantor app", "trantor screen", "trantor screens", "iphone ui"]);
+export const canonicalGroup = (name: string) => APP_NAMES.has(name.trim().toLowerCase()) ? "App" : name;
 
 function parseItem(value: JsonValue): LibraryItem | null {
   const v = record(value), kind = textOf(v.kind), state = textOf(v.state);
   if (!textOf(v.id) || (kind !== "model" && kind !== "job" && kind !== "media" && kind !== "page") || (state !== "running" && state !== "done" && state !== "stopped")) return null;
   const current = parseEntry(v.current ?? null);
-  const item: LibraryItem = { id: textOf(v.id), title: textOf(v.title).trim() || current?.title || "Without a name", by: textOf(v.by), kind, state, group: textOf(v.group) || OTHER,
+  const item: LibraryItem = { id: textOf(v.id), title: textOf(v.title).trim() || current?.title || "Without a name", by: textOf(v.by), kind, state, group: canonicalGroup(textOf(v.group) || OTHER),
     mark: markOf(v.mark), updatedAt: numberOf(v.updatedAt), versions: numberOf(v.versions), files: numberOf(v.files), current, poster: parseEntry(v.poster ?? null), inApp: parseInApp(v.inApp) };
   if (typeof v.markAt === "number") item.markAt = numberOf(v.markAt);
   const putAway = parsePutAway(v.putAway);
@@ -47,8 +48,15 @@ function parseItem(value: JsonValue): LibraryItem | null {
 export function parseLibrary(value: JsonValue): LibraryPage | null {
   const v = record(value), counts = record(v.counts ?? null), marks = record(counts.marks ?? null);
   if (!Array.isArray(v.items) || typeof v.total !== "number") return null;
-  const groups = Object.entries(record(counts.groups ?? null)).map(([name, count]) => ({ name, count: numberOf(count) })).filter(g => g.count > 0);
-  const parsedCounts: LibraryCounts = { groups: groups.sort(byGroup), marks: { waits: numberOf(marks.waits), approved: numberOf(marks.approved), old: numberOf(marks.old) } };
+  const merged = new Map<string, number>();
+  for (const [name, count] of Object.entries(record(counts.groups ?? null))) {
+    const n = numberOf(count);
+    if (n <= 0) continue;
+    const group = canonicalGroup(name);
+    merged.set(group, (merged.get(group) ?? 0) + n);
+  }
+  const groups = [...merged].map(([name, count]) => ({ name, count })).sort((a, b) => a.name.localeCompare(b.name));
+  const parsedCounts: LibraryCounts = { groups, marks: { waits: numberOf(marks.waits), approved: numberOf(marks.approved), old: numberOf(marks.old) } };
   if (typeof counts.putAway === "number") parsedCounts.putAway = numberOf(counts.putAway);
   return { items: v.items.flatMap(item => parseItem(item) ?? []), page: Math.max(1, numberOf(v.page)), pages: Math.max(1, numberOf(v.pages)), total: v.total, counts: parsedCounts };
 }
@@ -78,11 +86,11 @@ export function mergeFirst<T extends { id: string }>(first: T[], held: T[]) {
   return [...first, ...held.filter(i => !fresh.has(i.id))];
 }
 
-const SINGLE = new Map([["Films", "Film"], ["Pictures", "Picture"], ["Voices", "Voice"], ["Sounds", "Sound"], ["Characters", "Character"], ["Models", "Model"], ["Screens", "Screen"], ["Pages", "Page"], [OTHER, "Job"]]);
+const SINGLE = new Map([["Films", "Film"], ["App", "App"], ["Pictures", "Picture"], ["Voices", "Voice"], ["Sounds", "Sound"], ["Characters", "Character"], ["Models", "Model"], ["Screens", "Screen"], ["Pages", "Page"], [OTHER, "Job"]]);
 export const oneOf = (group: string) => SINGLE.get(group) ?? group;
 export const countOf = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const PART_WORD = { image: "picture", film: "film", sound: "sound", model: "model" } as const satisfies Record<LiveEntry["type"], string>;
-const GROUP_WORD = new Map([["Pictures", "picture"], ["Films", "film"], ["Sounds", "sound"], ["Voices", "sound"], ["Models", "model"]]);
+const GROUP_WORD = new Map([["App", "picture"], ["Pictures", "picture"], ["Films", "film"], ["Sounds", "sound"], ["Voices", "sound"], ["Models", "model"]]);
 export function versionsText(item: Pick<LibraryItem, "versions" | "files" | "group" | "current">, known?: LiveItem) {
   if (item.versions) return countOf(item.versions, "version");
   const parts = known ? displayEntries(known) : [], count = parts.length || item.files;
@@ -102,16 +110,20 @@ export function previewOf(item: Pick<LibraryItem, "current" | "poster">, known?:
       : null);
   return { entry, poster };
 }
-const MARK_RANK = { approved: 0, waits: 1, old: 3 } as const satisfies Record<LiveMark, number>;
-const markRank = (mark: LiveMark | null) => mark ? MARK_RANK[mark] : 2;
-/** Approved and waiting things come before newer unmarked ones; old ones come last. */
-export function groupOrder<T extends Pick<LibraryItem, "mark" | "updatedAt">>(items: T[]): T[] {
-  return [...items].sort((a, b) => markRank(a.mark) - markRank(b.mark) || b.updatedAt - a.updatedAt);
+/** The one list: the thing that changed last comes first, no matter its group, mark or state. */
+export function byChanged<T extends Pick<LibraryItem, "updatedAt">>(items: T[]): T[] {
+  return [...items].sort((a, b) => b.updatedAt - a.updatedAt);
 }
-const SIDE_ROOM = 5, SIDE_TIGHT = 3, WIDE_FEW = 6;
-/** More than two per group; when only one or two groups are large, side panels show five. */
-export const groupLimit = (groups: { count: number }[], wide: boolean) =>
-  wide ? WIDE_FEW : groups.filter(g => g.count > SIDE_TIGHT).length <= 2 ? SIDE_ROOM : SIDE_TIGHT;
+/** What stands for a thing in the one list: its newest entry, and what came last in plain words. */
+export function newestOf(item: Pick<LibraryItem, "current" | "poster">, known?: LiveItem) {
+  const shown = known ? displayEntries(known) : [];
+  const entry = shown.slice(-1)[0] ?? item.current;
+  const poster = (known && entry ? posterOf(known, entry) ?? null : null) ?? item.poster
+    ?? (known && entry && entry.type !== "image" && entry.type !== "film" && entry.type !== "sound"
+      ? [...shown].reverse().find(e => e.type === "image") ?? null
+      : null);
+  return { entry, poster, last: entry ? `New ${PART_WORD[entry.type]}` : null };
+}
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 export const whenText = (at: number) => capital(dayTime(at));
 export const inAppText = (inApp: InApp | null, short = false) => inApp ? `${short ? "In" : "In the app"} since build ${inApp.build}` : short ? "Not in the app" : "Not in the app yet";

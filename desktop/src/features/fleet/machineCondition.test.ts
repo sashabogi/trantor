@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { machineDisk, machinesOfToday, machineState, type MachineNumbers } from "./machineCondition";
+import { machineDisk, machineMemoryPct, machinesOfToday, machineState, type MachineNumbers } from "./machineCondition";
 
 const GiB = 2 ** 30;
 const NOW = 1_800_000_000_000;
@@ -19,6 +19,16 @@ it("invents no disk when the hub or the machine says nothing", () => {
   expect(machineDisk({})).toBeNull();
   expect(machineDisk({ diskFree: null, diskTotal: null })).toBeNull();
   expect(machineDisk({ diskFree: 5, diskTotal: 0 })).toBeNull();
+});
+it("shows memory from pressure when the machine measured it, else the raw page counts", () => {
+  // The Mac in the card: pages say 99% used, pressure says 14%.
+  expect(machineMemoryPct({ memUsed: 31.7 * GiB, memTotal: 32 * GiB, memPressurePct: 14 })).toBe(14);
+  expect(machineMemoryPct({ memUsed: 10 * GiB, memTotal: 64 * GiB })).toBe(16);
+  expect(machineMemoryPct({ memUsed: 60 * GiB, memTotal: 64 * GiB, memPressurePct: null })).toBe(94);
+  // 100 is the old Mac CLI's placeholder, not a measurement: fall back to the page counts.
+  expect(machineMemoryPct({ memUsed: 10 * GiB, memTotal: 64 * GiB, memPressurePct: 100 })).toBe(16);
+  expect(machineMemoryPct({ memUsed: null, memTotal: null, memPressurePct: 100 })).toBeNull();
+  expect(machineMemoryPct({ memUsed: null, memTotal: null })).toBeNull();
 });
 it.each([
   ["free", {}],

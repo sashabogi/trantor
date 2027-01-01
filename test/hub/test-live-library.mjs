@@ -328,7 +328,7 @@ test('a base database upgrades on read and goes back to it without loss', () => 
     f.state.liveBuilds.push({ project: 'alpha', name: '9', app: '', has: [{ id: 'item-1', version: 3 }], at: 400, by: 'maker:alpha' });
     const snapshot = structuredClone({ ...f.state, liveReaders: {} });
     const item = f.live.view(f.live.item('alpha', 'item-1'), true);
-    assert.equal(item.group, 'Pictures', 'group comes from the kind');
+    assert.equal(item.group, 'App', 'group comes from the kind, and pictures answer as App since #19385');
     assert.equal(item.mark, null);
     assert.deepEqual(item.versions.map(v => v.version), [1, 2, 3], 'every present file is a version by its arrival');
     assert.equal(item.versions[2].entries[0].madeAt, 300);
@@ -340,7 +340,7 @@ test('a base database upgrades on read and goes back to it without loss', () => 
     assert.equal(lib.items.length, 3);
     assert.equal(lib.items.find(row => row.id === 'item-1').inApp.build, '9');
     assert.equal(lib.items.find(row => row.id === 'item-3').group, 'Other');
-    assert.equal(lib.counts.groups.Pictures, 1);
+    assert.equal(lib.counts.groups.App, 1);
     assert.equal(lib.counts.groups.Other, 1);
     // The way back: strip the new fields, keep every file, entry, log and title.
     downgradeLiveState(f.state);
@@ -513,7 +513,7 @@ test('a base-made database upgrades on the new hub and goes back without loss', 
     const library = await call(fresh, 'GET', '/live/library?project=demo');
     assert.equal(library.status, 200);
     assert.equal(library.items.length, 1);
-    assert.equal(library.items[0].group, 'Pictures', 'group derives from what the item holds');
+    assert.equal(library.items[0].group, 'App', 'an unnamed picture derives as App since #19385');
     assert.equal(library.items[0].versions, 1, 'every present file is a version by its arrival');
     assert.equal(library.items[0].mark, null);
     const after = await call(fresh, 'GET', `/live/item?project=demo&id=${item.item.id}`);

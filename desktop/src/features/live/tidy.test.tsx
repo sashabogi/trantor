@@ -348,7 +348,7 @@ it("9 waiting and 2 more waiting on Done shows Waits for you 9 and 4 more, witho
   expect(host.textContent).not.toContain("Waiting Done 1");
 });
 
-it("uses hub counts and more links for 6 and 40 things across Waits, groups, Now and Done when hub sends only the first page", async () => {
+it("uses hub counts and more links for 6 and 40 things across Waits, Now and Done when hub sends only the first page", async () => {
   perPage = 6;
   donePageLimit = 6;
   rows = [
@@ -377,24 +377,19 @@ it("uses hub counts and more links for 6 and 40 things across Waits, groups, Now
   await renderPanel(api, { placement: "side" });
   await act(async () => { await new Promise(r => setTimeout(r, 20)); });
 
-  // Now has all 6 running items.
-  expect(host.querySelectorAll('[aria-label="Now"] li')).toHaveLength(6);
+  // Now has the running things in the one list, newest last change first.
+  const nowSection = host.querySelector('[aria-label="Now"]')!;
+  expect(nowSection.querySelector("h3")!.textContent).toBe("Now 6");
+  expect(nowSection.querySelectorAll("li")).toHaveLength(6);
+  expect(nowSection.querySelector("strong")!.textContent).toBe("Running 5");
   // Waits for you: 40 active (excluding the 40 waiting on Done), shows 5 + "35 more".
   const waitsSection = host.querySelector('[aria-label="Waits for you"]')!;
   expect(waitsSection.querySelector("h3")!.textContent).toBe("Waits for you 40");
   expect(waitsSection.querySelectorAll("li")).toHaveLength(5);
   expect(waitsSection.querySelector(".live-all")!.textContent?.trim()).toBe("35 more");
-  // Pictures group: 40 active, side panel with 3 groups > 3 uses limit 3 -> 3 shown + "37 more" (or 5 + "35 more" when <= 2).
-  const picsSection = host.querySelector('[aria-label="Pictures"]')!;
-  expect(picsSection.querySelector("h3")!.textContent).toBe("Pictures 40");
-  const picsShown = picsSection.querySelectorAll("li").length;
-  expect(picsShown).toBeGreaterThanOrEqual(3);
-  expect(picsSection.querySelector(".live-all")!.textContent?.trim()).toBe(`${40 - picsShown} more`);
-  // Films group: 6 active -> shows limit + "(6 - shown) more".
-  const filmsSection = host.querySelector('[aria-label="Films"]')!;
-  expect(filmsSection.querySelector("h3")!.textContent).toBe("Films 6");
-  const filmsShown = filmsSection.querySelectorAll("li").length;
-  expect(filmsSection.querySelector(".live-all")!.textContent?.trim()).toBe(`${6 - filmsShown} more`);
+  // The main list holds no group sections any more.
+  expect(host.querySelector('[aria-label="Pictures"]')).toBeNull();
+  expect(host.querySelector('[aria-label="Films"]')).toBeNull();
   // Done footer shows true hub total 40 even though /live/done only sent the first 6 items.
   expect(host.textContent).toContain("Done, 40");
 });

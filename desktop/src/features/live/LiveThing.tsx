@@ -73,7 +73,8 @@ export function LiveThing({ item, api, actions, project, library, reload, browse
   // Before there is a version, the newest file it is made from stands for it.
   const entry = inForm(shown, form) ?? displayEntries(item).slice(-1)[0], newest = shown === current;
   const answer = useAnswer({ item, api, actions, library, reload });
-  const large = useLarge(item, [...versions.flatMap(v => v.entries), ...item.parts ?? []]);
+  // Newest first throughout, so "1 of 23" is the newest entry, and the arrows walk back in time.
+  const large = useLarge(item, [...versions.flatMap(v => v.entries), ...(item.parts ?? []).slice().reverse()]);
   const changed = shown?.changed || (newest ? item.note : "");
   const page = item.kind === "page" && newest && item.url ? <LivePage item={item}>{browser}</LivePage> : undefined;
   const show = (version: LiveVersion) => { setPicked(version === current ? null : version.version); body.current?.scrollTo?.({ top: 0 }); };

@@ -1,19 +1,16 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Archive, Check, ChevronLeft, ChevronRight, Hand, ListFilter, Play, Search, Sparkles, X } from "lucide-react";
+import { Archive, Check, ChevronDown, ChevronLeft, ChevronRight, Hand, ListFilter, Play, Search, Sparkles, X } from "lucide-react";
 import { Icon } from "../../v2/ui/Icon";
 import { Select } from "../../v2/ui/Select";
 import type { LiveApi } from "./api";
-import { appState, countOf, groupLimit, groupOrder, hears, inAppText, NO_FILTER, oneOf, previewOf, versionsText, whenText, type LibraryFilter, type LibraryItem, type TidyPreview } from "./library";
-import { LiveRing } from "./LiveRing";
-import { iconOf } from "./LiveRailPreview";
+import { appState, byChanged, countOf, hears, inAppText, newestOf, NO_FILTER, oneOf, previewOf, versionsText, whenText, type LibraryFilter, type LibraryItem, type TidyPreview } from "./library";
 import { LiveThumb, NearView, useNear } from "./LiveThumb";
 import { DoneFooter, DoneShelf, TidyUpView } from "./LiveTidyViews";
-import { currentVersion, dayTime, displayEntries, isActive, posterOf, quietText, type LiveItem, type LiveMark } from "./model";
-import { newestFirst } from "./railGroups";
-import { useSamples, type Library } from "./useLibrary";
+import { currentVersion, dayTime, type LiveEntry, type LiveItem, type LiveMark } from "./model";
+import { useWaits, type Library } from "./useLibrary";
 import "./library.css";
 
-const WAITING = 5;
+const WAITING = 5, NOW_FIRST = 12, EARLIER_MS = 2 * 24 * 60 * 60_000;
 const MARKS: [LiveMark | "", string][] = [["", "Any mark"], ["waits", "Waits for you"], ["approved", "Approved"], ["old", "Old"]];
 const APPS: [LibraryFilter["app"], string][] = [["", "In the app or not"], ["in", "In the app"], ["out", "Not in the app"]];
 type Shared = {
@@ -27,27 +24,32 @@ export function MarkText({ mark }: { mark: LiveMark | null | undefined }) {
   const [icon, text] = mark === "approved" ? [Check, "Approved"] as const : mark === "waits" ? [Hand, "Waits for you"] as const : [Archive, "Old"] as const;
   return <span className="live-mark" data-mark={mark}><Icon icon={icon} size={14} />{text}</span>;
 }
-function Thumb({ item, api, project, items }: { item: LibraryItem } & Pick<Shared, "api" | "project" | "items">) {
-  const known = items.find(i => i.id === item.id), { entry, poster } = previewOf(item, known);
-  return <LiveThumb api={api} project={project} id={item.id} entry={entry} poster={poster} kind={item.kind} files={item.files} />;
+function Thumb({ item, api, project, items, entry, poster }: { item: LibraryItem; entry?: LiveEntry | null; poster?: LiveEntry | null } & Pick<Shared, "api" | "project" | "items">) {
+  const known = items.find(i => i.id === item.id), shown = entry !== undefined ? { entry, poster: poster ?? null } : previewOf(item, known);
+  return <LiveThumb api={api} project={project} id={item.id} entry={shown.entry} poster={shown.poster} kind={item.kind} files={item.files} />;
 }
-function Row({ item, waits, group, ...shared }: { item: LibraryItem; waits?: boolean; group?: boolean } & Shared) {
-  const known = shared.items.find(i => i.id === item.id), { entry } = previewOf(item, known);
+function Row({ item, waits, group, fresh, ...shared }: { item: LibraryItem; waits?: boolean; group?: boolean; fresh?: boolean } & Shared) {
+  const known = shared.items.find(i => i.id === item.id);
+  const newest = fresh ? newestOf(item, known) : { ...previewOf(item, known), last: null }, { entry } = newest;
   const kind = group ? `${oneOf(item.group)}, ` : "", files = versionsText(item, known);
+  const line = fresh ? `${oneOf(item.group)}, ${newest.last ?? files}, ${dayTime(item.updatedAt)}` : `${kind}${files}, ${dayTime(item.updatedAt)}`;
   const showPutAway = Boolean(shared.onPutAway && (item.state !== "running" || item.mark === "waits") && !item.putAway);
   const showReason = Boolean((waits || item.mark === "waits") && item.waitReason);
-  return <li className={showPutAway ? "live-row-wrap" : undefined}><button className="live-row" onClick={() => shared.choose(item.id)}><Thumb item={item} {...shared} />
-    <span className="live-row-text"><strong>{item.title}</strong><small>{waits ? `${oneOf(item.group)}, ${files}` : `${kind}${files}, ${dayTime(item.updatedAt)}`}</small>
+  return <li className={showPutAway ? "live-row-wrap" : undefined}><button className="live-row" onClick={() => shared.choose(item.id)}><Thumb item={item} {...shared} entry={fresh ? newest.entry : undefined} poster={fresh ? newest.poster : undefined} />
+    <span className="live-row-text"><strong>{item.title}</strong><small>{waits ? `${oneOf(item.group)}, ${files}` : line}</small>
       {showReason && <small className="live-row-reason" title={item.waitReason}>{item.waitReason}</small>}
       {waits ? <small>{whenText(item.updatedAt)}</small> : shared.builds && item.inApp !== undefined && <small>{inAppText(item.inApp)}</small>}</span>
     {waits ? <span className="live-look">{hears(entry) ? "Listen" : "Look"}</span> : <MarkText mark={item.mark} />}</button>
     {showPutAway && <button className="live-row-put-away" aria-label={`Put away ${item.title}`} title="Put away" onClick={e => { e.stopPropagation(); shared.onPutAway?.(item); }}><Icon icon={Archive} size={14} /> Put away</button>}</li>;
 }
-function Card({ item, group, ...shared }: { item: LibraryItem; group?: boolean } & Shared) {
+function Card({ item, group, fresh, ...shared }: { item: LibraryItem; group?: boolean; fresh?: boolean } & Shared) {
   const known = shared.items.find(i => i.id === item.id);
+  const newest = fresh ? newestOf(item, known) : { ...previewOf(item, known), last: null };
+  const files = versionsText(item, known);
+  const line = fresh ? `${oneOf(item.group)}, ${newest.last ?? files}, ${dayTime(item.updatedAt)}` : `${group ? `${oneOf(item.group)}, ` : ""}${files}, ${dayTime(item.updatedAt)}`;
   const showPutAway = Boolean(shared.onPutAway && (item.state !== "running" || item.mark === "waits") && !item.putAway);
-  return <li className={showPutAway ? "live-tile-wrap" : undefined}><button className="live-tile" onClick={() => shared.choose(item.id)}><Thumb item={item} {...shared} />
-    <span className="live-tile-text"><strong>{item.title}</strong><small>{group && `${oneOf(item.group)}, `}{versionsText(item, known)}, {dayTime(item.updatedAt)}</small>
+  return <li className={showPutAway ? "live-tile-wrap" : undefined}><button className="live-tile" onClick={() => shared.choose(item.id)}><Thumb item={item} {...shared} entry={fresh ? newest.entry : undefined} poster={fresh ? newest.poster : undefined} />
+    <span className="live-tile-text"><strong>{item.title}</strong><small>{line}</small>
       {item.mark === "waits" && item.waitReason && <small className="live-row-reason" title={item.waitReason}>{item.waitReason}</small>}
       {shared.builds && item.inApp !== undefined && <small>{inAppText(item.inApp, true)}</small>}<MarkText mark={item.mark} /></span></button>
     {showPutAway && <button className="live-row-put-away" aria-label={`Put away ${item.title}`} title="Put away" onClick={e => { e.stopPropagation(); shared.onPutAway?.(item); }}><Icon icon={Archive} size={14} /> Put away</button>}</li>;
@@ -67,43 +69,38 @@ function Waiting({ item, ...shared }: { item: LibraryItem } & Shared) {
       <span className="live-look" data-strong>{hears(entry) ? "Listen" : "Look"}</span></span></button>
     {showPutAway && <button className="live-row-put-away" aria-label={`Put away ${item.title}`} title="Put away" onClick={e => { e.stopPropagation(); shared.onPutAway?.(item); }}><Icon icon={Archive} size={14} /> Put away</button>}</li>;
 }
-function Now({ api, project, items, wide, choose }: Shared) {
-  const { running } = newestFirst(items.filter(i => !i.putAway));
-  if (!running.length) return null;
-  return <section aria-label="Now">{!wide && <h3>Now</h3>}<ul className="live-now">{running.map(item => {
-    const entry = displayEntries(item).slice(-1)[0], steps = isActive(item) && item.stepTotal > 0 && item.stepNumber > 0 ? `Step ${item.stepNumber} of ${item.stepTotal}` : "";
-    return <li key={item.id}><button className="live-row" onClick={() => choose(item.id)}>{wide && <b>Now</b>}<LiveThumb api={api} project={project} id={item.id} entry={entry} poster={entry && posterOf(item, entry)} kind={item.kind} />
-      <span className="live-row-text"><strong>{item.title}</strong><small>{quietText(item) || item.step || "Being made"}</small></span>
-      {wide && steps && <span className="live-steps">{steps}</span>}<LiveRing items={[item]} size={40} pulseScope="library"><Icon icon={iconOf(item)} size={16} /></LiveRing></button></li>;
-  })}</ul></section>;
+function Group({ name, count, more = 0, all, extra, line, children }: { name: string; count: number; more?: number; all?: () => void; extra?: ReactNode; line?: boolean; children: ReactNode }) {
+  return <section aria-label={name} className="live-group" data-line={line || undefined}><header><h3>{name} <span>{count}</span></h3>{extra}{all && more > 0 && <button className="live-all" aria-label={`${more} more in ${name}`} onClick={all}>{more} more <Icon icon={ChevronRight} size={14} /></button>}</header>{children}</section>;
 }
-function Group({ name, count, more = 0, all, line, children }: { name: string; count: number; more?: number; all?: () => void; line?: boolean; children: ReactNode }) {
-  return <section aria-label={name} className="live-group" data-line={line || undefined}><header><h3>{name} <span>{count}</span></h3>{all && more > 0 && <button className="live-all" aria-label={`${more} more in ${name}`} onClick={all}>{more} more <Icon icon={ChevronRight} size={14} /></button>}</header>{children}</section>;
+/** Decided or quiet things, folded to one line until the person opens them; newest first when open. */
+function Folded({ name, things, open, onOpen, ...shared }: { name: string; things: LibraryItem[]; open: boolean; onOpen: () => void } & Shared) {
+  return <Group name={name} count={things.length} line extra={<button className="live-all" aria-expanded={open} aria-label={`${open ? "Fold" : "Open"} ${name}`} onClick={onOpen}>{open ? "Fold" : "Open"} <Icon icon={open ? ChevronDown : ChevronRight} size={14} /></button>}>
+    {open && <Things things={things} fresh {...shared} />}</Group>;
 }
 function Home({ library, tidySupported, ...shared }: { library: Library; tidySupported: boolean } & Shared) {
-  const { groups, marks } = library.counts;
-  const few = groupLimit(groups, shared.wide), sample = useSamples(shared.api, shared.project, library, few);
+  const waiting = useWaits(shared.api, shared.project, library);
   const activeOnly = (list: LibraryItem[]) => tidySupported ? list.filter(i => !i.putAway) : list;
-  const waits = activeOnly(sample("waits")).slice(0, WAITING);
-  const waitsCount = marks.waits;
-  // What runs is under Now already. Approved and waiting things come before newer unmarked ones.
-  const drawn = groups.map(group => {
-    const raw = activeOnly(sample(group.name));
-    const running = Math.max(
-      raw.filter(i => i.state === "running").length,
-      shared.items.filter(i => !i.putAway && i.state === "running" && i.group === group.name).length,
-    );
-    const rest = groupOrder(raw.filter(i => i.state !== "running")), things = rest.slice(0, few);
-    const total = Math.max(rest.length, group.count - running);
-    return { group, things, more: Math.max(0, total - things.length) };
-  }).filter(g => g.things.length || (library.more && g.more > 0));
-  return <><Now {...shared} />
-    {waitsCount > 0 && <Group name="Waits for you" count={waitsCount} more={Math.max(0, waitsCount - waits.length)} all={() => library.choose({ mark: "waits" })}>
-      <ul className={shared.wide ? "live-waits" : "live-rows"}>{waits.map(item => shared.wide ? <Waiting key={item.id} item={item} {...shared} /> : <Row key={item.id} item={item} waits {...shared} />)}</ul></Group>}
-    {drawn.map(({ group, things, more }, index) => <Group key={group.name} name={group.name} count={group.count} more={more} line={!index && waitsCount > 0} all={() => library.choose({ group: group.name })}><Things things={things} {...shared} /></Group>)}</>;
+  const waitingShown = activeOnly(waiting).slice(0, WAITING);
+  const waitsCount = library.counts.marks.waits;
+  // One list under what waits: the thing that changed last comes first, whatever its kind or state.
+  // Decided things are not in it; approved ones belong to Done below.
+  const rest = byChanged(activeOnly(library.all).filter(i => i.mark !== "waits" && i.mark !== "approved"));
+  const quietLine = Date.now() - EARLIER_MS;
+  const current = rest.filter(i => i.updatedAt > quietLine);
+  const stale = rest.filter(i => i.updatedAt <= quietLine);
+  const [moreOpen, setMoreOpen] = useState(false), [earlierOpen, setEarlierOpen] = useState(false);
+  const shown = moreOpen ? current : current.slice(0, NOW_FIRST);
+  return <>
+    {waitsCount > 0 && <Group name="Waits for you" count={waitsCount} more={Math.max(0, waitsCount - waitingShown.length)} all={() => library.choose({ mark: "waits" })}>
+      <ul className={shared.wide ? "live-waits" : "live-rows"}>{waitingShown.map(item => shared.wide ? <Waiting key={item.id} item={item} {...shared} /> : <Row key={item.id} item={item} waits {...shared} />)}</ul></Group>}
+    {!!current.length && <Group name="Now" count={current.length} line={waitsCount > 0}>
+      <Things things={shown} fresh {...shared} />
+      {!moreOpen && current.length > NOW_FIRST && <button className="live-all" aria-label="Show more" onClick={() => setMoreOpen(true)}>Show more <Icon icon={ChevronRight} size={14} /></button>}
+      {library.more && <Further library={library} />}</Group>}
+    {!!stale.length && <Folded {...shared} name="Earlier" things={stale} open={earlierOpen} onOpen={() => setEarlierOpen(!earlierOpen)} />}</>;
 }
-function Things({ things, group, ...shared }: { things: LibraryItem[]; group?: boolean } & Shared) {
-  return <ul className={shared.wide ? "live-tiles" : "live-rows"}>{things.map(item => shared.wide ? <Card key={item.id} item={item} group={group} {...shared} /> : <Row key={item.id} item={item} group={group} {...shared} />)}</ul>;
+function Things({ things, group, fresh, ...shared }: { things: LibraryItem[]; group?: boolean; fresh?: boolean } & Shared) {
+  return <ul className={shared.wide ? "live-tiles" : "live-rows"}>{things.map(item => shared.wide ? <Card key={item.id} item={item} group={group} fresh={fresh} {...shared} /> : <Row key={item.id} item={item} group={group} fresh={fresh} {...shared} />)}</ul>;
 }
 /** Asks for the next page as long as the end of the list is near. Only there while something is left to ask for. */
 function Further({ library }: { library: Library }) {
@@ -203,10 +200,18 @@ export function LiveLibrary({ library, notice, subview: controlledSubview, onSub
   // An older hub says nothing about the app, so there is nothing to choose by either.
   if (!told && all.some(i => i.inApp !== undefined)) setTold(true);
   useLayoutEffect(() => { if (body.current) body.current.scrollTop = scroll.current; }, [loaded, library.filter]);
+  // Back from a thing the library is new again: give it the scroll the list had before.
+  const mounted = useRef(false);
+  useLayoutEffect(() => { if (!mounted.current) { mounted.current = true; if (body.current) body.current.scrollTop = scroll.current; } });
+
+  // Decided is decided (#19385): approved things that were never put away stand in Done, counted there.
+  const activeOnly = (list: LibraryItem[]) => tidySupported ? list.filter(i => !i.putAway) : list;
+  const decided = [...activeOnly(all).filter(i => i.mark === "approved")].sort((a, b) => (b.markAt ?? b.updatedAt) - (a.markAt ?? a.updatedAt));
+  const shelfCount = (doneTotal ?? (library.counts.putAway ?? 0)) + decided.length;
 
   if (tidySupported && subview === "done") {
-    return <DoneShelf api={shared.api} onBack={() => { setSubview("list"); library.again(); refreshTidy(); }}
-      onOpen={item => shared.choose(item.id, item.project, true)} onChanged={() => { library.again(); refreshTidy(); }} />;
+    return <DoneShelf api={shared.api} project={shared.project} decided={decided} onBack={() => { setSubview("list"); library.again(); refreshTidy(); }}
+      onOpen={item => shared.choose(item.id, item.project, true)} onOpenDecided={item => shared.choose(item.id, undefined, true)} onChanged={() => { library.again(); refreshTidy(); }} />;
   }
   if (tidySupported && subview === "tidy" && tidyPreview) {
     return <TidyUpView api={shared.api} preview={tidyPreview} onBack={() => setSubview("list")}
@@ -216,7 +221,6 @@ export function LiveLibrary({ library, notice, subview: controlledSubview, onSub
   const running = shared.items.some(i => i.state === "running" && !i.putAway);
   const activeCount = total;
   const empty = loaded && home && !activeCount && !running;
-  const shelfCount = doneTotal ?? (library.counts.putAway ?? 0);
 
   return <div className="live-library" data-wide={shared.wide || undefined}>
     <Head library={library} project={shared.project} wide={shared.wide} told={told}

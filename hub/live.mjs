@@ -44,6 +44,10 @@ const parse = (schema, value) => { const p = schema.safeParse(value); if (!p.suc
 // group comes from the kind of what the item holds. Older rows simply lack the fields: every
 // answer below derives them, so a base-version database reads right with no migration pass.
 const KIND_GROUPS = Object.freeze({ film: 'Films', image: 'Pictures', sound: 'Sounds', model: 'Models' });
+// #19385 — agents invent near-equal names for the app's pictures (Trantor screens, iPhone UI...);
+// the library speaks of them all as "App". Films, Music, 3D, Pages and the rest keep their name.
+const APP_GROUPS = new Set(['app', 'apps', 'picture', 'pictures', 'app picture', 'app pictures', 'screen', 'screens', 'trantor app', 'trantor screen', 'trantor screens', 'iphone ui']);
+const canonicalGroup = name => APP_GROUPS.has(name.trim().toLowerCase()) ? 'App' : name;
 // An entry some other entry names as its poster is no version and no part (#18964 round 2): it
 // doesn't count, get a number, become current or name the group.
 const posterIds = row => {
@@ -52,13 +56,13 @@ const posterIds = row => {
   return ids;
 };
 const derivedGroup = row => {
-  if (row.group) return row.group;
+  if (row.group) return canonicalGroup(row.group);
   if (row.kind === 'page') return 'Pages';
   const posters = posterIds(row);
   const byArrival = [...(row.entries || [])].sort((a, b) => b.at - a.at);
   // A part (key picture, shot) must not rename the film: the group follows the newest version.
   const newest = byArrival.find(entry => versionOf(entry) && !posters.has(entry.id)) || byArrival.find(entry => !posters.has(entry.id));
-  if (newest && KIND_GROUPS[newest.type]) return KIND_GROUPS[newest.type];
+  if (newest && KIND_GROUPS[newest.type]) return canonicalGroup(KIND_GROUPS[newest.type]);
   if (row.kind === 'model') return 'Models';
   return 'Other';
 };

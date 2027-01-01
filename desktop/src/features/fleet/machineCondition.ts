@@ -30,6 +30,17 @@ export function machineDisk({ diskFree, diskTotal }: Pick<MachineNumbers, "diskF
   return { freePct, usedPct: 100 - free, level, text: `${gb < 10 ? gb.toFixed(1) : Math.floor(gb)} GB free, ${freePct}%` };
 }
 
+/** Used share of memory for meters: pressure when measured, else raw used/total pages. A pressure
+ * of exactly 100 is an old Mac CLI's placeholder (#19370), not a measurement — fall back. */
+export function machineMemoryPct(m: Pick<MachineNumbers, "memUsed" | "memTotal" | "memPressurePct">): number | null {
+  const pressure = m.memPressurePct;
+  if (pressure != null && Number.isFinite(pressure) && pressure >= 0 && pressure < 100) return Math.round(pressure);
+  const { memUsed, memTotal } = m;
+  if (memUsed != null && memTotal != null && Number.isFinite(memUsed) && Number.isFinite(memTotal) && memTotal > 0 && memUsed >= 0)
+    return Math.round((memUsed / memTotal) * 100);
+  return null;
+}
+
 export const MACHINE_STATES = ["free", "busy", "full", "away"] as const;
 export type MachineState = (typeof MACHINE_STATES)[number];
 export const STATE_COLOR = {
@@ -41,10 +52,11 @@ export function machineState(m: MachineNumbers, staleAfterMs: number | undefined
   if (!m.ts || machineStale({ ts: m.ts }, staleAfterMs, now)) return "away";
   const word = MACHINE_STATES.find(state => state === m.state);
   if (word) return word;
-  // Macs do not measure memory pressure, and an older CLI there always sends 100: that must not read as full.
+  // A current Mac measures pressure via `memory_pressure`, but an older CLI there always sends 100
+  // as a placeholder: that must not read as full.
   const pressure = m.memPressurePct ?? 100;
   if (machineDisk(m)?.level === "full" || (pressure >= MEMORY_FULL_PCT && pressure < 100)) return "full";
-  const memory = m.memUsed !== null && m.memTotal ? (m.memUsed / m.memTotal) * 100 : 0;
+  const memory = machineMemoryPct(m) ?? 0;
   return (m.cpuPct ?? 0) > MACHINE_LOAD_WARN_PCT || memory > MACHINE_MEM_WARN_PCT ? "busy" : "free";
 }
 

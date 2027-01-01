@@ -568,7 +568,7 @@ export type MachineHealthRow = {
   // #19119: absent from a hub older than this app, null when the machine did not measure it.
   diskFree?: number | null;
   diskTotal?: number | null;
-  memPressurePct?: number | null;   // share of memory that cannot be given out; Macs do not measure it
+  memPressurePct?: number | null;   // share of memory that cannot be given out; a Mac measures it since #19370, an older CLI sends null or the 100 placeholder
   state?: string;                   // the hub's own word for the machine (#19113), once it sends one
   ts: number;
 };

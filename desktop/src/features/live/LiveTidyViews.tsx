@@ -3,14 +3,18 @@ import { Archive, ChevronLeft, RotateCcw, Search, Sparkles, X } from "lucide-rea
 import { Icon } from "../../v2/ui/Icon";
 import { ProjectTile } from "../../v2/ui/ProjectTile";
 import type { LiveApi } from "./api";
-import { countOf, previewOf, type TidyItem, type TidyPreview } from "./library";
+import { countOf, previewOf, type LibraryItem, type TidyItem, type TidyPreview } from "./library";
 import { LiveThumb, NearView } from "./LiveThumb";
-import { putAwayReasonText, tidyReasonText, type LiveItem } from "./model";
+import { dayTime, putAwayReasonText, tidyReasonText, type LiveItem } from "./model";
 
-export function DoneShelf({ api, onBack, onOpen, onChanged }: {
+export function DoneShelf({ api, project, decided = [], onBack, onOpen, onOpenDecided, onChanged }: {
   api: LiveApi;
+  project: string;
+  /** Approved things of this project that were never put away: decided, so they stand in Done. */
+  decided?: LibraryItem[];
   onBack: () => void;
   onOpen: (item: LiveItem) => void;
+  onOpenDecided: (item: LibraryItem) => void;
   onChanged: () => void;
 }) {
   const body = useRef<HTMLDivElement>(null);
@@ -49,7 +53,7 @@ export function DoneShelf({ api, onBack, onOpen, onChanged }: {
   return <div className="live-library live-shelf">
     <header className="live-shelf-head">
       <button className="live-back" onClick={onBack}><Icon icon={ChevronLeft} size={14} />Live</button>
-      <div className="live-shelf-title"><h2>Done <span>{total}</span></h2><small>Nothing is deleted.</small></div>
+      <div className="live-shelf-title"><h2>Done <span>{total + decided.length}</span></h2><small>Nothing is deleted.</small></div>
       <div className="live-find" role="search">
         <Icon icon={Search} size={16} />
         <input aria-label="Search done things" placeholder="Search done things" value={q} onChange={e => setQ(e.target.value)}
@@ -60,7 +64,18 @@ export function DoneShelf({ api, onBack, onOpen, onChanged }: {
     {error && <p role="alert" className="live-error">{error}</p>}
     <div ref={body} className="live-library-body"><NearView root={body}>
       {!loaded && <p className="live-none" role="status">Loading…</p>}
-      {loaded && !items.length && <p className="live-none" role="status">{q ? `Nothing found for “${q}”.` : "Nothing in Done yet."}</p>}
+      {loaded && !items.length && !decided.length && <p className="live-none" role="status">{q ? `Nothing found for “${q}”.` : "Nothing in Done yet."}</p>}
+      {decided.length > 0 && !q && <ul className="live-rows live-done-list" aria-label="You said yes">
+        {decided.map(item => <li key={item.id} className="live-done-row" data-decided>
+          <button className="live-row" onClick={() => onOpenDecided(item)}>
+            <LiveThumb api={api} project={project} id={item.id} entry={item.current} poster={item.poster} kind={item.kind} files={item.files} />
+            <span className="live-row-text">
+              <strong title={item.title}>{item.title}</strong>
+              <small>You said yes, {dayTime(item.markAt ?? item.updatedAt)}</small>
+            </span>
+          </button>
+        </li>)}
+      </ul>}
       <ul className="live-rows live-done-list">
         {items.map(item => {
           const { entry, poster } = previewOf({ current: null, poster: null }, item);

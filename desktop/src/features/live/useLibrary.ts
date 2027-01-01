@@ -73,28 +73,19 @@ export function useLibrary(api: LiveApi, project: string, news: LiveItem[], acti
     again: useCallback(() => void read(1), [read]),
   };
 }
-/** The home page shows a few of each group. What page one does not hold is asked for once per group, and again when its count changes. */
-export function useSamples(api: LiveApi, project: string, library: Library, most: number) {
-  const [extra, setExtra] = useState<Record<string, LibraryItem[]>>({});
-  const asked = useRef(new Map<string, number>());
+/** The home list leads with what waits; page one may not hold all of it, so ask once for the rest. */
+export function useWaits(api: LiveApi, project: string, library: Library) {
+  const [extra, setExtra] = useState<LibraryItem[]>([]);
+  const asked = useRef(0);
   const { all, counts, more, home, visible } = library;
-  const named = [...counts.groups.map(g => ({ key: g.name, ask: { group: g.name }, count: g.count, held: all.filter(i => i.group === g.name).length })),
-    { key: "waits", ask: { mark: "waits" as const }, count: counts.marks.waits, held: all.filter(i => i.mark === "waits").length }];
-  const missing = home && more ? named.filter(g => g.held < Math.min(g.count, g.key === "waits" ? g.count : most) && asked.current.get(g.key) !== g.count) : [];
-  const wanted = missing.map(g => `${g.key} ${g.count}`).join("\n");
+  const want = counts.marks.waits, held = all.filter(i => i.mark === "waits").length;
+  useEffect(() => { if (!more) { asked.current = 0; setExtra([]); } }, [more, project]);
   useEffect(() => {
-    if (!more) { asked.current.clear(); setExtra({}); }
-  }, [more, project]);
-  useEffect(() => {
-    if (!visible) return;
-    for (const { key, ask, count } of missing) {
-      asked.current.set(key, count);
-      void api.library(project, ask).then(answer => { if (answer && asked.current.get(key) === count) setExtra(now => ({ ...now, [key]: answer.items })); }).catch(() => { asked.current.delete(key); });
-    }
-  }, [api, project, wanted, visible]);
-  return (key: string) => {
-    const fromPage = all.filter(i => key === "waits" ? i.mark === "waits" : i.group === key);
-    if (!more) return fromPage;
-    return mergeFirst(fromPage, (extra[key] ?? []).filter(i => !all.some(a => a.id === i.id)));
-  };
+    if (!visible || !home || !more || held >= want || asked.current === want) return;
+    asked.current = want;
+    void api.library(project, { mark: "waits" }).then(answer => {
+      if (answer && asked.current === want) setExtra(answer.items);
+    }).catch(() => { asked.current = 0; });
+  }, [api, project, visible, home, more, held, want]);
+  return mergeFirst(all.filter(i => i.mark === "waits"), extra.filter(i => !all.some(a => a.id === i.id)));
 }

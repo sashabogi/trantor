@@ -8,6 +8,7 @@ import { Flame, Server, Wallet } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 import type { Economics, FileHold, MachinesHealthReport, Peer } from "../../../shared/api/client";
 import { machineHealthLine, machineStale } from "../../../features/fleet/MachineHealth";
+import { machineMemoryPct } from "../../../features/fleet/machineCondition";
 import { setInboxProject } from "../../shell/inboxIntent";
 import type { Navigate } from "../../routes";
 import { Avatar } from "../../ui/Avatar";
@@ -134,6 +135,7 @@ export function Machines({ report, peers }: { report: MachinesHealthReport | nul
       {rows.map(({ machine, health: m, seats }) => {
         const stale = machineStale(m, report?.staleAfterMs);
         const seatsLine = `${seats.length} ${seats.length === 1 ? "seat" : "seats"}`;
+        const memPct = machineMemoryPct(m);
         return (
           <div key={machine} data-machine={machine} className="flex flex-col gap-2 rounded-xl border border-[var(--v2-edge)] bg-[var(--v2-panel)] p-3" style={{ opacity: stale ? 0.55 : 1 }}>
             <div className="flex min-w-0 flex-col gap-1 text-v2-base font-medium">
@@ -144,7 +146,7 @@ export function Machines({ report, peers }: { report: MachinesHealthReport | nul
               <span className="text-v2-small font-normal text-[var(--v2-muted)]">{machineHealthLine(m)} · {seatsLine}</span>
             </div>
             <MachineLoad pct={m.cpuPct} />
-            <Bar label="Memory" pct={m.memTotal ? (m.memUsed / m.memTotal) * 100 : 0} text={m.memTotal ? `${Math.round((m.memUsed / m.memTotal) * 100)}%` : "unknown"} />
+            <Bar label="Memory" pct={memPct ?? 0} text={memPct !== null ? `${memPct}%` : "unknown"} />
             <MachineDisk machine={m} />
           </div>
         );

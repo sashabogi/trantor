@@ -4,6 +4,20 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.188 (2026-12-31)
+
+- Live is one list now, with the latest change on top. What waits for you comes first, and everything else follows by its latest change. Things nobody touched for two days fold into Earlier, and what you've said yes to is in Done.
+- When an agent adds a picture to something older, it moves back up. Open it and you see the newest picture first.
+- The categories in Live are only filters now, and the ones that meant the same are merged.
+- Every machine shows its disk on the workspace page, even when there's plenty of space left.
+- Memory on a Mac shows what macOS itself reports. Before, an idle Mac could say 99%.
+- This needs CLI 0.18.307.
+
+## CLI 0.18.307 (2026-12-31)
+
+- Live sorts by the latest change and answers with the merged categories.
+- This version also needs the hub to be updated.
+
 ## Trantor 2.1.187 (2026-12-31)
 
 - Your projects show their own logo in the sidebar. Trantor finds it in the project, whether it's a Mac, iPhone or web app. Settings has a Project logos page where you can pick another picture or go back to the one it found.

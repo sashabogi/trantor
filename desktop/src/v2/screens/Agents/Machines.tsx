@@ -5,6 +5,7 @@ import { MachineName, useMachineList } from "../../../features/machines/MachineN
 import type { Machine } from "../../../features/machines/api";
 // Machines (load, memory and free disk from the health heartbeat, seat avatars) and Elsewhere (#13992).
 import { machineHealthLine, machineStale } from "../../../features/fleet/MachineHealth";
+import { machineMemoryPct } from "../../../features/fleet/machineCondition";
 import { buildComputerEntries } from "../../../features/fleet/machinesViewModel";
 import type { MachineHealthRow, MachinesHealthReport } from "../../../shared/api/client";
 import { ago } from "../../../shared/presence";
@@ -67,7 +68,7 @@ export function Machines({ report, views }: { report: MachinesHealthReport | nul
             </div>
             <div className="mt-2 flex flex-col gap-1.5">
               <MachineLoad pct={m.cpuPct} />
-              <Gauge label="Memory" pct={m.memTotal ? (m.memUsed / m.memTotal) * 100 : 0} />
+              <Gauge label="Memory" pct={machineMemoryPct(m) ?? 0} />
               <MachineDisk machine={m} />
             </div>
             <div className="mt-1.5 text-v2-small text-[var(--v2-muted)]">{machineHealthLine(m)} · last report {ago(m.ts)} ago</div>

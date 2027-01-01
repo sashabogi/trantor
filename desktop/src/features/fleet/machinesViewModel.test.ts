@@ -75,19 +75,19 @@ describe("machinesViewModel (#19203)", () => {
 
     expect(byId["MacBook-Pro"].shortName).toBe("Mac");
     expect(byId["MacBook-Pro"].reason).toBe("very busy");
-    expect(byId["MacBook-Pro"].showDisk).toBe(false);
-    expect(byId["MacBook-Pro"].ariaLabel).toBe("Mac, very busy, load 180 percent, memory 80 percent");
+    expect(byId["MacBook-Pro"].showDisk).toBe(true);
+    expect(byId["MacBook-Pro"].ariaLabel).toBe("Mac, very busy, load 180 percent, memory 80 percent, disk 40 percent free");
     expect(byId["MacBook-Pro"].barMetric).toBe("180%");
 
     expect(byId["linuxbox"].reason).toBeNull();
     expect(byId["linuxbox"].needsEye).toBe(false);
-    expect(byId["linuxbox"].showDisk).toBe(false);
-    expect(byId["linuxbox"].ariaLabel).toBe("linuxbox, load 77 percent, memory 59 percent");
+    expect(byId["linuxbox"].showDisk).toBe(true);
+    expect(byId["linuxbox"].ariaLabel).toBe("linuxbox, load 77 percent, memory 59 percent, disk 40 percent free");
 
     expect(byId["mini"].reason).toBe("memory short");
     expect(byId["mini"].memAlert).toBe(true);
     expect(byId["mini"].barMetric).toBe("90% memory");
-    expect(byId["mini"].ariaLabel).toBe("mini, memory short, load 13 percent, memory 90 percent");
+    expect(byId["mini"].ariaLabel).toBe("mini, memory short, load 13 percent, memory 90 percent, disk 40 percent free");
 
     expect(byId["storage-low"].reason).toBe("disk short");
     expect(byId["storage-low"].showDisk).toBe(true);
@@ -102,6 +102,62 @@ describe("machinesViewModel (#19203)", () => {
     expect(byId["old-box"].reason).toBe("offline");
     expect(byId["old-box"].ariaLabel).toBe("old-box, offline");
     expect(byId["old-box"].showDisk).toBe(false);
+  });
+
+  it("gives every machine that reports disk a Disk row — ok, low, full — and none to a missing or away machine", () => {
+    const entries = buildComputerEntries({
+      staleAfterMs: 90_000,
+      machines: [
+        beat("storage-ok", { diskFree: 80 * GiB, diskTotal: 200 * GiB }),
+        beat("storage-low", { diskFree: 20 * GiB, diskTotal: 200 * GiB }),
+        beat("storage-full", { diskFree: 8 * GiB, diskTotal: 200 * GiB }),
+        beat("no-storage", { diskFree: null, diskTotal: null }),
+        beat("away-box", { ts: now - 180_000 }),
+      ],
+    }, [], now);
+    const byId = Object.fromEntries(entries.map(e => [e.id, e]));
+
+    expect(byId["storage-ok"].showDisk).toBe(true);
+    expect(byId["storage-ok"].disk?.level).toBe("ok");
+    expect(byId["storage-ok"].reason).toBeNull();
+    expect(byId["storage-ok"].ariaLabel).toContain("disk 40 percent free");
+    expect(byId["storage-low"].showDisk).toBe(true);
+    expect(byId["storage-low"].disk?.level).toBe("low");
+    expect(byId["storage-low"].reason).toBe("disk short");
+    expect(byId["storage-full"].showDisk).toBe(true);
+    expect(byId["storage-full"].disk?.level).toBe("full");
+    expect(byId["storage-full"].reason).toBe("disk full");
+    expect(byId["no-storage"].showDisk).toBe(false);
+    expect(byId["no-storage"].ariaLabel).not.toContain("disk");
+    expect(byId["away-box"].showDisk).toBe(false);
+    expect(byId["away-box"].ariaLabel).toBe("away-box, offline");
+
+    // The block height counts DISK_ROW_EXTRA_PX for each row: 36 header + 12 padding + 5×54 rows
+    // + 3×16 disk rows = 366px, so a 700px panel (350px budget) folds all-quiet rows, an 800px does not.
+    expect(planWorkspaceMachinesLayout(entries, 0, 700).compact).toBe(true);
+    expect(planWorkspaceMachinesLayout(entries, 0, 700).quietCount).toBe(2);
+    expect(planWorkspaceMachinesLayout(entries, 0, 700).shownComputers.map(c => c.id)).toEqual(["storage-low", "storage-full", "away-box"]);
+    expect(planWorkspaceMachinesLayout(entries, 0, 800).compact).toBe(false);
+  });
+
+  it("shows memory from pressure when a Mac sends it, the raw page counts only as fallback", () => {
+    const entries = buildComputerEntries({
+      staleAfterMs: 90_000,
+      machines: [
+        // The card's Mac mini: total minus free pages says 99%, macOS pressure says 14%.
+        beat("mac-mini", { memUsed: 31.7 * GiB, memTotal: 32 * GiB, memPressurePct: 14 }),
+        // An old Mac CLI sends 100 as a placeholder: that is not a measurement.
+        beat("mac-old", { memUsed: 31.7 * GiB, memTotal: 32 * GiB, memPressurePct: 100 }),
+        beat("linuxbox", { memUsed: 8 * GiB, memTotal: 64 * GiB }),
+      ],
+    }, [], now);
+    const byId = Object.fromEntries(entries.map(e => [e.id, e]));
+
+    expect(byId["mac-mini"].memPct).toBe(14);
+    expect(byId["mac-mini"].memAlert).toBe(false);
+    expect(byId["mac-mini"].ariaLabel).toContain("memory 14 percent");
+    expect(byId["mac-old"].memPct).toBe(99);
+    expect(byId["linuxbox"].memPct).toBe(13);
   });
 
   it("formats rented machine display and folds quiet computers when panel height is tight", () => {
@@ -131,8 +187,8 @@ describe("machinesViewModel (#19203)", () => {
     expect(compact.shownComputers.map(c => c.shortName)).toEqual(["Mac", "mini"]);
     expect(compact.quietCount).toBe(3);
 
-    // At 900px panel height, half is 450px: all 5 computers + 1 rented fit without folding.
-    const roomy = planWorkspaceMachinesLayout(five, 1, 900);
+    // At 1000px panel height, half is 500px: all 5 computers (each with its Disk row) + 1 rented fit without folding.
+    const roomy = planWorkspaceMachinesLayout(five, 1, 1000);
     expect(roomy.compact).toBe(false);
     expect(roomy.shownComputers).toHaveLength(5);
     expect(roomy.quietCount).toBe(0);

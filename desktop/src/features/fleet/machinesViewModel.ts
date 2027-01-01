@@ -3,7 +3,7 @@ import type { MachineHealthRow, MachinesHealthReport } from "../../shared/api/cl
 import type { MoneyUnit } from "../../shared/api/rentals";
 import type { Machine } from "../machines/api";
 import { machineStale } from "./MachineHealth";
-import { MACHINE_MEM_WARN_PCT, machineDisk, machineState, machinesOfToday, STATE_COLOR, type DiskReading, type MachineState } from "./machineCondition";
+import { MACHINE_MEM_WARN_PCT, machineDisk, machineMemoryPct, machineState, machinesOfToday, STATE_COLOR, type DiskReading, type MachineState } from "./machineCondition";
 import { MACHINE_LOAD_WARN_PCT, machineLoad } from "./machineLoad";
 
 export type RentedMachine = {
@@ -241,15 +241,17 @@ export function buildComputerEntries(
     const stale = machineStale(row, report?.staleAfterMs, now);
     const rawState = machineState(row, report?.staleAfterMs, now);
     const disk = machineDisk(row);
-    const showDisk = !stale && (disk?.level === "low" || disk?.level === "full");
+    // #19370: every machine that reports disk gets a Disk row, also when there is enough left;
+    // a machine away or without a disk reading keeps none.
+    const showDisk = !stale && disk !== null;
     const effectiveState: MachineState = rawState === "free" && disk?.level === "low" ? "busy" : rawState;
 
     const load = machineLoad(row.cpuPct);
     const loadPct = stale ? null : load.value;
     const loadAlert = !stale && loadPct !== null && loadPct > MACHINE_LOAD_WARN_PCT;
 
-    const memKnown = !stale && Number.isFinite(row.memUsed) && Number.isFinite(row.memTotal) && row.memTotal > 0 && row.memUsed >= 0;
-    const memPct = memKnown ? Math.round((row.memUsed / row.memTotal) * 100) : null;
+    const memKnown = !stale;
+    const memPct = memKnown ? machineMemoryPct(row) : null;
     const memAlert = memPct !== null && memPct > MACHINE_MEM_WARN_PCT;
 
     let reason: string | null = null;

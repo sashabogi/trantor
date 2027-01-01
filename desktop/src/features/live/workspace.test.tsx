@@ -246,8 +246,10 @@ it("opens the project's whole finished list from the eye's more button, not the 
   expect(live().querySelectorAll(".live-library-body li")).toHaveLength(30);
   expect(live().querySelector(".live-all")).toBeNull();
   await say("Everything in alpha"); await settle();
-  expect(live().querySelectorAll(".live-library-body li")).toHaveLength(5);
-  expect(live().querySelector(".live-all")?.textContent?.trim()).toBe("25 more");
+  // The home is a summary again: the one list shows its first twelve with Show more, no group "more" links.
+  expect(live().querySelectorAll(".live-library-body li")).toHaveLength(12);
+  expect(live().querySelector('[aria-label^="Show more"]')).not.toBeNull();
+  expect([...live().querySelectorAll("button")].some(b => /more in /.test(b.getAttribute("aria-label") ?? ""))).toBe(false);
   await act(async () => revealLive("alpha", undefined, true)); await settle();
   expect(live().querySelectorAll(".live-library-body li")).toHaveLength(30);
 });
