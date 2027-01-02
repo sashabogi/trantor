@@ -19,8 +19,8 @@ fn allowed(path: &str) -> bool {
 }
 
 async fn git_files(root: &Path) -> Vec<String> {
-    let mut command = tokio::process::Command::new("git");
-    command.current_dir(root).args(["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "."]);
+    let mut command = crate::git_call::read_io(root);
+    command.args(["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "."]);
     for skip in SKIP { command.arg(format!(":(glob,exclude)**/{skip}/**")); }
     command.kill_on_drop(true).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
     let Ok(mut child) = command.spawn() else { return vec![] };

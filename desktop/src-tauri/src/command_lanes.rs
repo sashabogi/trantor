@@ -25,7 +25,6 @@ const ANY: &[&str] = &[
     "orch_restorables", "orchestrator_chat", "orchestrator_status", "orchestrator_switch_log",
     "orchestrator_switch_records", "orchestrator_switch_settings", "own_machine_names",
     "pane_agent", "paths_exist", "project_changes", "project_dev_root", "project_files",
-    "project_icon",
     "project_sessions", "read_file", "read_file_at_head", "read_image", "remote_herdr_surface",
     "resolve_link_path", "reveal_path", "save_pasted_image", "search_files", "seat_diff",
     "seat_state", "startup_trust_prompt", "subagent_tail", "subagents_list", "wake_in_progress",

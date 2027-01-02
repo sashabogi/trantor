@@ -85,7 +85,8 @@ fn every_git_call_says_whether_it_reads_or_changes() {
 #[test]
 fn only_reads_are_stopped() {
     let readers = [
-        "ci_status.rs", "extensions.rs", "genesis_folder.rs", "git_pr.rs", "local_servers.rs", "machine_flow.rs",
+        "ci_status.rs", "extensions.rs", "genesis_folder.rs", "git_pr.rs", "icon_find.rs",
+        "local_servers.rs", "machine_flow.rs",
         "problems.rs", "remote_crew.rs", "remote_history.rs", "setup.rs",
         "trantor_cli.rs",
     ];
